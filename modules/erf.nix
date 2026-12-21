@@ -1,0 +1,93 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.erf;
+
+  # What the dashboard reads; generated from Nix so the UI never parses Nix.
+  site = pkgs.writeTextDir "apps.json" (
+    builtins.toJSON {
+      inherit (cfg.state) version;
+      apps = cfg.state.apps;
+    }
+  );
+in
+{
+  options.erf = {
+    stateFile = lib.mkOption {
+      type = lib.types.path;
+      description = "state.json owned by the dashboard; the only file it writes.";
+    };
+    state = lib.mkOption {
+      type = lib.types.attrs;
+      readOnly = true;
+      default = builtins.fromJSON (builtins.readFile cfg.stateFile);
+    };
+    dataDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/data";
+      description = "All app data lives here, on its own filesystem; everything else is reproducible from config.";
+    };
+    dashboardPort = lib.mkOption {
+      type = lib.types.port;
+      default = 80;
+    };
+  };
+
+  config = {
+    assertions = [
+      {
+        assertion = cfg.state.version or null == 1;
+        message = "erf: unsupported state.json version ${toString (cfg.state.version or "missing")}";
+      }
+      {
+        assertion = config.fileSystems ? ${cfg.dataDir};
+        message = "erf: ${cfg.dataDir} must be its own filesystem so data stays separate from config";
+      }
+    ];
+
+    # Not tmpfiles: it can run before the mount and write onto the root fs underneath it.
+    systemd.services.erf-data = {
+      wantedBy = [ "multi-user.target" ];
+      unitConfig = {
+        RequiresMountsFor = cfg.dataDir;
+        ConditionPathIsMountPoint = cfg.dataDir;
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.coreutils}/bin/install -d -m 0755 ${cfg.dataDir}/apps";
+      };
+    };
+
+    systemd.services.erf-dashboard = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        DynamicUser = true;
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        ExecStart = "${pkgs.python3Minimal}/bin/python3 -m http.server ${toString cfg.dashboardPort} --directory ${site}";
+        Restart = "on-failure";
+      };
+    };
+
+    networking.firewall.allowedTCPPorts = [ cfg.dashboardPort ];
+
+    # A box updates itself for years; old generations must not fill /boot or /.
+    boot.loader.systemd-boot.configurationLimit = lib.mkDefault 10;
+    nix.gc = {
+      automatic = lib.mkDefault true;
+      options = lib.mkDefault "--delete-older-than 30d";
+    };
+    nix.optimise.automatic = lib.mkDefault true;
+    hardware.enableRedistributableFirmware = lib.mkDefault true;
+
+    nix.settings.experimental-features = [
+      "nix-command"
+      "flakes"
+    ];
+    environment.systemPackages = [ pkgs.gitMinimal ];
+  };
+}

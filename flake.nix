@@ -1,0 +1,57 @@
+{
+  description = "erf: a self-running NixOS home server for people who don't want to know it's NixOS";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    disko = {
+      url = "github:nix-community/disko";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    nixos-lima = {
+      url = "github:nixos-lima/nixos-lima";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixpkgs-unstable.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      disko,
+      nixos-lima,
+      ...
+    }:
+    {
+      nixosModules = {
+        default = ./modules/erf.nix;
+        disk = {
+          imports = [
+            disko.nixosModules.disko
+            ./modules/disk.nix
+          ];
+        };
+        lima = {
+          imports = [
+            nixos-lima.nixosModules.lima
+            ./modules/lima.nix
+          ];
+        };
+      };
+
+      templates.box = {
+        path = ./templates/box;
+        description = "One erf box: host settings plus the dashboard-owned state.json";
+      };
+
+      # Evaluates the box template against this platform; `nix eval .#nixosConfigurations.example.config.system.build.toplevel.drvPath`.
+      nixosConfigurations.example = nixpkgs.lib.nixosSystem {
+        specialArgs.erf = self;
+        modules = [
+          self.nixosModules.default
+          ./templates/box/host.nix
+          { erf.stateFile = ./templates/box/state.json; }
+        ];
+      };
+    };
+}
