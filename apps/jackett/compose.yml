@@ -1,0 +1,14 @@
+# From skoop's compose.yml (jackett service). Relative volumes resolve to /data/apps/jackett.
+# Regenerate compose.nix with dev/compose2nix.sh after editing.
+name: jackett
+services:
+  jackett:
+    image: lscr.io/linuxserver/jackett:v0.25.232-ls73@sha256:bc0399efa869f46f977a22215bc4da8d2ff941704f83da3e954dbd01aa4700fe
+    container_name: jackett
+    restart: unless-stopped
+    environment:
+      PUID: 1000
+      PGID: 1000
+    ports: ["9117:9117"]
+    volumes:
+      - ./config:/config

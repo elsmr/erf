@@ -8,14 +8,33 @@ let
   cfg = config.erf;
 
   # What the dashboard reads; generated from Nix so the UI never parses Nix.
-  site = pkgs.writeTextDir "apps.json" (
-    builtins.toJSON {
-      inherit (cfg.state) version;
-      apps = cfg.state.apps;
-    }
+  site = pkgs.linkFarm "erf-site" (
+    [
+      {
+        name = "apps.json";
+        path = pkgs.writeText "apps.json" (
+          builtins.toJSON {
+            inherit (cfg.state) version;
+            apps = lib.mapAttrs (id: app: {
+              enabled = app.enable;
+              inherit (app) running;
+              inherit (app.meta) name description port;
+              icon = "apps/${id}/${baseNameOf app.meta.icon}";
+              url = "http://${config.networking.hostName}.local:${toString app.meta.port}${app.meta.path}";
+            }) cfg.apps;
+          }
+        );
+      }
+    ]
+    ++ lib.mapAttrsToList (id: app: {
+      name = "apps/${id}/${baseNameOf app.meta.icon}";
+      path = app.meta.icon;
+    }) cfg.apps
   );
 in
 {
+  imports = [ ./apps.nix ];
+
   options.erf = {
     stateFile = lib.mkOption {
       type = lib.types.path;
