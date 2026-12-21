@@ -101,7 +101,29 @@
       "inputs": {
         "disko": "disko",
         "nixos-lima": "nixos-lima",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "skoop": "skoop"
+      }
+    },
+    "skoop": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797893270,
+        "narHash": "sha256-jAdE0EJJ+7o+q7n6NcxeSbOMshUHGqjxUJWdAErbXH0=",
+        "owner": "elsmr",
+        "repo": "skoop",
+        "rev": "bf3754482adb903fd2daeea0a370edc985e2e418",
+        "type": "github"
+      },
+      "original": {
+        "owner": "elsmr",
+        "ref": "erf/nix-image",
+        "repo": "skoop",
+        "type": "github"
       }
     }
   },

@@ -3,6 +3,7 @@
   config,
   lib,
   pkgs,
+  erf,
   ...
 }:
 let
@@ -71,6 +72,10 @@ let
     lib.mkIf app.enable (
       lib.mkMerge [
         gen
+        # What compose can't express, e.g. an image built by Nix; it may only amend what compose declares.
+        (lib.optionalAttrs (catalog.${id} ? module) (
+          import catalog.${id}.module { inherit config lib pkgs erf; }
+        ))
         {
           systemd.targets."erf-app-${id}".wantedBy = lib.optional app.running "multi-user.target";
           systemd.slices."erf-app-${id}" = { };
@@ -87,7 +92,11 @@ let
             (lib.mapAttrs' (
               name: c:
               lib.nameValuePair "podman-${name}" {
-                preStart = lib.mkIf (volumeSources c != [ ]) "mkdir -p ${lib.escapeShellArgs (volumeSources c)}";
+                preStart = lib.mkIf (volumeSources c != [ ]) (
+                  "mkdir -p ${lib.escapeShellArgs (volumeSources c)}"
+                  # A non-root container user must own its top-level dirs to write in them.
+                  + lib.optionalString (c ? user) "\nchown ${lib.escapeShellArg c.user} ${lib.escapeShellArgs (volumeSources c)}"
+                );
               }
             ) (containersOf id))
           ];

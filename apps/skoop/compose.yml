@@ -1,0 +1,21 @@
+# From skoop's compose.yml (skoop service). Relative volumes resolve to /data/apps/skoop.
+# The image is built from the skoop flake input and loaded at start (default.nix), not pulled.
+# Regenerate compose.nix with dev/compose2nix.sh after editing.
+name: skoop
+services:
+  skoop:
+    image: skoop
+    container_name: skoop
+    restart: unless-stopped
+    # Not root; no host user has this id, the data dirs are created owned by it.
+    user: "5700:5700"
+    # mDNS needs it: the TV app finding Skoop, Skoop finding Chromecasts. Also lets torrent peers in.
+    network_mode: host
+    environment:
+      SKOOP_LIBRARY__MOVIES: /media/Movies
+      SKOOP_LIBRARY__SERIES: /media/Series
+      # On the library's filesystem, so imports hardlink instead of copying.
+      SKOOP_CLIENTS__BUILTIN__DOWNLOAD_DIR: /media/downloads
+    volumes:
+      - ./config:/config
+      - ./media:/media
