@@ -8,13 +8,14 @@ let
   cfg = config.erf;
 
   # What the dashboard reads; generated from Nix so the UI never parses Nix.
-  site = pkgs.linkFarm "erf-site" (
+  data = pkgs.linkFarm "erf-site-data" (
     [
       {
         name = "apps.json";
         path = pkgs.writeText "apps.json" (
           builtins.toJSON {
             inherit (cfg.state) version;
+            inherit (config.networking) hostName;
             apps = lib.mapAttrs (id: app: {
               enabled = app.enable;
               inherit (app) running;
@@ -31,6 +32,14 @@ let
       path = app.meta.icon;
     }) cfg.apps
   );
+
+  site = pkgs.symlinkJoin {
+    name = "erf-site";
+    paths = [
+      (pkgs.callPackage ../dashboard { })
+      data
+    ];
+  };
 in
 {
   imports = [ ./apps.nix ];
