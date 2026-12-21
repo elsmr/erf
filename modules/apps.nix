@@ -117,6 +117,11 @@ in
             assertion = catalog ? ${id};
             message = "erf: state.json lists unknown app '${id}'";
           }) cfg.state.apps
+          ++ lib.mapAttrsToList (id: _: {
+            assertion = builtins.match "[a-z0-9]+" id != null;
+            # A '-' nests slices: erf-app-home-assistant.slice would sit inside erf-app-home.slice.
+            message = "erf: app id '${id}' must match [a-z0-9]+";
+          }) cfg.apps
           ++ lib.concatLists (
             lib.mapAttrsToList (
               id: app:
@@ -139,6 +144,22 @@ in
           defaultNetwork.settings.dns_enabled = true;
         };
         virtualisation.oci-containers.backend = "podman";
+
+        # Images keep their digest names, so plain prune never removes them and --all would also take stopped apps'.
+        # Unnaming every image no declared container uses lets prune drop removed apps' images and keep the rest.
+        systemd.services.podman-prune = {
+          path = [ config.virtualisation.podman.package ];
+          preStart = ''
+            keep=$(for ref in ${
+              lib.escapeShellArgs (
+                lib.mapAttrsToList (_: c: c.image) config.virtualisation.oci-containers.containers
+              )
+            }; do podman image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true; done)
+            for id in $(podman images -q --no-trunc | sort -u); do
+              grep -qxF "''${id#sha256:}" <<<"$keep" || podman untag "$id"
+            done
+          '';
+        };
       }
     ]
     ++ map appConfig (lib.attrNames catalog)
