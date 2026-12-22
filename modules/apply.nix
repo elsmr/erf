@@ -38,6 +38,8 @@ in
     # It runs switch-to-configuration, which must not restart or stop it halfway.
     restartIfChanged = false;
     unitConfig.X-StopOnRemoval = false;
+    # Every request is a start, and hitting the limit would also stop erf-apply.path from watching.
+    startLimitIntervalSec = 0;
     # Resuming after a reboot: let boot finish starting the apps before judging them.
     after = [ "multi-user.target" ];
     path = [
@@ -49,7 +51,6 @@ in
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "${lib.getExe pkgs.bun} ${../server}/apply.ts ${conf}";
-      # A delay also keeps a crash loop below the start limit, which would disable erf-apply.path.
       Restart = "on-failure";
       RestartSec = 30;
     };

@@ -58,13 +58,13 @@ let
           readOnly = true;
           default = uidOf name;
         };
+        # Images to download, so not the ones built by Nix.
         images = mkOption {
           type = types.listOf types.str;
           readOnly = true;
-          default = lib.mapAttrsToList (
-            container: c:
-            if imagesOf name ? ${container} then imageRef (imagesOf name).${container} else c.image
-          ) (containersOf name);
+          default = lib.mapAttrsToList (_: c: c.image) (
+            removeAttrs (containersOf name) (lib.attrNames (imagesOf name))
+          );
         };
       };
     };

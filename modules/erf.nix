@@ -169,6 +169,9 @@ in
       automatic = lib.mkDefault true;
       options = lib.mkDefault "--delete-older-than 30d";
     };
+    # During a build, when / runs full before the timer comes round.
+    nix.settings.min-free = lib.mkDefault (2 * 1024 * 1024 * 1024);
+    nix.settings.max-free = lib.mkDefault (5 * 1024 * 1024 * 1024);
     nix.optimise.automatic = lib.mkDefault true;
     hardware.enableRedistributableFirmware = lib.mkDefault true;
 

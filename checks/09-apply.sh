@@ -36,7 +36,7 @@ agree() {
 active() { systemctl is-active -q erf-app-$1.target; }
 answers() { curl -so /dev/null -f localhost:9117; }
 subjects() { git log -n $1 --format=%s; }
-in_switch() { for _ in $(seq 300); do systemctl is-active -q erf-switch && return; sleep 0.2; done; fail "no switch started"; }
+in_switch() { for _ in $(seq 3000); do systemctl is-active -q erf-switch && return; sleep 0.2; done; fail "no switch started"; }
 platform() { nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: $1"; { nixos-rebuild switch --flake /etc/nixos#box 2>&1 || true; } | tail -n 1 | cut -c1-120; }
 '
 box() { limactl shell --workdir / erf -- sudo bash -c "$lib$(cat)"; }
@@ -99,6 +99,10 @@ for id in bad1 bad2 bad3 bad4 bad5; do await $id rejected; done
 [ "$(git rev-parse HEAD)" = "$before" ] || fail "an invalid request was committed"
 for _ in $(seq 10); do [ -z "$(ls -A /run/erf/requests)" ] && break; sleep 1; done
 [ -z "$(ls -A /run/erf/requests)" ] || fail "spool not emptied"
+# More starts than systemd's default limit allows in 10 s, which would stop the path unit for good.
+for i in $(seq 10); do request quick$i '{}'; await quick$i rejected >/dev/null; done
+request after-quick '{"app":"jackett","running":true}'
+await after-quick applied
 agree
 EOF
 
@@ -125,6 +129,8 @@ request remove '{"app":"jackett","enabled":false}'
 await remove applied
 ! systemctl cat erf-app-jackett.target >/dev/null 2>&1 || fail "removed jackett still has units"
 [ -d /data/apps/jackett/config ] || fail "removing jackett deleted its data"
+while systemctl is-active -q podman-prune || ! systemctl show -p ActiveState erf-apply | grep -q inactive; do sleep 0.2; done
+! podman images --format "{{.Repository}}" | grep -q jackett || fail "removing jackett kept its image"
 request reinstall '{"app":"jackett","enabled":true}'
 await reinstall applied
 agree
@@ -142,7 +148,7 @@ request good '{"app":"jackett","enabled":true}'
 systemctl start erf-apply.path
 await crash reverted; await deaf reverted; await good applied
 [ "$(status crash reason)" = "the app keeps crashing" ] || fail "wrong reason: $(status crash reason)"
-[ "$(status deaf reason)" = "the app runs but doesn't answer on port 9995" ] || fail "wrong reason: $(status deaf reason)"
+[ "$(status deaf reason)" = "the app started but doesn't respond" ] || fail "wrong reason: $(status deaf reason)"
 [ "$(subjects 5)" = 'Revert "checkdeaf: enabled=true (by erf)"
 Revert "checkcrash: enabled=true (by erf)"
 jackett: enabled=true (by erf)
@@ -160,13 +166,29 @@ await platform reverted
 curl -sf -o /dev/null --retry 5 --retry-connrefused localhost/api/apps || fail "dashboard still down after rollback"
 agree
 
-# An image that does not exist.
+# A rollback that fails is said to have failed, and tried again until it works.
+request stuck '{"app":"checkplatform","enabled":true}'
+in_switch
+while systemctl is-active -q erf-switch; do sleep 0.2; done
+exec 9>/run/nixos/switch-to-configuration.lock; flock 9
+await stuck failed
+grep -q "switch the box off and on again" <<<"$(status stuck reason)" || fail "wrong reason: $(status stuck reason)"
+[ -e /var/lib/erf/inflight.json ] || fail "gave up on the rollback"
+exec 9>&-
+for _ in $(seq 240); do [ "$(status stuck state)" = reverted ] && break; sleep 1; done
+await stuck reverted
+[ "$(readlink -f /run/current-system)" = "$system" ] || fail "not back on the previous system after all"
+agree
+
+# An image that does not exist: noticed before anything changes.
 request drop '{"app":"jackett","enabled":false}'
 await drop applied
 sed -i -E 's/sha256:[0-9a-f]{64}/sha256:'"$(printf '0%.0s' $(seq 64))"'/' /var/lib/erf-src/apps/jackett/compose.nix
 platform "jackett with a digest that does not exist"
+before=$(git rev-parse HEAD)
 request noimage '{"app":"jackett","enabled":true}'
 await noimage reverted
+[ "$(git rev-parse HEAD)" = "$before" ] || fail "committed an app that could not be downloaded"
 [ "$(status noimage reason)" = "couldn't download the app" ] || fail "wrong reason: $(status noimage reason)"
 grep -qi "manifest\|initializing source" <<<"$(status noimage log)" || fail "log does not show the pull error: $(status noimage log)"
 agree

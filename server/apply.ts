@@ -19,7 +19,15 @@ type Conf = {
 type Entry = AppPatch | undefined;
 type State = { version: number; apps: Record<string, AppPatch> };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string };
-type Job = { attempt: number; started: number; commit: string; system: string; requests: Claimed[] };
+type Job = {
+  attempt: number;
+  started: number;
+  commit: string;
+  system: string;
+  requests: Claimed[];
+  /** Why the change is being undone, when undoing it failed too: from then on only that is retried. */
+  undoing?: { reason: string; log: string };
+};
 
 const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
@@ -29,14 +37,19 @@ const CURRENT = "/run/current-system";
 
 const PLATFORM_TIMEOUT = 90;
 const APP_TIMEOUT = 180;
+// Apart from the start of an app, which has 10 minutes: a slow connection must not make an app impossible to install.
+const DOWNLOAD_TIMEOUT = 3600;
 const ATTEMPTS = 2;
 const KEEP_STATUS = 100;
+const LOG_LIMIT = 16_384;
+
+const TROUBLE = "something went wrong on the box; try again, or ask whoever set it up";
 
 class Failed extends Error {
   readonly log: string;
   constructor(reason: string, log = "") {
-    super(reason);
-    this.log = log;
+    super(/no space left on device/i.test(log) ? "the box is full; remove an app you don't use" : reason);
+    this.log = log.slice(-LOG_LIMIT);
   }
 }
 
@@ -63,19 +76,23 @@ function run(command: string, ...args: string[]): Promise<{ ok: boolean; log: st
 }
 
 const output = (command: string, ...args: string[]) =>
-  execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
+  execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 2 ** 28 }).trim();
 
 const git = (...args: string[]) =>
   // Git does not fsync loose objects by default; a power cut could leave HEAD pointing at an empty file.
   output("git", "-C", REPO, "-c", "core.fsync=all", "-c", "user.name=erf", "-c", "user.email=erf@localhost", ...args);
 
+function syncDir(path: string) {
+  const dir = fs.openSync(path, "r");
+  fs.fsyncSync(dir);
+  fs.closeSync(dir);
+}
+
 function write(path: string, value: unknown) {
   const tmp = join(dirname(path), `.${basename(path)}.tmp`);
   fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { flush: true });
   fs.renameSync(tmp, path);
-  const dir = fs.openSync(dirname(path), "r");
-  fs.fsyncSync(dir);
-  fs.closeSync(dir);
+  syncDir(dirname(path));
 }
 
 const unitProperty = (unit: string, name: string) => output("systemctl", "show", "-p", name, "--value", unit);
@@ -177,7 +194,7 @@ async function build() {
   const source = `git+file://${REPO}?rev=${git("rev-parse", "HEAD")}`;
   const attribute = "nixosConfigurations.box.config.system.build.toplevel";
   const { ok, log } = await run("nix", "build", "--out-link", NEXT, `${source}#${attribute}`);
-  if (!ok) throw new Failed("the new configuration does not build", log);
+  if (!ok) throw new Failed(TROUBLE, log);
   return fs.realpathSync(NEXT);
 }
 
@@ -188,7 +205,8 @@ async function platformProblem() {
 }
 
 async function switchTo(system: string) {
-  await run("nix-env", "-p", "/nix/var/nix/profiles/system", "--set", system);
+  const profile = await run("nix-env", "-p", "/nix/var/nix/profiles/system", "--set", system);
+  if (!profile.ok) throw new Failed(TROUBLE, profile.log);
   // Its own unit, logging to the journal instead of a pipe to us: it must finish even if this process dies.
   const options = "--unit=erf-switch --collect --quiet --service-type=exec --wait --verbose --output=cat";
   const { log } = await run(
@@ -199,33 +217,37 @@ async function switchTo(system: string) {
     "switch",
   );
   // Not the exit code: it is non-zero when any app fails and zero when a failed app is being restarted.
-  if (fs.realpathSync(CURRENT) !== system) throw new Failed("the new configuration did not activate", log);
+  if (fs.realpathSync(CURRENT) !== system) throw new Failed(TROUBLE, log);
   const problem = await wait(platformProblem, PLATFORM_TIMEOUT);
   if (problem) throw new Failed(problem, log);
 }
 
-/** What to tell the user about an app that should run but does not answer. */
-async function diagnose(app: string) {
-  const { target, images, port } = specOf(app);
-  for (const image of images) {
-    if (!(await run("podman", "image", "exists", image)).ok) return "couldn't download the app";
+async function downloadFailure(app: string): Promise<Failed | null> {
+  for (const image of specOf(app).images) {
+    if ((await run("podman", "image", "exists", image)).ok) continue;
+    const { ok, log } = await run("timeout", String(DOWNLOAD_TIMEOUT), "podman", "pull", "--quiet", image);
+    if (!ok) return new Failed("couldn't download the app", log);
   }
-  const services = unitProperty(target, "Wants").split(" ").filter((unit) => unit.endsWith(".service"));
+  return null;
+}
+
+/** What to tell the user about an app that should run but does not answer. */
+function diagnose(app: string) {
+  const services = unitProperty(specOf(app).target, "Wants").split(" ").filter((unit) => unit.endsWith(".service"));
   // A crash-looping service is active for a moment on every try.
   const crashing = services.some((unit) => unitState(unit) !== "active" || Number(unitProperty(unit, "NRestarts")) > 1);
-  return crashing ? "the app keeps crashing" : `the app runs but doesn't answer on port ${port}`;
+  return crashing ? "the app keeps crashing" : "the app started but doesn't respond";
 }
 
 async function appFailure(app: string, entry: Entry, since: number): Promise<Failed | null> {
   const { target, port, path, slice } = specOf(app);
-  // Blocks while images are pulled, bounded by the units' TimeoutStartSec.
   if (shouldRun(entry)) await run("systemctl", "start", target);
   const healthy = async () => {
     const active = unitState(target) === "active";
     return shouldRun(entry) ? active && (await answers(port, path)) : !active;
   };
   if (!(await wait(async () => ((await healthy()) ? null : "unhealthy"), APP_TIMEOUT))) return null;
-  const reason = shouldRun(entry) ? await diagnose(app) : "the app didn't stop";
+  const reason = shouldRun(entry) ? diagnose(app) : "the app didn't stop";
   const log = output("journalctl", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`);
   return new Failed(reason, log);
 }
@@ -241,35 +263,47 @@ async function undo(changes: Change[], failures: Map<string, Failed>) {
   }
 }
 
+const failuresOf = async (changes: Change[], check: (change: Change) => Promise<Failed | null>) => {
+  const checked = await Promise.all(changes.map(async (change) => [change.app, await check(change)] as const));
+  return new Map(checked.flatMap(([app, failure]) => (failure ? [[app, failure] as const] : [])));
+};
+
 /** Resolves to the apps whose change did not survive. */
 async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> {
-  if (job.attempt > ATTEMPTS) throw new Failed(`interrupted ${ATTEMPTS} times while applying`);
-  for (const { app, wanted, message } of changes) {
+  if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
+  // Not after the downloads: stopping an app should not wait for another one's.
+  for (const { app, wanted } of changes) if (!shouldRun(wanted)) await setRuntime(app, wanted);
+
+  const missing = await failuresOf(changes, async ({ app, wanted }) => (shouldRun(wanted) ? downloadFailure(app) : null));
+  const ready = changes.filter(({ app }) => !missing.has(app));
+  // Only an interrupted attempt has anything to undo here.
+  await undo(changes, missing);
+  if (ready.length === 0 && git("rev-parse", "HEAD") === job.commit) return missing;
+
+  for (const { app, wanted, message } of ready) {
     commit(app, wanted, message);
     await setRuntime(app, wanted);
   }
   await switchTo(await build());
-  const checked = await Promise.all(
-    changes.map(async ({ app, wanted }) => [app, await appFailure(app, wanted, job.started)] as const),
-  );
-  const failures = new Map(checked.flatMap(([app, failure]) => (failure ? [[app, failure] as const] : [])));
-  if (failures.size > 0) {
-    await undo(changes, failures);
+  const unhealthy = await failuresOf(ready, ({ app, wanted }) => appFailure(app, wanted, job.started));
+  if (unhealthy.size > 0) {
+    await undo(changes, unhealthy);
     await switchTo(await build());
   }
-  return failures;
+  return new Map([...missing, ...unhealthy]);
 }
 
+/** Back to the system from before the job. Throws, leaving INFLIGHT, when that fails: the service tries again. */
 async function rollBack(changes: Change[], job: Job, cause: Failed): Promise<Map<string, Failed>> {
-  const all = (failure: Failed) => new Map(changes.map(({ app }) => [app, failure]));
-  await undo(changes, all(cause));
-  try {
-    await switchTo(job.system);
-    return all(cause);
-  } catch (error) {
-    if (!(error instanceof Failed)) throw error;
-    return all(new Failed(`${cause.message}; rolling back: ${error.message}`, cause.log || error.log));
-  }
+  const failures = new Map(changes.map(({ app }) => [app, cause]));
+  await undo(changes, failures);
+  await switchTo(job.system).catch((error: unknown) => {
+    write(INFLIGHT, { ...job, undoing: { reason: cause.message, log: cause.log } });
+    const reason = `${cause.message}. Undoing it didn't work either: switch the box off and on again`;
+    for (const request of job.requests) setStatus({ ...request, state: "failed", reason, log: cause.log });
+    throw error;
+  });
+  return failures;
 }
 
 async function recover() {
@@ -300,7 +334,9 @@ async function processJob(claimed: Job) {
     };
   });
 
-  const failures = await apply(changes, job).catch((error: unknown) => {
+  const { undoing } = job;
+  const attempt = undoing ? Promise.reject(new Failed(undoing.reason, undoing.log)) : apply(changes, job);
+  const failures = await attempt.catch((error: unknown) => {
     if (error instanceof Failed) return rollBack(changes, job, error);
     throw error;
   });
@@ -316,7 +352,12 @@ async function processJob(claimed: Job) {
     }
   }
   fs.rmSync(INFLIGHT);
+  syncDir(dirname(INFLIGHT));
   for (const path of jsonFiles(STATUS).slice(0, -KEEP_STATUS)) fs.rmSync(path);
+  // Frees the space of its images now. Not in the background: it could take away what the next job just downloaded.
+  if (changes.some(({ app, wanted }) => !wanted.enabled && !failures.has(app))) {
+    await run("systemctl", "start", "podman-prune.service");
+  }
 }
 
 for (;;) {
