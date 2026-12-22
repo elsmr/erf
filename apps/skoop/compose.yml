@@ -1,10 +1,9 @@
 # From skoop's compose.yml (skoop service). Relative volumes resolve to /data/apps/skoop.
-# Can't be enabled yet: the image is a placeholder until ghcr.io/elsmr/skoop-nix can be pinned by digest.
 # Regenerate compose.nix with dev/compose2nix.sh after editing.
 name: skoop
 services:
   skoop:
-    image: skoop
+    image: docker.io/elsmr/skoop:0.4.0@sha256:42ef36777bfb7c0041178fa15f8e2995aa456444d4b16d48bfbd441acae340e9
     container_name: skoop
     restart: unless-stopped
     # Dedicated to this app: 30000 + port, outside the ids NixOS gives to people.

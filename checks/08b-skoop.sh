@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Enables skoop through state.json, checks the app contract,
-# garbage-collects and rebuilds the box with egress blocked, then restarts the VM. Leaves skoop enabled.
+# Installs skoop from its private repository through the dashboard, checks the app contract, garbage-collects, rebuilds
+# the box and restarts skoop with egress blocked, then restarts the VM. Leaves skoop enabled.
+# Needs a read-only access token for docker.io/elsmr/skoop in the box's /var/lib/erf/secrets/skoop.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -32,8 +33,18 @@ grep -q '/erf-app-skoop.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container p
 echo \"ok: skoop up as uid 35700, container in \$(cut -d: -f3 /proc/\$pid/cgroup)\"
 "
 
-# From scratch: switch only starts units it newly adds. jackett off so the offline toggle below changes something.
-box "$set_app; set_app jackett '{ enabled = false; }'; set_app skoop '{ enabled = false; }'; set_app skoop '{ enabled = true; }'"
+# jackett off so the offline toggle below changes something. No image: the dashboard has to download it.
+box "$set_app
+[ \"\$(stat -c %U:%a /var/lib/erf/secrets/skoop)\" = root:600 ] || { echo 'FAIL: no token in /var/lib/erf/secrets/skoop, or others can read it'; exit 1; }
+set_app jackett '{ enabled = false; }'; set_app skoop '{ enabled = false; }'
+systemctl start podman-prune.service
+! podman images --format '{{.Repository}}' | grep -q elsmr/skoop || { echo 'FAIL: disabled skoop image survived prune'; exit 1; }
+[ \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: http://localhost' -H 'X-Erf: 1' -H 'Content-Type: application/json' -d '{}' localhost/api/apps/skoop/install)\" = 202 ] || { echo 'FAIL: the dashboard refused to install skoop'; exit 1; }
+for _ in \$(seq 3600); do
+  skoop=\$(curl -s localhost/api/apps | grep -o '\"skoop\":{.*'); grep -q '\"busy\":null' <<<\"\$skoop\" && break; sleep 1
+done
+grep -q '\"failure\":null' <<<\"\$skoop\" || { echo \"FAIL: skoop was not installed: \$skoop\"; exit 1; }
+echo 'ok: installed from the dashboard'"
 box "$up_checks"
 
 # Offline self-rebuild after GC: evaluation needs every input's source, the build needs stdenv & co.
@@ -50,7 +61,9 @@ systemctl cat podman-jackett.service >/dev/null || { echo 'FAIL: offline rebuild
 set_app jackett '{ enabled = false; }'
 ! systemctl cat podman-jackett.service >/dev/null 2>&1 || { echo 'FAIL: offline rebuild did not remove jackett'; exit 1; }
 echo 'ok: offline rebuilds after GC'
-$up_checks"
+systemctl restart erf-app-skoop.target
+$up_checks
+echo 'ok: restarts offline'"
 
 limactl stop erf >/dev/null 2>&1
 limactl start erf >/dev/null 2>&1

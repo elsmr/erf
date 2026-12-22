@@ -9,7 +9,7 @@
 
   # Containers
   virtualisation.oci-containers.containers."skoop" = {
-    image = "skoop";
+    image = "docker.io/elsmr/skoop:0.4.0@sha256:42ef36777bfb7c0041178fa15f8e2995aa456444d4b16d48bfbd441acae340e9";
     environment = {
       "SKOOP_CLIENTS__BUILTIN__DOWNLOAD_DIR" = "/media/downloads";
       "SKOOP_LIBRARY__MOVIES" = "/media/Movies";

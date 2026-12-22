@@ -6,6 +6,12 @@
     port = 5700;
   };
   compose = ./compose.nix;
+  # A private repository; the secret is a read-only access token for it.
+  login = {
+    registry = "docker.io";
+    username = "elsmr";
+    secret = "skoop";
+  };
   module =
     {
       config,
@@ -14,7 +20,7 @@
       ...
     }:
     {
-      # Intel VAAPI; the image sets LIBVA_DRIVERS_PATH on x86_64 only. Unverified: no x86 hardware yet, and podman fails to start it without /dev/dri.
+      # Intel VAAPI. Unverified: no x86 hardware yet, and podman fails to start it without /dev/dri.
       virtualisation.oci-containers.containers.skoop.extraOptions =
         lib.optionals pkgs.stdenv.hostPlatform.isx86_64
           [
