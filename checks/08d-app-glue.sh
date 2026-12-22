@@ -25,10 +25,10 @@ trap cleanup EXIT
 
 box '
 src=$(mktemp -d); trap "rm -rf $src" EXIT
-# expect <message|ok> <state.json apps> [sed expression for jackett/compose.nix]
+# expect <message|ok> <state.json apps> [sed expression for jackett/*.nix]
 expect() {
   rm -rf $src/erf; cp -r /var/lib/erf-src $src/erf
-  sed -i "${3:-}" $src/erf/apps/jackett/compose.nix
+  sed -i "${3:-}" $src/erf/apps/jackett/*.nix
   echo "{\"version\":1,\"apps\":$2}" > $src/erf/templates/box/state.json
   out=$(nix eval --raw "path:$src/erf#nixosConfigurations.example.config.system.build.toplevel.drvPath" 2>&1) && out="$out ok"
   grep -qF -- "$1" <<<"$out" || { echo "FAIL: expected \"$1\" for $2 ${3:-}"; tail -n 5 <<<"$out"; exit 1; }
@@ -38,9 +38,12 @@ expect " ok" "$on"
 expect "ignoring unknown app '\''gone'\''" "{\"gone\":{\"enabled\":false}}"
 expect " ok" "{\"gone\":{\"enabled\":false}}"
 expect "enables unknown app '\''gone'\''" "{\"gone\":{\"enabled\":true}}"
-expect "must run as numeric ids" "$on" "s/39117/1000/"
-expect "must run as numeric ids" "$on" "s/39117/nobody/"
-expect "share a uid or gid" "$on" "s/39117/35700/"
+expect "must run as uid and gid 39117" "$on" "s/39117/1000/"
+expect "must run as uid and gid 39117" "$on" "s/39117/nobody/"
+expect "share a uid" "$on" "s/39117/35700/; s/port = 9117/port = 5700/"
+expect "has uid 62400, outside 31000-59999" "$on" "s/39117/62400/; s/port = 9117/port = 32400/"
+expect "has uid 30080, outside 31000-59999" "$on" "s/39117/30080/; s/port = 9117/port = 80/"
+expect " ok" "$on" "s/39117/40000/; s/port = 9117/port = 32400/; s/compose = /uid = 40000; compose = /"
 expect "not directories under /data/apps/jackett" "$on" "s|/jackett/config:|/jackett/../../etc:|"
 expect "not directories under /data/apps/jackett" "$on" "s|/jackett/config:|/jackett/app.yml:|"
 nix eval --json path:/var/lib/erf-src#nixosConfigurations.example.config.system.extraDependencies --apply "map toString" > $src/deps
@@ -70,7 +73,7 @@ app() {
   mkdir -p /var/lib/erf-src/apps/$1
   cp /var/lib/erf-src/apps/jackett/icon.png /var/lib/erf-src/apps/$1/
   container $1 "$2" "$3:$3" > /var/lib/erf-src/apps/$1/compose.nix
-  echo "{ meta = { name = \"$1\"; description = \"\"; icon = ./icon.png; port = 1; }; compose = ./compose.nix; $4 }" > /var/lib/erf-src/apps/$1/default.nix
+  echo "{ meta = { name = \"$1\"; description = \"\"; icon = ./icon.png; port = $(($3 - 30000)); }; compose = ./compose.nix; $4 }" > /var/lib/erf-src/apps/$1/default.nix
 }
 image="name = \"erf-check\"; contents = [ pkgs.busybox ];"
 app checkstream unused 39991 "images = { pkgs, ... }: { checkstream = pkgs.dockerTools.streamLayeredImage { $image }; };"

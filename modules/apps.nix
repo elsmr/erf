@@ -72,21 +72,21 @@ let
     # Sources are created with mkdir, so a file mount would silently become a directory.
     && builtins.match ".+\\..+" (baseNameOf source) == null;
 
-  # The host uids and gids an app's containers run as.
+  # The one uid and gid an app's containers run as; default.nix sets `uid` when its port leads out of range.
+  uidOf = id: catalog.${id}.uid or (30000 + catalog.${id}.meta.port);
+  # What compose.yml actually asks for.
   idsOf =
     id:
-    lib.unique (
-      lib.concatMap (
-        c:
-        lib.optionals (c ? user) (lib.splitString ":" c.user)
-        ++ lib.attrValues (
-          lib.intersectAttrs {
-            PUID = null;
-            PGID = null;
-          } (c.environment or { })
-        )
-      ) (lib.attrValues (containersOf id))
-    );
+    lib.concatMap (
+      c:
+      lib.optionals (c ? user) (lib.splitString ":" c.user)
+      ++ lib.attrValues (
+        lib.intersectAttrs {
+          PUID = null;
+          PGID = null;
+        } (c.environment or { })
+      )
+    ) (lib.attrValues (containersOf id));
 
   appConfig =
     id:
@@ -177,15 +177,21 @@ in
             # A '-' nests slices: erf-app-home-assistant.slice would sit inside erf-app-home.slice.
             message = "erf: app id '${id}' must match [a-z0-9]+";
           }) cfg.apps
-          ++ lib.mapAttrsToList (id: _: {
-            # Below are people (1000-29999) and nixbld (30001-30032); a name would resolve against the host's passwd.
-            assertion = lib.all (n: builtins.match "[0-9]+" n != null && lib.toIntBase10 n >= 31000) (idsOf id);
-            message = "erf: app '${id}' must run as numeric ids >= 31000 (30000 + port)";
-          }) catalog
+          ++ lib.concatMap (id: [
+            {
+              # Below: people (1000-29999), nixbld (30001-30032). Above: systemd's dynamic users, nobody.
+              assertion = uidOf id >= 31000 && uidOf id <= 59999;
+              message = "erf: app '${id}' has uid ${toString (uidOf id)}, outside 31000-59999; set `uid` in its default.nix";
+            }
+            {
+              assertion = lib.all (n: n == toString (uidOf id)) (idsOf id);
+              message = "erf: app '${id}' must run as uid and gid ${toString (uidOf id)} in compose.yml";
+            }
+          ]) (lib.attrNames catalog)
           ++ [
             {
-              assertion = lib.allUnique (lib.concatMap idsOf (lib.attrNames catalog));
-              message = "erf: two apps in the catalog share a uid or gid";
+              assertion = lib.allUnique (map uidOf (lib.attrNames catalog));
+              message = "erf: two apps in the catalog share a uid";
             }
           ]
           ++ lib.concatLists (
