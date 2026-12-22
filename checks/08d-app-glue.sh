@@ -44,6 +44,7 @@ expect "share a uid" "$on" "s/39117/35700/; s/port = 9117/port = 5700/"
 expect "has uid 62400, outside 31000-59999" "$on" "s/39117/62400/; s/port = 9117/port = 32400/"
 expect "has uid 30080, outside 31000-59999" "$on" "s/39117/30080/; s/port = 9117/port = 80/"
 expect " ok" "$on" "s/39117/40000/; s/port = 9117/port = 32400/; s/compose = /uid = 40000; compose = /"
+expect "uses the host'\''s network" "$on" "s/--network=jackett_default/--network=host/"
 expect "not directories under /data/apps/jackett" "$on" "s|/jackett/config:|/jackett/../../etc:|"
 expect "not directories under /data/apps/jackett" "$on" "s|/jackett/config:|/jackett/app.yml:|"
 nix eval --json path:/var/lib/erf-src#nixosConfigurations.example.config.system.extraDependencies --apply "map toString" > $src/deps

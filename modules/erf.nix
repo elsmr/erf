@@ -22,6 +22,8 @@ let
       ))
     ];
   };
+
+  appsToDashboard = "-o lo -p tcp --dport ${toString cfg.dashboardPort} -m owner --uid-owner 31000-59999 -j REJECT --reject-with tcp-reset";
 in
 {
   imports = [
@@ -162,6 +164,16 @@ in
     };
 
     networking.firewall.allowedTCPPorts = [ cfg.dashboardPort ];
+    # The dashboard has no login, and an app must not control the others through it. Bridged containers come in through
+    # podman's interfaces; ones on the host's network share its loopback, but run as their app's uid (see apps.nix).
+    networking.firewall.extraCommands = ''
+      ip46tables -I nixos-fw -i podman+ -p tcp --dport ${toString cfg.dashboardPort} -j REJECT --reject-with tcp-reset
+      ip46tables -D OUTPUT ${appsToDashboard} 2>/dev/null || true
+      ip46tables -I OUTPUT ${appsToDashboard}
+    '';
+    networking.firewall.extraStopCommands = ''
+      ip46tables -D OUTPUT ${appsToDashboard} 2>/dev/null || true
+    '';
 
     # A box updates itself for years; old generations must not fill /boot or /.
     boot.loader.systemd-boot.configurationLimit = lib.mkDefault 10;

@@ -62,6 +62,21 @@ act jackett stop applied
 code=$(post jackett/restart); [ $code = 409 ] || fail "restarting a stopped app returned $code"
 act jackett start applied
 eventually jackett .healthy
+# Apps must not get at the dashboard: bridged, here jackett, or on the host's network, here as skoop's uid.
+own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
+gateway=$(podman exec jackett ip route show default | awk 'NR == 1 { print $3 }')
+podman exec jackett curl -s -m 10 -o /dev/null http://$gateway:9117 || fail "jackett cannot reach the box at all"
+for address in $gateway $own; do
+  ! podman exec jackett curl -s -m 10 -o /dev/null http://$address/ || fail "jackett reaches the dashboard on $address"
+done
+as_skoop() { setpriv --reuid 35700 --regid 35700 --clear-groups "$@"; }
+as_skoop curl -s -m 10 -o /dev/null http://127.0.0.1:9117 || fail "an app on the host's network cannot reach another app"
+for address in 127.0.0.1 "[::1]" $own; do
+  curl -sf -m 10 -o /dev/null http://$address/ || fail "root cannot reach the dashboard on $address"
+  ! as_skoop curl -s -m 10 -o /dev/null http://$address/ || fail "an app on the host's network reaches the dashboard on $address"
+done
+echo "ok: apps cannot reach the dashboard"
+
 before=$(systemctl show -p InvocationID --value podman-jackett)
 code=$(post jackett/restart); [ $code = 202 ] || fail "restart returned $code"
 [ "$(app jackett .busy.action)" = restart ] || fail "restart does not show: $(app jackett .)"

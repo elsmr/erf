@@ -213,6 +213,13 @@ in
               assertion = lib.all (n: n == toString (uidOf id)) (idsOf id);
               message = "erf: app '${id}' must run as uid and gid ${toString (uidOf id)} in compose.yml";
             }
+            {
+              # The firewall tells it from the box itself by its uid; PUID is not enough, that starts as root.
+              assertion = lib.all (c: c ? user || !(lib.elem "--network=host" (c.extraOptions or [ ]))) (
+                lib.attrValues (containersOf id)
+              );
+              message = "erf: app '${id}' uses the host's network, so it needs `user:` in compose.yml";
+            }
           ]) (lib.attrNames catalog)
           ++ [
             {
