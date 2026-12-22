@@ -19,7 +19,7 @@
       "/data/apps/skoop/config:/config:rw"
       "/data/apps/skoop/media:/media:rw"
     ];
-    user = "5700:5700";
+    user = "35700:35700";
     log-driver = "journald";
     extraOptions = [
       "--network=host"

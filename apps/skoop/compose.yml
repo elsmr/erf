@@ -1,5 +1,5 @@
 # From skoop's compose.yml (skoop service). Relative volumes resolve to /data/apps/skoop.
-# The image is built from the skoop flake input and loaded at start (default.nix), not pulled.
+# Can't be enabled yet: the image is a placeholder until ghcr.io/elsmr/skoop-nix can be pinned by digest.
 # Regenerate compose.nix with dev/compose2nix.sh after editing.
 name: skoop
 services:
@@ -7,8 +7,8 @@ services:
     image: skoop
     container_name: skoop
     restart: unless-stopped
-    # Not root; no host user has this id, the data dirs are created owned by it.
-    user: "5700:5700"
+    # Dedicated to this app: 30000 + port, outside the ids NixOS gives to people.
+    user: "35700:35700"
     # mDNS needs it: the TV app finding Skoop, Skoop finding Chromecasts. Also lets torrent peers in.
     network_mode: host
     environment:

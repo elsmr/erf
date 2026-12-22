@@ -12,5 +12,11 @@
     options = [ "ro" "nofail" ];
   };
 
+  # x86_64 builds for real boxes; needs `vmOpts.vz.rosetta.enabled: true` in lima.yaml.
+  virtualisation.rosetta = {
+    enable = true;
+    mountTag = "vz-rosetta";
+  };
+
   system.stateVersion = "26.05";
 }

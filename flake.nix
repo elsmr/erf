@@ -12,11 +12,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.nixpkgs-unstable.follows = "nixpkgs";
     };
-    # Private: boxes have no GitHub credentials, so they keep its source in the store (nixosModules.default).
-    skoop = {
-      url = "github:elsmr/skoop/erf/nix-image";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs =
@@ -27,17 +22,17 @@
       nixos-lima,
       ...
     }:
-    let
-      sources = flake: [ flake.outPath ] ++ nixpkgs.lib.concatMap sources (builtins.attrValues (flake.inputs or { }));
-    in
     {
       nixosModules = {
         default = {
           imports = [ ./modules/erf.nix ];
-          # Rebuilding itself with no network or GitHub access: GC keeps every input's source (evaluation) and,
-          # via keep-outputs, what built the current system (stdenv etc. for units, /etc, apps.json);
-          # an unreachable binary cache then means build locally instead of fail.
-          system.extraDependencies = nixpkgs.lib.unique (sources self);
+          # Rebuilding itself with no network: GC keeps the sources evaluation needs (each module adds the input it
+          # uses, so dev-only ones stay off real boxes) and, via keep-outputs, what built the current system
+          # (stdenv etc. for units, /etc, apps.json); an unreachable binary cache then means build locally instead of fail.
+          system.extraDependencies = [
+            self.outPath
+            nixpkgs.outPath
+          ];
           nix.settings = {
             keep-outputs = true;
             fallback = true;
@@ -48,12 +43,14 @@
             disko.nixosModules.disko
             ./modules/disk.nix
           ];
+          system.extraDependencies = [ disko.outPath ];
         };
         lima = {
           imports = [
             nixos-lima.nixosModules.lima
             ./modules/lima.nix
           ];
+          system.extraDependencies = [ nixos-lima.outPath ];
         };
       };
 

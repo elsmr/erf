@@ -11,8 +11,8 @@
   virtualisation.oci-containers.containers."jackett" = {
     image = "lscr.io/linuxserver/jackett:v0.25.232-ls73@sha256:bc0399efa869f46f977a22215bc4da8d2ff941704f83da3e954dbd01aa4700fe";
     environment = {
-      "PGID" = "1000";
-      "PUID" = "1000";
+      "PGID" = "39117";
+      "PUID" = "39117";
     };
     volumes = [
       "/data/apps/jackett/config:/config:rw"

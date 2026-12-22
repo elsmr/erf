@@ -3,17 +3,6 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-# The skoop input is private and the box has no GitHub credentials (nor does the branch need to be pushed):
-# put the locked rev's source into the store at the path its narHash names, as an installing laptop would.
-# Nix then uses it without fetching. GitHub serves `git archive` of the rev, so the hashes should agree (unverified until pushed).
-skoop_repo=${SKOOP_REPO:-$HOME/projects/github/elsmr/skoop}
-read -r skoop_rev skoop_hash < <(jq -r '.nodes.skoop.locked | "\(.rev) \(.narHash)"' "$repo/flake.lock")
-git -C "$skoop_repo" archive "$skoop_rev" | limactl shell --workdir / erf -- sudo bash -euo pipefail -c "
-d=\$(mktemp -d); trap 'rm -rf \$d' EXIT; mkdir \$d/source; tar -xf - -C \$d/source
-[ \"\$(nix hash path \$d/source)\" = $skoop_hash ] || { echo 'FAIL: skoop $skoop_rev does not match flake.lock narHash'; exit 1; }
-nix store add --name source \$d/source >/dev/null
-"
-
 limactl shell --workdir / erf -- sudo bash -euo pipefail -c "
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost \"\$@\"; }
 

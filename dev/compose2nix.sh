@@ -13,5 +13,6 @@ for dir in "$repo"/apps/*/; do
     nix shell nixpkgs#nixfmt $compose2nix -c compose2nix -inputs $dir/compose.yml -output \$out/compose.nix \
       -root_path /data/apps/$id -write_nix_setup=false -create_root_target=false -auto_format >&2
     cat \$out/compose.nix; rm -r \$out
-  " > "$dir/compose.nix"
+  " > "$dir/compose.nix.tmp"
+  mv "$dir/compose.nix.tmp" "$dir/compose.nix"
 done
