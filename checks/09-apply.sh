@@ -60,8 +60,20 @@ EOF
   # Its rsync --delete drops the throwaway apps.
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
 }
+# The power cuts and downloads below fill the dev box's disk, which only shrinks on the Mac when trimmed.
+cleanup() {
+  box <<'EOF'
+nix-env -p /nix/var/nix/profiles/system --delete-generations +3
+# Or the boot menu keeps entries of systems that are gone.
+/run/current-system/bin/switch-to-configuration boot
+systemctl start podman-prune
+nix-collect-garbage 2>&1 | tail -n 1
+journalctl -q --vacuum-size=100M
+fstrim -av
+EOF
+}
 reset
-trap reset EXIT
+trap 'reset; cleanup' EXIT
 
 box <<'EOF'
 request install '{"app":"jackett","enabled":true,"running":true}'
