@@ -243,10 +243,15 @@ async function signInFailure({ registry, username, passwordFile }: NonNullable<A
     : new Failed(NO_DOWNLOAD, log);
 }
 
-async function downloadFailure(app: string): Promise<Failed | null> {
-  const { images, login } = specOf(app);
+async function missingImages(app: string) {
+  const { images } = specOf(app);
   const present = await Promise.all(images.map(async (image) => (await run("podman", "image", "exists", image)).ok));
-  const missing = images.filter((_, index) => !present[index]);
+  return images.filter((_, index) => !present[index]);
+}
+
+async function downloadFailure(app: string): Promise<Failed | null> {
+  const { login } = specOf(app);
+  const missing = await missingImages(app);
   if (missing.length === 0) return null;
   // Its own file: two apps can have different sign-ins for one registry.
   const authFile = `/run/erf/auth-${app}.json`;
@@ -265,7 +270,8 @@ async function downloadFailure(app: string): Promise<Failed | null> {
 }
 
 /** What to tell the user about an app that should run but does not answer. */
-function diagnose(app: string) {
+async function diagnose(app: string) {
+  if ((await missingImages(app)).length > 0) return "the app needs to be downloaded again; stop it, then start it";
   const services = unitProperty(specOf(app).target, "Wants").split(" ").filter((unit) => unit.endsWith(".service"));
   // A crash-looping service is active for a moment on every try.
   const crashing = services.some((unit) => unitState(unit) !== "active" || Number(unitProperty(unit, "NRestarts")) > 1);
@@ -280,7 +286,7 @@ async function appFailure(app: string, entry: Entry, since: number): Promise<Fai
     return shouldRun(entry) ? active && (await answers(port, path)) : !active;
   };
   if (!(await wait(async () => ((await healthy()) ? null : "unhealthy"), APP_TIMEOUT))) return null;
-  const reason = shouldRun(entry) ? diagnose(app) : "the app didn't stop";
+  const reason = shouldRun(entry) ? await diagnose(app) : "the app didn't stop";
   const log = output("journalctl", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`);
   return new Failed(reason, log);
 }

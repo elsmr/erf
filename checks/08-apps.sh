@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enables jackett through state.json in the Lima box, checks the app contract, restarts the VM, then disables it.
+# Installs jackett in the Lima box, checks the app contract, restarts the VM, then removes it.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -9,11 +9,10 @@ box() { limactl shell --workdir / erf -- sudo bash -c "set -euo pipefail; $1"; }
 
 set_enabled() {
   box "
-cd /etc/nixos
-nix eval --impure --json --expr 'let s = builtins.fromJSON (builtins.readFile /etc/nixos/state.json); in s // { apps = s.apps // { jackett = { enabled = $1; }; }; }' > state.json.new
-mv state.json.new state.json
-git -c user.name=erf -c user.email=erf@localhost commit -qam 'box: jackett enabled=$1' || true
-nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 2
+id=check-08-$1; status=/var/lib/erf/apply/\$id.json; rm -f \$status
+echo '{ \"app\": \"jackett\", \"enabled\": $1 }' > /run/erf/requests/.\$id; mv /run/erf/requests/.\$id /run/erf/requests/\$id.json
+until grep -qE '\"state\": \"(applied|failed|reverted|rejected)\"' \$status 2>/dev/null; do sleep 1; done
+grep -q '\"state\": \"applied\"' \$status || { echo \"FAIL: jackett enabled=$1:\"; cat \$status; exit 1; }
 "
 }
 

@@ -58,8 +58,8 @@ let
           readOnly = true;
           default = uidOf name;
         };
-        # Sign-in to the registry of the app's images. The admin puts the token in passwordFile: it must not end up in
-        # git or the store.
+        # Sign-in for downloading the app's images. The admin puts the token in passwordFile: it must not end up in git
+        # or the store.
         login = mkOption {
           default = null;
           type = types.nullOr (
@@ -150,7 +150,7 @@ let
               unitConfig.RequiresMountsFor = cfg.dataDir;
               serviceConfig = {
                 Slice = app.slice;
-                # nixpkgs sets 0 (never): a hung image pull would hang nixos-rebuild switch with it.
+                # nixpkgs sets 0 (never): a hung start would hang nixos-rebuild switch with it.
                 TimeoutStartSec = lib.mkForce "10min";
               };
             }) (gen.systemd.services or { }))
@@ -196,16 +196,13 @@ let
 
           # nixpkgs passes --cgroups=enabled, which puts the container under machine.slice; the last flag wins.
           virtualisation.oci-containers.containers = lib.mkMerge [
-            (lib.mapAttrs (_: _: { extraOptions = [ "--cgroups=split" ]; }) (containersOf id))
-            (lib.mapAttrs (_: image: {
-              image = lib.mkForce (imageRef image);
+            (lib.mapAttrs (_: _: {
+              extraOptions = [ "--cgroups=split" ];
+              # erf-apply downloads images before it starts an app: here it would need the sign-in on every start, and
+              # a big image could not make it within the start timeout.
               pull = "never";
-            }) images)
-            (lib.mkIf (app.login != null) (
-              lib.mapAttrs (_: _: {
-                login = { inherit (app.login) registry username passwordFile; };
-              }) (removeAttrs (containersOf id) (lib.attrNames images))
-            ))
+            }) (containersOf id))
+            (lib.mapAttrs (_: image: { image = lib.mkForce (imageRef image); }) images)
           ];
         }
       ]
