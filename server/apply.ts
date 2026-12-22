@@ -14,7 +14,15 @@ type Conf = {
   dashboardPort: number;
   /** Unit that must be active -> what to tell the user when it is not. */
   platformUnits: Record<string, string>;
-  apps: Record<string, { target: string; slice: string; images: string[]; port: number; path: string }>;
+  apps: Record<string, App>;
+};
+type App = {
+  target: string;
+  slice: string;
+  images: string[];
+  login: { registry: string; username: string; passwordFile: string } | null;
+  port: number;
+  path: string;
 };
 type Entry = AppPatch | undefined;
 type State = { version: number; apps: Record<string, AppPatch> };
@@ -43,6 +51,7 @@ const ATTEMPTS = 2;
 const KEEP_STATUS = 100;
 const LOG_LIMIT = 16_384;
 
+const NO_DOWNLOAD = "couldn't download the app";
 const TROUBLE = "something went wrong on the box; try again, or ask whoever set it up";
 
 class Failed extends Error {
@@ -222,13 +231,37 @@ async function switchTo(system: string) {
   if (problem) throw new Failed(problem, log);
 }
 
-async function downloadFailure(app: string): Promise<Failed | null> {
-  for (const image of specOf(app).images) {
-    if ((await run("podman", "image", "exists", image)).ok) continue;
-    const { ok, log } = await run("timeout", String(DOWNLOAD_TIMEOUT), "podman", "pull", "--quiet", image);
-    if (!ok) return new Failed("couldn't download the app", log);
+async function signInFailure({ registry, username, passwordFile }: NonNullable<App["login"]>, authFile: string) {
+  if (!fs.existsSync(passwordFile)) {
+    return new Failed("this app needs a sign-in to download; ask whoever set up the box", `${passwordFile} is missing`);
   }
-  return null;
+  const script = 'timeout 60 podman login --authfile "$1" --username "$2" --password-stdin "$3" < "$4"';
+  const { ok, log } = await run("/bin/sh", "-c", script, "sh", authFile, username, registry, passwordFile);
+  if (ok) return null;
+  return /unauthorized|denied|incorrect/i.test(log)
+    ? new Failed("the sign-in to download this app no longer works; ask whoever set up the box", log)
+    : new Failed(NO_DOWNLOAD, log);
+}
+
+async function downloadFailure(app: string): Promise<Failed | null> {
+  const { images, login } = specOf(app);
+  const present = await Promise.all(images.map(async (image) => (await run("podman", "image", "exists", image)).ok));
+  const missing = images.filter((_, index) => !present[index]);
+  if (missing.length === 0) return null;
+  // Its own file: two apps can have different sign-ins for one registry.
+  const authFile = `/run/erf/auth-${app}.json`;
+  try {
+    const refused = login && (await signInFailure(login, authFile));
+    if (refused) return refused;
+    const pull = ["podman", "pull", "--quiet", ...(login ? ["--authfile", authFile] : [])];
+    for (const image of missing) {
+      const { ok, log } = await run("timeout", String(DOWNLOAD_TIMEOUT), ...pull, image);
+      if (!ok) return new Failed(NO_DOWNLOAD, log);
+    }
+    return null;
+  } finally {
+    fs.rmSync(authFile, { force: true });
+  }
 }
 
 /** What to tell the user about an app that should run but does not answer. */

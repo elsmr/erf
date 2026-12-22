@@ -58,6 +58,31 @@ let
           readOnly = true;
           default = uidOf name;
         };
+        # Sign-in to the registry of the app's images. The admin puts the token in passwordFile: it must not end up in
+        # git or the store.
+        login = mkOption {
+          default = null;
+          type = types.nullOr (
+            types.submodule (
+              { config, ... }:
+              {
+                options = {
+                  registry = mkOption {
+                    type = types.str;
+                    example = "docker.io";
+                  };
+                  username = mkOption { type = types.str; };
+                  secret = mkOption { type = types.strMatching "[a-z0-9-]+"; };
+                  passwordFile = mkOption {
+                    type = types.str;
+                    readOnly = true;
+                    default = "/var/lib/erf/secrets/${config.secret}";
+                  };
+                };
+              }
+            )
+          );
+        };
         # Images to download, so not the ones built by Nix.
         images = mkOption {
           type = types.listOf types.str;
@@ -176,6 +201,11 @@ let
               image = lib.mkForce (imageRef image);
               pull = "never";
             }) images)
+            (lib.mkIf (app.login != null) (
+              lib.mapAttrs (_: _: {
+                login = { inherit (app.login) registry username passwordFile; };
+              }) (removeAttrs (containersOf id) (lib.attrNames images))
+            ))
           ];
         }
       ]
@@ -191,7 +221,10 @@ in
   config = lib.mkMerge (
     [
       {
-        erf.apps = lib.mapAttrs (_: app: { inherit (app) meta; }) catalog;
+        erf.apps = lib.mapAttrs (_: app: {
+          inherit (app) meta;
+          login = app.login or null;
+        }) catalog;
 
         assertions =
           lib.mapAttrsToList (id: app: {

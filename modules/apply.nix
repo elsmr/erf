@@ -14,7 +14,12 @@ let
       # Unit that must be active -> what its absence means to a user.
       platformUnits."${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
       apps = lib.mapAttrs (_: app: {
-        inherit (app) target slice images;
+        inherit (app)
+          target
+          slice
+          images
+          login
+          ;
         inherit (app.meta) port path;
       }) cfg.apps;
     }
@@ -31,6 +36,7 @@ in
   systemd.tmpfiles.rules = [
     "d /run/erf/requests 0770 root erf"
     "d /var/lib/erf/apply 0750 root erf"
+    "d /var/lib/erf/secrets 0700 root root"
   ];
 
   systemd.services.erf-apply = {

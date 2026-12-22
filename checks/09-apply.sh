@@ -44,9 +44,11 @@ reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
 cd /etc/nixos
-jq "del(.apps.checkcrash, .apps.checkdeaf, .apps.checkplatform) | .apps.jackett = { enabled: false }" state.json > /tmp/state.json
+jq "del(.apps.checkcrash, .apps.checkdeaf, .apps.checkplatform, .apps.checkprivate) | .apps.jackett = { enabled: false }" state.json > /tmp/state.json
 cp /tmp/state.json state.json
 git diff --quiet || git commit -qam "box: reset for checks/09"
+systemctl stop erf-check-registry 2>/dev/null || true
+rm -rf /tmp/erf-registry /etc/containers/registries.conf.d/erf-check.conf /var/lib/erf/secrets/check
 EOF
   # Its rsync --delete drops the throwaway apps.
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
@@ -191,6 +193,46 @@ await noimage reverted
 [ "$(git rev-parse HEAD)" = "$before" ] || fail "committed an app that could not be downloaded"
 [ "$(status noimage reason)" = "couldn't download the app" ] || fail "wrong reason: $(status noimage reason)"
 grep -qi "manifest\|initializing source" <<<"$(status noimage log)" || fail "log does not show the pull error: $(status noimage log)"
+agree
+
+# An image behind a sign-in, on a registry that wants one.
+mkdir -p /tmp/erf-registry
+$(nix build --no-link --print-out-paths nixpkgs#apacheHttpd^out)/bin/htpasswd -nbB erf right > /tmp/erf-registry/htpasswd
+cat > /tmp/erf-registry/config.yml <<YML
+version: 0.1
+storage: { filesystem: { rootdirectory: /tmp/erf-registry/data } }
+http: { addr: "127.0.0.1:5999" }
+auth: { htpasswd: { realm: erf, path: /tmp/erf-registry/htpasswd } }
+YML
+systemd-run -q --collect --unit erf-check-registry $(nix build --no-link --print-out-paths nixpkgs#distribution)/bin/registry serve /tmp/erf-registry/config.yml
+printf '[[registry]]\nlocation = "localhost:5999"\ninsecure = true\n' > /etc/containers/registries.conf.d/erf-check.conf
+image=localhost:5999/erf/private:1
+podman load -q -i $(nix build --no-link --print-out-paths --impure --expr '
+  let pkgs = (builtins.getFlake "path:/var/lib/erf-src").inputs.nixpkgs.legacyPackages.${builtins.currentSystem}; in
+  pkgs.dockerTools.buildLayeredImage {
+    name = "localhost:5999/erf/private"; tag = "1"; contents = [ pkgs.busybox ];
+    config.Cmd = [ "httpd" "-f" "-p" "9996" "-h" "/bin" ];
+  }')
+podman push -q --creds erf:right $image; podman rmi $image >/dev/null
+dir=/var/lib/erf-src/apps/checkprivate; mkdir -p $dir; cp /var/lib/erf-src/apps/jackett/icon.png $dir/
+echo "{ virtualisation.oci-containers.containers.checkprivate = { image = \"$image\"; user = \"39996:39996\"; ports = [ \"9996:9996\" ]; }; }" > $dir/compose.nix
+echo '{ meta = { name = "checkprivate"; description = ""; icon = ./icon.png; port = 9996; }; compose = ./compose.nix;
+  login = { registry = "localhost:5999"; username = "erf"; secret = "check"; }; }' > $dir/default.nix
+platform "add an app behind a sign-in"
+before=$(git rev-parse HEAD)
+request nosecret '{"app":"checkprivate","enabled":true}'
+await nosecret reverted
+grep -q "^this app needs a sign-in" <<<"$(status nosecret reason)" || fail "wrong reason: $(status nosecret reason)"
+echo wrong > /var/lib/erf/secrets/check
+request wrongsecret '{"app":"checkprivate","enabled":true}'
+await wrongsecret reverted
+grep -q "^the sign-in to download this app no longer works" <<<"$(status wrongsecret reason)" || fail "wrong reason: $(status wrongsecret reason)"
+[ "$(git rev-parse HEAD)" = "$before" ] || fail "committed an app that could not be downloaded"
+echo right > /var/lib/erf/secrets/check
+request secret '{"app":"checkprivate","enabled":true}'
+await secret applied
+! as_erf cat /var/lib/erf/secrets/check 2>/dev/null || fail "erf may read secrets"
+! ls /run/erf/auth-* 2>/dev/null || fail "left a sign-in behind"
 agree
 EOF
 reset
