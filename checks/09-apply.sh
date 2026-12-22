@@ -48,7 +48,7 @@ jq "del(.apps.checkcrash, .apps.checkdeaf, .apps.checkplatform, .apps.checkpriva
 cp /tmp/state.json state.json
 git diff --quiet || git commit -qam "box: reset for checks/09"
 systemctl stop erf-check-registry 2>/dev/null || true
-rm -rf /tmp/erf-registry /etc/containers/registries.conf.d/erf-check.conf /var/lib/erf/secrets/check
+rm -rf /var/lib/erf/apply/*.json /tmp/erf-registry /etc/containers/registries.conf.d/erf-check.conf /var/lib/erf/secrets/check
 EOF
   # Its rsync --delete drops the throwaway apps.
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
@@ -57,7 +57,6 @@ reset
 trap reset EXIT
 
 box <<'EOF'
-rm -f /var/lib/erf/apply/*.json
 request install '{"app":"jackett","enabled":true,"running":true}'
 await install applied
 answers || fail "jackett does not answer"
@@ -215,7 +214,7 @@ podman load -q -i $(nix build --no-link --print-out-paths --impure --expr '
   }')
 podman push -q --creds erf:right $image; podman rmi $image >/dev/null
 dir=/var/lib/erf-src/apps/checkprivate; mkdir -p $dir; cp /var/lib/erf-src/apps/jackett/icon.png $dir/
-echo "{ virtualisation.oci-containers.containers.checkprivate = { image = \"$image\"; user = \"39996:39996\"; ports = [ \"9996:9996\" ]; }; }" > $dir/compose.nix
+echo "_: { virtualisation.oci-containers.containers.checkprivate = { image = \"$image\"; user = \"39996:39996\"; ports = [ \"9996:9996\" ]; }; }" > $dir/compose.nix
 echo '{ meta = { name = "checkprivate"; description = ""; icon = ./icon.png; port = 9996; }; compose = ./compose.nix;
   login = { registry = "localhost:5999"; username = "erf"; secret = "check"; }; }' > $dir/default.nix
 platform "add an app behind a sign-in"

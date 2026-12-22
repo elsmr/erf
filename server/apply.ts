@@ -237,11 +237,13 @@ async function signInFailure({ registry, username, passwordFile }: NonNullable<A
   }
   const script = 'timeout 60 podman login --authfile "$1" --username "$2" --password-stdin "$3" < "$4"';
   const { ok, log } = await run("/bin/sh", "-c", script, "sh", authFile, username, registry, passwordFile);
-  if (ok) return null;
-  return /unauthorized|denied|incorrect/i.test(log)
+  return ok ? null : signedInFailure(log);
+}
+
+const signedInFailure = (log: string) =>
+  /invalid username\/password|unauthorized|denied|forbidden/i.test(log)
     ? new Failed("the sign-in to download this app no longer works; ask whoever set up the box", log)
     : new Failed(NO_DOWNLOAD, log);
-}
 
 async function missingImages(app: string) {
   const { images } = specOf(app);
@@ -261,7 +263,7 @@ async function downloadFailure(app: string): Promise<Failed | null> {
     const pull = ["podman", "pull", "--quiet", ...(login ? ["--authfile", authFile] : [])];
     for (const image of missing) {
       const { ok, log } = await run("timeout", String(DOWNLOAD_TIMEOUT), ...pull, image);
-      if (!ok) return new Failed(NO_DOWNLOAD, log);
+      if (!ok) return login ? signedInFailure(log) : new Failed(NO_DOWNLOAD, log);
     }
     return null;
   } finally {
