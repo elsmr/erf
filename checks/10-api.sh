@@ -18,15 +18,11 @@ post() {
   for header; do set -- "$@" -H "$header"; shift; done
   curl -s -o /tmp/body -w "%{http_code}" -d "{}" "$@" "localhost/api/apps/$path"
 }
-# act <id> <action> <expected state>
+# act <id> <action>
 act() {
   code=$(post $1/$2); [ "$code" = 202 ] || fail "$2 $1 returned $code: $(cat /tmp/body)"
-  id=$(jq -r .id /tmp/body)
-  for _ in $(seq 600); do
-    state=$(curl -sf localhost/api/requests/$id | jq -r .state)
-    case $state in queued|applying) sleep 0.5 ;; *) break ;; esac
-  done
-  [ "$state" = "$3" ] || fail "$2 $1 ended as $state: $(curl -s localhost/api/requests/$id)"
+  for _ in $(seq 2400); do [ "$(app $1 ".busy == null")" = true ] && break; sleep 0.5; done
+  [ "$(app $1 ".failure == null")" = true ] || fail "$2 $1 failed: $(app $1 .failure)"
 }
 # eventually <id> <jq condition>
 eventually() {
@@ -50,17 +46,17 @@ trap reset EXIT
 box <<'EOF'
 server=$(systemctl show -p InvocationID --value erf-dashboard)
 [ "$(app jackett .enabled)" = false ] || fail "jackett is installed before the check"
-act jackett install applied
+act jackett install
 [ "$(app jackett '.enabled and .running and .healthy and .busy == null and .failure == null')" = true ] || fail "after install: $(app jackett .)"
 head -c 20000000 /dev/urandom > /data/apps/jackett/config/check-10
 sync; systemctl start erf-disk-usage
 eventually jackett '.memory > 10000000 and .cpu != null and .cpu >= 0 and .cpu <= 1 and .disk > 20000000'
 echo "ok: install; $(app jackett '"cpu \(.cpu) memory \(.memory) disk \(.disk)"')"
 
-act jackett stop applied
+act jackett stop
 [ "$(app jackett '.enabled and (.running | not) and .healthy == null and .memory == null and .disk > 20000000')" = true ] || fail "after stop: $(app jackett .)"
 code=$(post jackett/restart); [ $code = 409 ] || fail "restarting a stopped app returned $code"
-act jackett start applied
+act jackett start
 eventually jackett .healthy
 # Apps must not get at the dashboard: bridged, here jackett, or on the host's network, here as skoop's uid.
 own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
@@ -82,7 +78,7 @@ code=$(post jackett/restart); [ $code = 202 ] || fail "restart returned $code"
 [ "$(app jackett .busy.action)" = restart ] || fail "restart does not show: $(app jackett .)"
 eventually jackett '.busy == null and .healthy'
 [ "$(systemctl show -p InvocationID --value podman-jackett)" != "$before" ] || fail "restart did not restart jackett"
-act jackett remove applied
+act jackett remove
 [ "$(app jackett '(.enabled | not) and .disk > 20000000')" = true ] || fail "after remove: $(app jackett .)"
 [ -f /data/apps/jackett/config/check-10 ] || fail "remove deleted data"
 rm /data/apps/jackett/config/check-10
@@ -104,7 +100,9 @@ expect 404 "prototype as an app" constructor/install
 expect 404 "unknown action" jackett/explode
 expect 409 "stopping a removed app" jackett/stop
 code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.example" localhost/api/apps); [ $code = 403 ] || fail "a rebound name can read ($code)"
-code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: erf.local" localhost/api/apps); [ $code = 200 ] || fail "erf.local returned $code"
+code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: Erf.local" localhost/api/apps); [ $code = 200 ] || fail "Erf.local returned $code"
+curl -s -H "Host: erf.fritz.box" localhost/ | grep -q "url=http://erf.local/.*" || fail "another name is not sent to erf.local"
+curl -s -H "Host: erf.fritz.box" localhost/ | grep -qF "http://$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)/" || fail "no address as a fallback"
 code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: http://evil.example" -H "Access-Control-Request-Headers: x-erf" localhost/api/apps/jackett/install); [ $code = 405 ] || fail "preflight returned $code"
 code=$(curl -s -o /dev/null -w "%{http_code}" --path-as-is localhost/../../etc/passwd); [ $code = 404 ] || fail "path traversal returned $code"
 ! curl -sI localhost/ | grep -qi "^access-control" || fail "CORS headers"

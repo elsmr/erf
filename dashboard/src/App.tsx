@@ -1,4 +1,4 @@
-import { EllipsisVertical, LoaderCircle, Play, RotateCw, Square, Trash2 } from "lucide-react"
+import { EllipsisVertical, LoaderCircle, Play, RotateCw, Square, Trash2, X } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   AlertDialog,
@@ -23,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils"
 import type { Action, AppInfo, BoxInfo } from "../../server/request.ts"
 
+type Failure = NonNullable<AppInfo["failure"]>
 type AnyAction = Action | "restart"
 type Act = (id: string, action: AnyAction) => void
 
@@ -45,6 +46,11 @@ const requestAction = async (id: string, action: AnyAction) => {
   })
   if (!res.ok) throw new Error((await res.json()).error)
 }
+
+const appUrl = (app: AppInfo) => `http://${location.hostname}:${app.port}${app.path}`
+
+const formatTime = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
 
 const formatBytes = (bytes: number) => {
   const units = ["KB", "MB", "GB", "TB"]
@@ -138,7 +144,35 @@ function Usage({ app }: { app: AppInfo }) {
   return parts.join(" · ")
 }
 
-function Footer({ app }: { app: AppInfo }) {
+function FailureMessage({ id, app, failure }: { id: string; app: AppInfo; failure: Failure }) {
+  const key = `dismissed:${id}`
+  const [dismissed, setDismissed] = useState(() => Number(localStorage.getItem(key)))
+  const recovered = app.healthy === true && !failure.reverted
+  if (recovered || dismissed === failure.time) return null
+  const dismiss = () => {
+    localStorage.setItem(key, String(failure.time))
+    setDismissed(failure.time)
+  }
+  return (
+    <div className="flex items-start gap-1 text-xs text-red-400" role="alert">
+      <p className="grow">
+        Couldn’t {failure.action} it: {failure.reason}.{failure.reverted && " Everything is back to how it was."}{" "}
+        <span className="text-muted-foreground">{formatTime(failure.time)}</span>
+      </p>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="relative z-10 -mt-1 -mr-2 text-muted-foreground"
+        onClick={dismiss}
+        aria-label="Dismiss"
+      >
+        <X />
+      </Button>
+    </div>
+  )
+}
+
+function Footer({ id, app }: { id: string; app: AppInfo }) {
   if (app.busy) {
     return (
       <p className="flex items-center gap-2 text-xs text-amber-500" role="status">
@@ -149,12 +183,7 @@ function Footer({ app }: { app: AppInfo }) {
   }
   return (
     <div className="space-y-2">
-      {app.failure && (
-        <p className="text-xs text-red-400" role="alert">
-          Couldn’t {app.failure.action} it: {app.failure.reason}.
-          {app.failure.reverted && " Everything is back to how it was."}
-        </p>
-      )}
+      {app.failure && <FailureMessage id={id} app={app} failure={app.failure} />}
       <p className="font-mono text-xs text-muted-foreground">
         {app.enabled ? (
           <Usage app={app} />
@@ -196,7 +225,7 @@ function AppCard({ id, app, act, onRemove }: { id: string; app: AppInfo; act: Ac
         <CardTitle className="text-sm tracking-tight">
           {live ? (
             // Stretched over the card; the controls sit above it.
-            <a href={app.url} className="outline-none after:absolute after:inset-0">
+            <a href={appUrl(app)} className="outline-none after:absolute after:inset-0">
               {app.name}
             </a>
           ) : (
@@ -206,7 +235,7 @@ function AppCard({ id, app, act, onRemove }: { id: string; app: AppInfo; act: Ac
         <CardDescription>{app.description}</CardDescription>
       </div>
       <div className="mt-auto">
-        <Footer app={app} />
+        <Footer id={id} app={app} />
       </div>
     </Card>
   )
@@ -330,6 +359,11 @@ export default function App() {
         {(offline || error) && (
           <p className="rounded-lg border border-red-500/40 px-5 py-3 text-sm text-red-400" role="alert">
             {offline ? `Can’t reach ${box?.hostName ?? "the box"}. Trying again…` : error}
+          </p>
+        )}
+        {box?.full && (
+          <p className="rounded-lg border border-amber-500/40 px-5 py-3 text-sm text-amber-500" role="alert">
+            {box.hostName} is almost full, so changes may fail. Remove an app you don’t use to make space.
           </p>
         )}
         <Section title="Apps">

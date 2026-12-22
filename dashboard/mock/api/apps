@@ -1,12 +1,14 @@
 {
   "version": 1,
   "hostName": "erf",
+  "full": false,
   "apps": {
     "jackett": {
       "name": "Jackett",
       "description": "Searches torrent sites for Skoop.",
       "icon": "apps/jackett/icon.png",
-      "url": "http://erf.local:9117/",
+      "port": 9117,
+      "path": "/",
       "enabled": true,
       "running": true,
       "healthy": true,
@@ -20,7 +22,8 @@
       "name": "Skoop",
       "description": "Movies and shows",
       "icon": "apps/skoop/icon.svg",
-      "url": "http://erf.local:5700/",
+      "port": 5700,
+      "path": "/",
       "enabled": true,
       "running": false,
       "healthy": null,
@@ -34,21 +37,26 @@
       "name": "Busy",
       "description": "Is being stopped.",
       "icon": "apps/jackett/icon.png",
-      "url": "http://erf.local:1/",
+      "port": 1,
+      "path": "/",
       "enabled": true,
       "running": true,
       "healthy": true,
       "cpu": 0,
       "memory": 5242880,
       "disk": 4096,
-      "busy": { "action": "stop", "queued": false },
+      "busy": {
+        "action": "stop",
+        "queued": false
+      },
       "failure": null
     },
     "broken": {
       "name": "Broken",
       "description": "Its last installation failed.",
       "icon": "apps/jackett/icon.png",
-      "url": "http://erf.local:2/",
+      "port": 2,
+      "path": "/",
       "enabled": false,
       "running": true,
       "healthy": null,
@@ -60,7 +68,7 @@
         "action": "install",
         "reason": "couldn't download the app",
         "reverted": true,
-        "time": 4102444800
+        "time": 1797939819
       }
     }
   }

@@ -50,6 +50,15 @@ in
       type = lib.types.port;
       default = 80;
     };
+    extraNames = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "erf.fritz.box" ];
+      description = ''
+        Names to accept for the dashboard besides <hostName>, <hostName>.local and IP addresses. Only names nobody on the
+        internet can point somewhere: whoever controls one controls the apps from any browser on this network.
+      '';
+    };
   };
 
   config = {
@@ -82,6 +91,14 @@ in
     environment.etc."erf/apps.json".text = builtins.toJSON {
       inherit (cfg.state) version;
       inherit (config.networking) hostName;
+      # Lowercase, as browsers send them.
+      names = map lib.toLower (
+        [
+          config.networking.hostName
+          "${config.networking.hostName}.local"
+        ]
+        ++ cfg.extraNames
+      );
       apps = lib.mapAttrs (id: app: {
         inherit (app.meta)
           name
@@ -97,7 +114,6 @@ in
           ;
         enabled = app.enable;
         icon = icon id app;
-        url = "http://${config.networking.hostName}.local:${toString app.meta.port}${app.meta.path}";
       }) cfg.apps;
     };
 
@@ -129,6 +145,8 @@ in
         RestrictAddressFamilies = [
           "AF_INET"
           "AF_INET6"
+          # To look up the box's own address.
+          "AF_NETLINK"
           "AF_UNIX"
         ];
         RestrictNamespaces = true;

@@ -33,7 +33,9 @@ export type AppInfo = {
   name: string;
   description: string;
   icon: string;
-  url: string;
+  /** Where it answers, on whatever name or address the dashboard was opened with. */
+  port: number;
+  path: string;
   enabled: boolean;
   running: boolean;
   /** null while the app is not supposed to run. */
@@ -47,7 +49,7 @@ export type AppInfo = {
   /** The last change, if it did not work out. `reverted`: the app is as it was before. */
   failure: { action: Action; reason: string; reverted: boolean; time: number } | null;
 };
-export type BoxInfo = { version: number; hostName: string; apps: Record<string, AppInfo> };
+export type BoxInfo = { version: number; hostName: string; full: boolean; apps: Record<string, AppInfo> };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 

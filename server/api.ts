@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { isIP } from "node:net";
-import { availableParallelism } from "node:os";
+import { availableParallelism, networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
 import { answers, exec, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
 import {
@@ -16,21 +16,20 @@ import {
   type ApplyStatus,
   type BoxInfo,
   parseRequest,
-  REQUEST_ID,
 } from "./request.ts";
 
-type App = Pick<AppInfo, "name" | "description" | "icon" | "url" | "enabled" | "running"> & {
-  port: number;
-  path: string;
+type App = Pick<AppInfo, "name" | "description" | "icon" | "port" | "path" | "enabled" | "running"> & {
   target: string;
   slice: string;
   uid: number;
 };
-type Box = { version: number; hostName: string; apps: Record<string, App> };
+type Box = { version: number; hostName: string; names: string[]; apps: Record<string, App> };
 
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
 const DISK_USAGE = "/run/erf/disk.csv";
 const MAX_QUEUED = 20;
+// Less than this on / and changes start to fail.
+const MIN_FREE = 2 ** 30;
 
 // Read on every request: switching to a new system replaces it, and must not have to restart this server.
 const readBox = () => readJson<Box>("/etc/erf/apps.json");
@@ -62,9 +61,14 @@ const samples: { taken: number; sample: Promise<Sample> }[] = [];
 
 function observe() {
   const last = samples.at(-1);
-  if (!last || performance.now() - last.taken > 2000) {
-    samples.push({ taken: performance.now(), sample: takeSample() });
+  // Or an app would show up as down right after erf-apply found it healthy.
+  const outdated = !last || Date.now() - last.taken > 2000 || fs.statSync(STATUS).mtimeMs > last.taken;
+  if (outdated) {
+    const entry = { taken: Date.now(), sample: takeSample() };
+    samples.push(entry);
     samples.splice(0, samples.length - 2);
+    // Or it would fail the next request as well, as the older of the two.
+    entry.sample.catch(() => samples.splice(0, samples.length, ...samples.filter((other) => other !== entry)));
   }
   return Promise.all(samples.map(({ sample }) => sample));
 }
@@ -74,6 +78,11 @@ function diskUsage() {
   if (!fs.existsSync(DISK_USAGE)) return new Map<number, number>();
   const rows = fs.readFileSync(DISK_USAGE, "utf8").split("\n").map((line) => line.split(","));
   return new Map(rows.map(([project, , , kib]) => [Number(project?.slice(1)), Number(kib) * 1024]));
+}
+
+function isFull() {
+  const { bavail, bsize } = fs.statfsSync("/");
+  return bavail * bsize < MIN_FREE;
 }
 
 const restarting = new Set<string>();
@@ -151,7 +160,8 @@ async function boxInfo(): Promise<BoxInfo> {
       name: app.name,
       description: app.description,
       icon: app.icon,
-      url: app.url,
+      port: app.port,
+      path: app.path,
       enabled: app.enabled,
       running: app.running,
       healthy: app.enabled && app.running ? (now.healthy.get(id) ?? false) : null,
@@ -162,7 +172,7 @@ async function boxInfo(): Promise<BoxInfo> {
       failure: failure(last.get(id)),
     },
   ];
-  return { version, hostName, apps: Object.fromEntries(Object.entries(apps).map(info)) };
+  return { version, hostName, full: isFull(), apps: Object.fromEntries(Object.entries(apps).map(info)) };
 }
 
 // --- changes ---
@@ -184,7 +194,6 @@ function queue(app: string, patch: AppPatch) {
   const tmp = join(REQUESTS, `.${id}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify({ app, ...patch }));
   fs.renameSync(tmp, join(REQUESTS, `${id}.json`));
-  return id;
 }
 
 function change(id: string, action: string): Response {
@@ -199,17 +208,8 @@ function change(id: string, action: string): Response {
   if (!Object.hasOwn(ACTIONS, action)) return json({ error: "unknown action" }, 404);
   if (!app.enabled && (action === "start" || action === "stop")) return json({ error: "the app is not installed" }, 409);
   if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
-  return json({ id: queue(id, ACTIONS[action as Action]) }, 202);
-}
-
-function requestStatus(id: string): Response {
-  if (!REQUEST_ID.test(id)) return json({ error: "unknown request" }, 404);
-  if (fs.existsSync(join(REQUESTS, `${id}.json`))) return json({ id, state: "queued" });
-  const path = join(STATUS, `${id}.json`);
-  if (!fs.existsSync(path)) return json({ error: "unknown request" }, 404);
-  // The log is for the admin; an app may have printed secrets into it.
-  const { log: _, ...status } = readJson<ApplyStatus>(path);
-  return json(status);
+  queue(id, ACTIONS[action as Action]);
+  return json({}, 202);
 }
 
 // --- http ---
@@ -248,9 +248,23 @@ const site = new Map(
 );
 
 /** Against DNS rebinding: a foreign site can point its own name at this box, but not the box's name or its address. */
-function isAllowedHost(hostname: string) {
-  const { hostName } = readBox();
-  return ["localhost", hostName, `${hostName}.local`].includes(hostname) || isIP(hostname.replace(/^\[|\]$/g, "")) !== 0;
+const isAllowedHost = (hostname: string) =>
+  hostname === "localhost" || readBox().names.includes(hostname) || isIP(hostname.replace(/^\[|\]$/g, "")) !== 0;
+
+/** For people who got here by a name we can't trust, like the one their router made up. */
+function otherName() {
+  const url = `http://${readBox().names[1]}/`;
+  const addresses = Object.entries(networkInterfaces())
+    .filter(([name]) => !name.startsWith("podman"))
+    .flatMap(([, addresses]) => addresses ?? [])
+    .filter(({ family, internal }) => family === "IPv4" && !internal)
+    .map(({ address }) => `<a href="http://${address}/">http://${address}/</a>`);
+  const fallback = addresses.length > 0 ? `<p>If that doesn't open, use ${addresses.join(" or ")}.</p>` : "";
+  return new Response(
+    `<!doctype html><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="3;url=${url}">
+<title>erf</title><p>Taking you to <a href="${url}">${url}</a>…</p>${fallback}`,
+    { status: 403, headers: { "content-type": TYPES[".html"]!, "cache-control": "no-store" } },
+  );
 }
 
 /** Against CSRF: browsers don't let other sites send these headers without asking us first, and we never agree. */
@@ -262,7 +276,7 @@ const isFromDashboard = (request: Request, url: URL) =>
 async function handle(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (!isAllowedHost(url.hostname)) {
-    return new Response(`Open http://${readBox().hostName}.local instead.\n`, { status: 403 });
+    return url.pathname.startsWith("/api/") ? json({ error: "not allowed" }, 403) : otherName();
   }
   const [, api, resource, id, action, ...rest] = url.pathname.split("/");
   if (request.method === "POST" && api === "api" && resource === "apps" && id && action && rest.length === 0) {
@@ -270,7 +284,6 @@ async function handle(request: Request): Promise<Response> {
   }
   if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method not allowed" }, 405);
   if (url.pathname === "/api/apps") return json(await boxInfo());
-  if (api === "api" && resource === "requests" && id && !action) return requestStatus(id);
   const file = site.get(url.pathname);
   return file ? new Response(file.body, { headers: file.headers }) : json({ error: "not found" }, 404);
 }
