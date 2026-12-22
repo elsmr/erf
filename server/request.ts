@@ -1,4 +1,4 @@
-// The contract between the dashboard's API, which queues requests, and erf-apply, which carries them out as root.
+// The contract between the dashboard's UI, its API, which queues requests, and erf-apply, which carries them out as root.
 // Spool: write /run/erf/requests/.<id>.tmp, then rename it to <id>.json. Result: /var/lib/erf/apply/<id>.json.
 
 export type AppPatch = { enabled?: boolean; running?: boolean };
@@ -19,6 +19,35 @@ export type ApplyStatus = {
   patch?: AppPatch;
   by?: string;
 };
+
+export const ACTIONS = {
+  install: { enabled: true, running: true },
+  remove: { enabled: false },
+  start: { running: true },
+  stop: { running: false },
+} satisfies Record<string, AppPatch>;
+export type Action = keyof typeof ACTIONS;
+
+/** One app in `GET /api/apps`. */
+export type AppInfo = {
+  name: string;
+  description: string;
+  icon: string;
+  url: string;
+  enabled: boolean;
+  running: boolean;
+  /** null while the app is not supposed to run. */
+  healthy: boolean | null;
+  /** Share of the whole box, 0-1. */
+  cpu: number | null;
+  /** Bytes. Disk stays after a removal, which keeps the data. */
+  memory: number | null;
+  disk: number | null;
+  busy: { action: Action | "restart"; queued: boolean } | null;
+  /** The last change, if it did not work out. `reverted`: the app is as it was before. */
+  failure: { action: Action; reason: string; reverted: boolean; time: number } | null;
+};
+export type BoxInfo = { version: number; hostName: string; apps: Record<string, AppInfo> };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 

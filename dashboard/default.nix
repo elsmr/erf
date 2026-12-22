@@ -11,7 +11,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   version = "0";
 
   src = lib.fileset.toSource {
-    root = ./.;
+    root = ../.;
     fileset = lib.fileset.unions [
       ./index.html
       ./package.json
@@ -22,11 +22,18 @@ stdenvNoCC.mkDerivation (finalAttrs: {
       ./tsconfig.json
       ./tsconfig.node.json
       ./vite.config.ts
+      ../server/request.ts
     ];
   };
+  sourceRoot = "${finalAttrs.src.name}/dashboard";
 
   pnpmDeps = fetchPnpmDeps {
-    inherit (finalAttrs) pname version src;
+    inherit (finalAttrs)
+      pname
+      version
+      src
+      sourceRoot
+      ;
     fetcherVersion = 5;
     hash = "sha256-/QwK+D3SeZ+NFk0SCVQotrx7PIU2cGTcSzpBgqyHlio=";
   };

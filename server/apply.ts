@@ -6,8 +6,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { answers, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
 import { type AppPatch, type ApplyStatus, parseRequest, REQUEST_ID } from "./request.ts";
 
 type Conf = {
@@ -21,12 +21,8 @@ type State = { version: number; apps: Record<string, AppPatch> };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string };
 type Job = { attempt: number; started: number; commit: string; system: string; requests: Claimed[] };
 
-const readJson = <T>(path: string): T => JSON.parse(fs.readFileSync(path, "utf8"));
-
 const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
-const REQUESTS = "/run/erf/requests";
-const STATUS = "/var/lib/erf/apply";
 const INFLIGHT = "/var/lib/erf/inflight.json";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
@@ -82,42 +78,10 @@ function write(path: string, value: unknown) {
   fs.closeSync(dir);
 }
 
-/** Polls until `problem` finds nothing; resolves to the last problem otherwise. */
-async function wait(problem: () => Promise<string | null>, seconds: number): Promise<string | null> {
-  const deadline = performance.now() + seconds * 1000;
-  for (;;) {
-    const found = await problem();
-    if (!found || performance.now() >= deadline) return found;
-    await sleep(1000);
-  }
-}
-
 const unitProperty = (unit: string, name: string) => output("systemctl", "show", "-p", name, "--value", unit);
 const unitState = (unit: string) => unitProperty(unit, "ActiveState");
 
-async function answers(port: number, path: string) {
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-      redirect: "manual",
-      signal: AbortSignal.timeout(5000),
-    });
-    await response.body?.cancel();
-    return response.status < 500;
-  } catch {
-    return false;
-  }
-}
-
 // --- requests ---
-
-const jsonFiles = (dir: string) =>
-  fs
-    .readdirSync(dir)
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => join(dir, name))
-    .map((path) => ({ path, mtime: fs.lstatSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
-    .sort((a, b) => a.mtime - b.mtime)
-    .map(({ path }) => path);
 
 function userName(uid: number) {
   try {
@@ -220,7 +184,7 @@ async function build() {
 async function platformProblem() {
   const down = Object.entries(CONF.platformUnits).find(([unit]) => unitState(unit) !== "active");
   if (down) return down[1];
-  return (await answers(CONF.dashboardPort, "/apps.json")) ? null : "the dashboard stopped answering";
+  return (await answers(CONF.dashboardPort, "/api/apps")) ? null : "the dashboard stopped answering";
 }
 
 async function switchTo(system: string) {

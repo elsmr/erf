@@ -157,7 +157,7 @@ request platform '{"app":"checkplatform","enabled":true}'
 await platform reverted
 [ "$(status platform reason)" = "the dashboard stopped answering" ] || fail "wrong reason: $(status platform reason)"
 [ "$(readlink -f /run/current-system)" = "$system" ] || fail "not back on the previous system"
-curl -sf -o /dev/null --retry 5 --retry-connrefused localhost/apps.json || fail "dashboard still down after rollback"
+curl -sf -o /dev/null --retry 5 --retry-connrefused localhost/api/apps || fail "dashboard still down after rollback"
 agree
 
 # An image that does not exist.

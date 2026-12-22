@@ -53,11 +53,17 @@ let
           readOnly = true;
           default = "${cfg.dataDir}/apps/${name}";
         };
+        uid = mkOption {
+          type = types.int;
+          readOnly = true;
+          default = uidOf name;
+        };
         images = mkOption {
           type = types.listOf types.str;
           readOnly = true;
           default = lib.mapAttrsToList (
-            container: c: if imagesOf name ? ${container} then imageRef (imagesOf name).${container} else c.image
+            container: c:
+            if imagesOf name ? ${container} then imageRef (imagesOf name).${container} else c.image
           ) (containersOf name);
         };
       };
@@ -127,9 +133,22 @@ let
             (lib.mapAttrs' (
               name: c:
               lib.nameValuePair "podman-${name}" {
+                path = [
+                  pkgs.e2fsprogs
+                  pkgs.findutils
+                ];
                 preStart = lib.mkMerge [
                   (lib.mkIf (volumeSources c != [ ]) (
-                    "mkdir -p ${lib.escapeShellArgs (volumeSources c)}"
+                    # Everything below dataDir counts towards the app's ext4 project (see erf-disk-usage). New files inherit
+                    # it, so only a dir that is new or was put back needs this. dataDir last: it marks the rest as done.
+                    ''
+                      mkdir -p ${app.dataDir}
+                      if ! lsattr -pd ${app.dataDir} | grep -q "^ *${toString app.uid} [^ ]*P"; then
+                        find ${app.dataDir} -type f -exec chattr -p ${toString app.uid} {} + || true
+                        find ${app.dataDir} -depth -type d -exec chattr -p ${toString app.uid} +P {} + || true
+                      fi
+                    ''
+                    + "mkdir -p ${lib.escapeShellArgs (volumeSources c)}"
                     # A non-root container user must own its top-level dirs to write in them.
                     + lib.optionalString (
                       c ? user

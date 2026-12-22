@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "hostName": "erf",
+  "apps": {
+    "jackett": {
+      "name": "Jackett",
+      "description": "Searches torrent sites for Skoop.",
+      "icon": "apps/jackett/icon.png",
+      "url": "http://erf.local:9117/",
+      "enabled": true,
+      "running": true,
+      "healthy": true,
+      "cpu": 0.021,
+      "memory": 188743680,
+      "disk": 1288490188,
+      "busy": null,
+      "failure": null
+    },
+    "skoop": {
+      "name": "Skoop",
+      "description": "Movies and shows",
+      "icon": "apps/skoop/icon.svg",
+      "url": "http://erf.local:5700/",
+      "enabled": true,
+      "running": false,
+      "healthy": null,
+      "cpu": null,
+      "memory": null,
+      "disk": 48318382080,
+      "busy": null,
+      "failure": null
+    },
+    "updating": {
+      "name": "Busy",
+      "description": "Is being stopped.",
+      "icon": "apps/jackett/icon.png",
+      "url": "http://erf.local:1/",
+      "enabled": true,
+      "running": true,
+      "healthy": true,
+      "cpu": 0,
+      "memory": 5242880,
+      "disk": 4096,
+      "busy": { "action": "stop", "queued": false },
+      "failure": null
+    },
+    "broken": {
+      "name": "Broken",
+      "description": "Its last installation failed.",
+      "icon": "apps/jackett/icon.png",
+      "url": "http://erf.local:2/",
+      "enabled": false,
+      "running": true,
+      "healthy": null,
+      "cpu": null,
+      "memory": null,
+      "disk": 12582912,
+      "busy": null,
+      "failure": {
+        "action": "install",
+        "reason": "couldn't download the app",
+        "reverted": true,
+        "time": 4102444800
+      }
+    }
+  }
+}

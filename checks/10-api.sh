@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Drives the dashboard's API in the Lima box over HTTP: install, stop, start, restart, remove, usage numbers, requests
+# other websites could make a browser send, and what the server's user cannot do. How changes get applied: checks/09.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+
+lib='
+set -euo pipefail
+PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin
+fail() { echo "FAIL: $1"; journalctl -u erf-dashboard -n 20 --no-pager -o cat; exit 1; }
+git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "$@"; }
+# app <id> <jq filter>
+app() { curl -sf localhost/api/apps | jq -r ".apps.$1 | $2"; }
+# post <path> [headers]: by default the ones the dashboard sends; prints the status code
+post() {
+  path=$1; shift
+  [ $# -gt 0 ] || set -- "Origin: http://localhost" "X-Erf: 1" "Content-Type: application/json"
+  for header; do set -- "$@" -H "$header"; shift; done
+  curl -s -o /tmp/body -w "%{http_code}" -d "{}" "$@" "localhost/api/apps/$path"
+}
+# act <id> <action> <expected state>
+act() {
+  code=$(post $1/$2); [ "$code" = 202 ] || fail "$2 $1 returned $code: $(cat /tmp/body)"
+  id=$(jq -r .id /tmp/body)
+  for _ in $(seq 600); do
+    state=$(curl -sf localhost/api/requests/$id | jq -r .state)
+    case $state in queued|applying) sleep 0.5 ;; *) break ;; esac
+  done
+  [ "$state" = "$3" ] || fail "$2 $1 ended as $state: $(curl -s localhost/api/requests/$id)"
+}
+# eventually <id> <jq condition>
+eventually() {
+  for _ in $(seq 45); do [ "$(app $1 "$2")" = true ] && return; sleep 2; done
+  fail "$1 never got to $2: $(app $1 .)"
+}
+'
+box() { limactl shell --workdir / erf -- sudo bash -c "$lib$(cat)"; }
+reset() {
+  box <<'EOF'
+for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
+jq '.apps = { jackett: { enabled: false } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+rm -f /var/lib/erf/apply/*.json
+git diff --quiet || git commit -qam "box: reset for checks/10"
+EOF
+  out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
+}
+reset
+trap reset EXIT
+
+box <<'EOF'
+server=$(systemctl show -p InvocationID --value erf-dashboard)
+[ "$(app jackett .enabled)" = false ] || fail "jackett is installed before the check"
+act jackett install applied
+[ "$(app jackett '.enabled and .running and .healthy and .busy == null and .failure == null')" = true ] || fail "after install: $(app jackett .)"
+head -c 20000000 /dev/urandom > /data/apps/jackett/config/check-10
+sync; systemctl start erf-disk-usage
+eventually jackett '.memory > 10000000 and .cpu != null and .cpu >= 0 and .cpu <= 1 and .disk > 20000000'
+echo "ok: install; $(app jackett '"cpu \(.cpu) memory \(.memory) disk \(.disk)"')"
+
+act jackett stop applied
+[ "$(app jackett '.enabled and (.running | not) and .healthy == null and .memory == null and .disk > 20000000')" = true ] || fail "after stop: $(app jackett .)"
+code=$(post jackett/restart); [ $code = 409 ] || fail "restarting a stopped app returned $code"
+act jackett start applied
+eventually jackett .healthy
+before=$(systemctl show -p InvocationID --value podman-jackett)
+code=$(post jackett/restart); [ $code = 202 ] || fail "restart returned $code"
+[ "$(app jackett .busy.action)" = restart ] || fail "restart does not show: $(app jackett .)"
+eventually jackett '.busy == null and .healthy'
+[ "$(systemctl show -p InvocationID --value podman-jackett)" != "$before" ] || fail "restart did not restart jackett"
+act jackett remove applied
+[ "$(app jackett '(.enabled | not) and .disk > 20000000')" = true ] || fail "after remove: $(app jackett .)"
+[ -f /data/apps/jackett/config/check-10 ] || fail "remove deleted data"
+rm /data/apps/jackett/config/check-10
+[ "$(systemctl show -p InvocationID --value erf-dashboard)" = "$server" ] || fail "app changes restarted the dashboard"
+echo "ok: stop, start, restart, remove"
+
+head=$(git rev-parse HEAD)
+# expect <code> <what> <post arguments>
+expect() { want=$1 what=$2; shift 2; code=$(post "$@"); [ "$code" = "$want" ] || fail "$what returned $code instead of $want"; }
+origin="Origin: http://localhost" ours="X-Erf: 1" type="Content-Type: application/json"
+expect 403 "no X-Erf header" jackett/install "$origin" "$type"
+expect 403 "no Origin" jackett/install "$ours" "$type"
+expect 403 "foreign Origin" jackett/install "Origin: http://evil.example" "$ours" "$type"
+expect 403 "Origin of an app on the box" jackett/install "Origin: http://localhost:9117" "$ours" "$type"
+expect 403 "form content type" jackett/install "$origin" "$ours" "Content-Type: text/plain"
+expect 403 "rebound name" jackett/install "Host: evil.example" "Origin: http://evil.example" "$ours" "$type"
+expect 404 "unknown app" nope/install
+expect 404 "prototype as an app" constructor/install
+expect 404 "unknown action" jackett/explode
+expect 409 "stopping a removed app" jackett/stop
+code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.example" localhost/api/apps); [ $code = 403 ] || fail "a rebound name can read ($code)"
+code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: erf.local" localhost/api/apps); [ $code = 200 ] || fail "erf.local returned $code"
+code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: http://evil.example" -H "Access-Control-Request-Headers: x-erf" localhost/api/apps/jackett/install); [ $code = 405 ] || fail "preflight returned $code"
+code=$(curl -s -o /dev/null -w "%{http_code}" --path-as-is localhost/../../etc/passwd); [ $code = 404 ] || fail "path traversal returned $code"
+! curl -sI localhost/ | grep -qi "^access-control" || fail "CORS headers"
+curl -sI localhost/ | grep -qi "^content-security-policy: default-src 'none'" || fail "no CSP on the page"
+curl -sI localhost/apps/skoop/icon.svg | grep -qi "^content-security-policy:.*sandbox" || fail "icons are not sandboxed"
+[ -z "$(ls /run/erf/requests)" ] && [ "$(git rev-parse HEAD)" = "$head" ] || fail "a rejected request got through"
+echo "ok: rejected requests"
+
+pid=$(systemctl show -p MainPID --value erf-dashboard)
+[ "$(stat -c %U /proc/$pid)" = erf ] || fail "the server runs as $(stat -c %U /proc/$pid)"
+in_server() { nsenter -t $pid -m setpriv --reuid erf --regid erf --init-groups "$@"; }
+for path in /etc/nixos/state.json /var/lib/erf/apply/x /data/apps/x /run/erf/x; do
+  ! in_server touch $path 2>/dev/null || fail "the server may write $path"
+done
+in_server test -w /run/erf/requests || fail "the server cannot write to the spool"
+echo "ok: the server's user"
+EOF
+
+echo PASS

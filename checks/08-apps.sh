@@ -22,7 +22,7 @@ for _ in \$(seq 90); do curl -so /dev/null -f localhost:9117 && break; sleep 2; 
 curl -so /dev/null -f localhost:9117 || { echo 'FAIL: jackett does not answer on :9117'; exit 1; }
 systemctl is-active -q erf-app-jackett.target || { echo 'FAIL: erf-app-jackett.target inactive'; exit 1; }
 test -f /data/apps/jackett/config/Jackett/ServerConfig.json || { echo 'FAIL: jackett data not under /data/apps/jackett'; exit 1; }
-curl -sf --retry 5 --retry-connrefused localhost/apps.json | grep -Eq '\"jackett\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: apps.json does not list jackett as enabled+running'; exit 1; }
+curl -sf --retry 5 --retry-connrefused localhost/api/apps | grep -Eq '\"jackett\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: /api/apps does not list jackett as enabled+running'; exit 1; }
 pid=\$(podman inspect -f '{{.State.Pid}}' jackett)
 grep -q '/erf-app-jackett.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container pid \$pid in \$(cat /proc/\$pid/cgroup)\"; exit 1; }
 echo \"ok: jackett up, container in \$(cut -d: -f3 /proc/\$pid/cgroup)\"
@@ -56,7 +56,7 @@ systemctl start podman-prune.service
 ! systemctl cat podman-jackett.service erf-app-jackett.target >/dev/null 2>&1 || { echo 'FAIL: jackett units still installed'; exit 1; }
 ! podman container exists jackett || { echo 'FAIL: jackett container still exists'; exit 1; }
 test -d /data/apps/jackett/config || { echo 'FAIL: disabling deleted jackett data'; exit 1; }
-curl -sf --retry 5 --retry-connrefused localhost/apps.json | grep -Eq '\"jackett\":\\{[^}]*\"enabled\":false' || { echo 'FAIL: apps.json does not list jackett as disabled'; exit 1; }
+curl -sf --retry 5 --retry-connrefused localhost/api/apps | grep -Eq '\"jackett\":\\{[^}]*\"enabled\":false' || { echo 'FAIL: /api/apps does not list jackett as disabled'; exit 1; }
 "
 
 box "

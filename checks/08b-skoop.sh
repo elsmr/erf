@@ -25,7 +25,7 @@ systemctl is-active -q erf-app-skoop.target || { echo 'FAIL: erf-app-skoop.targe
 test -f /data/apps/skoop/config/config.toml || { echo 'FAIL: skoop config not under /data/apps/skoop/config'; exit 1; }
 test -d /data/apps/skoop/media/downloads || { echo 'FAIL: skoop downloads not under /data/apps/skoop/media'; exit 1; }
 [ \"\$(stat -c %u:%g /data/apps/skoop/config /data/apps/skoop/media | sort -u)\" = 35700:35700 ] || { echo 'FAIL: skoop dirs not owned by 35700'; exit 1; }
-curl -sf --retry 5 --retry-connrefused localhost/apps.json | grep -Eq '\"skoop\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: apps.json does not list skoop as enabled+running'; exit 1; }
+curl -sf --retry 5 --retry-connrefused localhost/api/apps | grep -Eq '\"skoop\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: /api/apps does not list skoop as enabled+running'; exit 1; }
 pid=\$(podman inspect -f '{{.State.Pid}}' skoop)
 grep -q '/erf-app-skoop.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container pid \$pid in \$(cat /proc/\$pid/cgroup)\"; exit 1; }
 [ \"\$(stat -c %u /proc/\$pid)\" = 35700 ] || { echo 'FAIL: skoop runs as uid' \$(stat -c %u /proc/\$pid); exit 1; }

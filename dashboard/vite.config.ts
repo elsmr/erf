@@ -5,7 +5,7 @@ import { defineConfig } from 'vite'
 
 export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss()],
-  // The box serves apps.json and icons next to the build; `pnpm dev` stands in mock/ for them.
+  // On the box server/api.ts serves the API and icons; `pnpm dev` stands in mock/ for them.
   publicDir: command === 'serve' ? 'mock' : 'public',
   resolve: {
     alias: {

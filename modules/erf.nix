@@ -7,37 +7,19 @@
 let
   cfg = config.erf;
 
-  # What the dashboard reads; generated from Nix so the UI never parses Nix.
-  data = pkgs.linkFarm "erf-site-data" (
-    [
-      {
-        name = "apps.json";
-        path = pkgs.writeText "apps.json" (
-          builtins.toJSON {
-            inherit (cfg.state) version;
-            inherit (config.networking) hostName;
-            apps = lib.mapAttrs (id: app: {
-              enabled = app.enable;
-              inherit (app) running;
-              inherit (app.meta) name description port;
-              icon = "apps/${id}/${baseNameOf app.meta.icon}";
-              url = "http://${config.networking.hostName}.local:${toString app.meta.port}${app.meta.path}";
-            }) cfg.apps;
-          }
-        );
-      }
-    ]
-    ++ lib.mapAttrsToList (id: app: {
-      name = "apps/${id}/${baseNameOf app.meta.icon}";
-      path = app.meta.icon;
-    }) cfg.apps
-  );
+  icon = id: app: "apps/${id}/${baseNameOf app.meta.icon}";
 
+  # Only depends on the catalog, not on state.json: a change of state must not restart the dashboard that shows it.
   site = pkgs.symlinkJoin {
     name = "erf-site";
     paths = [
       (pkgs.callPackage ../dashboard { })
-      data
+      (pkgs.linkFarm "erf-icons" (
+        lib.mapAttrsToList (id: app: {
+          name = icon id app;
+          path = app.meta.icon;
+        }) cfg.apps
+      ))
     ];
   };
 in
@@ -94,13 +76,88 @@ in
       };
     };
 
+    # What the dashboard knows about the box; see server/api.ts.
+    environment.etc."erf/apps.json".text = builtins.toJSON {
+      inherit (cfg.state) version;
+      inherit (config.networking) hostName;
+      apps = lib.mapAttrs (id: app: {
+        inherit (app.meta)
+          name
+          description
+          port
+          path
+          ;
+        inherit (app)
+          running
+          target
+          slice
+          uid
+          ;
+        enabled = app.enable;
+        icon = icon id app;
+        url = "http://${config.networking.hostName}.local:${toString app.meta.port}${app.meta.path}";
+      }) cfg.apps;
+    };
+
     systemd.services.erf-dashboard = {
       wantedBy = [ "multi-user.target" ];
+      # The only control people have over the box: never give up on it.
+      startLimitIntervalSec = 0;
       serviceConfig = {
-        DynamicUser = true;
+        User = "erf";
+        Group = "erf";
+        ExecStart = "${lib.getExe pkgs.bun} ${../server}/api.ts ${toString cfg.dashboardPort} ${site}";
+        Restart = "always";
+        RestartSec = 3;
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
-        ExecStart = "${pkgs.python3Minimal}/bin/python3 -m http.server ${toString cfg.dashboardPort} --directory ${site}";
-        Restart = "on-failure";
+        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+        ProtectSystem = "strict";
+        ReadWritePaths = [ "/run/erf/requests" ];
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectClock = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectProc = "invisible";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [
+          "@system-service"
+          "~@privileged"
+        ];
+      };
+    };
+
+    # Reading project quotas takes CAP_SYS_ADMIN, which the dashboard must not have.
+    systemd.services.erf-disk-usage = {
+      unitConfig.RequiresMountsFor = cfg.dataDir;
+      serviceConfig = {
+        Type = "oneshot";
+        # Or it logs its start and end every minute.
+        LogLevelMax = "warning";
+      };
+      script = ''
+        ${pkgs.quota}/bin/repquota -Pn -O csv ${cfg.dataDir} > /run/erf/disk.csv.tmp
+        mv /run/erf/disk.csv.tmp /run/erf/disk.csv
+      '';
+    };
+    systemd.timers.erf-disk-usage = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnActiveSec = 5;
+        OnUnitActiveSec = 60;
       };
     };
 

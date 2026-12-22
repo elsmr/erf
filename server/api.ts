@@ -1,0 +1,286 @@
+// The dashboard's web server: the built UI, app icons and the API. Runs as `erf`, which can do two things to the box:
+// queue a request for erf-apply and try-restart an app. No login: everyone on the LAN may use it, but other websites
+// open in their browsers may not (see `isAllowedHost` and `isFromDashboard`).
+
+import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import { isIP } from "node:net";
+import { availableParallelism } from "node:os";
+import { extname, join } from "node:path";
+import { answers, exec, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
+import {
+  type Action,
+  ACTIONS,
+  type AppInfo,
+  type AppPatch,
+  type ApplyStatus,
+  type BoxInfo,
+  parseRequest,
+  REQUEST_ID,
+} from "./request.ts";
+
+type App = Pick<AppInfo, "name" | "description" | "icon" | "url" | "enabled" | "running"> & {
+  port: number;
+  path: string;
+  target: string;
+  slice: string;
+  uid: number;
+};
+type Box = { version: number; hostName: string; apps: Record<string, App> };
+
+const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
+const DISK_USAGE = "/run/erf/disk.csv";
+const MAX_QUEUED = 20;
+
+// Read on every request: switching to a new system replaces it, and must not have to restart this server.
+const readBox = () => readJson<Box>("/etc/erf/apps.json");
+
+// --- observed state ---
+
+type Sample = { time: number; units: Map<string, Record<string, string>>; healthy: Map<string, boolean> };
+
+async function takeSample(): Promise<Sample> {
+  const apps = Object.entries(readBox().apps).filter(([, app]) => app.enabled);
+  const [show, health] = await Promise.all([
+    apps.length > 0
+      ? exec("systemctl", ["show", "-p", "Id,MemoryCurrent,CPUUsageNSec", ...apps.map(([, app]) => app.slice)])
+      : { stdout: "" },
+    Promise.all(apps.map(async ([id, app]) => [id, app.running && (await answers(app.port, app.path, 2000))] as const)),
+  ]);
+  const units = show.stdout.split("\n\n").map((block): Record<string, string> =>
+    Object.fromEntries(block.trim().split("\n").map((line) => line.split("=", 2))),
+  );
+  return {
+    time: performance.now(),
+    units: new Map(units.map((unit) => [unit.Id ?? "", unit])),
+    healthy: new Map(health),
+  };
+}
+
+// The newest two samples: CPU use is the difference between them. Shared by all clients, however often they ask.
+const samples: { taken: number; sample: Promise<Sample> }[] = [];
+
+function observe() {
+  const last = samples.at(-1);
+  if (!last || performance.now() - last.taken > 2000) {
+    samples.push({ taken: performance.now(), sample: takeSample() });
+    samples.splice(0, samples.length - 2);
+  }
+  return Promise.all(samples.map(({ sample }) => sample));
+}
+
+/** Written every minute by erf-disk-usage: reading quotas takes root. */
+function diskUsage() {
+  if (!fs.existsSync(DISK_USAGE)) return new Map<number, number>();
+  const rows = fs.readFileSync(DISK_USAGE, "utf8").split("\n").map((line) => line.split(","));
+  return new Map(rows.map(([project, , , kib]) => [Number(project?.slice(1)), Number(kib) * 1024]));
+}
+
+const restarting = new Set<string>();
+
+function pending(apps: Box["apps"]) {
+  return new Map(
+    jsonFiles(REQUESTS).flatMap((path) => {
+      try {
+        const { app, ...patch } = parseRequest(fs.readFileSync(path, "utf8"), (id) => Object.hasOwn(apps, id));
+        return [[app, patch] as const];
+      } catch {
+        // Claimed by erf-apply in the meantime.
+        return [];
+      }
+    }),
+  );
+}
+
+function statuses() {
+  return jsonFiles(STATUS).flatMap((path) => {
+    try {
+      return [readJson<ApplyStatus>(path)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const actionOf = (patch: AppPatch): Action => {
+  if (patch.enabled !== undefined) return patch.enabled ? "install" : "remove";
+  return patch.running ? "start" : "stop";
+};
+
+function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | undefined): AppInfo["busy"] {
+  if (last?.state === "applying") return { action: actionOf(last.patch ?? {}), queued: false };
+  if (queued) return { action: actionOf(queued), queued: true };
+  return restarting.has(id) ? { action: "restart", queued: false } : null;
+}
+
+const failure = (last: ApplyStatus | undefined): AppInfo["failure"] =>
+  last?.state === "reverted" || last?.state === "failed"
+    ? {
+        action: actionOf(last.patch ?? {}),
+        reason: last.reason ?? "unknown reason",
+        reverted: last.state === "reverted",
+        time: last.time,
+      }
+    : null;
+
+async function boxInfo(): Promise<BoxInfo> {
+  const observed = await observe();
+  const now = observed.at(-1)!;
+  const before = observed.length > 1 ? observed[0] : undefined;
+  const { version, hostName, apps } = readBox();
+  const disk = diskUsage();
+  // In this order: a request moves from the queue to a status, so it is never in neither.
+  const queued = pending(apps);
+  const last = new Map(statuses().map((status) => [status.app, status]));
+
+  // "[not set]" while nothing runs in the slice.
+  const read = (sample: Sample | undefined, app: App, name: string) => {
+    const value = Number(sample?.units.get(app.slice)?.[name]);
+    return app.enabled && app.running && Number.isFinite(value) ? value : null;
+  };
+  const cpu = (app: App) => {
+    const [from, to] = [read(before, app, "CPUUsageNSec"), read(now, app, "CPUUsageNSec")];
+    // A smaller counter is a restarted slice; an old sample says nothing about now.
+    if (!before || from === null || to === null || to < from || now.time - before.time > 60_000) return null;
+    return (to - from) / 1e6 / (now.time - before.time) / availableParallelism();
+  };
+
+  const info = ([id, app]: [string, App]): [string, AppInfo] => [
+    id,
+    {
+      name: app.name,
+      description: app.description,
+      icon: app.icon,
+      url: app.url,
+      enabled: app.enabled,
+      running: app.running,
+      healthy: app.enabled && app.running ? (now.healthy.get(id) ?? false) : null,
+      cpu: cpu(app),
+      memory: read(now, app, "MemoryCurrent"),
+      disk: disk.get(app.uid) ?? null,
+      busy: busy(id, queued.get(id), last.get(id)),
+      failure: failure(last.get(id)),
+    },
+  ];
+  return { version, hostName, apps: Object.fromEntries(Object.entries(apps).map(info)) };
+}
+
+// --- changes ---
+
+async function restart(id: string, app: App) {
+  restarting.add(id);
+  try {
+    await exec("systemctl", ["--no-ask-password", "try-restart", app.target]);
+    await wait(async () => ((await answers(app.port, app.path)) ? null : "down"), 60);
+  } catch (error) {
+    console.error(`restarting ${id}:`, error);
+  } finally {
+    restarting.delete(id);
+  }
+}
+
+function queue(app: string, patch: AppPatch) {
+  const id = randomUUID();
+  const tmp = join(REQUESTS, `.${id}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify({ app, ...patch }));
+  fs.renameSync(tmp, join(REQUESTS, `${id}.json`));
+  return id;
+}
+
+function change(id: string, action: string): Response {
+  const { apps } = readBox();
+  if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
+  const app = apps[id]!;
+  if (action === "restart") {
+    if (!app.enabled || !app.running) return json({ error: "the app is not running" }, 409);
+    if (!restarting.has(id)) void restart(id, app);
+    return json({}, 202);
+  }
+  if (!Object.hasOwn(ACTIONS, action)) return json({ error: "unknown action" }, 404);
+  if (!app.enabled && (action === "start" || action === "stop")) return json({ error: "the app is not installed" }, 409);
+  if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
+  return json({ id: queue(id, ACTIONS[action as Action]) }, 202);
+}
+
+function requestStatus(id: string): Response {
+  if (!REQUEST_ID.test(id)) return json({ error: "unknown request" }, 404);
+  if (fs.existsSync(join(REQUESTS, `${id}.json`))) return json({ id, state: "queued" });
+  const path = join(STATUS, `${id}.json`);
+  if (!fs.existsSync(path)) return json({ error: "unknown request" }, 404);
+  // The log is for the admin; an app may have printed secrets into it.
+  const { log: _, ...status } = readJson<ApplyStatus>(path);
+  return json(status);
+}
+
+// --- http ---
+
+const json = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+
+const TYPES: Record<string, string> = {
+  ".css": "text/css",
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+};
+// Inline styles: menus and dialogs add a <style> that locks scrolling.
+const PAGE_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// Icons come with the apps. Opened on its own, an SVG is a document that could run scripts as the dashboard.
+const ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+// Small, so all in memory; a request can then never name a path outside of it.
+const site = new Map(
+  fs
+    .readdirSync(SITE, { recursive: true, encoding: "utf8" })
+    .filter((name) => fs.statSync(join(SITE, name)).isFile())
+    .map((name) => {
+      const headers = {
+        "content-type": TYPES[extname(name)] ?? "application/octet-stream",
+        "content-security-policy": name.startsWith("apps/") ? ICON_CSP : PAGE_CSP,
+        "x-content-type-options": "nosniff",
+        "cache-control": name.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+      };
+      return [name === "index.html" ? "/" : `/${name}`, { body: fs.readFileSync(join(SITE, name)), headers }];
+    }),
+);
+
+/** Against DNS rebinding: a foreign site can point its own name at this box, but not the box's name or its address. */
+function isAllowedHost(hostname: string) {
+  const { hostName } = readBox();
+  return ["localhost", hostName, `${hostName}.local`].includes(hostname) || isIP(hostname.replace(/^\[|\]$/g, "")) !== 0;
+}
+
+/** Against CSRF: browsers don't let other sites send these headers without asking us first, and we never agree. */
+const isFromDashboard = (request: Request, url: URL) =>
+  request.headers.get("origin") === url.origin &&
+  request.headers.get("x-erf") === "1" &&
+  request.headers.get("content-type") === "application/json";
+
+async function handle(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  if (!isAllowedHost(url.hostname)) {
+    return new Response(`Open http://${readBox().hostName}.local instead.\n`, { status: 403 });
+  }
+  const [, api, resource, id, action, ...rest] = url.pathname.split("/");
+  if (request.method === "POST" && api === "api" && resource === "apps" && id && action && rest.length === 0) {
+    return isFromDashboard(request, url) ? change(id, action) : json({ error: "not allowed" }, 403);
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method not allowed" }, 405);
+  if (url.pathname === "/api/apps") return json(await boxInfo());
+  if (api === "api" && resource === "requests" && id && !action) return requestStatus(id);
+  const file = site.get(url.pathname);
+  return file ? new Response(file.body, { headers: file.headers }) : json({ error: "not found" }, 404);
+}
+
+export default {
+  port: PORT,
+  development: false,
+  fetch: handle,
+  error(error: Error) {
+    console.error(error);
+    return json({ error: "internal error" }, 500);
+  },
+};
