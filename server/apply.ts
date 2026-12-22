@@ -2,13 +2,15 @@
 //
 // INFLIGHT is on disk before anything changes and goes away last, and every step can be repeated. A crash or reboot at
 // any point therefore ends with the same requests being processed again (erf-apply.path starts this while it exists).
+//
+// Apart from requests, it downloads what the running apps are missing: at boot and every 10 minutes (erf-apply.timer).
 
 import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { answers, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
-import { type AppPatch, type ApplyStatus, parseRequest, REQUEST_ID } from "./request.ts";
+import { answers, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
+import { ACTIONS, type AppPatch, type ApplyStatus, parseRequest, REQUEST_ID } from "./request.ts";
 
 type Conf = {
   dashboardPort: number;
@@ -39,7 +41,6 @@ type Job = {
 
 const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
-const INFLIGHT = "/var/lib/erf/inflight.json";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
 
@@ -57,10 +58,14 @@ const TROUBLE = "something went wrong on the box; try again, or ask whoever set 
 class Failed extends Error {
   readonly log: string;
   constructor(reason: string, log = "") {
-    super(/no space left on device/i.test(log) ? "the box is full; remove an app you don't use" : reason);
+    super(reason);
     this.log = log.slice(-LOG_LIMIT);
   }
 }
+
+/** For logs of the box's own steps. An app that reports a full disk means its data, which removing apps doesn't free. */
+const stepFailed = (reason: string, log: string) =>
+  new Failed(/no space left on device/i.test(log) ? "the box is full; remove an app you don't use" : reason, log);
 
 const now = () => Math.floor(Date.now() / 1000);
 const unique = <T>(values: T[]) => [...new Set(values)];
@@ -203,7 +208,7 @@ async function build() {
   const source = `git+file://${REPO}?rev=${git("rev-parse", "HEAD")}`;
   const attribute = "nixosConfigurations.box.config.system.build.toplevel";
   const { ok, log } = await run("nix", "build", "--out-link", NEXT, `${source}#${attribute}`);
-  if (!ok) throw new Failed(TROUBLE, log);
+  if (!ok) throw stepFailed(TROUBLE, log);
   return fs.realpathSync(NEXT);
 }
 
@@ -215,7 +220,7 @@ async function platformProblem() {
 
 async function switchTo(system: string) {
   const profile = await run("nix-env", "-p", "/nix/var/nix/profiles/system", "--set", system);
-  if (!profile.ok) throw new Failed(TROUBLE, profile.log);
+  if (!profile.ok) throw stepFailed(TROUBLE, profile.log);
   // Its own unit, logging to the journal instead of a pipe to us: it must finish even if this process dies.
   const options = "--unit=erf-switch --collect --quiet --service-type=exec --wait --verbose --output=cat";
   const { log } = await run(
@@ -226,9 +231,9 @@ async function switchTo(system: string) {
     "switch",
   );
   // Not the exit code: it is non-zero when any app fails and zero when a failed app is being restarted.
-  if (fs.realpathSync(CURRENT) !== system) throw new Failed(TROUBLE, log);
+  if (fs.realpathSync(CURRENT) !== system) throw stepFailed(TROUBLE, log);
   const problem = await wait(platformProblem, PLATFORM_TIMEOUT);
-  if (problem) throw new Failed(problem, log);
+  if (problem) throw stepFailed(problem, log);
 }
 
 async function signInFailure({ registry, username, passwordFile }: NonNullable<App["login"]>, authFile: string) {
@@ -241,9 +246,9 @@ async function signInFailure({ registry, username, passwordFile }: NonNullable<A
 }
 
 const signedInFailure = (log: string) =>
-  /invalid username\/password|unauthorized|denied|forbidden/i.test(log)
+  /invalid username\/password|unauthorized|access to the resource is denied|forbidden/i.test(log)
     ? new Failed("the sign-in to download this app no longer works; ask whoever set up the box", log)
-    : new Failed(NO_DOWNLOAD, log);
+    : stepFailed(NO_DOWNLOAD, log);
 
 async function missingImages(app: string) {
   const { images } = specOf(app);
@@ -263,7 +268,7 @@ async function downloadFailure(app: string): Promise<Failed | null> {
     const pull = ["podman", "pull", "--quiet", ...(login ? ["--authfile", authFile] : [])];
     for (const image of missing) {
       const { ok, log } = await run("timeout", String(DOWNLOAD_TIMEOUT), ...pull, image);
-      if (!ok) return login ? signedInFailure(log) : new Failed(NO_DOWNLOAD, log);
+      if (!ok) return login ? signedInFailure(log) : stepFailed(NO_DOWNLOAD, log);
     }
     return null;
   } finally {
@@ -337,13 +342,14 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
 /** Back to the system from before the job. Throws, leaving INFLIGHT, when that fails: the service tries again. */
 async function rollBack(changes: Change[], job: Job, cause: Failed): Promise<Map<string, Failed>> {
   const failures = new Map(changes.map(({ app }) => [app, cause]));
-  await undo(changes, failures);
-  await switchTo(job.system).catch((error: unknown) => {
-    write(INFLIGHT, { ...job, undoing: { reason: cause.message, log: cause.log } });
-    const reason = `${cause.message}. Undoing it didn't work either: switch the box off and on again`;
-    for (const request of job.requests) setStatus({ ...request, state: "failed", reason, log: cause.log });
-    throw error;
-  });
+  await undo(changes, failures)
+    .then(() => switchTo(job.system))
+    .catch((error: unknown) => {
+      write(INFLIGHT, { ...job, undoing: { reason: cause.message, log: cause.log } });
+      const reason = `${cause.message}. Undoing it didn't work either: switch the box off and on again`;
+      for (const request of job.requests) setStatus({ ...request, state: "failed", reason, log: cause.log });
+      throw error;
+    });
   return failures;
 }
 
@@ -395,14 +401,38 @@ async function processJob(claimed: Job) {
   fs.rmSync(INFLIGHT);
   syncDir(dirname(INFLIGHT));
   for (const path of jsonFiles(STATUS).slice(0, -KEEP_STATUS)) fs.rmSync(path);
-  // Frees the space of its images now. Not in the background: it could take away what the next job just downloaded.
+  // Frees the space of its images, as soon as this process ends: podman-prune waits for that.
   if (changes.some(({ app, wanted }) => !wanted.enabled && !failures.has(app))) {
-    await run("systemctl", "start", "podman-prune.service");
+    await run("systemctl", "start", "--no-block", "podman-prune.service");
   }
 }
 
+/** After booting an older system, restoring a box or rebuilding by hand, an app can lack its image; units don't pull. */
+async function downloadMissing() {
+  // Of the running system, which is not always the one HEAD describes.
+  const { apps } = readJson<State>("/etc/erf/apps.json");
+  for (const app of Object.keys(CONF.apps)) {
+    if (!shouldRun(apps[app]) || (await missingImages(app)).length === 0) continue;
+    // Not `applying`, which would lock the app's controls for good if the power went out now.
+    const status = { id: `download-${app}`, state: "failed", app, patch: ACTIONS.start } as const;
+    setStatus({ ...status, reason: "it has to be downloaded again, which is happening now" });
+    const failure = await downloadFailure(app);
+    if (failure) {
+      setStatus({ ...status, reason: failure.message, log: failure.log });
+      continue;
+    }
+    const { target } = specOf(app);
+    // Its services tried without the image until systemd gave up on them.
+    await run("systemctl", "reset-failed", ...unitProperty(target, "Wants").split(" "));
+    await run("systemctl", "start", "--no-block", target);
+  }
+}
+
+// One that is already running could still take away an image found present here; new ones wait for this process.
+await wait(async () => (unitState("podman-prune.service") === "activating" ? "still pruning" : null), Infinity);
 for (;;) {
   const job = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : claim();
   if (!job) break;
   await processJob(job);
 }
+await downloadMissing();

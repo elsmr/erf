@@ -101,8 +101,12 @@ expect 404 "unknown action" jackett/explode
 expect 409 "stopping a removed app" jackett/stop
 code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.example" localhost/api/apps); [ $code = 403 ] || fail "a rebound name can read ($code)"
 code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: Erf.local" localhost/api/apps); [ $code = 200 ] || fail "Erf.local returned $code"
-curl -s -H "Host: erf.fritz.box" localhost/ | grep -q "url=http://erf.local/.*" || fail "another name is not sent to erf.local"
-curl -s -H "Host: erf.fritz.box" localhost/ | grep -qF "http://$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)/" || fail "no address as a fallback"
+page=$(curl -s -H "Host: erf.fritz.box" localhost/)
+for name in erf.local $(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2); do
+  grep -qF "href=\"http://$name/\"" <<<"$page" || fail "another name does not lead to $name"
+done
+! grep -qi refresh <<<"$page" || fail "the page for other names leaves by itself"
+! curl -s localhost/ | grep -q "<title>" || fail "the page has a title before it knows the box's name"
 code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: http://evil.example" -H "Access-Control-Request-Headers: x-erf" localhost/api/apps/jackett/install); [ $code = 405 ] || fail "preflight returned $code"
 code=$(curl -s -o /dev/null -w "%{http_code}" --path-as-is localhost/../../etc/passwd); [ $code = 404 ] || fail "path traversal returned $code"
 ! curl -sI localhost/ | grep -qi "^access-control" || fail "CORS headers"

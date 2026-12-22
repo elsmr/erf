@@ -102,6 +102,21 @@ let
   imagesOf = id: (catalog.${id}.images or (_: { })) { inherit config lib pkgs; };
   imageRef = image: "${image.imageName}:${image.imageTag}";
 
+  # A bare `--network` (its value in the next option) gives "", which no app may use.
+  networksOf =
+    c:
+    (c.networks or [ ])
+    ++ lib.concatMap (
+      option:
+      let
+        value = builtins.match "--net(work)?(=(.*))?" option;
+      in
+      lib.optional (value != null) (toString (lib.last value))
+    ) (c.extraOptions or [ ]);
+  # Another container's network can be the host's.
+  isHostNetwork = network: network == "host" || lib.hasPrefix "container:" network;
+  noNewPrivileges = "--security-opt=no-new-privileges";
+
   volumeSources = c: map (v: lib.head (lib.splitString ":" v)) (c.volumes or [ ]);
   isDirUnder =
     dir: source:
@@ -196,8 +211,12 @@ let
 
           # nixpkgs passes --cgroups=enabled, which puts the container under machine.slice; the last flag wins.
           virtualisation.oci-containers.containers = lib.mkMerge [
-            (lib.mapAttrs (_: _: {
-              extraOptions = [ "--cgroups=split" ];
+            (lib.mapAttrs (_: c: {
+              extraOptions = [
+                "--cgroups=split"
+              ]
+              # A setuid program would get past the firewall's uid rule.
+              ++ lib.optional (lib.any isHostNetwork (networksOf c)) noNewPrivileges;
               # erf-apply downloads images before it starts an app: here it would need the sign-in on every start, and
               # a big image could not make it within the start timeout.
               pull = "never";
@@ -243,13 +262,6 @@ in
               assertion = lib.all (n: n == toString (uidOf id)) (idsOf id);
               message = "erf: app '${id}' must run as uid and gid ${toString (uidOf id)} in compose.yml";
             }
-            {
-              # The firewall tells it from the box itself by its uid; PUID is not enough, that starts as root.
-              assertion = lib.all (c: c ? user || !(lib.elem "--network=host" (c.extraOptions or [ ]))) (
-                lib.attrValues (containersOf id)
-              );
-              message = "erf: app '${id}' uses the host's network, so it needs `user:` in compose.yml";
-            }
           ]) (lib.attrNames catalog)
           ++ [
             {
@@ -268,6 +280,33 @@ in
                   );
                   message = "erf: app '${id}' container '${name}' has volumes that are not directories under ${app.dataDir}";
                 }) (containersOf id)
+                ++ lib.mapAttrsToList (
+                  name: _:
+                  let
+                    container = config.virtualisation.oci-containers.containers.${name};
+                    ids = "${toString app.uid}:${toString app.uid}";
+                  in
+                  {
+                    # The firewall tells apps from the box itself by podman's interfaces, or on the host's network by uid;
+                    # PUID is not enough for that, it starts as root.
+                    assertion = lib.all (
+                      network:
+                      lib.hasPrefix "${id}_" network
+                      || isHostNetwork network && container.user == ids && lib.elem noNewPrivileges container.extraOptions
+                    ) (networksOf container);
+                    message = "erf: app '${id}' container '${name}' must use its own compose network, or the host's with `user: ${ids}` in compose.yml";
+                  }
+                ) (containersOf id)
+                ++
+                  lib.mapAttrsToList
+                    (name: _: {
+                      # Its containers would be on the LAN themselves, past the box's firewall.
+                      assertion = !(lib.hasInfix "vlan" config.systemd.services.${name}.script);
+                      message = "erf: app '${id}' must not use a macvlan or ipvlan network";
+                    })
+                    (
+                      lib.filterAttrs (n: _: lib.hasPrefix "podman-network-" n) (generated.${id}.systemd.services or { })
+                    )
                 ++ lib.mapAttrsToList (name: image: {
                   # A fixed tag would keep running the old image after an update.
                   assertion = builtins.match "[0-9a-z]{32}" image.imageTag != null;
@@ -294,10 +333,15 @@ in
           defaultNetwork.settings.dns_enabled = true;
         };
         virtualisation.oci-containers.backend = "podman";
+        # A power cut around a download otherwise leaves damaged layers that count as present: downloading again keeps them.
+        virtualisation.containers.storage.settings.storage.options.overlay.sync = "filesystem";
 
         # Images keep their digest names, so plain prune never removes them and --all would also take stopped apps'.
         # Unnaming every image no declared container uses lets prune drop removed apps' images and keep the rest.
         systemd.services.podman-prune = {
+          # Images are downloaded before their app is declared, so not in between, nor between two tries of a change.
+          after = [ "erf-apply.service" ];
+          unitConfig.ConditionPathExists = "!/var/lib/erf/inflight.json";
           # `podman system prune` also removes the networks of stopped apps, which their network units still count as up.
           serviceConfig.ExecStart = lib.mkForce [
             "${lib.getExe config.virtualisation.podman.package} container prune -f"

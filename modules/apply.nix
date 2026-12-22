@@ -58,7 +58,10 @@ in
       Type = "oneshot";
       ExecStart = "${lib.getExe pkgs.bun} ${../server}/apply.ts ${conf}";
       Restart = "on-failure";
+      # A rollback that keeps failing is a full switch every time.
       RestartSec = 30;
+      RestartSteps = 5;
+      RestartMaxDelaySec = "10min";
     };
   };
 
@@ -68,6 +71,15 @@ in
     pathConfig = {
       PathExistsGlob = "/run/erf/requests/*.json";
       PathExists = "/var/lib/erf/inflight.json";
+    };
+  };
+
+  # Downloads missing images. Again and again, because at boot the router may not be up yet.
+  systemd.timers.erf-apply = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnActiveSec = 0;
+      OnUnitInactiveSec = "10min";
     };
   };
 

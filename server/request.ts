@@ -49,7 +49,14 @@ export type AppInfo = {
   /** The last change, if it did not work out. `reverted`: the app is as it was before. */
   failure: { action: Action; reason: string; reverted: boolean; time: number } | null;
 };
-export type BoxInfo = { version: number; hostName: string; full: boolean; apps: Record<string, AppInfo> };
+export type BoxInfo = {
+  version: number;
+  hostName: string;
+  full: boolean;
+  /** Undoing a change keeps failing; until it works, no other change is made. */
+  stuck: boolean;
+  apps: Record<string, AppInfo>;
+};
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 

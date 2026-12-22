@@ -2,6 +2,7 @@
   "version": 1,
   "hostName": "erf",
   "full": false,
+  "stuck": false,
   "apps": {
     "jackett": {
       "name": "Jackett",

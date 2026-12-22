@@ -35,6 +35,13 @@ agree() {
 }
 active() { systemctl is-active -q erf-app-$1.target; }
 answers() { curl -so /dev/null -f localhost:9117; }
+image=$(sed -n "s/.* image = \"\(.*\)\";/\1/p" /var/lib/erf-src/apps/jackett/compose.nix)
+pruned() { for _ in $(seq 300); do podman image exists $image || return 0; sleep 0.2; done; fail "removing jackett kept its image"; }
+gone() { systemctl stop podman-jackett; podman rmi -f $image >/dev/null; }
+healed() {
+  for _ in $(seq 300); do answers && return; sleep 1; done
+  fail "jackett did not get its image back: $(status download-jackett reason)"
+}
 subjects() { git log -n $1 --format=%s; }
 in_switch() { for _ in $(seq 3000); do systemctl is-active -q erf-switch && return; sleep 0.2; done; fail "no switch started"; }
 platform() { nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: $1"; { nixos-rebuild switch --flake /etc/nixos#box 2>&1 || true; } | tail -n 1 | cut -c1-120; }
@@ -47,7 +54,7 @@ cd /etc/nixos
 jq "del(.apps.checkcrash, .apps.checkdeaf, .apps.checkplatform, .apps.checkprivate) | .apps.jackett = { enabled: false }" state.json > /tmp/state.json
 cp /tmp/state.json state.json
 git diff --quiet || git commit -qam "box: reset for checks/09"
-systemctl stop erf-check-registry 2>/dev/null || true
+systemctl stop erf-check-registry erf-check-dashboard 2>/dev/null || true
 rm -rf /var/lib/erf/apply/*.json /tmp/erf-registry /etc/containers/registries.conf.d/erf-check.conf /var/lib/erf/secrets/check
 EOF
   # Its rsync --delete drops the throwaway apps.
@@ -130,8 +137,7 @@ request remove '{"app":"jackett","enabled":false}'
 await remove applied
 ! systemctl cat erf-app-jackett.target >/dev/null 2>&1 || fail "removed jackett still has units"
 [ -d /data/apps/jackett/config ] || fail "removing jackett deleted its data"
-while systemctl is-active -q podman-prune || ! systemctl show -p ActiveState erf-apply | grep -q inactive; do sleep 0.2; done
-! podman images --format "{{.Repository}}" | grep -q jackett || fail "removing jackett kept its image"
+pruned
 request reinstall '{"app":"jackett","enabled":true}'
 await reinstall applied
 agree
@@ -174,11 +180,18 @@ while systemctl is-active -q erf-switch; do sleep 0.2; done
 exec 9>/run/nixos/switch-to-configuration.lock; flock 9
 await stuck failed
 grep -q "switch the box off and on again" <<<"$(status stuck reason)" || fail "wrong reason: $(status stuck reason)"
+# This change broke the dashboard itself, so ask a second one from the previous system.
+read -r bun api _ site < <(sed -n "s/^ExecStart=//p" $system/etc/systemd/system/erf-dashboard.service)
+systemd-run -q --collect --unit erf-check-dashboard --uid erf $bun $api 8099 $site
+stuck() { curl -s --retry 5 --retry-connrefused localhost:8099/api/apps | jq .stuck; }
+[ "$(stuck)" = true ] || fail "the dashboard does not say that the box is stuck"
 [ -e /var/lib/erf/inflight.json ] || fail "gave up on the rollback"
 exec 9>&-
 for _ in $(seq 240); do [ "$(status stuck state)" = reverted ] && break; sleep 1; done
 await stuck reverted
 [ "$(readlink -f /run/current-system)" = "$system" ] || fail "not back on the previous system after all"
+[ "$(stuck)" = false ] || fail "the dashboard still says that the box is stuck"
+systemctl stop erf-check-dashboard
 agree
 
 # An image that does not exist: noticed before anything changes.
@@ -245,11 +258,58 @@ await killed applied
 grep -q "resuming an interrupted apply" < <(journalctl -u erf-apply -o cat) || fail "the kill did not interrupt anything"
 answers || fail "jackett does not answer after a killed apply"
 agree
+
+# A prune that comes up during an apply waits for it: it would remove the download of an app that is not declared yet.
+request noprune '{"app":"jackett","enabled":false}'
+await noprune applied
+pruned
+request prune '{"app":"jackett","enabled":true}'
+until podman image exists $image; do sleep 0.05; done
+systemctl start --no-block podman-prune
+await prune applied
+agree
+
+# An image that is gone, as after booting an older system: downloaded again without anyone asking.
+while systemctl list-jobs | grep -q podman-prune; do sleep 0.2; done
+gone
+systemctl start erf-apply
+healed
+echo "ok: downloads a missing image"
 EOF
 if [ "$no_reboot" = --no-reboot ]; then
   echo "PASS, except reboots"
   exit
 fi
+
+box <<<"gone; sync"
+limactl stop erf >/dev/null 2>&1
+limactl start erf >/dev/null 2>&1
+box <<'EOF'
+healed
+echo "ok: downloads a missing image at boot"
+EOF
+
+# Power cuts right after a download, which must not leave a damaged image that counts as there.
+for moment in "sleep 0" "sleep 1" "sleep 3"; do
+  id=pull-$(date +%s)
+  { echo "id=$id moment='$moment'"; cat <<'EOF'; } | box
+request $id-off '{"app":"jackett","enabled":false}'
+await $id-off applied
+pruned
+request $id '{"app":"jackett","enabled":true}'
+until podman image exists $image; do sleep 0.05; done
+$moment
+EOF
+  limactl stop -f erf >/dev/null 2>&1
+  limactl start erf >/dev/null 2>&1
+  { echo "id=$id moment='$moment'"; cat <<'EOF'; } | box
+await $id applied
+answers || fail "jackett does not answer"
+podman system check || fail "a power cut damaged the image"
+agree
+echo "ok: power cut after a download ($moment)"
+EOF
+done
 
 # Power cuts at different moments of an apply. `limactl stop -f` drops whatever the guest had not written out yet.
 running=true

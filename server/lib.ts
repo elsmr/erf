@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 export const REQUESTS = "/run/erf/requests";
 export const STATUS = "/var/lib/erf/apply";
+export const INFLIGHT = "/var/lib/erf/inflight.json";
 
 export const readJson = <T>(path: string): T => JSON.parse(fs.readFileSync(path, "utf8"));
 

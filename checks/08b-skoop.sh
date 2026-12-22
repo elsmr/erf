@@ -30,6 +30,7 @@ curl -sf --retry 5 --retry-connrefused localhost/api/apps | grep -Eq '\"skoop\":
 pid=\$(podman inspect -f '{{.State.Pid}}' skoop)
 grep -q '/erf-app-skoop.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container pid \$pid in \$(cat /proc/\$pid/cgroup)\"; exit 1; }
 [ \"\$(stat -c %u /proc/\$pid)\" = 35700 ] || { echo 'FAIL: skoop runs as uid' \$(stat -c %u /proc/\$pid); exit 1; }
+grep -q '^NoNewPrivs:.*1' /proc/\$pid/status || { echo 'FAIL: skoop may gain privileges'; exit 1; }
 echo \"ok: skoop up as uid 35700, container in \$(cut -d: -f3 /proc/\$pid/cgroup)\"
 "
 

@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import { isIP } from "node:net";
 import { availableParallelism, networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
-import { answers, exec, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
+import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
 import {
   type Action,
   ACTIONS,
@@ -83,6 +83,15 @@ function diskUsage() {
 function isFull() {
   const { bavail, bsize } = fs.statfsSync("/");
   return bavail * bsize < MIN_FREE;
+}
+
+function isStuck() {
+  try {
+    return readJson<{ undoing?: unknown }>(INFLIGHT).undoing !== undefined;
+  } catch {
+    // Not there unless erf-apply is working on something.
+    return false;
+  }
 }
 
 const restarting = new Set<string>();
@@ -172,7 +181,13 @@ async function boxInfo(): Promise<BoxInfo> {
       failure: failure(last.get(id)),
     },
   ];
-  return { version, hostName, full: isFull(), apps: Object.fromEntries(Object.entries(apps).map(info)) };
+  return {
+    version,
+    hostName,
+    full: isFull(),
+    stuck: isStuck(),
+    apps: Object.fromEntries(Object.entries(apps).map(info)),
+  };
 }
 
 // --- changes ---
@@ -253,16 +268,17 @@ const isAllowedHost = (hostname: string) =>
 
 /** For people who got here by a name we can't trust, like the one their router made up. */
 function otherName() {
-  const url = `http://${readBox().names[1]}/`;
+  const { hostName, names } = readBox();
   const addresses = Object.entries(networkInterfaces())
     .filter(([name]) => !name.startsWith("podman"))
     .flatMap(([, addresses]) => addresses ?? [])
     .filter(({ family, internal }) => family === "IPv4" && !internal)
-    .map(({ address }) => `<a href="http://${address}/">http://${address}/</a>`);
-  const fallback = addresses.length > 0 ? `<p>If that doesn't open, use ${addresses.join(" or ")}.</p>` : "";
+    .map(({ address }) => address);
+  // No redirect: a device that can't find .local names would end up on an error, without the address.
+  const links = [names[1], ...addresses].map((name) => `<p><a href="http://${name}/">http://${name}/</a></p>`);
   return new Response(
-    `<!doctype html><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="3;url=${url}">
-<title>erf</title><p>Taking you to <a href="${url}">${url}</a>…</p>${fallback}`,
+    `<!doctype html><meta name="viewport" content="width=device-width"><title>${hostName}</title>
+<p>Open ${hostName} here; if the first link doesn't work, use the next:</p>${links.join("")}`,
     { status: 403, headers: { "content-type": TYPES[".html"]!, "cache-control": "no-store" } },
   );
 }

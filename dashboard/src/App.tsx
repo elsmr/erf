@@ -333,11 +333,12 @@ export default function App() {
 
   return (
     <div className="min-h-svh">
+      {box && <title>{box.hostName}</title>}
       <header className="sticky top-0 z-10 border-b bg-background/80 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-6">
           <div className="flex shrink-0 items-center gap-3 text-sm">
             <Mark />
-            <span className="font-medium">{box?.hostName ?? "erf"}</span>
+            <span className="font-medium">{box?.hostName}</span>
           </div>
           <div className="relative w-full min-w-0 max-w-64">
             <Input
@@ -359,6 +360,12 @@ export default function App() {
         {(offline || error) && (
           <p className="rounded-lg border border-red-500/40 px-5 py-3 text-sm text-red-400" role="alert">
             {offline ? `Can’t reach ${box?.hostName ?? "the box"}. Trying again…` : error}
+          </p>
+        )}
+        {box?.stuck && (
+          <p className="rounded-lg border border-amber-500/40 px-5 py-3 text-sm text-amber-500" role="alert">
+            Undoing a change on {box.hostName} hasn’t worked yet, so other changes have to wait. It keeps trying; switching
+            the box off and on again can help. If this message stays, ask whoever set up the box.
           </p>
         )}
         {box?.full && (
