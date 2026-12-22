@@ -10,7 +10,9 @@ export type ApplyStatus = {
   time: number;
   /** `reverted`: undone, the app is as before. `failed`: unhealthy, but the request changed nothing to undo. */
   state: "applying" | "applied" | "reverted" | "failed" | "rejected";
+  /** For the user. */
   reason?: string;
+  /** For the admin. */
   log?: string;
   /** Missing on rejected requests. */
   app?: string;

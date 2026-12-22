@@ -53,6 +53,13 @@ let
           readOnly = true;
           default = "${cfg.dataDir}/apps/${name}";
         };
+        images = mkOption {
+          type = types.listOf types.str;
+          readOnly = true;
+          default = lib.mapAttrsToList (
+            container: c: if imagesOf name ? ${container} then imageRef (imagesOf name).${container} else c.image
+          ) (containersOf name);
+        };
       };
     };
 

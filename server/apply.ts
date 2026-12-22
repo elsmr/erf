@@ -12,8 +12,9 @@ import { type AppPatch, type ApplyStatus, parseRequest, REQUEST_ID } from "./req
 
 type Conf = {
   dashboardPort: number;
-  platformUnits: string[];
-  apps: Record<string, { target: string; slice: string; port: number; path: string }>;
+  /** Unit that must be active -> what to tell the user when it is not. */
+  platformUnits: Record<string, string>;
+  apps: Record<string, { target: string; slice: string; images: string[]; port: number; path: string }>;
 };
 type Entry = AppPatch | undefined;
 type State = { version: number; apps: Record<string, AppPatch> };
@@ -91,7 +92,8 @@ async function wait(problem: () => Promise<string | null>, seconds: number): Pro
   }
 }
 
-const unitState = (unit: string) => output("systemctl", "show", "-p", "ActiveState", "--value", unit);
+const unitProperty = (unit: string, name: string) => output("systemctl", "show", "-p", name, "--value", unit);
+const unitState = (unit: string) => unitProperty(unit, "ActiveState");
 
 async function answers(port: number, path: string) {
   try {
@@ -216,9 +218,9 @@ async function build() {
 }
 
 async function platformProblem() {
-  const down = CONF.platformUnits.find((unit) => unitState(unit) !== "active");
-  if (down) return `${down} is not active`;
-  return (await answers(CONF.dashboardPort, "/apps.json")) ? null : "the dashboard does not answer";
+  const down = Object.entries(CONF.platformUnits).find(([unit]) => unitState(unit) !== "active");
+  if (down) return down[1];
+  return (await answers(CONF.dashboardPort, "/apps.json")) ? null : "the dashboard stopped answering";
 }
 
 async function switchTo(system: string) {
@@ -238,19 +240,30 @@ async function switchTo(system: string) {
   if (problem) throw new Failed(problem, log);
 }
 
+/** What to tell the user about an app that should run but does not answer. */
+async function diagnose(app: string) {
+  const { target, images, port } = specOf(app);
+  for (const image of images) {
+    if (!(await run("podman", "image", "exists", image)).ok) return "couldn't download the app";
+  }
+  const services = unitProperty(target, "Wants").split(" ").filter((unit) => unit.endsWith(".service"));
+  // A crash-looping service is active for a moment on every try.
+  const crashing = services.some((unit) => unitState(unit) !== "active" || Number(unitProperty(unit, "NRestarts")) > 1);
+  return crashing ? "the app keeps crashing" : `the app runs but doesn't answer on port ${port}`;
+}
+
 async function appFailure(app: string, entry: Entry, since: number): Promise<Failed | null> {
   const { target, port, path, slice } = specOf(app);
   // Blocks while images are pulled, bounded by the units' TimeoutStartSec.
   if (shouldRun(entry)) await run("systemctl", "start", target);
-  const problem = await wait(async () => {
+  const healthy = async () => {
     const active = unitState(target) === "active";
-    if (!shouldRun(entry)) return active ? `${target} is still active` : null;
-    if (!active) return `${target} is not active`;
-    return (await answers(port, path)) ? null : `port ${port} does not answer`;
-  }, APP_TIMEOUT);
-  if (!problem) return null;
+    return shouldRun(entry) ? active && (await answers(port, path)) : !active;
+  };
+  if (!(await wait(async () => ((await healthy()) ? null : "unhealthy"), APP_TIMEOUT))) return null;
+  const reason = shouldRun(entry) ? await diagnose(app) : "the app didn't stop";
   const log = output("journalctl", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`);
-  return new Failed(problem, log);
+  return new Failed(reason, log);
 }
 
 type Change = { app: string; before: Entry; wanted: AppPatch; message: string };

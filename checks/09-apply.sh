@@ -44,7 +44,7 @@ reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
 cd /etc/nixos
-jq "del(.apps.checkcrash, .apps.checkplatform) | .apps.jackett = { enabled: false }" state.json > /tmp/state.json
+jq "del(.apps.checkcrash, .apps.checkdeaf, .apps.checkplatform) | .apps.jackett = { enabled: false }" state.json > /tmp/state.json
 cp /tmp/state.json state.json
 git diff --quiet || git commit -qam "box: reset for checks/09"
 EOF
@@ -80,12 +80,14 @@ await start applied
 answers || fail "jackett does not answer after start"
 agree
 
-as_erf systemctl --no-ask-password restart erf-app-jackett.target || fail "erf may not restart an app"
-for denied in "stop erf-app-jackett.target" "restart erf-dashboard.service" "stop erf-apply.path"; do
+before=$(systemctl show -p InvocationID --value podman-jackett)
+as_erf systemctl --no-ask-password try-restart erf-app-jackett.target || fail "erf may not restart an app"
+[ "$(systemctl show -p InvocationID --value podman-jackett)" != "$before" ] || fail "try-restart did not restart jackett"
+for denied in "restart erf-app-jackett.target" "stop erf-app-jackett.target" "try-restart erf-dashboard.service" "start erf-apply.service"; do
   ! as_erf systemctl --no-ask-password $denied 2>/dev/null || fail "erf may $denied"
 done
 ! as_erf touch /etc/nixos/state.json 2>/dev/null || fail "erf may write /etc/nixos"
-echo "ok: erf may only restart apps and start erf-apply"
+echo "ok: erf may only try-restart apps"
 
 before=$(git rev-parse HEAD)
 request bad1 '{"app":"nope","enabled":true}'
@@ -101,19 +103,20 @@ agree
 EOF
 
 box <<'EOF'
-# app <id> <port> [extra attributes]
+# app <id> <port> <command> [extra attributes]
 app() {
   dir=/var/lib/erf-src/apps/$1; mkdir -p $dir
   cp /var/lib/erf-src/apps/jackett/icon.png $dir/
   echo "{ lib, ... }: {
-    virtualisation.oci-containers.containers.$1 = { image = \"unused\"; user = \"$((30000 + $2)):$((30000 + $2))\"; cmd = [ \"false\" ]; };
+    virtualisation.oci-containers.containers.$1 = { image = \"unused\"; user = \"$((30000 + $2)):$((30000 + $2))\"; cmd = [ $3 ]; };
     systemd.services.podman-$1.serviceConfig.Restart = lib.mkOverride 90 \"always\";
   }" > $dir/compose.nix
   echo "{ meta = { name = \"$1\"; description = \"\"; icon = ./icon.png; port = $2; }; compose = ./compose.nix;
-    images = { pkgs, ... }: { $1 = pkgs.dockerTools.buildLayeredImage { name = \"erf-check\"; contents = [ pkgs.busybox ]; }; }; $3 }" > $dir/default.nix
+    images = { pkgs, ... }: { $1 = pkgs.dockerTools.buildLayeredImage { name = \"erf-check\"; contents = [ pkgs.busybox ]; }; }; ${4:-} }" > $dir/default.nix
 }
-app checkcrash 9993 ""
-app checkplatform 9994 "module = { lib, ... }: { systemd.services.erf-dashboard.serviceConfig.ExecStart = lib.mkForce \"/run/current-system/sw/bin/false\"; };"
+app checkcrash 9993 '"false"'
+app checkdeaf 9995 '"sleep" "infinity"'
+app checkplatform 9994 '"false"' "module = { lib, ... }: { systemd.services.erf-dashboard.serviceConfig.ExecStart = lib.mkForce \"/run/current-system/sw/bin/false\"; };"
 
 # An app that is already broken blocks neither a stop nor an install of another one.
 jq '.apps.checkcrash = { enabled: true }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
@@ -131,25 +134,28 @@ request unjackett '{"app":"jackett","enabled":false}'
 await uncrash applied; await unjackett applied
 agree
 
-# One batch, one broken app: only that one is reverted. Without the path unit, so this also covers erf's start right.
+# One batch, two broken apps: only those are reverted.
 systemctl stop erf-apply.path
 request crash '{"app":"checkcrash","enabled":true}'
+request deaf '{"app":"checkdeaf","enabled":true}'
 request good '{"app":"jackett","enabled":true}'
-as_erf systemctl --no-ask-password start --no-block erf-apply.service || fail "erf may not start erf-apply"
-await crash reverted; await good applied
 systemctl start erf-apply.path
-[ "$(status crash reason)" = "port 9993 does not answer" ] || fail "wrong reason: $(status crash reason)"
-[ "$(subjects 3)" = 'Revert "checkcrash: enabled=true (by erf)"
+await crash reverted; await deaf reverted; await good applied
+[ "$(status crash reason)" = "the app keeps crashing" ] || fail "wrong reason: $(status crash reason)"
+[ "$(status deaf reason)" = "the app runs but doesn't answer on port 9995" ] || fail "wrong reason: $(status deaf reason)"
+[ "$(subjects 5)" = 'Revert "checkdeaf: enabled=true (by erf)"
+Revert "checkcrash: enabled=true (by erf)"
 jackett: enabled=true (by erf)
-checkcrash: enabled=true (by erf)' ] || fail "history is: $(subjects 3)"
+checkdeaf: enabled=true (by erf)
+checkcrash: enabled=true (by erf)' ] || fail "history is: $(subjects 5)"
 [ "$(jq -c .apps.checkcrash /etc/nixos/state.json)" = '{"enabled":false}' ] || fail "checkcrash not reverted in state.json"
-answers || fail "jackett was reverted along with checkcrash"
+answers || fail "jackett was reverted along with the broken apps"
 agree
 
 system=$(readlink -f /run/current-system)
 request platform '{"app":"checkplatform","enabled":true}'
 await platform reverted
-[ "$(status platform reason)" = "the dashboard does not answer" ] || fail "wrong reason: $(status platform reason)"
+[ "$(status platform reason)" = "the dashboard stopped answering" ] || fail "wrong reason: $(status platform reason)"
 [ "$(readlink -f /run/current-system)" = "$system" ] || fail "not back on the previous system"
 curl -sf -o /dev/null --retry 5 --retry-connrefused localhost/apps.json || fail "dashboard still down after rollback"
 agree
@@ -161,6 +167,7 @@ sed -i -E 's/sha256:[0-9a-f]{64}/sha256:'"$(printf '0%.0s' $(seq 64))"'/' /var/l
 platform "jackett with a digest that does not exist"
 request noimage '{"app":"jackett","enabled":true}'
 await noimage reverted
+[ "$(status noimage reason)" = "couldn't download the app" ] || fail "wrong reason: $(status noimage reason)"
 grep -qi "manifest\|initializing source" <<<"$(status noimage log)" || fail "log does not show the pull error: $(status noimage log)"
 agree
 EOF

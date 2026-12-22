@@ -11,9 +11,10 @@ let
   conf = pkgs.writeText "erf-apply.json" (
     builtins.toJSON {
       inherit (cfg) dashboardPort;
-      platformUnits = [ "${utils.escapeSystemdPath cfg.dataDir}.mount" ];
+      # Unit that must be active -> what its absence means to a user.
+      platformUnits."${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
       apps = lib.mapAttrs (_: app: {
-        inherit (app) target slice;
+        inherit (app) target slice images;
         inherit (app.meta) port path;
       }) cfg.apps;
     }
@@ -42,6 +43,7 @@ in
     path = [
       config.nix.package
       pkgs.gitMinimal
+      config.virtualisation.podman.package
     ];
     environment.HOME = "/root";
     serviceConfig = {
@@ -53,7 +55,7 @@ in
     };
   };
 
-  # A start request while the service is about to exit is lost; the path unit looks again once it has.
+  # Not started by the dashboard: a start while the service is about to exit would be lost, this looks again afterwards.
   systemd.paths.erf-apply = {
     wantedBy = [ "multi-user.target" ];
     pathConfig = {
@@ -63,12 +65,12 @@ in
   };
 
   security.polkit.enable = true;
+  # try-restart: a plain restart would also start an app that is meant to be stopped.
   security.polkit.extraConfig = ''
     polkit.addRule(function(action, subject) {
-      if (action.id != "org.freedesktop.systemd1.manage-units" || !subject.isInGroup("erf")) return;
-      var unit = action.lookup("unit"), verb = action.lookup("verb");
-      if (unit == "erf-apply.service" && verb == "start") return polkit.Result.YES;
-      if (/^erf-app-[a-z0-9]+\.target$/.test(unit) && verb == "restart") return polkit.Result.YES;
+      if (action.id == "org.freedesktop.systemd1.manage-units" && subject.isInGroup("erf")
+        && /^erf-app-[a-z0-9]+\.target$/.test(action.lookup("unit")) && action.lookup("verb") == "try-restart")
+        return polkit.Result.YES;
     });
   '';
 }
