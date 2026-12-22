@@ -15,11 +15,8 @@
   nix.settings.trusted-users = [ "@wheel" ];
   services.openssh.enable = true;
 
-  boot.loader.grub = {
-    device = "nodev";
-    efiSupport = true;
-    efiInstallAsRemovable = true;
-  };
+  # The image comes with GRUB; real boxes use systemd-boot.
+  boot.loader.systemd-boot.enable = true;
   fileSystems."/boot" = {
     device = "/dev/disk/by-label/ESP";
     fsType = "vfat";

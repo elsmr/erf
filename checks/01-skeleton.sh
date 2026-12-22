@@ -22,7 +22,10 @@ cp $repo/dev/lima-host.nix /etc/nixos/host.nix
 cd /etc/nixos
 nix flake update erf 2>&1 | tail -n 2
 git add -A && { git diff --cached --quiet || git commit -qm 'box: update erf'; }
-nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 5
+# The first switch replaces the image's GRUB, whose kernels would leave no room for a second one on the small ESP.
+install=\$([ -d /boot/loader/entries ] || echo --install-bootloader)
+nixos-rebuild switch \$install --flake /etc/nixos#box 2>&1 | tail -n 5
+[ -z \"\$install\" ] || rm -rf /boot/grub /boot/kernels
 
 findmnt -no FSTYPE,OPTIONS /data | grep -q '^ext4 .*prjquota' || { echo 'FAIL: /data is not ext4 with prjquota'; exit 1; }
 findmnt -T $repo -t virtiofs >/dev/null || { echo 'FAIL: repo mount lost on switch'; exit 1; }

@@ -42,12 +42,15 @@ let
   };
 in
 {
-  imports = [ ./apps.nix ];
+  imports = [
+    ./apps.nix
+    ./apply.nix
+  ];
 
   options.erf = {
     stateFile = lib.mkOption {
       type = lib.types.path;
-      description = "state.json owned by the dashboard; the only file it writes.";
+      description = "state.json, the apps' desired state; only erf-apply writes it.";
     };
     state = lib.mkOption {
       type = lib.types.attrs;
@@ -112,10 +115,15 @@ in
     nix.optimise.automatic = lib.mkDefault true;
     hardware.enableRedistributableFirmware = lib.mkDefault true;
 
-    nix.settings.experimental-features = [
-      "nix-command"
-      "flakes"
-    ];
+    nix.settings = {
+      experimental-features = [
+        "nix-command"
+        "flakes"
+      ];
+      # Nix does not fsync what it builds here: a power cut left the new system registered as valid with an empty init,
+      # so it could neither boot nor be rebuilt. fsync-store-paths does not cover local builds.
+      sync-before-registering = true;
+    };
     environment.systemPackages = [ pkgs.gitMinimal ];
   };
 }

@@ -1,0 +1,37 @@
+// The contract between the dashboard's API, which queues requests, and erf-apply, which carries them out as root.
+// Spool: write /run/erf/requests/.<id>.tmp, then rename it to <id>.json. Result: /var/lib/erf/apply/<id>.json.
+
+export type AppPatch = { enabled?: boolean; running?: boolean };
+export type AppRequest = AppPatch & { app: string };
+
+export type ApplyStatus = {
+  id: string;
+  /** Unix seconds. */
+  time: number;
+  /** `reverted`: undone, the app is as before. `failed`: unhealthy, but the request changed nothing to undo. */
+  state: "applying" | "applied" | "reverted" | "failed" | "rejected";
+  reason?: string;
+  log?: string;
+  /** Missing on rejected requests. */
+  app?: string;
+  patch?: AppPatch;
+  by?: string;
+};
+
+export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/** Throws on anything but a known app plus at least one of the two booleans. */
+export function parseRequest(raw: string, isKnownApp: (app: string) => boolean): AppRequest {
+  const body: unknown = JSON.parse(raw);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new Error("not an object");
+  const { app, ...patch } = body as Record<string, unknown>;
+  if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
+  const keys = Object.keys(patch);
+  if (keys.length === 0 || !keys.every((key) => key === "enabled" || key === "running")) {
+    throw new Error("expected app plus enabled and/or running");
+  }
+  if (!Object.values(patch).every((value) => typeof value === "boolean")) {
+    throw new Error("enabled and running must be booleans");
+  }
+  return { app, ...patch };
+}

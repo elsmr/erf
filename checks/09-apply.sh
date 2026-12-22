@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Drives app changes through erf-apply in the Lima box as the unprivileged `erf` user: install, stop, start, invalid
+# requests, broken apps, a broken platform, and an apply killed or powered off halfway. Restarts the VM and cuts its
+# power several times, unless given `--no-reboot`.
+set -euo pipefail
+no_reboot=${1:-}
+repo=$(cd "$(dirname "$0")/.." && pwd)
+
+lib='
+set -euo pipefail
+PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin
+fail() { echo "FAIL: $1"; journalctl -u erf-apply -n 40 --no-pager -o cat; exit 1; }
+git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "$@"; }
+as_erf() { runuser -u erf -- "$@"; }
+# request <id> <json>
+request() {
+  as_erf sh -c "printf %s \"\$2\" > /run/erf/requests/.\$1.tmp && mv /run/erf/requests/.\$1.tmp /run/erf/requests/\$1.json" - "$1" "$2"
+}
+status() { jq -r ".$2 // empty" /var/lib/erf/apply/$1.json 2>/dev/null || true; }
+# await <id> <state>
+await() {
+  for _ in $(seq 1200); do
+    case $(status $1 state) in ""|applying) sleep 1 ;; *) break ;; esac
+  done
+  [ "$(status $1 state)" = "$2" ] || fail "request $1 is \"$(status $1 state)\" ($(status $1 reason)), expected $2"
+  echo "ok: $1 $2 $(status $1 reason)"
+}
+# state.json = HEAD = running system = boot default
+agree() {
+  while [ -e /var/lib/erf/inflight.json ]; do sleep 1; done
+  git diff --quiet HEAD -- state.json || fail "state.json differs from HEAD"
+  want=$(nix build --no-link --print-out-paths "git+file:///etc/nixos?rev=$(git rev-parse HEAD)#nixosConfigurations.box.config.system.build.toplevel" 2>/dev/null)
+  [ "$(readlink -f /run/current-system)" = "$want" ] || fail "running system is not HEAD"
+  [ "$(readlink -f /nix/var/nix/profiles/system)" = "$want" ] || fail "system profile is not HEAD"
+}
+active() { systemctl is-active -q erf-app-$1.target; }
+answers() { curl -so /dev/null -f localhost:9117; }
+subjects() { git log -n $1 --format=%s; }
+in_switch() { for _ in $(seq 300); do systemctl is-active -q erf-switch && return; sleep 0.2; done; fail "no switch started"; }
+platform() { nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: $1"; { nixos-rebuild switch --flake /etc/nixos#box 2>&1 || true; } | tail -n 1 | cut -c1-120; }
+'
+box() { limactl shell --workdir / erf -- sudo bash -c "$lib$(cat)"; }
+reset() {
+  box <<'EOF'
+for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
+cd /etc/nixos
+jq "del(.apps.checkcrash, .apps.checkplatform) | .apps.jackett = { enabled: false }" state.json > /tmp/state.json
+cp /tmp/state.json state.json
+git diff --quiet || git commit -qam "box: reset for checks/09"
+EOF
+  # Its rsync --delete drops the throwaway apps.
+  out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
+}
+reset
+trap reset EXIT
+
+box <<'EOF'
+rm -f /var/lib/erf/apply/*.json
+request install '{"app":"jackett","enabled":true,"running":true}'
+await install applied
+answers || fail "jackett does not answer"
+[ "$(subjects 1)" = "jackett: enabled=true, running=true (by erf)" ] || fail "commit is \"$(subjects 1)\""
+agree
+request stop '{"app":"jackett","running":false}'
+await stop applied
+! active jackett || fail "jackett still active after stop"
+agree
+EOF
+
+if [ "$no_reboot" != --no-reboot ]; then
+  limactl stop erf >/dev/null 2>&1
+  limactl start erf >/dev/null 2>&1
+fi
+box <<'EOF'
+systemctl is-system-running --wait >/dev/null || true
+! active jackett || fail "stopped jackett came back"
+agree
+request start '{"app":"jackett","running":true}'
+await start applied
+answers || fail "jackett does not answer after start"
+agree
+
+as_erf systemctl --no-ask-password restart erf-app-jackett.target || fail "erf may not restart an app"
+for denied in "stop erf-app-jackett.target" "restart erf-dashboard.service" "stop erf-apply.path"; do
+  ! as_erf systemctl --no-ask-password $denied 2>/dev/null || fail "erf may $denied"
+done
+! as_erf touch /etc/nixos/state.json 2>/dev/null || fail "erf may write /etc/nixos"
+echo "ok: erf may only restart apps and start erf-apply"
+
+before=$(git rev-parse HEAD)
+request bad1 '{"app":"nope","enabled":true}'
+request bad2 '{"app":"jackett","enabled":true,"image":"x"}'
+request bad3 '{"app":"jackett","enabled":"yes"}'
+request bad4 '{"app":'
+as_erf ln -s /etc/shadow /run/erf/requests/bad5.json
+for id in bad1 bad2 bad3 bad4 bad5; do await $id rejected; done
+[ "$(git rev-parse HEAD)" = "$before" ] || fail "an invalid request was committed"
+for _ in $(seq 10); do [ -z "$(ls -A /run/erf/requests)" ] && break; sleep 1; done
+[ -z "$(ls -A /run/erf/requests)" ] || fail "spool not emptied"
+agree
+EOF
+
+box <<'EOF'
+# app <id> <port> [extra attributes]
+app() {
+  dir=/var/lib/erf-src/apps/$1; mkdir -p $dir
+  cp /var/lib/erf-src/apps/jackett/icon.png $dir/
+  echo "{ lib, ... }: {
+    virtualisation.oci-containers.containers.$1 = { image = \"unused\"; user = \"$((30000 + $2)):$((30000 + $2))\"; cmd = [ \"false\" ]; };
+    systemd.services.podman-$1.serviceConfig.Restart = lib.mkOverride 90 \"always\";
+  }" > $dir/compose.nix
+  echo "{ meta = { name = \"$1\"; description = \"\"; icon = ./icon.png; port = $2; }; compose = ./compose.nix;
+    images = { pkgs, ... }: { $1 = pkgs.dockerTools.buildLayeredImage { name = \"erf-check\"; contents = [ pkgs.busybox ]; }; }; $3 }" > $dir/default.nix
+}
+app checkcrash 9993 ""
+app checkplatform 9994 "module = { lib, ... }: { systemd.services.erf-dashboard.serviceConfig.ExecStart = lib.mkForce \"/run/current-system/sw/bin/false\"; };"
+
+# An app that is already broken blocks neither a stop nor an install of another one.
+jq '.apps.checkcrash = { enabled: true }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+platform "add check apps, checkcrash broken"
+request remove '{"app":"jackett","enabled":false}'
+await remove applied
+! systemctl cat erf-app-jackett.target >/dev/null 2>&1 || fail "removed jackett still has units"
+[ -d /data/apps/jackett/config ] || fail "removing jackett deleted its data"
+request reinstall '{"app":"jackett","enabled":true}'
+await reinstall applied
+agree
+
+request uncrash '{"app":"checkcrash","enabled":false}'
+request unjackett '{"app":"jackett","enabled":false}'
+await uncrash applied; await unjackett applied
+agree
+
+# One batch, one broken app: only that one is reverted. Without the path unit, so this also covers erf's start right.
+systemctl stop erf-apply.path
+request crash '{"app":"checkcrash","enabled":true}'
+request good '{"app":"jackett","enabled":true}'
+as_erf systemctl --no-ask-password start --no-block erf-apply.service || fail "erf may not start erf-apply"
+await crash reverted; await good applied
+systemctl start erf-apply.path
+[ "$(status crash reason)" = "port 9993 does not answer" ] || fail "wrong reason: $(status crash reason)"
+[ "$(subjects 3)" = 'Revert "checkcrash: enabled=true (by erf)"
+jackett: enabled=true (by erf)
+checkcrash: enabled=true (by erf)' ] || fail "history is: $(subjects 3)"
+[ "$(jq -c .apps.checkcrash /etc/nixos/state.json)" = '{"enabled":false}' ] || fail "checkcrash not reverted in state.json"
+answers || fail "jackett was reverted along with checkcrash"
+agree
+
+system=$(readlink -f /run/current-system)
+request platform '{"app":"checkplatform","enabled":true}'
+await platform reverted
+[ "$(status platform reason)" = "the dashboard does not answer" ] || fail "wrong reason: $(status platform reason)"
+[ "$(readlink -f /run/current-system)" = "$system" ] || fail "not back on the previous system"
+curl -sf -o /dev/null --retry 5 --retry-connrefused localhost/apps.json || fail "dashboard still down after rollback"
+agree
+
+# An image that does not exist.
+request drop '{"app":"jackett","enabled":false}'
+await drop applied
+sed -i -E 's/sha256:[0-9a-f]{64}/sha256:'"$(printf '0%.0s' $(seq 64))"'/' /var/lib/erf-src/apps/jackett/compose.nix
+platform "jackett with a digest that does not exist"
+request noimage '{"app":"jackett","enabled":true}'
+await noimage reverted
+grep -qi "manifest\|initializing source" <<<"$(status noimage log)" || fail "log does not show the pull error: $(status noimage log)"
+agree
+EOF
+reset
+
+box <<'EOF'
+request killed '{"app":"jackett","enabled":true}'
+in_switch
+systemctl kill -s KILL erf-apply.service
+[ "$(status killed state)" = applying ] || fail "status is \"$(status killed state)\" right after the kill"
+await killed applied
+grep -q "resuming an interrupted apply" < <(journalctl -u erf-apply -o cat) || fail "the kill did not interrupt anything"
+answers || fail "jackett does not answer after a killed apply"
+agree
+EOF
+if [ "$no_reboot" = --no-reboot ]; then
+  echo "PASS, except reboots"
+  exit
+fi
+
+# Power cuts at different moments of an apply. `limactl stop -f` drops whatever the guest had not written out yet.
+running=true
+for moment in in_switch "sleep 0" "sleep 2" "sleep 4" "sleep 6" "sleep 8" "sleep 11" in_switch; do
+  [ $running = true ] && running=false || running=true
+  vars="id=cut-$(date +%s) running=$running moment='$moment'"
+  { echo "$vars"; cat <<'EOF'; } | box
+request $id "{\"app\":\"jackett\",\"running\":$running}"
+until [ -n "$(status $id state)" ]; do sleep 0.1; done
+$moment
+EOF
+  limactl stop -f erf >/dev/null 2>&1
+  limactl start erf >/dev/null 2>&1
+  { echo "$vars"; cat <<'EOF'; } | box
+await $id applied
+interrupted=$(grep -c "resuming an interrupted apply" < <(journalctl -b -u erf-apply -o cat) || true)
+[ "$moment" != in_switch ] || [ "$interrupted" = 1 ] || fail "the power cut did not interrupt anything"
+git fsck --no-dangling >/dev/null 2>&1 || fail "the repo is damaged"
+nix store verify --no-trust --recursive /run/current-system 2>/dev/null || fail "the running system is damaged"
+if $running; then answers || fail "jackett does not answer"; else ! active jackett || fail "jackett runs although it was stopped"; fi
+agree
+echo "ok: power cut ($moment), interrupted: $interrupted"
+EOF
+done
+echo PASS
