@@ -15,7 +15,7 @@ let
   );
 
   appOptions =
-    { name, ... }:
+    { name, config, ... }:
     {
       options = {
         meta = {
@@ -46,7 +46,8 @@ let
         slice = mkOption {
           type = types.str;
           readOnly = true;
-          default = "erf-app-${name}.slice";
+          default =
+            if config.driver == "realm" then "user-${toString config.uid}.slice" else "erf-app-${name}.slice";
         };
         dataDir = mkOption {
           type = types.str;
@@ -94,8 +95,11 @@ let
       };
     };
 
+  isRealm = id: (catalog.${id}.driver or "podman") == "realm";
   # Evaluated lazily: only enabled apps are ever forced past their top-level keys.
-  generated = lib.mapAttrs (_: app: import app.compose { inherit config lib pkgs; }) catalog;
+  generated = lib.mapAttrs (_: app: import app.compose { inherit config lib pkgs; }) (
+    lib.filterAttrs (id: _: !isRealm id) catalog
+  );
   containersOf = id: generated.${id}.virtualisation.oci-containers.containers or { };
 
   # Images built by dockerTools instead of pulled: container name -> image.
@@ -240,10 +244,24 @@ in
   config = lib.mkMerge (
     [
       {
-        erf.apps = lib.mapAttrs (_: app: {
-          inherit (app) meta;
-          login = app.login or null;
-        }) catalog;
+        erf.apps = lib.mapAttrs (
+          id: app:
+          {
+            inherit (app) meta;
+            login = app.login or null;
+          }
+          # What realms.nix and egress.nix know about.
+          // lib.optionalAttrs (isRealm id) (
+            {
+              source = ../apps + "/${id}";
+            }
+            // removeAttrs app [
+              "meta"
+              "login"
+              "uid"
+            ]
+          )
+        ) catalog;
 
         assertions =
           lib.mapAttrsToList (id: app: {
@@ -364,6 +382,6 @@ in
         };
       }
     ]
-    ++ map appConfig (lib.attrNames catalog)
+    ++ map appConfig (lib.filter (id: !isRealm id) (lib.attrNames catalog))
   );
 }

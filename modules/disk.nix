@@ -39,15 +39,7 @@
         };
         data = {
           size = "100%";
-          content = {
-            type = "filesystem";
-            format = "ext4";
-            mountpoint = config.erf.dataDir;
-            # Project quotas give per-app disk usage per directory without walking files.
-            extraArgs = [ "-L" "erf-data" "-O" "quota,project" ];
-            # nofail: a missing data disk stops apps (RequiresMountsFor) instead of stranding the box in emergency mode.
-            mountOptions = [ "prjquota" "noatime" "nofail" ];
-          };
+          content = import ./data-disk.nix config.erf.dataDir;
         };
       };
     };

@@ -5,5 +5,7 @@
     icon = ./icon.png;
     port = 9117;
   };
-  compose = ./compose.nix;
+  driver = "realm";
+  # Torrent sites, whichever the family picks.
+  network.internet = true;
 }

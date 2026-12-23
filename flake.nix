@@ -48,10 +48,14 @@
         installer = ./modules/installer.nix;
         lima = {
           imports = [
+            disko.nixosModules.disko
             nixos-lima.nixosModules.lima
             ./modules/lima.nix
           ];
-          system.extraDependencies = [ nixos-lima.outPath ];
+          system.extraDependencies = [
+            disko.outPath
+            nixos-lima.outPath
+          ];
         };
       };
 

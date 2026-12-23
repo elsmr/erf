@@ -29,7 +29,10 @@ in
   imports = [
     ./apps.nix
     ./apply.nix
+    ./backup.nix
+    ./egress.nix
     ./network.nix
+    ./realms.nix
   ];
 
   options.erf = {
@@ -163,7 +166,7 @@ in
       };
     };
 
-    # Reading project quotas takes CAP_SYS_ADMIN, which the dashboard must not have.
+    # Reading quotas takes CAP_SYS_ADMIN, which the dashboard must not have. "#<uid>,,,<KiB>", as repquota prints it.
     systemd.services.erf-disk-usage = {
       unitConfig.RequiresMountsFor = cfg.dataDir;
       serviceConfig = {
@@ -172,7 +175,8 @@ in
         LogLevelMax = "warning";
       };
       script = ''
-        ${pkgs.quota}/bin/repquota -Pn -O csv ${cfg.dataDir} > /run/erf/disk.csv.tmp
+        ${pkgs.btrfs-progs}/bin/btrfs qgroup show --kbytes ${cfg.dataDir} |
+          ${pkgs.gawk}/bin/awk 'sub("^1/", "", $1) { print "#" $1 ",,," int($2) }' > /run/erf/disk.csv.tmp
         mv /run/erf/disk.csv.tmp /run/erf/disk.csv
       '';
     };

@@ -1,17 +1,17 @@
 # From skoop's compose.yml (skoop service). Relative volumes resolve to /data/apps/skoop.
-# Regenerate compose.nix with dev/compose2nix.sh after editing.
 name: skoop
 services:
   skoop:
     image: docker.io/elsmr/skoop:0.4.0@sha256:42ef36777bfb7c0041178fa15f8e2995aa456444d4b16d48bfbd441acae340e9
-    container_name: skoop
     restart: unless-stopped
-    # Dedicated to this app: 30000 + port, outside the ids NixOS gives to people.
-    user: "35700:35700"
+    # Root in the realm is the app's own user on the box.
+    user: "0:0"
     # mDNS needs it: the TV app finding Skoop, Skoop finding Chromecasts.
     network_mode: host
     # Skoop announces <hostname>.local with its own idea of the addresses; that must not be the box's name.
     hostname: skoop
+    # Transcoding on the graphics chip.
+    devices: ["/dev/dri:/dev/dri"]
     environment:
       SKOOP_LIBRARY__MOVIES: /media/Movies
       SKOOP_LIBRARY__SERIES: /media/Series

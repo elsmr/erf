@@ -8,6 +8,15 @@ export const REQUESTS = "/run/erf/requests";
 export const STATUS = "/var/lib/erf/apply";
 export const INFLIGHT = "/var/lib/erf/inflight.json";
 
+/** Written by compose.ts, downloaded by apply.ts. */
+export type RealmImage = {
+  image: string;
+  /** Only when the app insists on one. */
+  platform?: string;
+  /** The service to build it from, instead of downloading it. */
+  build?: string;
+};
+
 export const readJson = <T>(path: string): T => JSON.parse(fs.readFileSync(path, "utf8"));
 
 /** Oldest first. */

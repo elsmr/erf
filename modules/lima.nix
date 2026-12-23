@@ -29,13 +29,15 @@
     fsType = "ext4";
     options = [ "noatime" ];
   };
-  fileSystems.${config.erf.dataDir} = {
-    device = "/dev/disk/by-label/erf-data";
-    fsType = "ext4";
-    options = [
-      "prjquota"
-      "noatime"
-      "nofail"
-    ];
+  disko.devices.disk.data = {
+    type = "disk";
+    device = "/dev/vdb";
+    content = {
+      type = "gpt";
+      partitions.data = {
+        size = "100%";
+        content = import ./data-disk.nix config.erf.dataDir;
+      };
+    };
   };
 }

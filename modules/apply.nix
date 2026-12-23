@@ -13,7 +13,7 @@ let
       inherit (cfg) dashboardPort;
       # Unit that must be active -> what its absence means to a user.
       platformUnits."${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
-      apps = lib.mapAttrs (_: app: {
+      apps = lib.mapAttrs (id: app: {
         inherit (app)
           target
           slice
@@ -21,11 +21,25 @@ let
           login
           ;
         inherit (app.meta) port path;
+        realm =
+          if app.driver == "realm" then
+            {
+              inherit (app) uid dataDir;
+              user = "erf-${id}";
+              # What its Docker, and nothing else, talks to the network as; see egress.nix.
+              engineGid = app.subidBase + 65534;
+              compose = "${app.compose}";
+            }
+          else
+            null;
       }) cfg.apps;
     }
   );
 in
 {
+  # For erf-apply of the previous system: what an update brings, before switching to it.
+  environment.etc."erf/apply.json".source = conf;
+
   # What the dashboard's API runs as. Not a DynamicUser: polkit needs to resolve its groups.
   users.users.erf = {
     isSystemUser = true;
@@ -52,8 +66,17 @@ in
       config.nix.package
       pkgs.gitMinimal
       config.virtualisation.podman.package
+      pkgs.btrfs-progs
+      pkgs.docker-client
+      pkgs.docker-compose
+      pkgs.nftables
+      pkgs.util-linux
     ];
-    environment.HOME = "/root";
+    environment = {
+      HOME = "/root";
+      # For apps that are built on the box.
+      DOCKER_PLUGINS = "${pkgs.docker-buildx}/libexec/docker/cli-plugins";
+    };
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "${lib.getExe pkgs.bun} ${../server}/apply.ts ${conf}";
@@ -70,7 +93,11 @@ in
     wantedBy = [ "multi-user.target" ];
     pathConfig = {
       PathExistsGlob = "/run/erf/requests/*.json";
-      PathExists = "/var/lib/erf/inflight.json";
+      PathExists = [
+        "/var/lib/erf/inflight.json"
+        # Made by the admin or a timer: fetch a new version of the platform and its apps.
+        "/var/lib/erf/update"
+      ];
     };
   };
 

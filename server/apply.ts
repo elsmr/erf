@@ -9,7 +9,7 @@ import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { answers, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
+import { answers, INFLIGHT, jsonFiles, readJson, type RealmImage, REQUESTS, STATUS, wait } from "./lib.ts";
 import { ACTIONS, type AppPatch, type ApplyStatus, parseRequest, REQUEST_ID } from "./request.ts";
 
 type Conf = {
@@ -25,6 +25,16 @@ type App = {
   login: { registry: string; username: string; passwordFile: string } | null;
   port: number;
   path: string;
+  realm: Realm | null;
+};
+/** An app with its own Docker; see realms.nix. */
+type Realm = {
+  uid: number;
+  user: string;
+  dataDir: string;
+  engineGid: number;
+  /** Output of compose.ts. */
+  compose: string;
 };
 type Entry = AppPatch | undefined;
 type State = { version: number; apps: Record<string, AppPatch> };
@@ -35,6 +45,8 @@ type Job = {
   commit: string;
   system: string;
   requests: Claimed[];
+  /** A new version of the platform instead of requests; with the apps that worked before it. */
+  update?: { id: string; healthy: string[] };
   /** Why the change is being undone, when undoing it failed too: from then on only that is retried. */
   undoing?: { reason: string; log: string };
 };
@@ -43,6 +55,7 @@ const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
+const UPDATE = "/var/lib/erf/update";
 const PROFILES = "/nix/var/nix/profiles";
 
 const PLATFORM_TIMEOUT = 90;
@@ -70,7 +83,7 @@ const stepFailed = (reason: string, log: string) =>
 
 const now = () => Math.floor(Date.now() / 1000);
 const unique = <T>(values: T[]) => [...new Set(values)];
-const specOf = (app: string) => CONF.apps[app]!;
+const specOf = (app: string, conf = CONF) => conf.apps[app]!;
 
 /** Echoes output to the journal; resolves to success and the last lines. */
 function run(command: string, ...args: string[]): Promise<{ ok: boolean; log: string }> {
@@ -153,6 +166,26 @@ function keptSystem() {
     : fs.realpathSync(join(PROFILES, "system"));
 }
 
+const isHealthy = async (app: string) =>
+  shouldRun(stateAt("HEAD").apps[app]) && (await appFailure(app, { enabled: true, running: true }, now(), CONF, 1)) === null;
+
+async function claimUpdate(): Promise<Job | null> {
+  if (!fs.existsSync(UPDATE)) return null;
+  const apps = Object.keys(CONF.apps);
+  const healthy = await Promise.all(apps.map(isHealthy));
+  const job: Job = {
+    attempt: 0,
+    started: now(),
+    commit: git("rev-parse", "HEAD"),
+    system: keptSystem(),
+    requests: [],
+    update: { id: `update-${now()}`, healthy: apps.filter((_, index) => healthy[index]) },
+  };
+  write(INFLIGHT, job);
+  fs.rmSync(UPDATE);
+  return job;
+}
+
 /** Moves everything queued into INFLIGHT; null if there is nothing valid to do. */
 function claim(): Job | null {
   const files = jsonFiles(REQUESTS);
@@ -219,7 +252,8 @@ async function build() {
   const source = `git+file://${REPO}?rev=${git("rev-parse", "HEAD")}`;
   const attribute = "nixosConfigurations.box.config.system.build.toplevel";
   const { ok, log } = await run("nix", "build", "--out-link", NEXT, `${source}#${attribute}`);
-  if (!ok) throw stepFailed(TROUBLE, log);
+  // compose.ts refused an app.
+  if (!ok) throw stepFailed(/\berf: (\S+ can't be installed: .*)/.exec(log)?.[1] ?? TROUBLE, log);
   return fs.realpathSync(NEXT);
 }
 
@@ -261,16 +295,117 @@ const signedInFailure = (log: string) =>
     ? new Failed("the sign-in to download this app no longer works; ask whoever set up the box", log)
     : stepFailed(NO_DOWNLOAD, log);
 
-async function missingImages(app: string) {
-  const { images } = specOf(app);
+/** A command inside an app's realm, as its user. */
+const inRealm = ({ uid, user }: Realm, env: Record<string, string>, ...command: string[]) => {
+  const all = { DOCKER_HOST: `unix:///run/user/${uid}/docker.sock`, DOCKER_CONFIG: `/run/user/${uid}/cli`, ...env };
+  return run("runuser", "-u", user, "--", "env", ...Object.entries(all).map(([name, value]) => `${name}=${value}`), ...command);
+};
+
+async function startEngine({ uid }: Realm) {
+  const { ok, log } = await run("systemctl", "start", `user@${uid}.service`);
+  if (!ok) throw new Failed(TROUBLE, log);
+}
+
+const realmImages = ({ compose }: Realm) => readJson<RealmImage[]>(join(compose, "images.json"));
+
+const inspects = async (realm: Realm, image: string) => (await inRealm(realm, {}, "docker", "image", "inspect", "-f", "{{.Id}}", image)).ok;
+
+/** Lets something of the app on the internet for as long as `work` takes. */
+async function online<T>(set: "downloading" | "building", id: number, work: () => Promise<T>) {
+  const element = ["element", "inet", "erf", set];
+  await run("nft", "add", ...element, `{ ${id} timeout ${DOWNLOAD_TIMEOUT}s }`);
+  try {
+    return await work();
+  } finally {
+    await run("nft", "delete", ...element, `{ ${id} }`);
+  }
+}
+
+/** Docker's image store does not survive a power cut during a download, so keep a snapshot; realms.nix goes back to it. */
+async function downloadToRealm(realm: Realm, login: App["login"], missing: string[]): Promise<Failed | null> {
+  const [store, before] = [join(realm.dataDir, "docker"), join(realm.dataDir, "docker.before")];
+  const snapshot = fs.existsSync(before) ? { ok: true, log: "" } : await run("btrfs", "subvolume", "snapshot", store, before);
+  if (!snapshot.ok) throw stepFailed(TROUBLE, snapshot.log);
+  // Readable by the app's user only, and only now: the sign-in never gets into its realm's files.
+  const auth = `/run/erf/auth-${realm.uid}`;
+  try {
+    fs.mkdirSync(auth, { mode: 0o700, recursive: true });
+    const plugins = { cliPluginsExtraDirs: [process.env.DOCKER_PLUGINS] };
+    fs.writeFileSync(join(auth, "config.json"), JSON.stringify(plugins));
+    if (login) {
+      if (!fs.existsSync(login.passwordFile)) {
+        return new Failed("this app needs a sign-in to download; ask whoever set up the box", `${login.passwordFile} is missing`);
+      }
+      const registry = login.registry === "docker.io" ? "https://index.docker.io/v1/" : login.registry;
+      const token = Buffer.from(`${login.username}:${fs.readFileSync(login.passwordFile, "utf8").trim()}`).toString("base64");
+      fs.writeFileSync(join(auth, "config.json"), JSON.stringify({ ...plugins, auths: { [registry]: { auth: token } } }));
+    }
+    for (const path of [auth, join(auth, "config.json")]) fs.chownSync(path, realm.uid, realm.uid);
+    for (const { image, platform, build } of realmImages(realm).filter(({ image }) => missing.includes(image))) {
+      const pull = ["docker", "pull", "--quiet", ...(platform ? ["--platform", platform] : []), image];
+      const compose = ["docker-compose", "--project-directory", realm.dataDir, "-f", join(realm.compose, "compose.json")];
+      const { ok, log } = await (build
+        ? online("building", realm.uid, () =>
+            online("downloading", realm.engineGid, () =>
+              inRealm(realm, { DOCKER_CONFIG: auth }, "timeout", String(DOWNLOAD_TIMEOUT), ...compose, "build", build),
+            ),
+          )
+        : online("downloading", realm.engineGid, () =>
+            inRealm(realm, { DOCKER_CONFIG: auth }, "timeout", String(DOWNLOAD_TIMEOUT), ...pull),
+          ));
+      if (!ok) return login ? signedInFailure(log) : stepFailed(NO_DOWNLOAD, log);
+    }
+    // Docker does not wait for all of it to be on disk; the snapshot may only go once it is.
+    await run("btrfs", "filesystem", "sync", realm.dataDir);
+    return null;
+  } finally {
+    fs.rmSync(auth, { recursive: true, force: true });
+    await run("btrfs", "subvolume", "delete", before);
+  }
+}
+
+/** Frees what only the previous version used. Never before the new one is healthy: an undo should not need a download. */
+async function pruneRealm(app: string, conf = CONF) {
+  const { realm } = specOf(app, conf);
+  if (!realm) return;
+  await inRealm(realm, {}, "docker", "image", "prune", "--all", "--force");
+  await inRealm(realm, {}, "docker", "builder", "prune", "--all", "--force");
+}
+
+/** A removed app keeps its data, not its images. */
+async function clearRealm(app: string) {
+  const { realm } = specOf(app);
+  if (!realm) return;
+  await run("systemctl", "stop", `user@${realm.uid}.service`);
+  await run("btrfs", "subvolume", "delete", join(realm.dataDir, "docker"));
+}
+
+/** After an install that failed: the images stay, a second try may be all it takes; its containers would come back. */
+async function abandonRealm(app: string) {
+  const { realm } = specOf(app);
+  if (!realm) return;
+  await startEngine(realm);
+  await inRealm(realm, {}, "sh", "-c", "docker ps --all --quiet | xargs --no-run-if-empty docker rm --force");
+  await run("systemctl", "stop", `user@${realm.uid}.service`);
+}
+
+async function missingImages(app: string, conf = CONF) {
+  const { images, realm } = specOf(app, conf);
+  if (realm) {
+    await startEngine(realm);
+    const wanted = realmImages(realm).map(({ image }) => image);
+    const present = await Promise.all(wanted.map((image) => inspects(realm, image)));
+    return wanted.filter((_, index) => !present[index]);
+  }
   const present = await Promise.all(images.map(async (image) => (await run("podman", "image", "exists", image)).ok));
   return images.filter((_, index) => !present[index]);
 }
 
-async function downloadFailure(app: string): Promise<Failed | null> {
-  const { login } = specOf(app);
-  const missing = await missingImages(app);
+async function downloadFailure(app: string, conf = CONF): Promise<Failed | null> {
+  const { login, realm } = specOf(app, conf);
+  const missing = await missingImages(app, conf);
   if (missing.length === 0) return null;
+  if (realm) return downloadToRealm(realm, login, missing);
   // Its own file: two apps can have different sign-ins for one registry.
   const authFile = `/run/erf/auth-${app}.json`;
   try {
@@ -296,14 +431,15 @@ async function diagnose(app: string) {
   return crashing ? "the app keeps crashing" : "the app started but doesn't respond";
 }
 
-async function appFailure(app: string, entry: Entry, since: number): Promise<Failed | null> {
-  const { target, port, path, slice } = specOf(app);
+async function appFailure(app: string, entry: Entry, since: number, conf = CONF, timeout = APP_TIMEOUT): Promise<Failed | null> {
+  const { target, port, path, slice, realm } = specOf(app, conf);
   if (shouldRun(entry)) await run("systemctl", "start", target);
   const healthy = async () => {
-    const active = unitState(target) === "active";
+    // A realm's service is only active when every part of the app got healthy.
+    const active = unitState(target) === "active" && (!realm || unitState(`erf-app-${app}.service`) === "active");
     return shouldRun(entry) ? active && (await answers(port, path)) : !active;
   };
-  if (!(await wait(async () => ((await healthy()) ? null : "unhealthy"), APP_TIMEOUT))) return null;
+  if (!(await wait(async () => ((await healthy()) ? null : "unhealthy"), timeout))) return null;
   const reason = shouldRun(entry) ? await diagnose(app) : "the app didn't stop";
   const log = output("journalctl", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`);
   return new Failed(reason, log);
@@ -373,10 +509,65 @@ async function recover() {
   }
 }
 
+const LOCK = "flake.lock";
+
+/** All or nothing: one version of the platform has one version of every app. */
+async function update(job: Job, { healthy }: NonNullable<Job["update"]>) {
+  if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
+  if (git("rev-parse", "HEAD") === job.commit) {
+    const { ok, log } = await run("nix", "flake", "update", "erf", "--flake", REPO);
+    if (!ok) throw new Failed("couldn't look for a new version", log);
+    if (git("status", "--porcelain", "--", LOCK) === "") return;
+    git("commit", "-q", "-m", "box: update", "--", LOCK);
+  }
+  const system = await build();
+  const next = readJson<Conf>(join(system, "etc/erf/apply.json"));
+  const running = healthy.filter((app) => Object.hasOwn(next.apps, app));
+  const failures = async (check: (app: string) => Promise<Failed | null>) => {
+    const found = (await Promise.all(running.map(async (app) => ({ app, failure: await check(app) })))).find(({ failure }) => failure);
+    if (found) throw new Failed(`${found.app}: ${found.failure!.message}`, found.failure!.log);
+  };
+  await failures((app) => downloadFailure(app, next));
+  await switchTo(system);
+  await failures((app) => appFailure(app, { enabled: true, running: true }, job.started, next));
+  for (const app of running) await pruneRealm(app, next);
+}
+
+async function undoUpdate(job: Job, cause: Failed) {
+  if (git("rev-parse", "HEAD") !== job.commit) {
+    git("checkout", "-q", job.commit, "--", LOCK);
+    if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "box: update"\n\n${cause.message}`, "--", LOCK);
+  }
+  if (fs.realpathSync(CURRENT) !== job.system) await switchTo(job.system);
+}
+
+async function processUpdate(job: Job, { id, healthy }: NonNullable<Job["update"]>) {
+  setStatus({ id, state: "applying" });
+  const { undoing } = job;
+  const attempt = undoing ? Promise.reject(new Failed(undoing.reason, undoing.log)) : update(job, { id, healthy });
+  const failure = await attempt.then(
+    () => null,
+    (error: unknown) => {
+      if (error instanceof Failed) return error;
+      throw error;
+    },
+  );
+  if (failure) {
+    await undoUpdate(job, failure).catch((error: unknown) => {
+      write(INFLIGHT, { ...job, undoing: { reason: failure.message, log: failure.log } });
+      throw error;
+    });
+  }
+  setStatus(failure ? { id, state: "reverted", reason: failure.message, log: failure.log } : { id, state: "applied" });
+  fs.rmSync(INFLIGHT);
+  syncDir(dirname(INFLIGHT));
+}
+
 async function processJob(claimed: Job) {
   const job = { ...claimed, attempt: claimed.attempt + 1 };
   write(INFLIGHT, job);
   if (job.attempt > 1) await recover();
+  if (job.update) return processUpdate(job, job.update);
 
   const before = stateAt(job.commit).apps;
   const changes = unique(job.requests.map(({ app }) => app)).map((app): Change => {
@@ -412,6 +603,12 @@ async function processJob(claimed: Job) {
   fs.rmSync(INFLIGHT);
   syncDir(dirname(INFLIGHT));
   for (const path of jsonFiles(STATUS).slice(0, -KEEP_STATUS)) fs.rmSync(path);
+  for (const { app, before, wanted } of changes) {
+    if (failures.has(app)) {
+      if (!before?.enabled) await abandonRealm(app);
+    } else if (!wanted.enabled) await clearRealm(app);
+    else if (shouldRun(wanted)) await pruneRealm(app);
+  }
   // Frees the space of its images, as soon as this process ends: podman-prune waits for that.
   if (changes.some(({ app, wanted }) => !wanted.enabled && !failures.has(app))) {
     await run("systemctl", "start", "--no-block", "podman-prune.service");
@@ -442,7 +639,7 @@ async function downloadMissing() {
 // One that is already running could still take away an image found present here; new ones wait for this process.
 await wait(async () => (unitState("podman-prune.service") === "activating" ? "still pruning" : null), Infinity);
 for (;;) {
-  const job = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : claim();
+  const job = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : (claim() ?? (await claimUpdate()));
   if (!job) break;
   await processJob(job);
 }
