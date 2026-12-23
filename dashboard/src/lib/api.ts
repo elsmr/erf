@@ -15,7 +15,7 @@ async function answer<T>(res: Response): Promise<T> {
 
 export const get = <T,>(path: string) => fetch(`/api/${path}`).then(answer<T>)
 
-export const post = <T,>(path: string, body: Record<string, string> = {}) =>
+export const post = <T,>(path: string, body: Record<string, unknown> = {}) =>
   fetch(`/api/${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-erf": "1" },

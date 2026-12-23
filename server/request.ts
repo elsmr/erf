@@ -55,15 +55,59 @@ export type BoxInfo = {
   full: boolean;
   /** Undoing a change keeps failing; until it works, no other change is made. */
   stuck: boolean;
-  /** Devices asking to be let in. */
+  /** Devices asking to be let in; empty for who can't answer them (`people.manage`). */
   joins: JoinInfo[];
+  /** Who is looking, as in Session; here it follows changes. Missing for root. */
+  me?: Me;
   apps: Record<string, AppInfo>;
 };
 
+// --- people ---
+
+/** Each API route needs one of these; see ROUTES in api.ts. */
+export const PERMISSIONS = [
+  "status.read",
+  "apps.open",
+  "apps.restart",
+  /** Start and stop. */
+  "apps.run",
+  "apps.install",
+  "apps.remove",
+  "settings.manage",
+  "network.manage",
+  "backups.manage",
+  /** To see or replace the recovery code. */
+  "backups.code",
+  "devices.manage",
+  /** Includes letting devices in, as those can be anyone's. So it is as good as all others. */
+  "people.manage",
+] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+
+/** Checks are for a permission, never for a role: another set only has to be added here. */
+export const ROLES: Record<string, readonly Permission[]> = {
+  admin: PERMISSIONS,
+  member: ["status.read", "apps.open", "apps.restart"],
+};
+export const can = (role: string, permission: Permission) => ROLES[role]?.includes(permission) ?? false;
+
+export type Me = { id: string; name: string; role: string; permissions: readonly Permission[] };
+/** One in `GET /api/people`. `expiresAt`: Unix seconds; from then on none of their devices can do anything. */
+export type PersonInfo = { id: string; name: string; role: string; expiresAt: number | null; isMe: boolean };
+/** `POST /api/people/add`, which answers `{ id }`. `role`: member if missing. */
+export type NewPerson = { name: string; role?: string; expiresAt?: number | null };
+/** `POST /api/people/<id>/change`. */
+export type PersonChange = Partial<NewPerson>;
+/** `POST /api/joins/<code>/approve`: whose device it is, by id or someone new. */
+export type Approval = { person: string } | { newPerson: NewPerson };
+/** `POST /api/claim`. Gets in as `person`, by name: an admin, new or known. */
+export type Claim = { code: string; name: string; person: string };
+
 /** `GET /api/session`, the one thing a device that is not paired can see. */
 export type Session = { hostName: string } & (
-  | { state: "paired" }
-  /** `canAsk`: there is another device that could say yes. */
+  /** `me`: missing for root. */
+  | { state: "paired"; me?: Me }
+  /** `canAsk`: there is a device of someone who could say yes. */
   | { state: "new"; canAsk: boolean }
 );
 /**
@@ -75,17 +119,14 @@ export type JoinAnswer = { code: string; secret: string };
 export type JoinStatus = { state: "waiting" | "paired" | "refused" };
 /** The device shows the same code. */
 export type JoinInfo = { code: string; name: string };
-/**
- * One in `GET /api/devices`. `added` and `used`: Unix seconds; `used` is right to the day. `canApprove`: it may agree to
- * what the asking device must not do alone. If none can, only the box's console is left.
- */
+/** One in `GET /api/devices`. `person`: the id. `added` and `used`: Unix seconds; `used` is right to the day. */
 export type DeviceInfo = {
   id: string;
   name: string;
+  person: string;
   added: number;
   used: number;
   current: boolean;
-  canApprove: boolean;
 };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;

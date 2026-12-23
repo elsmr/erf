@@ -40,6 +40,7 @@ type ConnectProps = { session: Unpaired; onConnected: () => Promise<void>; onAsk
 
 function Connect({ session, onConnected, onAsked, wasRefused }: ConnectProps) {
   const [name, setName] = useState(guessName)
+  const [person, setPerson] = useState("")
   const [code, setCode] = useState("")
   const [error, setError] = useState<string>()
   const [sending, setSending] = useState(false)
@@ -64,9 +65,13 @@ function Connect({ session, onConnected, onAsked, wasRefused }: ConnectProps) {
         className="space-y-2 text-sm"
         onSubmit={(e) => {
           e.preventDefault()
-          send("claim", { code, name }, onConnected)
+          send("claim", { code, name, person }, onConnected)
         }}
       >
+        <label className="block space-y-2">
+          <span className="block">Your name</span>
+          <Input value={person} maxLength={40} autoComplete="given-name" onChange={(e) => setPerson(e.target.value)} />
+        </label>
         <label htmlFor="code" className="block">The code you were given</label>
         <div className="flex gap-2">
           <Input
@@ -79,14 +84,14 @@ function Connect({ session, onConnected, onAsked, wasRefused }: ConnectProps) {
             spellCheck={false}
             className="font-mono uppercase"
           />
-          <Button type="submit" disabled={sending || !code.trim() || !name.trim()}>
+          <Button type="submit" disabled={sending || !code.trim() || !name.trim() || !person.trim()}>
             Connect
           </Button>
         </div>
       </form>
       {session.canAsk && (
         <div className="space-y-2 text-sm">
-          <p>No code? Someone who is already connected can let you in.</p>
+          <p>No code? An admin who is already connected can let you in.</p>
           <Button
             variant="outline"
             className="w-full"

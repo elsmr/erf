@@ -47,7 +47,7 @@ trap reset EXIT
 
 box <<'EOF'
 code=$(erf-devices code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
-curl -sf -o /dev/null -c /tmp/check-10 -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"name\":\"checks/10\"}" localhost/api/claim || fail "cannot pair"
+curl -sf -o /dev/null -c /tmp/check-10 -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"name\":\"checks/10\",\"person\":\"Check\"}" localhost/api/claim || fail "cannot pair"
 server=$(systemctl show -p InvocationID --value erf-dashboard)
 [ "$(app jackett .enabled)" = false ] || fail "jackett is installed before the check"
 act jackett install

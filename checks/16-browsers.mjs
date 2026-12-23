@@ -39,6 +39,7 @@ async function check(browser) {
   const mum = await open();
   await mum.goto(URL);
   await mum.getByLabel("The code you were given").fill(root("code").match(/[0-9A-Z]{4}-[0-9A-Z]{4}/)[0]);
+  await mum.getByLabel("Your name").fill("Ann");
   await mum.getByRole("button", { name: "Connect", exact: true }).click();
   await mum.getByLabel("Settings").waitFor();
   expect((await mum.evaluate(() => document.cookie)) === "", "scripts can read the cookie");
@@ -71,11 +72,19 @@ async function check(browser) {
   await mum.getByText(code, { exact: true }).waitFor();
   expect(await yes.isDisabled(), "a tap meant for the one before answers this one");
   await yes.click();
-  await phone.getByLabel("Settings").waitFor();
+  await mum.getByLabel("Who is this?").waitFor();
+  expect((await mum.getByLabel("Who is this?").locator("option").allInnerTexts()).join() === "Someone new,Ann", "not who is known");
+  await mum.getByLabel("Their name").fill("Sam");
+  await mum.getByRole("button", { name: "Let in" }).click();
+  await phone.getByPlaceholder("Search apps…").waitFor();
+  // A member.
+  expect((await mum.getByRole("button", { name: "Install" }).count()) > 0, "an admin can't install");
+  expect((await phone.getByRole("button", { name: "Install" }).count()) === 0, "a member sees Install");
+  expect((await phone.getByLabel("Settings").count()) === 0, "a member sees Settings");
   expect((await post("join/status", { secret: attacker.secret })).state === "refused", "the attacker got in");
 
   await mum.getByLabel("Settings").click();
-  await mum.getByText(/^Last used today · Connected today$/).waitFor();
+  await mum.getByText(/^Sam · Last used today · Connected today$/).waitFor();
   await mum.getByLabel(/^Remove /).nth(1).click();
   await mum.getByRole("button", { name: "Remove", exact: true }).click();
   await phone.getByRole("button", { name: "Ask to be let in" }).click();

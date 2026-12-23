@@ -5,7 +5,7 @@
     "added": 1797939819,
     "current": true,
     "used": 1797939819,
-    "canApprove": false
+    "person": "p1"
   },
   {
     "id": "b2",
@@ -13,6 +13,6 @@
     "added": 1797839819,
     "current": false,
     "used": 1797839819,
-    "canApprove": true
+    "person": "p1"
   }
 ]

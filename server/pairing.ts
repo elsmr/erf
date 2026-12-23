@@ -1,33 +1,47 @@
-// Which devices may use the dashboard. A device gets in with a claim code, which takes the admin or someone standing at
-// the box to make, or by asking: a device that is already in says yes after comparing the code both of them show.
+// Who may use the dashboard, on which devices. Each device is someone's, and may do what their role allows (see ROLES).
+// It gets in with a claim code, which takes root or someone standing at the box to make and is for an admin; or by asking:
+// an admin says yes, after comparing the code both devices show, and says whose it is.
 //
 // Its cookie is a random token, of which only the hash is kept. An app on this box sees that cookie when the device
 // opens the app, and can set one of its own: cookies don't tell ports apart. So a device that is still asking has no
 // cookie but a secret that only its page knows. The firewall keeps apps from using the cookie here, but not from passing
 // it on, or from coming back in through the router as long as they can reach that. HTTPS with a name per app will end it.
 
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { BlockList, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { readJson, write } from "./lib.ts";
-import type { DeviceInfo, JoinInfo, JoinStatus, Session } from "./request.ts";
+import {
+  can,
+  type DeviceInfo,
+  type JoinInfo,
+  type JoinStatus,
+  type Me,
+  type PersonInfo,
+  ROLES,
+  type Session,
+} from "./request.ts";
 
+/** The id is for good, so that a sign-in from elsewhere can be tied to it later. `expiresAt`: Unix seconds. */
+type Person = { id: string; name: string; role: string; expiresAt: number | null };
 type Device = {
   id: string;
+  person: string;
   name: string;
   /** Hashes, newest first. The one before it still works, as the device may have missed the answer with the newest. */
   tokens: string[];
   /** Unix seconds; `used` is the first time on the last day it was here. */
   added: number;
   used: number;
-  /** The first of those that let each other in, which got in by a code or by root. See `areIndependent`. */
-  root: string;
 };
-type Stored = { devices: Device[]; claim: { hash: string; expires: number } | null };
-/** `approvedBy`: the device's id, or null for root. */
-type Join = JoinInfo & { hash: string; address: string; expires: number; approvedBy?: string | null };
+/** Someone at one of their devices. */
+type Visitor = { person: Person; device: Device };
+export type Caller = Visitor | "root";
+type Stored = { people: Person[]; devices: Device[]; claim: { hash: string; expires: number } | null };
+/** `approved.by`: the device's id, or null for root. */
+type Join = JoinInfo & { hash: string; address: string; expires: number; approved?: { by: string | null; person: string } };
 
 /** For the person at the device. */
 export class Refused extends Error {
@@ -52,11 +66,15 @@ const [MAX_TRIES, MAX_TRIES_TOTAL] = [5, 60];
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 const FILE = join(process.env.STATE_DIRECTORY!, "devices.json");
-const read = (): Stored => (fs.existsSync(FILE) ? readJson(FILE) : { devices: [], claim: null });
+const EMPTY: Stored = { people: [], devices: [], claim: null };
+const read = (): Stored => ({ ...EMPTY, ...(fs.existsSync(FILE) ? readJson<Partial<Stored>>(FILE) : {}) });
 
 const hashOf = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
 const seconds = () => Math.floor(Date.now() / 1000);
+
+/** For the log. */
+const nameOf = (caller: Caller) => (caller === "root" ? caller : `${caller.person.name} (device ${caller.device.id})`);
 
 // --- limits; in memory, as only root can restart this ---
 
@@ -127,41 +145,60 @@ const cookieFor = (token: string, secure: boolean) =>
  * On its first request of a day a device gets a new cookie, to send along. A copy of the old one stops working within two
  * such days, or if the copy got the new one, the device itself does: then people notice.
  */
-export function deviceOf(request: Request, secure: boolean): { device?: Device; cookie?: string } {
+export function callerOf(request: Request, secure: boolean): { caller?: Visitor; cookie?: string } {
   const hashes = tokensOf(request).map(hashOf);
   if (hashes.length === 0) return {};
   const stored = read();
   const device = stored.devices.find(({ tokens }) => tokens.some((hash) => hashes.includes(hash)));
   const now = seconds();
   if (!device || now - device.used > COOKIE_DAYS * DAY) return {};
-  if (Math.floor(now / DAY) <= Math.floor(device.used / DAY)) return { device };
+  const person = activePerson(stored, device.person);
+  if (!person) return {};
+  if (Math.floor(now / DAY) <= Math.floor(device.used / DAY)) return { caller: { person, device } };
 
   const token = newToken();
   const current = device.tokens.find((hash) => hashes.includes(hash))!;
   const renewed = { ...device, used: now, tokens: [hashOf(token), current] };
   const devices = stored.devices.map((other) => (other === device ? renewed : other));
   write(FILE, { ...stored, devices } satisfies Stored);
-  return { device: renewed, cookie: cookieFor(token, secure) };
+  return { caller: { person, device: renewed }, cookie: cookieFor(token, secure) };
 }
 
-export const sessionOf = (device: Device | undefined, hostName: string): Session =>
-  device ? { state: "paired", hostName } : { state: "new", hostName, canAsk: read().devices.length > 0 };
+/** Not once their time is over: then their devices are as unknown as any. */
+const activePerson = ({ people }: Stored, id: string) =>
+  people.find((person) => person.id === id && (person.expiresAt === null || person.expiresAt > seconds()));
+
+const canLetIn = (stored: Stored, device: Device) =>
+  can(activePerson(stored, device.person)?.role ?? "", "people.manage");
+
+export function sessionOf(caller: Caller | undefined, hostName: string): Session {
+  if (caller) return { state: "paired", hostName, ...(caller !== "root" && { me: meOf(caller) }) };
+  const stored = read();
+  return { state: "new", hostName, canAsk: stored.devices.some((device) => canLetIn(stored, device)) };
+}
+
+export const meOf = ({ person: { id, name, role } }: Visitor): Me => ({
+  id,
+  name,
+  role,
+  permissions: ROLES[role] ?? [],
+});
 
 // --- getting in ---
 
 export function parseName(value: unknown) {
   // Not only for looks: a name with control characters could make a request look like something else.
-  const name = typeof value === "string" ? value.replace(/\p{C}/gu, "").trim() : "";
-  if (!name || name.length > 40) throw new Refused(400, "Give the device a name of at most 40 characters");
+  const name = typeof value === "string" ? value.normalize().replace(/\p{C}/gu, "").trim() : "";
+  if (!name || name.length > 40) throw new Refused(400, "Give a name of at most 40 characters");
   return name;
 }
 
-/** Resolves to the device's cookie. `letInBy`: undefined for root and codes, which only root can make. */
-function add(name: string, letInBy: Device | undefined, stored: Stored, secure: boolean) {
+/** Resolves to the device's cookie. */
+function add(name: string, person: Person, by: string, stored: Stored, secure: boolean) {
   const [id, token, now] = [randomBytes(4).toString("hex"), newToken(), seconds()];
-  const device = { id, name, tokens: [hashOf(token)], added: now, used: now, root: letInBy?.root ?? id };
+  const device = { id, person: person.id, name, tokens: [hashOf(token)], added: now, used: now };
   write(FILE, { ...stored, devices: [...stored.devices, device] } satisfies Stored);
-  console.log(`paired ${id} (${name}), let in by ${letInBy?.id ?? "root"}`);
+  console.log(`paired ${id} (${name}) for ${person.name} (${person.role}), let in by ${by}`);
   return cookieFor(token, secure);
 }
 
@@ -174,16 +211,23 @@ export function newClaimCode(hours: number) {
 }
 
 /** Resolves to the device's cookie. */
-export function claim(address: string, typed: unknown, name: string, secure: boolean) {
+export function claim(address: string, typed: unknown, name: string, personName: string, secure: boolean) {
   countTry(address, "claim");
   const code = String(typed).toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1");
   const stored = read();
   if (!stored.claim || stored.claim.expires < Date.now() || stored.claim.hash !== hashOf(code)) {
     throw new Refused(403, "That code doesn’t work. A code works once, and only for a while");
   }
+  const known = stored.people.find((person) => isSameName(person.name, personName));
+  // Whoever has a code gets in to manage the box; there may be nobody else left who can.
+  if (known && !can(activePerson(stored, known.id)?.role ?? "", "people.manage")) {
+    throw new Refused(409, `There is already someone called ${known.name} here, who is not an admin. Use another name`);
+  }
+  const person = known ?? { id: randomUUID(), name: personName, role: "admin", expiresAt: null };
   // It may have asked before someone found it a code.
   forgetJoins((join) => join.address === address);
-  return add(name, undefined, { ...stored, claim: null }, secure);
+  const people = known ? stored.people : [...stored.people, person];
+  return add(name, person, "a code", { ...stored, people, claim: null }, secure);
 }
 
 /** The secret is for `joinStatus`. */
@@ -208,48 +252,95 @@ export function joinStatus(secret: unknown, secure: boolean): { status: JoinStat
   const hash = hashOf(String(secret));
   const join = [...joins.values()].find((other) => other.hash === hash);
   if (!join) return { status: { state: "refused" } };
-  if (join.approvedBy === undefined) return { status: { state: "waiting" } };
+  if (!join.approved) return { status: { state: "waiting" } };
   joins.delete(join.code);
   const stored = read();
-  const letInBy = stored.devices.find(({ id }) => id === join.approvedBy);
-  // Whoever removes a device doesn't want in what it just said yes to.
-  if (join.approvedBy !== null && !letInBy) return { status: { state: "refused" } };
-  return { status: { state: "paired" }, cookie: add(join.name, letInBy, stored, secure) };
+  const { by, person: id } = join.approved;
+  const person = activePerson(stored, id);
+  const letInBy = stored.devices.find((device) => device.id === by);
+  // Whoever removes a device or a person doesn't want in what those just said yes to.
+  if (!person || (by !== null && !(letInBy && canLetIn(stored, letInBy)))) return { status: { state: "refused" } };
+  return { status: { state: "paired" }, cookie: add(join.name, person, by ?? "root", stored, secure) };
 }
 
 export function joinRequests(): JoinInfo[] {
   forgetExpired();
-  return [...joins.values()].flatMap(({ code, name, approvedBy }) => (approvedBy === undefined ? [{ code, name }] : []));
+  return [...joins.values()].flatMap(({ code, name, approved }) => (approved ? [] : [{ code, name }]));
 }
 
-/** By the code that the person compared, so what they saw is what gets in. `by`: undefined for root. */
-export function answer(code: string, yes: boolean, by: Device | undefined) {
+/** By the code that the person compared, so what they saw is what gets in. `body`: see Approval in request.ts. */
+export function answer(code: string, yes: boolean, body: Record<string, unknown>, by: Caller) {
   forgetExpired();
   const join = joins.get(code);
-  if (!join || join.approvedBy !== undefined) throw new Refused(404, "That device is no longer asking. Ask again on it");
+  if (!join || join.approved) throw new Refused(404, "That device is no longer asking. Ask again on it");
   const expires = performance.now() + JOIN_TIME;
-  if (yes) joins.set(code, { ...join, approvedBy: by?.id ?? null, expires });
-  else {
+  if (yes) {
+    const { newPerson } = body;
+    const isNew = typeof newPerson === "object" && newPerson !== null;
+    const person = isNew ? addPerson(newPerson as Record<string, unknown>, by) : String(body.person);
+    if (!activePerson(read(), person)) throw new Refused(400, "Say whose device it is");
+    joins.set(code, { ...join, approved: { by: by === "root" ? null : by.device.id, person }, expires });
+  } else {
     joins.delete(code);
     denied.set(join.address, expires);
   }
-  console.log(`${by?.id ?? "root"} said ${yes ? "yes" : "no"} to ${join.name} at ${join.address}`);
+  console.log(`${nameOf(by)} said ${yes ? "yes" : "no"} to ${join.name} at ${join.address}`);
+}
+
+// --- people ---
+
+const isSameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+function parsePerson({ name, role, expiresAt }: Record<string, unknown>, before: Omit<Person, "id" | "name">, others: Person[]) {
+  const parsed = {
+    name: parseName(name),
+    role: role === undefined ? before.role : String(role),
+    expiresAt: expiresAt === undefined ? before.expiresAt : (expiresAt as number | null),
+  };
+  // By name is how people tell who someone is.
+  if (others.some((other) => isSameName(other.name, parsed.name))) throw new Refused(409, `There is already someone called ${parsed.name}`);
+  if (!Object.hasOwn(ROLES, parsed.role)) throw new Refused(400, `A role is one of ${Object.keys(ROLES).join(", ")}`);
+  if (parsed.expiresAt !== null && !Number.isSafeInteger(parsed.expiresAt)) throw new Refused(400, "That is not a date");
+  return parsed;
+}
+
+const describe = ({ name, role, expiresAt }: Person) =>
+  `${name} (${role}${expiresAt === null ? "" : `, until ${new Date(expiresAt * 1000).toISOString()}`})`;
+
+export const listPeople = (caller: Caller): PersonInfo[] =>
+  read().people.map((person) => ({ ...person, isMe: caller !== "root" && person.id === caller.person.id }));
+
+/** Resolves to the id. */
+export function addPerson(body: Record<string, unknown>, by: Caller) {
+  const stored = read();
+  const person = { id: randomUUID(), ...parsePerson(body, { role: "member", expiresAt: null }, stored.people) };
+  if (person.expiresAt !== null && person.expiresAt <= seconds()) throw new Refused(400, "That date is over");
+  write(FILE, { ...stored, people: [...stored.people, person] } satisfies Stored);
+  console.log(`${nameOf(by)} added ${describe(person)}`);
+  return person.id;
+}
+
+/** `body`: null to remove them, with their devices. */
+export function changePerson(id: string, body: Record<string, unknown> | null, by: Caller) {
+  const stored = read();
+  const person = stored.people.find((other) => other.id === id);
+  if (!person) throw new Refused(404, "That person was already removed");
+  const others = stored.people.filter((other) => other !== person);
+  const changed = body && { ...person, ...parsePerson({ name: person.name, ...body }, person, others) };
+  const people = stored.people.flatMap((other) => (other !== person ? [other] : changed ? [changed] : []));
+  const canStay = (all: Person[]) => all.some(({ role, expiresAt }) => expiresAt === null && can(role, "people.manage"));
+  if (by !== "root" && canStay(stored.people) && !canStay(people)) {
+    throw new Refused(409, "Someone has to be an admin without an end date. Make someone else one first");
+  }
+  const devices = changed ? stored.devices : stored.devices.filter((device) => device.person !== id);
+  write(FILE, { ...stored, people, devices } satisfies Stored);
+  console.log(`${nameOf(by)} ${changed ? "changed" : "removed"} ${describe(person)}${changed ? ` to ${describe(changed)}` : ""}`);
 }
 
 // --- devices that are in ---
 
-/**
- * Whether one can agree to what the other must not do alone. Not if they let each other in, or were both let in by a
- * third, at any distance: one device in the wrong hands could have made all of those by itself.
- */
-export const areIndependent = (a: Device, b: Device) => a.root !== b.root;
-
-export const listDevices = (current: Device | undefined): DeviceInfo[] =>
-  read().devices.map((device) => {
-    const { id, name, added, used } = device;
-    const canApprove = current !== undefined && areIndependent(device, current);
-    return { id, name, added, used, current: id === current?.id, canApprove };
-  });
+export const listDevices = (caller: Caller): DeviceInfo[] =>
+  read().devices.map(({ id, name, person, added, used }) => ({ id, name, person, added, used, current: caller !== "root" && id === caller.device.id }));
 
 function change(id: string, update: (device: Device) => Device[]) {
   const stored = read();
@@ -259,14 +350,14 @@ function change(id: string, update: (device: Device) => Device[]) {
 
 export const rename = (id: string, name: string) => change(id, (device) => [{ ...device, name }]);
 
-export function remove(id: string) {
+export function remove(id: string, by: Caller) {
   change(id, () => []);
-  console.log(`removed ${id}`);
+  console.log(`${nameOf(by)} removed device ${id}`);
 }
 
 /** Without reading the file first: this is also the way out when that is damaged. */
 export function removeAll() {
-  write(FILE, { devices: [], claim: null } satisfies Stored);
+  write(FILE, EMPTY);
   for (const map of [joins, denied]) map.clear();
-  console.log("removed all devices, the code and who was asking");
+  console.log("removed all people and devices, the code and who was asking");
 }

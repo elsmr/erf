@@ -1,5 +1,5 @@
 // The dashboard's web server: the built UI, app icons and the API. Runs as `erf`, which can do two things to the box:
-// queue a request for erf-apply and try-restart an app. Only paired devices may use the API (see pairing.ts), and other
+// queue a request for erf-apply and try-restart an app. Only people's own devices may use the API (see pairing.ts), and other
 // websites open in their browsers may not (see `isAllowedHost` and `isFromDashboard`). Root gets in through a socket.
 
 import { randomUUID } from "node:crypto";
@@ -9,14 +9,19 @@ import { availableParallelism, networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
 import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
 import {
+  addPerson,
   answer,
   ask,
+  type Caller,
+  callerOf,
+  changePerson,
   claim,
-  deviceOf,
   isFromBox,
   joinRequests,
   joinStatus,
   listDevices,
+  listPeople,
+  meOf,
   newClaimCode,
   parseName,
   Refused,
@@ -32,7 +37,9 @@ import {
   type AppPatch,
   type ApplyStatus,
   type BoxInfo,
+  can,
   parseRequest,
+  type Permission,
 } from "./request.ts";
 
 type App = Pick<AppInfo, "name" | "description" | "icon" | "port" | "path" | "enabled" | "running"> & {
@@ -158,7 +165,7 @@ const failure = (last: ApplyStatus | undefined): AppInfo["failure"] =>
       }
     : null;
 
-async function boxInfo(): Promise<BoxInfo> {
+async function boxInfo(caller: Caller): Promise<BoxInfo> {
   const observed = await observe();
   const now = observed.at(-1)!;
   const before = observed.length > 1 ? observed[0] : undefined;
@@ -203,7 +210,8 @@ async function boxInfo(): Promise<BoxInfo> {
     hostName,
     full: isFull(),
     stuck: isStuck(),
-    joins: joinRequests(),
+    joins: mayDo(caller, "people.manage") ? joinRequests() : [],
+    ...(caller !== "root" && { me: meOf(caller) }),
     apps: Object.fromEntries(Object.entries(apps).map(info)),
   };
 }
@@ -229,7 +237,7 @@ function queue(app: string, patch: AppPatch) {
   fs.renameSync(tmp, join(REQUESTS, `${id}.json`));
 }
 
-function change(id: string, action: string): Response {
+function change(id: string, action: Action | "restart"): Response {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
@@ -238,10 +246,9 @@ function change(id: string, action: string): Response {
     if (!restarting.has(id)) void restart(id, app);
     return json({}, 202);
   }
-  if (!Object.hasOwn(ACTIONS, action)) return json({ error: "unknown action" }, 404);
   if (!app.enabled && (action === "start" || action === "stop")) return json({ error: "the app is not installed" }, 409);
   if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
-  queue(id, ACTIONS[action as Action]);
+  queue(id, ACTIONS[action]);
   return json({}, 202);
 }
 
@@ -315,6 +322,41 @@ const withCookie = (response: Response, cookie: string | undefined) => {
   return response;
 };
 
+type Call = { caller: Caller; id: string; body: Record<string, unknown> };
+type Route = { needs: Permission; run: (call: Call) => unknown };
+
+/** Anything here answers with JSON: a Response, or what goes in one. */
+const ROUTES: Record<string, Route> = {
+  "GET apps": { needs: "status.read", run: ({ caller }) => boxInfo(caller) },
+  "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
+  "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },
+  "POST apps/:id/stop": { needs: "apps.run", run: ({ id }) => change(id, "stop") },
+  "POST apps/:id/install": { needs: "apps.install", run: ({ id }) => change(id, "install") },
+  "POST apps/:id/remove": { needs: "apps.remove", run: ({ id }) => change(id, "remove") },
+  "GET joins": { needs: "people.manage", run: joinRequests },
+  "POST joins/:id/approve": { needs: "people.manage", run: ({ id, body, caller }) => answer(id, true, body, caller) },
+  "POST joins/:id/deny": { needs: "people.manage", run: ({ id, body, caller }) => answer(id, false, body, caller) },
+  "GET people": { needs: "people.manage", run: ({ caller }) => listPeople(caller) },
+  "POST people/add": { needs: "people.manage", run: ({ body, caller }) => ({ id: addPerson(body, caller) }) },
+  "POST people/:id/change": { needs: "people.manage", run: ({ id, body, caller }) => changePerson(id, body, caller) },
+  "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
+  "GET devices": { needs: "devices.manage", run: ({ caller }) => listDevices(caller) },
+  "POST devices/:id/rename": { needs: "devices.manage", run: ({ id, body }) => rename(id, parseName(body.name)) },
+  "POST devices/:id/remove": { needs: "devices.manage", run: ({ id, caller }) => remove(id, caller) },
+};
+
+const mayDo = (caller: Caller, permission: Permission) => caller === "root" || can(caller.person.role, permission);
+
+function findRoute(method: string, segments: string[]) {
+  for (const [key, route] of Object.entries(ROUTES)) {
+    const [wanted, path] = key.split(" ") as [string, string];
+    const parts = path.split("/");
+    const matches = parts.length === segments.length && parts.every((part, i) => (part === ":id" ? segments[i] : part === segments[i]));
+    if (wanted === method && matches) return { route, id: segments[parts.indexOf(":id")] ?? "" };
+  }
+  return undefined;
+}
+
 async function api(request: Request, url: URL, client: Client): Promise<Response> {
   if (!client.isAdmin && isFromBox(client.address)) return json({ error: "not allowed" }, 403);
   // Before looking at who is asking: a device could otherwise send its last bytes after it was removed.
@@ -322,73 +364,51 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   const body = (typeof sent === "object" && sent !== null ? sent : {}) as Record<string, unknown>;
 
   const secure = url.protocol === "https:";
-  const { device, cookie } = deviceOf(request, secure);
-  const isPairing = ["/api/session", "/api/claim", "/api/join", "/api/join/status"].includes(url.pathname);
-  if (!client.isAdmin && !device && !isPairing) return json({ error: "this device is not connected" }, 401);
-  return withCookie(await route(request, url, body, client, device, secure), cookie);
+  const { caller, cookie } = client.isAdmin ? { caller: "root" as const } : callerOf(request, secure);
+  const isPublic = ["/api/session", "/api/claim", "/api/join", "/api/join/status"].includes(url.pathname);
+  if (!caller && !isPublic) return json({ error: "this device is not connected" }, 401);
+  return withCookie(await answerTo(request, url, body, client, caller, secure), cookie);
 }
 
-async function route(
+async function answerTo(
   request: Request,
   url: URL,
   body: Record<string, unknown>,
   client: Client,
-  device: ReturnType<typeof deviceOf>["device"],
+  caller: Caller | undefined,
   secure: boolean,
 ): Promise<Response> {
-  const { method } = request;
-  if (method === "GET" || method === "HEAD") {
-    switch (url.pathname) {
-      case "/api/session":
-        return json(sessionOf(device, readBox().hostName));
-      case "/api/apps":
-        return json(await boxInfo());
-      case "/api/joins":
-        return json(joinRequests());
-      case "/api/devices":
-        return json(listDevices(device));
-      default:
-        return json({ error: "not found" }, 404);
-    }
-  }
-  if (method !== "POST") return json({ error: "method not allowed" }, 405);
-  if (!client.isAdmin && !isFromDashboard(request, url)) return json({ error: "not allowed" }, 403);
+  const method = request.method === "HEAD" ? "GET" : request.method;
+  if (method !== "GET" && method !== "POST") return json({ error: "method not allowed" }, 405);
+  if (method === "POST" && !client.isAdmin && !isFromDashboard(request, url)) return json({ error: "not allowed" }, 403);
 
+  const name = `${method} ${url.pathname}`;
+  if (name === "GET /api/session") return json(sessionOf(caller, readBox().hostName));
   if (client.isAdmin) {
     const hours = Number(body.hours);
-    if (url.pathname === "/api/claim-code" && hours > 0) return json({ code: newClaimCode(hours) });
-    if (url.pathname === "/api/reset-devices") {
+    if (name === "POST /api/claim-code" && hours > 0) return json({ code: newClaimCode(hours) });
+    if (name === "POST /api/reset-devices") {
       removeAll();
       return json({});
     }
   } else {
-    switch (url.pathname) {
-      case "/api/claim":
-        return withCookie(json({}), claim(client.address, body.code, parseName(body.name), secure));
-      case "/api/join":
-        return json(ask(client.address, parseName(body.name)));
-      case "/api/join/status": {
-        const { status, cookie } = joinStatus(body.secret, secure);
-        return withCookie(json(status), cookie);
-      }
+    if (name === "POST /api/claim") {
+      return withCookie(json({}), claim(client.address, body.code, parseName(body.name), parseName(body.person), secure));
+    }
+    if (name === "POST /api/join") return json(ask(client.address, parseName(body.name)));
+    if (name === "POST /api/join/status") {
+      const { status, cookie } = joinStatus(body.secret, secure);
+      return withCookie(json(status), cookie);
     }
   }
-  const [resource, id, action, ...rest] = url.pathname.split("/").slice(2);
-  if (!id || !action || rest.length > 0) return json({ error: "not found" }, 404);
-  switch (`${resource}/${action}`) {
-    case "joins/approve":
-    case "joins/deny":
-      answer(id, action === "approve", device);
-      return json({});
-    case "devices/rename":
-      rename(id, parseName(body.name));
-      return json({});
-    case "devices/remove":
-      remove(id);
-      return json({});
-    default:
-      return resource === "apps" ? change(id, action) : json({ error: "not found" }, 404);
-  }
+  // The public ones, by the wrong method.
+  if (!caller) return json({ error: "not found" }, 404);
+
+  const found = findRoute(method, url.pathname.split("/").slice(2));
+  if (!found) return json({ error: "not found" }, 404);
+  if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here, but an admin can" }, 403);
+  const result = await found.route.run({ caller, id: found.id, body });
+  return result instanceof Response ? result : json(result ?? {});
 }
 
 async function handle(request: Request, client: Client): Promise<Response> {

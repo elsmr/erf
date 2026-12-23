@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Who may use the dashboard: nobody without pairing, by claim code or by another device saying yes. Runs the server on
+# Who may use the dashboard and for what: nobody without pairing, by claim code or when an admin says yes. Runs the server on
 # this Mac first, then the same steps plus what needs a real box (apps, the console, file modes) in the Lima VM.
 # LOCAL=1 stops after the Mac; KEEP=1 with it leaves the server running at http://localhost:8016. PLAYWRIGHT=<node_modules
 # that have playwright-core> also goes through the UI in three browsers (16-browsers.mjs).
@@ -33,9 +33,9 @@ token() { awk "/erf-device/ { print \$NF }" $work/$1; }
 echo "{" > $file
 expect 500 "a damaged file" ask -H "Cookie: erf-device=x" $url/api/apps
 erf-devices remove --all; restart
-[ "$(erf-devices)" = "no devices" ] || fail "not empty: $(erf-devices)"
-for path in apps devices joins claim-code nope apps/jackett; do expect 401 "unpaired GET $path" as stranger $path; done
-for path in apps/jackett/install apps/jackett/restart joins/123456/approve joins/123456/deny devices/x/remove devices/x/rename claim-code reset-devices nope; do
+[ "$(erf-devices)" = nobody ] || fail "not empty: $(erf-devices)"
+for path in apps devices people joins claim-code nope apps/jackett; do expect 401 "unpaired GET $path" as stranger $path; done
+for path in apps/jackett/install apps/jackett/restart joins/123456/approve joins/123456/deny devices/x/remove devices/x/rename people/add people/x/change people/x/remove claim-code reset-devices nope; do
   expect 401 "unpaired POST $path" as stranger $path "{\"hours\":1,\"name\":\"x\"}"
 done
 expect 401 "a made-up cookie" ask -H "Cookie: erf-device=undefined" $url/api/apps
@@ -48,19 +48,20 @@ expect 400 "a host that is no host" ask -H "Host: a b" $url/api/session
 echo "ok: unpaired devices see nothing"
 
 claim=$(code)
-expect 400 "claim without a name" as first claim "{\"code\":\"$claim\"}"
-expect 403 "claim with a wrong code" as first claim "{\"code\":\"0000-0000\",\"name\":\"First\"}"
-expect 403 "claim from another site" ask -H "Origin: http://evil.example" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"name\":\"First\"}" $url/api/claim
-expect 200 "claim" as first claim "{\"code\":\"$(tr A-Z a-z <<<"$claim" | tr -d -)\",\"name\":\"First\"}"
-expect 403 "claim with a used code" as other claim "{\"code\":\"$claim\",\"name\":\"Other\"}"
+expect 400 "claim without a name" as first claim "{\"code\":\"$claim\",\"person\":\"Ann\"}"
+expect 400 "claim without a person" as first claim "{\"code\":\"$claim\",\"name\":\"First\"}"
+expect 403 "claim with a wrong code" as first claim "{\"code\":\"0000-0000\",\"name\":\"First\",\"person\":\"Ann\"}"
+expect 403 "claim from another site" ask -H "Origin: http://evil.example" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"name\":\"First\",\"person\":\"Ann\"}" $url/api/claim
+expect 200 "claim" as first claim "{\"code\":\"$(tr A-Z a-z <<<"$claim" | tr -d -)\",\"name\":\"First\",\"person\":\"Ann\"}"
+expect 403 "claim with a used code" as other claim "{\"code\":\"$claim\",\"name\":\"Other\",\"person\":\"Ann\"}"
 expect 200 "apps after claiming" as first apps
 [ "$(state first) $(state other)" = "paired new" ] || fail "states after claiming"
 old=$(code); new=$(code)
-expect 403 "claim with a replaced code" as other claim "{\"code\":\"$old\",\"name\":\"Other\"}"
+expect 403 "claim with a replaced code" as other claim "{\"code\":\"$old\",\"name\":\"Other\",\"person\":\"Ann\"}"
 restart
 expect 200 "apps after a restart" as first apps
 soon=$(code 0.0005); sleep 2.5
-expect 403 "claim with an expired code" as other claim "{\"code\":\"$soon\",\"name\":\"Other\"}"
+expect 403 "claim with an expired code" as other claim "{\"code\":\"$soon\",\"name\":\"Other\",\"person\":\"Ann\"}"
 before=$(token first)
 expect 200 "a second visit the same day" as first session
 [ "$(token first)" = "$before" ] || fail "a new cookie more than once a day"
@@ -102,8 +103,11 @@ expect 200 "requests" as first apps
 wrong=$(printf %06d $(((10#$shown + 1) % 1000000)))
 expect 404 "yes to another code" as first joins/$wrong/approve "{}"
 expect 401 "apps after yes to another code" as second apps
-expect 200 "yes" as first joins/$shown/approve "{}"
-expect 404 "yes twice" as first joins/$shown/approve "{}"
+expect 400 "yes without saying whose it is" as first joins/$shown/approve "{}"
+expect 400 "yes for nobody known" as first joins/$shown/approve "{\"person\":\"x\"}"
+[ "$(joined second)" = waiting ] || fail "in without a person"
+expect 200 "yes" as first joins/$shown/approve "{\"newPerson\":{\"name\":\"Sam\"}}"
+expect 404 "yes twice" as first joins/$shown/approve "{\"newPerson\":{\"name\":\"Other\"}}"
 expect 401 "the secret as a cookie after yes" ask -H "Cookie: erf-device=$(cat $work/second.secret)" $url/api/apps
 [ "$(joined second)" = paired ] || fail "not in after yes: $(cat $work/body)"
 expect 200 "apps after yes" as second apps
@@ -114,43 +118,99 @@ expect 200 "no" as first joins/$shown/deny "{}"
 expect 403 "asking after a no" as third join "{\"name\":\"Third\"}"
 restart; join third Third
 claim=$(code)
-expect 200 "claiming while asking" as third claim "{\"code\":\"$claim\",\"name\":\"Third\"}"
+expect 200 "claiming while asking" as third claim "{\"code\":\"$claim\",\"name\":\"Third\",\"person\":\"ANN\"}"
 as first joins >/dev/null; [ "$(body length)" = 0 ] || fail "still asking after claiming"
+as first people >/dev/null
+[ "$(body "map(.name + \" \" + .role) | join(\", \")")" = "Ann admin, Sam member" ] || fail "people: $(cat $work/body)"
+sam=$(body ".[1].id")
 join fourth Fourth
-expect 200 "yes by the third" as third joins/$shown/approve "{}"
+expect 200 "yes by the third" as third joins/$shown/approve "{\"person\":\"$sam\"}"
 as third devices >/dev/null; third=$(body ".[] | select(.current).id")
 expect 200 "removing who said yes" as first devices/$third/remove "{}"
 [ "$(joined fourth)" = refused ] || fail "let in by a device that is gone"
-echo "ok: others get in when a device says yes to their code"
+echo "ok: others get in when an admin says yes to their code"
 
-# first let in second. By code: fifth, which let in sixth. By root: seventh.
+# second is Sam, a member. Ids that do not exist: 404 is allowed but not there, 403 is not allowed.
+expect 404 "restart by a member" as second apps/nope/restart "{}"
+expect 404 "restart by an admin" as first apps/nope/restart "{}"
+for path in joins people devices; do
+  expect 403 "a member, GET $path" as second $path
+  expect 200 "an admin, GET $path" as first $path
+done
+for path in apps/nope/{install,remove,start,stop} joins/123456/{approve,deny} people/x/{change,remove} devices/x/{rename,remove}; do
+  expect 403 "a member, POST $path" as second $path "{\"name\":\"x\"}"
+  expect 404 "an admin, POST $path" as first $path "{\"name\":\"x\"}"
+done
+expect 403 "a member adding people" as second people/add "{\"name\":\"Eve\",\"role\":\"admin\"}"
+expect 403 "a member changing itself" as second people/$sam/change "{\"role\":\"admin\"}"
+restart; join fifth Fifth
+as second apps >/dev/null
+[ "$(body "[.me.name, .me.role, (.joins | length), (.me.permissions | join(\" \"))] | join(\", \")")" = "Sam, member, 0, status.read apps.open apps.restart" ] || fail "what a member sees: $(body .me) $(body .joins)"
+cp $work/body $work/apps; as second session >/dev/null
+[ "$(body "[.state, (.me | tojson)] | join(\" \")")" = "paired $(jq -r ".me | tojson" $work/apps)" ] || fail "the session says something else: $(cat $work/body)"
+as first apps >/dev/null
+[ "$(body "[.me.role, (.joins | length)] | join(\" \")")" = "admin 1" ] || fail "what an admin sees: $(body .me)"
+
+sam() { as first people/$sam/change "$1"; }
+expect 200 "a new role" sam "{\"role\":\"admin\"}"
+expect 200 "a new role works at once" as second people
+expect 200 "yes by the new admin" as second joins/$shown/approve "{\"person\":\"$sam\"}"
+expect 200 "back to member" sam "{\"role\":\"member\"}"
+expect 403 "the old role ends at once" as second people
+[ "$(joined fifth)" = refused ] || fail "let in by someone who is no admin anymore"
+expect 200 "an end" sam "{\"expiresAt\":$(($(date +%s) + 3))}"
+expect 200 "before the end" as second apps
+sleep 4
+expect 401 "after the end" as second apps
+[ "$(state second)" = new ] || fail "after the end, the page still works"
+expect 200 "no end" sam "{\"expiresAt\":null}"
+expect 200 "without an end again" as second apps
+expect 409 "a name twice" as first people/add "{\"name\":\" sam\"}"
+expect 400 "an unknown role" as first people/add "{\"name\":\"Eve\",\"role\":\"constructor\"}"
+expect 400 "a new person whose time is over" as first people/add "{\"name\":\"Eve\",\"expiresAt\":1}"
+expect 400 "an end that is no date" sam "{\"expiresAt\":\"soon\"}"
+
+ann=$(jq -r ".people[0].id" $file)
+expect 200 "an admin for a while" sam "{\"role\":\"admin\",\"expiresAt\":$(($(date +%s) + 3600))}"
+for change in "change {\"role\":\"member\"}" "change {\"expiresAt\":1999999999}" "remove {}"; do
+  expect 409 "the last lasting admin: $change" as second people/$ann/${change%% *} "${change#* }"
+done
+expect 200 "back to member" sam "{\"role\":\"member\",\"expiresAt\":null}"
+
 restart; claim=$(code)
-expect 200 "claim" as fifth claim "{\"code\":\"$claim\",\"name\":\"Fifth\"}"
-join sixth Sixth; expect 200 "yes" as fifth joins/$shown/approve "{}"; joined sixth >/dev/null
-join seventh Seventh
-erf-devices | grep -q "^${shown:0:3} ${shown:3}  Seventh$" || fail "erf-devices does not show who asks: $(erf-devices)"
-erf-devices approve "${shown:0:3}" "${shown:3}"; joined seventh >/dev/null
-independent() { as $1 devices >/dev/null; body "map(select(.canApprove).name) | sort | join(\" \")"; }
-[ "$(independent first)" = "Fifth Seventh Sixth" ] || fail "for first: $(independent first)"
-[ "$(independent second)" = "Fifth Seventh Sixth" ] || fail "for second: $(independent second)"
-[ "$(independent sixth)" = "First Second Seventh" ] || fail "for sixth: $(independent sixth)"
-[ "$(independent seventh)" = "Fifth First Second Sixth" ] || fail "for seventh: $(independent seventh)"
+expect 409 "claiming as a member" as other claim "{\"code\":\"$claim\",\"name\":\"Other\",\"person\":\"Sam\"}"
+expect 200 "claiming as someone new after that" as other claim "{\"code\":\"$claim\",\"name\":\"Other\",\"person\":\"Zoe\"}"
+expect 200 "a new admin by a code" as other people
+expect 200 "removing her" as first people/$(jq -r ".people[] | select(.name == \"Zoe\").id" $file)/remove "{}"
+expect 401 "the devices of who was removed" as other apps
+[ "$(jq "[.devices[] | select(.name == \"Other\")] | length" $file)" = 0 ] || fail "a removed person still has devices"
+log | grep -q "^Ann (device .*) removed Zoe (admin)$" || fail "removing someone is not in the log"
+
+join sixth Sixth
+erf-devices | grep -q "^${shown:0:3} ${shown:3}  Sixth$" || fail "erf-devices does not show who asks: $(erf-devices)"
+erf-devices people add Bo admin
+erf-devices approve "${shown:0:3}" "${shown:3}" bo; [ "$(joined sixth)" = paired ] || fail "a yes by root"
+expect 200 "let in by root as Bo, an admin" as sixth people
+erf-devices people role Bo member; expect 403 "a role from root" as sixth people
+erf-devices people until Bo 2020-01-31; expect 401 "an end from root" as sixth apps
+erf-devices | grep -q "^Bo (member, ended 2020-01-31)$" || fail "erf-devices: $(erf-devices)"
+erf-devices people until Bo always; expect 200 "no end from root" as sixth apps
 restart; join eighth Eighth; echo no | erf-devices approve >/dev/null
 [ "$(joined eighth)" = refused ] || fail "a no by root"
 restart; join eighth Eighth; echo | erf-devices approve >/dev/null
 [ "$(joined eighth)" = waiting ] || fail "just Enter is an answer"
-echo yes | erf-devices approve >/dev/null
-[ "$(joined eighth)" = paired ] || fail "a yes by root"
-for name in Third Fifth Sixth Seventh Eighth; do
-  for id in $(erf-devices | grep " $name$" | cut -d " " -f 1); do erf-devices remove $id; done
-done
-echo "ok: root can say yes; devices that let each other in do not count as two"
+{ echo yes; sleep 1; echo Kim; sleep 1; echo member; } | erf-devices approve >/dev/null
+[ "$(joined eighth)" = paired ] || fail "a yes by root, asked"
+expect 403 "let in by root as a new member" as eighth people
+erf-devices people remove Kim; expect 401 "removed by root" as eighth apps
+erf-devices people remove Bo
+echo "ok: everyone can do what their role allows, as long as it lasts"
 
 as first devices >/dev/null
 [ "$(body "map(.name + (.current | tostring)) | join(\" \")")" = "Firsttrue Secondfalse" ] || fail "devices: $(cat $work/body)"
 second=$(body ".[1].id")
 expect 200 "rename" as first devices/$second/rename "{\"name\":\"Mum\"}"
-erf-devices | grep -q "^$second .* Mum$" || fail "erf-devices: $(erf-devices)"
+erf-devices | grep -q "^  $second .* Mum$" || fail "erf-devices: $(erf-devices)"
 # Starts while it is still in, and is done after it was removed.
 { printf "{"; sleep 2; printf "}"; } | curl -s -m 10 -o /dev/null -w "%{http_code}" -b $work/second -T - -X POST -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" $url/api/devices/$second/remove > $work/slow &
 sleep 1
@@ -162,15 +222,16 @@ expect 404 "remove twice" as first devices/$second/remove "{}"
 claim=$(code); join second Second
 erf-devices remove --all
 expect 401 "apps after root removed all" as first apps
-expect 403 "a code from before root removed all" as first claim "{\"code\":\"$claim\",\"name\":\"First\"}"
+[ "$(erf-devices)" = nobody ] || fail "people left: $(erf-devices)"
+expect 403 "a code from before root removed all" as first claim "{\"code\":\"$claim\",\"name\":\"First\",\"person\":\"Ann\"}"
 [ "$(joined second)" = refused ] || fail "still asking after root removed all"
 echo "ok: removed devices are out at once"
 
 restart
 claim=$(code)
-for _ in 1 2 3 4 5; do expect 403 "guessing" as guesser claim "{\"code\":\"1111-1111\",\"name\":\"Guess\"}"; done
-expect 429 "guessing too often" as guesser claim "{\"code\":\"1111-1111\",\"name\":\"Guess\"}"
-expect 429 "the right code after guessing" as guesser claim "{\"code\":\"$claim\",\"name\":\"Guess\"}"
+for _ in 1 2 3 4 5; do expect 403 "guessing" as guesser claim "{\"code\":\"1111-1111\",\"name\":\"Guess\",\"person\":\"Ann\"}"; done
+expect 429 "guessing too often" as guesser claim "{\"code\":\"1111-1111\",\"name\":\"Guess\",\"person\":\"Ann\"}"
+expect 429 "the right code after guessing" as guesser claim "{\"code\":\"$claim\",\"name\":\"Guess\",\"person\":\"Ann\"}"
 expect 429 "asking after guessing" as guesser join "{\"name\":\"Guess\"}"
 [ "$(log | grep -c "too many tries")" -ge 1 ] || fail "guessing is not in the log"
 ! log | grep -F -e "$claim" -e "$(cat $work/second.secret)" -e "$token" || fail "a secret in the log"
@@ -270,12 +331,12 @@ shown=$(console "code\n" "\n")
 claim=$(grep -oE $pattern <<<"${shown#*login: }" | head -n 1) || fail "no code on the console: $shown"
 ! grep -qE $pattern <<<"${shown%%login: *}" || fail "a code before anyone asked"
 [[ ${shown##*"$claim"} == *$'\e[3J'* ]] || fail "the code stays on the screen"
-curl -sf -o /dev/null -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"name\":\"Console\"}" $url/api/claim || fail "the console's code does not work"
+curl -sf -o /dev/null -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"name\":\"Console\",\"person\":\"Console\"}" $url/api/claim || fail "the console's code does not work"
 [[ $(console "admin\n" "\n") == *Password:* ]] || fail "others cannot log in on the console anymore"
 [[ $(console "code\n" "\003") =~ $pattern.*\[3J ]] || fail "the code stays on the screen after Ctrl-C"
 restart
 curl -sf -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d '{"name":"Asking"}' $url/api/join > /tmp/check-16
-shown=$(console "approve\n" "yes\n" "\n")
+shown=$(console "approve\n" "yes\n" "Console\n" "\n")
 code=$(jq -r .code /tmp/check-16)
 [[ $shown == *"${code:0:3} ${code:3}"* ]] || fail "the console does not show the code of who asks: $shown"
 curl -sf -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "$(jq '{ secret }' /tmp/check-16)" $url/api/join/status | grep -q paired || fail "a yes on the console does not let a device in"

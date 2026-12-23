@@ -1,4 +1,23 @@
 {
   "state": "paired",
-  "hostName": "erf"
+  "hostName": "erf",
+  "me": {
+    "id": "p1",
+    "name": "Mum",
+    "role": "admin",
+    "permissions": [
+      "status.read",
+      "apps.open",
+      "apps.restart",
+      "apps.run",
+      "apps.install",
+      "apps.remove",
+      "settings.manage",
+      "network.manage",
+      "backups.manage",
+      "backups.code",
+      "devices.manage",
+      "people.manage"
+    ]
+  }
 }

@@ -13,13 +13,78 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { formatCode, get } from "@/lib/api"
-import type { DeviceInfo, JoinInfo } from "../../server/request.ts"
+import { type Approval, can, type DeviceInfo, type JoinInfo, type PersonInfo, ROLES } from "../../server/request.ts"
 
-type Send = (path: string, body?: Record<string, string>) => void
+type Send = (path: string, body?: Record<string, unknown>) => void
+
+const SELECT = "h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm"
+
+function WhoIsThis({ onSay, onCancel }: { onSay: (who: Approval) => void; onCancel: () => void }) {
+  const [people, setPeople] = useState<PersonInfo[]>()
+  const [id, setId] = useState("")
+  const [name, setName] = useState("")
+  const [role, setRole] = useState("member")
+  const [lastDay, setLastDay] = useState("")
+  useEffect(() => void get<PersonInfo[]>("people").then(setPeople, () => {}), [])
+  // The end of that day, here.
+  const expiresAt = lastDay ? Math.floor(new Date(`${lastDay}T23:59:59`).getTime() / 1000) : null
+  return (
+    <form
+      className="space-y-3 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSay(id ? { person: id } : { newPerson: { name, role, expiresAt } })
+      }}
+    >
+      <label className="block space-y-2">
+        <span className="block">Who is this?</span>
+        <select className={SELECT} value={id} onChange={(e) => setId(e.target.value)}>
+          <option value="">Someone new</option>
+          {people?.map((person) => (
+            <option key={person.id} value={person.id}>
+              {person.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!id && (
+        <>
+          <label className="block space-y-2">
+            <span className="block">Their name</span>
+            <Input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="block space-y-2">
+            <span className="block">What they can do</span>
+            <select className={SELECT} value={role} onChange={(e) => setRole(e.target.value)}>
+              {Object.keys(ROLES).map((key) => (
+                <option key={key} value={key}>
+                  {{ admin: "Admin: everything, also letting others in", member: "Member: use apps and restart them" }[key] ?? key}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block space-y-2">
+            <span className="block">Last day, if it is only for a while</span>
+            <Input type="date" value={lastDay} onChange={(e) => setLastDay(e.target.value)} />
+          </label>
+        </>
+      )}
+      <div className="flex gap-2">
+        <Button type="button" variant="outline" onClick={onCancel}>
+          Back
+        </Button>
+        <Button type="submit" disabled={!id && !name.trim()}>
+          Let in
+        </Button>
+      </div>
+    </form>
+  )
+}
 
 function JoinRequest({ code, name, others, send }: JoinInfo & { others: number; send: Send }) {
   // It can take the place of another one just as someone answers that.
   const [isReady, setIsReady] = useState(false)
+  const [isSame, setIsSame] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setIsReady(true), 1000)
     return () => clearTimeout(timer)
@@ -33,14 +98,18 @@ function JoinRequest({ code, name, others, send }: JoinInfo & { others: number; 
         </p>
       </div>
       <p className="font-mono text-3xl tracking-wider">{formatCode(code)}</p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={!isReady} onClick={() => send(`joins/${code}/deny`)}>
-          No, keep it out
-        </Button>
-        <Button disabled={!isReady} onClick={() => send(`joins/${code}/approve`)}>
-          Yes, same code
-        </Button>
-      </div>
+      {isSame ? (
+        <WhoIsThis onSay={(who) => send(`joins/${code}/approve`, who)} onCancel={() => setIsSame(false)} />
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={!isReady} onClick={() => send(`joins/${code}/deny`)}>
+            No, keep it out
+          </Button>
+          <Button disabled={!isReady} onClick={() => setIsSame(true)}>
+            Yes, same code
+          </Button>
+        </div>
+      )}
       {others > 0 && (
         <p className="text-sm text-amber-500">
           {others === 1 ? "Another device is" : `${others} other devices are`} asking too, and will show up here after this
@@ -68,14 +137,14 @@ function RemoveDevice({ device, isLast, onClose, send }: { device?: DeviceInfo; 
           </AlertDialogTitle>
           <AlertDialogDescription>
             {isLast
-              ? "It is the only device that is connected. After this nobody can manage the apps, until someone plugs a screen and a keyboard into the box to get a new code. The apps keep running."
+              ? "It is the only device of an admin. After this nobody can manage the apps, until someone plugs a screen and a keyboard into the box to get a new code. The apps keep running."
               : "It can’t open this page anymore, until someone lets it in again. Apps have their own sign-ins: on a lost phone, sign out there too."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={() => device && send(`devices/${device.id}/remove`)}>
-            {isLast ? "Remove the last device" : "Remove"}
+            {isLast ? "Remove the last one" : "Remove"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -88,7 +157,7 @@ const formatDay = (seconds: number) => {
   return day === today ? "today" : `on ${day}`
 }
 
-function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: () => void; send: Send }) {
+function DeviceRow({ device, person, onRemove, send }: { device: DeviceInfo; person?: PersonInfo; onRemove: () => void; send: Send }) {
   const [name, setName] = useState<string>()
   if (name !== undefined) {
     return (
@@ -115,7 +184,7 @@ function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: (
       <div className="min-w-0 grow">
         <p className="truncate text-sm">{device.name}</p>
         <p className="text-xs text-muted-foreground">
-          {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Connected {formatDay(device.added)}
+          {person?.name} · {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Connected {formatDay(device.added)}
         </p>
       </div>
       <Button variant="ghost" size="icon-sm" aria-label={`Rename ${device.name}`} onClick={() => setName(device.name)}>
@@ -132,8 +201,14 @@ function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: (
 export function Devices({ hostName, version, send }: { hostName: string; version: unknown; send: Send }) {
   const [devices, setDevices] = useState<DeviceInfo[]>()
   const [removing, setRemoving] = useState<DeviceInfo>()
-  const load = useCallback(() => get<DeviceInfo[]>("devices").then(setDevices, () => {}), [])
-  useEffect(() => void load(), [load, version])
+  const [people, setPeople] = useState<PersonInfo[]>()
+  const load = useCallback(() => {
+    get<DeviceInfo[]>("devices").then(setDevices, () => {})
+    get<PersonInfo[]>("people").then(setPeople, () => {})
+  }, [])
+  useEffect(load, [load, version])
+  const personOf = (device: DeviceInfo) => people?.find(({ id }) => id === device.person)
+  const admins = devices?.filter((device) => can(personOf(device)?.role ?? "", "people.manage")) ?? []
 
   return (
     <div className="space-y-4">
@@ -144,10 +219,10 @@ export function Devices({ hostName, version, send }: { hostName: string; version
       </p>
       <div className="divide-y rounded-lg border">
         {devices?.map((device) => (
-          <DeviceRow key={device.id} device={device} send={send} onRemove={() => setRemoving(device)} />
+          <DeviceRow key={device.id} device={device} person={personOf(device)} send={send} onRemove={() => setRemoving(device)} />
         ))}
       </div>
-      <RemoveDevice device={removing} isLast={devices?.length === 1} send={send} onClose={() => setRemoving(undefined)} />
+      <RemoveDevice device={removing} isLast={admins.length === 1 && admins[0]?.id === removing?.id} send={send} onClose={() => setRemoving(undefined)} />
     </div>
   )
 }

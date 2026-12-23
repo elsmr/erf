@@ -22,13 +22,14 @@ import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import type { Action, AppInfo, BoxInfo, Session } from "../../server/request.ts"
+import type { Action, AppInfo, BoxInfo, Permission, Session } from "../../server/request.ts"
 import { Devices, JoinRequests } from "./Devices.tsx"
 import Pairing from "./Pairing.tsx"
 
 type Failure = NonNullable<AppInfo["failure"]>
 type AnyAction = Action | "restart"
 type Act = (id: string, action: AnyAction) => void
+type May = (permission: Permission) => boolean
 
 const doing: Record<AnyAction, string> = {
   install: "Installing…",
@@ -88,7 +89,8 @@ function StatusDot({ app }: { app: AppInfo }) {
   )
 }
 
-function AppMenu({ id, app, act, onRemove }: { id: string; app: AppInfo; act: Act; onRemove: () => void }) {
+function AppMenu({ id, app, act, may, onRemove }: { id: string; app: AppInfo; act: Act; may: May; onRemove: () => void }) {
+  if (!may("apps.run") && !may("apps.remove") && !(app.running && may("apps.restart"))) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -105,21 +107,29 @@ function AppMenu({ id, app, act, onRemove }: { id: string; app: AppInfo; act: Ac
       <DropdownMenuContent align="end" className="w-36">
         {app.running ? (
           <>
-            <DropdownMenuItem onSelect={() => act(id, "restart")}>
-              <RotateCw /> Restart
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => act(id, "stop")}>
-              <Square /> Stop
-            </DropdownMenuItem>
+            {may("apps.restart") && (
+              <DropdownMenuItem onSelect={() => act(id, "restart")}>
+                <RotateCw /> Restart
+              </DropdownMenuItem>
+            )}
+            {may("apps.run") && (
+              <DropdownMenuItem onSelect={() => act(id, "stop")}>
+                <Square /> Stop
+              </DropdownMenuItem>
+            )}
           </>
         ) : (
-          <DropdownMenuItem onSelect={() => act(id, "start")}>
-            <Play /> Start
+          may("apps.run") && (
+            <DropdownMenuItem onSelect={() => act(id, "start")}>
+              <Play /> Start
+            </DropdownMenuItem>
+          )
+        )}
+        {may("apps.remove") && (
+          <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+            <Trash2 /> Remove…
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem variant="destructive" onSelect={onRemove}>
-          <Trash2 /> Remove…
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -186,7 +196,7 @@ function Footer({ id, app }: { id: string; app: AppInfo }) {
   )
 }
 
-function AppCard({ id, app, act, onRemove }: { id: string; app: AppInfo; act: Act; onRemove: () => void }) {
+function AppCard({ id, app, act, may, onRemove }: { id: string; app: AppInfo; act: Act; may: May; onRemove: () => void }) {
   const live = app.enabled && app.running
   return (
     <Card
@@ -204,12 +214,14 @@ function AppCard({ id, app, act, onRemove }: { id: string; app: AppInfo; act: Ac
         {app.enabled ? (
           <div className="-mr-2 flex items-center">
             <StatusDot app={app} />
-            <AppMenu id={id} app={app} act={act} onRemove={onRemove} />
+            <AppMenu id={id} app={app} act={act} may={may} onRemove={onRemove} />
           </div>
         ) : (
-          <Button variant="outline" size="sm" disabled={app.busy !== null} onClick={() => act(id, "install")}>
-            Install
-          </Button>
+          may("apps.install") && (
+            <Button variant="outline" size="sm" disabled={app.busy !== null} onClick={() => act(id, "install")}>
+              Install
+            </Button>
+          )
         )}
       </div>
       <div className={cn("space-y-1", !live && "opacity-60")}>
@@ -284,6 +296,8 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
     [onDisconnected],
   )
 
+  const may: May = (permission) => box?.me?.permissions.includes(permission) ?? false
+
   const anyBusy = Object.values(box?.apps ?? {}).some((app) => app.busy)
   useEffect(() => {
     void refresh()
@@ -291,7 +305,7 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
     return () => clearInterval(timer)
   }, [refresh, anyBusy])
 
-  const send = (path: string, body?: Record<string, string>, failed = "That didn’t work") => {
+  const send = (path: string, body?: Record<string, unknown>, failed = "That didn’t work") => {
     setError(undefined)
     post(path, body)
       .catch((cause: Error) => setError(`${failed}: ${cause.message}.`))
@@ -319,7 +333,7 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
   const cards = (apps: [string, AppInfo][]) => (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {apps.map(([id, app]) => (
-        <AppCard key={id} id={id} app={app} act={act} onRemove={() => setRemoving(id)} />
+        <AppCard key={id} id={id} app={app} act={act} may={may} onRemove={() => setRemoving(id)} />
       ))}
     </div>
   )
@@ -349,14 +363,16 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
                 </kbd>
               </div>
             )}
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={inSettings ? "Close settings" : "Settings"}
-              onClick={() => setInSettings(!inSettings)}
-            >
-              {inSettings ? <X /> : <Settings />}
-            </Button>
+            {may("devices.manage") && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={inSettings ? "Close settings" : "Settings"}
+                onClick={() => setInSettings(!inSettings)}
+              >
+                {inSettings ? <X /> : <Settings />}
+              </Button>
+            )}
           </div>
         </div>
       </header>
@@ -379,7 +395,7 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
             {box.hostName} is almost full, so changes may fail. Remove an app you don’t use to make space.
           </p>
         )}
-        {inSettings && box ? (
+        {inSettings && box && may("devices.manage") ? (
           <Section title="Devices">
             <Devices hostName={box.hostName} version={box} send={send} />
           </Section>

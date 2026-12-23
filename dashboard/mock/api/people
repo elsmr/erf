@@ -1,0 +1,16 @@
+[
+  {
+    "id": "p1",
+    "name": "Mum",
+    "role": "admin",
+    "expiresAt": null,
+    "isMe": true
+  },
+  {
+    "id": "p2",
+    "name": "Sam",
+    "role": "member",
+    "expiresAt": null,
+    "isMe": false
+  }
+]

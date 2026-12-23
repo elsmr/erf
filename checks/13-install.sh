@@ -160,7 +160,7 @@ act() {
 succeeds() { result=$(act $1 $2); [ -z "$result" ] || fail "$2 $1: $result"; }
 opens() { curl -sf -m 10 --retry 10 --retry-all-errors --retry-delay 2 -o /dev/null http://127.0.0.1:$1; }
 curl -sf $dashboard/ | grep -q "<html" || fail "no dashboard"
-pair() { post claim "{\"code\":\"$(grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}' "$1")\",\"name\":\"check\"}"; }
+pair() { post claim "{\"code\":\"$(grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}' "$1")\",\"name\":\"check\",\"person\":\"Check\"}"; }
 erf claim $at > "$out"; pair "$out" || fail "the code from erf claim does not work"
 opens 2217 || fail "jackett does not open"
 opens 2257 || fail "skoop does not open"
