@@ -432,6 +432,8 @@ export type CodeInfo = { person: string | null };
 export type UseCode = { code: string; password: string; device: string; name?: string };
 /** `POST /api/password`. Signs out one's other devices. */
 export type NewPassword = { current: string; password: string };
+/** `POST /api/me/name`, also `password-needed`. The name is what they sign in with; nobody is signed out. */
+export type NewName = { name: string };
 /** `POST /api/password/confirm`, after `password-needed`. Answers a Proof. */
 export type ConfirmPassword = { password: string };
 /**

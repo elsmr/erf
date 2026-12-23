@@ -47,7 +47,7 @@ good="correct horse battery"
 erf people remove --all; restart
 [ "$(erf people)" = nobody ] || fail "not empty: $(erf people)"
 for path in apps devices people claim-code nope apps/jackett; do expect 401 "signed out, GET $path" as stranger $path; done
-for path in apps/jackett/install apps/jackett/restart devices/x/{remove,rename} people/add people/x/{change,remove,invite,invite/withdraw} password sign-out claim-code reset-people claim join nope; do
+for path in apps/jackett/install apps/jackett/restart devices/x/{remove,rename} people/add people/x/{change,remove,invite,invite/withdraw} me/name password sign-out claim-code reset-people claim join nope; do
   expect 401 "signed out, POST $path" as stranger $path "{\"hours\":1,\"name\":\"x\"}"
 done
 for path in auth/sign-in/username auth/sign-up/email auth/get-session api/auth/sign-in/username; do
@@ -223,6 +223,16 @@ expect 200 "back to member" as first people/$sam/change "{\"role\":\"member\"}"
 invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 expect 200 "a new name, with an invite open" as first people/$sam/change "{\"name\":\"Sam\"}"
 expect 200 "which keeps the invite" as thief codes/look "{\"code\":\"$invite\"}"
+proof=; refused password-needed 403 "their own name with only the cookie" as sam me/name "{\"name\":\"Samuel\"}"
+sure sam; expect 200 "signing in once more" in_as sam5 Sam
+refused name-taken 409 "taking the name of someone else" as sam me/name "{\"name\":\" aNN\"}"
+refused name-invalid 400 "taking no name" as sam me/name "{\"role\":\"admin\"}"
+expect 200 "their own name" as sam me/name "{\"name\":\"Samuel\",\"role\":\"admin\"}"
+as sam5 session >/dev/null; [ "$(body ".me.name + .me.role")" = Samuelmember ] || fail "a new name on another device: $(cat $work/body)"; as sam5 sign-out "{}" >/dev/null
+expect 200 "which keeps the invite" as thief codes/look "{\"code\":\"$invite\"}"
+logged "^Sam (device .*) changed Sam (member) to Samuel (member)$" || fail "their own name is not in the log"
+expect 200 "other capitals" as sam me/name "{\"name\":\"SAMUEL\"}"
+erf people last-day Ann 2099-01-31; expect 200 "without an Admin who can manage people" as sam me/name "{\"name\":\"Sam\"}"; erf people last-day Ann none
 proof=; expect 403 "withdrawing by a member" as sam people/$sam/invite/withdraw "{}"
 expect 200 "withdrawing the invite, without the password again" as first people/$sam/invite/withdraw "{}"
 refused code-refused 403 "an invite that was withdrawn" use thief $invite "$good"
@@ -335,6 +345,8 @@ expect 404 "signing it out twice" as first devices/$own/remove "{}"
 invite=$(erf people add Lee admin | found); expect 200 "added by root" use lee $invite "$good"; expect 200 "Lee, an Admin" as lee people
 erf people | has "^Lee (admin)$" || fail "erf people: $(erf people)"
 erf people | has "^  $(device lee)  signed in .* lee$" || fail "erf people: $(erf people)"
+erf people rename lee "Lee Ann"; erf people | has "^Lee Ann (admin)$" || fail "renamed by root: $(erf people)"
+expect 200 "still signed in" as lee people; erf people rename "lee ann" Lee
 erf people role lee member; expect 403 "a role from root" as lee people
 erf people last-day Lee 2020-01-31; expect 401 "a last day from root" as lee apps
 erf people | has "^Lee (member, ended 2020-01-31)$" || fail "erf people: $(erf people)"

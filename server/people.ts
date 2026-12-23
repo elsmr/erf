@@ -623,7 +623,9 @@ export function changePerson(id: string, body: Record<string, unknown> | null, b
   const changed = body && parseDetails({ name: person.name, ...body }, person);
   if (changed) refuseIfTaken(changed.name, id);
   const after = allPeople().flatMap((other) => (other.id !== id ? [other] : changed ? [{ ...person, ...changed }] : []));
-  if (by !== "root" && !after.some((other) => other.hasPassword && permissionsOf(other).includes("people.manage"))) {
+  const isKeeper = (other: Person) => other.hasPassword === 1 && permissionsOf(other).includes("people.manage");
+  // Root can leave a box without one. Then people can still change their own name.
+  if (by !== "root" && allPeople().some(isKeeper) && !after.some(isKeeper)) {
     throw new Refused(409, "Someone else has to be an Admin first, without a last day and with a password", "last-admin");
   }
   db.transaction(() => {
@@ -645,6 +647,10 @@ export function changePerson(id: string, body: Record<string, unknown> | null, b
   })();
   console.log(`${nameOf(by)} ${changed ? "changed" : "removed"} ${describe(person)}${changed ? ` to ${describe(changed)}` : ""}`);
 }
+
+/** Everything stays as it is: who they are is their id. */
+export const changeOwnName = (caller: Visitor, body: Record<string, unknown>) =>
+  changePerson(caller.person.id, { name: parseName(body.name) }, caller);
 
 export function removeAll() {
   db.transaction(() => {

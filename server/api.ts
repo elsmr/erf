@@ -13,6 +13,7 @@ import {
   addPerson,
   type Caller,
   callerOf,
+  changeOwnName,
   changePassword,
   changePerson,
   claimCode,
@@ -403,6 +404,10 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   return response.headers.has("set-cookie") ? response : withCookies(response, cookies);
 }
 
+function refuseUnconfirmed(caller: Caller, request: Request) {
+  if (!isConfirmed(caller, request)) throw new Refused(403, "Type your password first", "password-needed");
+}
+
 /** Someone who is signed in, or root. */
 async function answerTo(
   method: string,
@@ -427,12 +432,17 @@ async function answerTo(
       return json({});
     }
     if (name === "POST /api/password/confirm") return json(await confirm(caller, body));
+    if (name === "POST /api/me/name") {
+      refuseUnconfirmed(caller, request);
+      await changeOwnName(caller, body);
+      return json({});
+    }
   }
 
   const found = findRoute(method, url.pathname.split("/").slice(2));
   if (!found) return json({ error: "not found" }, 404);
   if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an Admin" }, 403);
-  if (found.route.asksPassword && !isConfirmed(caller, request)) throw new Refused(403, "Type your password first", "password-needed");
+  if (found.route.asksPassword) refuseUnconfirmed(caller, request);
   const result = await found.route.run({ caller, id: found.id, body });
   return result instanceof Response ? result : json(result ?? {});
 }
