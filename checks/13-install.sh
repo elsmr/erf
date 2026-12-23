@@ -60,7 +60,7 @@ edit() { perl -pi -e "$1" "$box/host.nix"; }
 add() { edit "s|^  system.stateVersion|  $1\n\$&|"; }
 
 # The platform comes from a private repo that the box cannot read: only what the install copied can satisfy this lock file,
-# which names a commit that does not exist.
+# which names a commit that does not exist. A new one every time: Nix remembers what it saw in a commit.
 erf new --apps jackett,skoop
 edit 's/x86_64-linux/aarch64-linux/; $_ = "" if /intel/'
 mkdir "$work/erf"
@@ -69,8 +69,8 @@ git -C "$repo" ls-files -z | (cd "$repo" && while IFS= read -r -d '' file; do [ 
 perl -pi -e "s|github:elsmr/erf|path:$work/erf|" "$box/flake.nix"
 nix flake lock "path:$box" 2>/dev/null
 perl -pi -e "s|path:$work/erf|github:elsmr/erf|" "$box/flake.nix"
-jq '.nodes.erf |= (.original = { type: "github", owner: "elsmr", repo: "erf" }
-  | .locked = { type: "github", owner: "elsmr", repo: "erf", rev: "0000000000000000000000000000000000000000",
+jq --arg rev "$(openssl rand -hex 20)" '.nodes.erf |= (.original = { type: "github", owner: "elsmr", repo: "erf" }
+  | .locked = { type: "github", owner: "elsmr", repo: "erf", rev: $rev,
       lastModified: .locked.lastModified, narHash: .locked.narHash })' "$box/flake.lock" > "$work/lock"
 mv "$work/lock" "$box/flake.lock"
 mkdir "$work/secrets"; echo not-a-real-token > "$work/secrets/x"; echo 'x = "not-a-real-token"' > "$box/note"; git -C "$ERF_FLEET" add -A
