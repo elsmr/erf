@@ -97,6 +97,8 @@ const isNew = !fs.existsSync(FILE);
 const db = new Database(FILE, { create: true, strict: true });
 fs.chmodSync(FILE, 0o600);
 db.run("pragma foreign_keys = on");
+// Or what was deleted stays readable in the file, for whoever gets the box next.
+db.run("pragma secure_delete = on");
 // The backup reads it, too.
 db.run("pragma busy_timeout = 5000");
 db.run("create table if not exists erf_setting (name text primary key, value text not null)");
@@ -228,7 +230,8 @@ export function callerOf(request: Request, secure: boolean): { caller?: Visitor;
     const current = [device.hash, device.previous].find((hash) => hash !== null && hashes.includes(hash));
     const person = personById(device.person);
     if (!current || !person || !isActive(person) || isForgotten(device)) return [];
-    const isDue = Math.floor(now / DAY) > Math.floor(device.used / DAY);
+    // Far ahead, if the clock was wrong for a while.
+    const isDue = Math.floor(now / DAY) > Math.floor(device.used / DAY) || device.used > now + DAY;
     const missed = current === device.hash ? 0 : device.missed + 1;
     return isDue && missed > MAX_MISSED ? [] : [{ device, person, current, isDue, missed }];
   });
@@ -288,8 +291,9 @@ const signature = (text: string) => createHmac("sha256", SECRET).update(text).di
 function knownAs(person: Person | null, request: Request) {
   return cookiesOf(request, KNOWN_COOKIE).flatMap((cookie) => {
     const [id = "", nonce = "", signed = ""] = cookie.split(".");
-    const expected = Buffer.from(signature(`${id}.${nonce}`));
-    const isOurs = signed.length === expected.length && timingSafeEqual(Buffer.from(signed), expected);
+    // As bytes: an app can plant one with other letters in it.
+    const [given, expected] = [Buffer.from(signed), Buffer.from(signature(`${id}.${nonce}`))];
+    const isOurs = given.length === expected.length && timingSafeEqual(given, expected);
     return isOurs && id === person?.id ? [nonce] : [];
   })[0];
 }
@@ -372,18 +376,36 @@ function endAccess(person: string, except = "") {
 /** Someone else may have the link: it was for who they were, and with the password they had. */
 const endInvite = (person: string) => db.query("delete from erf_code where person = ?").run(person);
 
-/** Nothing else happens when a last day passes, and what is only skipped would work again after another last day. */
+// When a last day passes, requests are refused at once: `isActive`. Only once that lasted a while is it for good: a clock
+// that is wrong when the box starts is soon put right.
+const CHECK_EVERY = 15_000;
+const FOR_GOOD_AFTER = 10 * 60_000;
+const passed = new Map<string, number>();
+
 function endPassed() {
+  const now = performance.now();
+  const people = allPeople();
+  for (const id of passed.keys()) if (!people.some((person) => person.id === id && !isActive(person))) passed.delete(id);
   const left = db.query<{ found: number }, { id: string }>(
     "select exists(select 1 from session where userId = $id) or exists(select 1 from erf_code where person = $id) as found",
   );
-  for (const person of allPeople()) {
-    if (isActive(person) || !left.get({ id: person.id })!.found) continue;
+  for (const person of people) {
+    if (isActive(person)) continue;
+    const since = passed.get(person.id) ?? now;
+    passed.set(person.id, since);
+    if (now - since < FOR_GOOD_AFTER || !left.get({ id: person.id })!.found) continue;
     endAccess(person.id);
     console.log(`the last day of ${describe(person)} is over: signed out`);
   }
 }
-setInterval(endPassed, 15_000);
+setInterval(() => {
+  try {
+    endPassed();
+  } catch (error) {
+    // Such as a full disk. An error in a timer would end the server, which people need to make space.
+    console.error("ending access:", error);
+  }
+}, CHECK_EVERY);
 
 export function signOut(caller: Caller, secure: boolean): Pick<SignedIn, "cookies"> {
   if (caller !== "root") {
@@ -408,9 +430,12 @@ function countOwn({ person, device }: Visitor) {
   return countTry("password", [counted], counted, totalOf(person));
 }
 
-/** It may have been signed out while a password was checked. */
-function refuseIfEnded({ device }: Visitor) {
-  if (!deviceById(device.id)) throw new Refused(401, "this device is not signed in");
+/** For after waiting: they may have been signed out in the meantime, or be someone who may do less. */
+function refuseIfEnded(caller: Caller, permission?: Permission) {
+  if (caller === "root") return;
+  const person = personById(caller.person.id);
+  if (!deviceById(caller.device.id) || !person || !isActive(person)) throw new Refused(401, "this device is not signed in");
+  if (permission && !permissionsOf(person).includes(permission)) throw new Refused(403, "You can’t do that here. Ask an Admin");
 }
 
 export async function changePassword(caller: Visitor, body: Record<string, unknown>) {
@@ -575,6 +600,7 @@ export function listPeople(caller: Caller): PersonInfo[] {
 
 export const addPerson = (body: Record<string, unknown>, by: Caller): Promise<Invite & { id: string }> =>
   inTurn(async () => {
+    refuseIfEnded(by, "people.manage");
     const details = parseDetails(body, { role: "member", expiresAt: null });
     if (details.expiresAt !== null && details.expiresAt <= seconds()) throw new Refused(400, "That day is over");
     refuseIfTaken(details.name);

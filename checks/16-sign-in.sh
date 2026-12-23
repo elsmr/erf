@@ -151,6 +151,9 @@ before=$(token first); age 1
 for n in 1 2 3; do expect 403 "a change without the headers" ask -b $work/first -c $work/first -d "{}" $url/api/apps/jackett/install; done
 expect 200 "after that" as first apps
 [ "$(token first)" != "$before" ] || fail "a request from elsewhere uses up the new cookie"
+# Last here in a month, by a clock that was wrong: or a copy would keep working until then.
+before=$(token first); age -30; expect 200 "after a wrong clock" as first apps
+[ "$(token first)" != "$before" ] || fail "no new cookie after a wrong clock"
 expect 200 "signing out the copied device" as first devices/$(device copied)/remove "{}"
 echo "ok: cookies change daily and end when unused"
 
@@ -257,7 +260,6 @@ expect 200 "before the end" as sam apps
 invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 sleep 4
 expect 401 "after the end" as sam apps
-left() { sql "select (select count(*) from session where userId = \"$sam\") || \" \" || (select count(*) from erf_code where person = \"$sam\")"; }
 [ "$(state sam)" = signed-out ] || fail "after the end, the page still works"
 cp $work/sam $work/lost
 restart; sure first
@@ -267,9 +269,6 @@ use sam3 $invite "$good" >/dev/null; expect 401 "an invite after the end" as sam
 # As an app on another port can make a browser send.
 expect 200 "a planted cookie of someone whose time is over" ask -H "Cookie: erf-device=$(token sam); erf-device=$(token first)" $url/api/apps
 [ "$(body .me.name)" = Ann ] || fail "a planted cookie changes who it is: $(body .me)"
-for n in $(seq 20); do [ "$(left)" != "0 0" ] || break; sleep 1; done
-[ "$(left)" = "0 0" ] || fail "sessions and invites left after the end: $(left)"
-logged "^the last day of Sam (member, until .*) is over: signed out$" || fail "the end is not in the log"
 expect 200 "an end soon" sam "{\"expiresAt\":$(($(date +%s) + 2))}"; expect 200 "signing in before it" in_as lost Sam
 sleep 2.2; expect 200 "no end" sam "{\"expiresAt\":null}"
 expect 401 "a device from before the end" as lost apps
@@ -344,10 +343,26 @@ restart; expect 200 "a new password at the console" use max2 $({ sleep 1; echo a
 [ "$(state first)" = signed-out ] || fail "Ann is still signed in"
 as max2 session >/dev/null; [ "$(body .me.name)" = Ann ] || fail "the console made an invite for $(cat $work/body)"
 erf people remove max; erf people remove Lee; expect 401 "removed by root" as lee apps
+restart; good="other horse battery"; expect 200 "signing in" in_as ann Ann; sure ann
+expect 200 "adding Bob" as ann people/add "{\"name\":\"Bob\",\"role\":\"admin\"}"; bob=$(body .id)
+good="correct horse battery"; expect 200 "Bob" use bob $(body .code) "$good"; sure bob; bobs=$proof
+# He keeps the box busy checking his password, so that his request still waits when he is removed.
+for n in 1 2 3 4; do expect 200 "Bob on more devices" in_as busy$n Bob; done
+mkdir $work/behind; cp $work/bob $work/busy? $work/behind/
+(
+  work=$work/behind proof=$bobs
+  for n in 1 2 3 4; do for _ in 1 2 3; do as busy$n password/confirm "{\"password\":\"$good\"}" >/dev/null & done; done
+  sleep 0.2; as bob people/add "{\"name\":\"Mallory\",\"role\":\"admin\"}" > $work/code
+  wait
+) & sleep 0.4; erf people remove Bob; wait $!
+[ "$(cat $work/behind/code) $(sql "select count(*) from user where name = \"Mallory\"")" = "401 0" ] || fail "someone who was removed still adds an Admin: $(cat $work/behind/code)"
+good="other horse battery"
 echo "ok: root and the console can let anyone in again"
 
 restart; good="other horse battery"
 expect 200 "the browser Ann uses" in_as known Ann
+# Of the length of a real one in letters, but not in bytes.
+expect 200 "with a strange cookie planted" ask -H "Cookie: erf-known=a.b.a$(printf "\303\251%.0s" $(seq 21))" -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"name\":\"Ann\",\"password\":\"$good\",\"device\":\"x\"}" $url/api/sign-in
 for n in 1 2 3 4 5; do refused wrong-password 403 "guessing" in_as guesser Ann "guess number $n of many"; done
 refused wait 429 "guessing too often" in_as guesser Ann "guess number 6 of many"
 [ "$(body ".seconds > 50 and .seconds <= 60")" = true ] || fail "how long: $(cat $work/body)"
@@ -392,6 +407,7 @@ claim=$(claim); touch "${file%.sqlite}.before-update.sqlite"
 erf people remove --all
 expect 401 "apps after root removed all" as known apps
 [ "$(erf people)" = nobody ] || fail "people left: $(erf people)"
+! grep -qa -e argon2id -e people.invalid $file || fail "people are still in the file"
 [ ! -e "${file%.sqlite}.before-update.sqlite" ] || fail "the copy from before an update is left"
 restart; refused code-refused 403 "a code from before that" use first $claim "$good" Ann
 as first session >/dev/null; [ "$(body .isNew)" = true ] || fail "not new after removing all"
@@ -400,9 +416,10 @@ echo "ok: root can start over"
 rm -rf $work
 '
 
-# What many strangers together use up. With 8 a minute instead of 60, as this Mac has only two addresses.
-total='
-sed -i "" "s/MAX_TOTAL = 60/MAX_TOTAL = 8/" $dir/server/api.js; restart
+# What takes a server with other numbers in it. Strangers together: 8 tries a minute instead of 60, as this Mac has only two
+# addresses.
+changed='
+cp $dir/server/api.js $dir/server/api.good.js; sed -i "" "s/MAX_TOTAL = 60/MAX_TOTAL = 8/" $dir/server/api.js; restart
 '"${steps%%erf people remove --all; restart*}"'
 expect 200 "claiming" use known $(claim) "$good" Ann
 for n in $(seq 10); do expect 200 "signing in often" in_as known$n Ann; done
@@ -413,9 +430,26 @@ refused wait 429 "a new device, while strangers guess" in_as fresh Ann
 expect 200 "where Ann signed in before" in_as known Ann
 expect 200 "and with her password again" as known password/confirm "{\"password\":\"$good\"}"
 logged "too many tries with a password, from all devices together" || fail "strangers are not in the log"
-erf people remove --all; rm -rf $work
-sed -i "" "s/MAX_TOTAL = 8/MAX_TOTAL = 60/" $dir/server/api.js; restart
 echo "ok: strangers together cannot keep out who is known"
+
+# When a last day passes: for good after 4 seconds instead of 10 minutes.
+sed -i "" -e "s/CHECK_EVERY = [^;]*;/CHECK_EVERY = 1000;/" -e "s/FOR_GOOD_AFTER = [^;]*;/FOR_GOOD_AFTER = 4000;/" $dir/server/api.js; via=; restart
+left() { sql "select (select count(*) from session where userId = \"$1\") || \" \" || (select count(*) from erf_code where person = \"$1\")"; }
+use sam $(erf people add Sam | found) "$good" >/dev/null; erf people reset Sam >/dev/null; sam=$(id Sam)
+over() { sql "update user set endsAt = unixepoch() + $1 where name = \"Sam\""; }
+over -1; sleep 2; expect 401 "after a last day" as sam apps
+[ "$(left $sam)" = "1 1" ] || fail "for good right away: $(left $sam)"
+over 60; sleep 1.5; expect 200 "when the clock was only wrong for a moment" as sam apps
+over -1; chmod 500 $dir/state; sleep 7; pid=$(cat $dir/pid)
+kill -0 $pid && expect 200 "the page while nothing can be written" ask $url/ || fail "the server stopped"
+logged "ending access:" || fail "control: it could write"
+chmod 700 $dir/state; sleep 2
+[ "$(left $sam)" = "0 0" ] || fail "sessions and invites left after a last day: $(left $sam)"
+logged "^the last day of Sam (member, until .*) is over: signed out$" || fail "the end is not in the log"
+expect 200 "others" as known apps
+erf people remove --all; rm -rf $work
+cp $dir/server/api.good.js $dir/server/api.js; restart
+echo "ok: a last day that passes ends access"
 '
 
 local_box() {
@@ -444,7 +478,7 @@ local_box() {
   url=http://localhost:8016 file=$dir/state/people.sqlite
   log() { cat "$dir/log"; }
   (eval "$steps") || { tail -n 20 "$dir/log"; exit 1; }
-  (eval "$total") || { tail -n 20 "$dir/log"; exit 1; }
+  (eval "$changed") || { tail -n 20 "$dir/log"; exit 1; }
   address=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')")
   [ "$(curl -s -o /dev/null -w "%{http_code}" "http://$address:8016/api/session")" = 403 ] || { echo "FAIL: the API answers the box's own address"; exit 1; }
   [ -n "${PLAYWRIGHT:-}" ] || return 0
