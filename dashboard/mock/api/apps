@@ -24,6 +24,7 @@
       "network.manage",
       "backups.manage",
       "backups.code",
+      "devices.own",
       "devices.manage",
       "people.manage"
     ]

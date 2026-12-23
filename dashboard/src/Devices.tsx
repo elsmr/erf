@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { formatCode, get } from "@/lib/api"
-import { type Approval, can, type DeviceInfo, type JoinInfo, type PersonInfo, ROLES } from "../../server/request.ts"
+import { type Approval, type DeviceInfo, type JoinInfo, type PersonInfo, ROLES } from "../../server/request.ts"
 
 type Send = (path: string, body?: Record<string, unknown>) => void
 
@@ -126,7 +126,7 @@ export function JoinRequests({ joins, send }: { joins: JoinInfo[]; send: Send })
   return first && <JoinRequest key={first.code} {...first} others={joins.length - 1} send={send} />
 }
 
-function RemoveDevice({ device, isLast, onClose, send }: { device?: DeviceInfo; isLast: boolean; onClose: () => void; send: Send }) {
+function RemoveDevice({ device, onClose, send }: { device?: DeviceInfo; onClose: () => void; send: Send }) {
   return (
     <AlertDialog open={device !== undefined} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
@@ -136,15 +136,15 @@ function RemoveDevice({ device, isLast, onClose, send }: { device?: DeviceInfo; 
             {device?.current && ", the device you’re using now"}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {isLast
-              ? "It is the only device of an admin. After this nobody can manage the apps, until someone plugs a screen and a keyboard into the box to get a new code. The apps keep running."
+            {device?.isLast
+              ? "It is the only device that can let others in. After this nobody can, until someone plugs a screen and a keyboard into the box to get a new code. The apps keep running."
               : "It can’t open this page anymore, until someone lets it in again. Apps have their own sign-ins: on a lost phone, sign out there too."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={() => device && send(`devices/${device.id}/remove`)}>
-            {isLast ? "Remove the last one" : "Remove"}
+            {device?.isLast ? "Remove the last one" : "Remove"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -157,7 +157,7 @@ const formatDay = (seconds: number) => {
   return day === today ? "today" : `on ${day}`
 }
 
-function DeviceRow({ device, person, onRemove, send }: { device: DeviceInfo; person?: PersonInfo; onRemove: () => void; send: Send }) {
+function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: () => void; send: Send }) {
   const [name, setName] = useState<string>()
   if (name !== undefined) {
     return (
@@ -184,7 +184,7 @@ function DeviceRow({ device, person, onRemove, send }: { device: DeviceInfo; per
       <div className="min-w-0 grow">
         <p className="truncate text-sm">{device.name}</p>
         <p className="text-xs text-muted-foreground">
-          {person?.name} · {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Connected {formatDay(device.added)}
+          {device.personName} · {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Connected {formatDay(device.added)}
         </p>
       </div>
       <Button variant="ghost" size="icon-sm" aria-label={`Rename ${device.name}`} onClick={() => setName(device.name)}>
@@ -201,14 +201,8 @@ function DeviceRow({ device, person, onRemove, send }: { device: DeviceInfo; per
 export function Devices({ hostName, version, send }: { hostName: string; version: unknown; send: Send }) {
   const [devices, setDevices] = useState<DeviceInfo[]>()
   const [removing, setRemoving] = useState<DeviceInfo>()
-  const [people, setPeople] = useState<PersonInfo[]>()
-  const load = useCallback(() => {
-    get<DeviceInfo[]>("devices").then(setDevices, () => {})
-    get<PersonInfo[]>("people").then(setPeople, () => {})
-  }, [])
-  useEffect(load, [load, version])
-  const personOf = (device: DeviceInfo) => people?.find(({ id }) => id === device.person)
-  const admins = devices?.filter((device) => can(personOf(device)?.role ?? "", "people.manage")) ?? []
+  const load = useCallback(() => get<DeviceInfo[]>("devices").then(setDevices, () => {}), [])
+  useEffect(() => void load(), [load, version])
 
   return (
     <div className="space-y-4">
@@ -219,10 +213,10 @@ export function Devices({ hostName, version, send }: { hostName: string; version
       </p>
       <div className="divide-y rounded-lg border">
         {devices?.map((device) => (
-          <DeviceRow key={device.id} device={device} person={personOf(device)} send={send} onRemove={() => setRemoving(device)} />
+          <DeviceRow key={device.id} device={device} send={send} onRemove={() => setRemoving(device)} />
         ))}
       </div>
-      <RemoveDevice device={removing} isLast={admins.length === 1 && admins[0]?.id === removing?.id} send={send} onClose={() => setRemoving(undefined)} />
+      <RemoveDevice device={removing} send={send} onClose={() => setRemoving(undefined)} />
     </div>
   )
 }

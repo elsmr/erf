@@ -21,6 +21,7 @@ import {
   joinStatus,
   listDevices,
   listPeople,
+  mayDo,
   meOf,
   newClaimCode,
   parseName,
@@ -37,7 +38,6 @@ import {
   type AppPatch,
   type ApplyStatus,
   type BoxInfo,
-  can,
   parseRequest,
   type Permission,
 } from "./request.ts";
@@ -340,12 +340,10 @@ const ROUTES: Record<string, Route> = {
   "POST people/add": { needs: "people.manage", run: ({ body, caller }) => ({ id: addPerson(body, caller) }) },
   "POST people/:id/change": { needs: "people.manage", run: ({ id, body, caller }) => changePerson(id, body, caller) },
   "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
-  "GET devices": { needs: "devices.manage", run: ({ caller }) => listDevices(caller) },
-  "POST devices/:id/rename": { needs: "devices.manage", run: ({ id, body }) => rename(id, parseName(body.name)) },
-  "POST devices/:id/remove": { needs: "devices.manage", run: ({ id, caller }) => remove(id, caller) },
+  "GET devices": { needs: "devices.own", run: ({ caller }) => listDevices(caller) },
+  "POST devices/:id/rename": { needs: "devices.own", run: ({ id, body, caller }) => rename(id, parseName(body.name), caller) },
+  "POST devices/:id/remove": { needs: "devices.own", run: ({ id, caller }) => remove(id, caller) },
 };
-
-const mayDo = (caller: Caller, permission: Permission) => caller === "root" || can(caller.person.role, permission);
 
 function findRoute(method: string, segments: string[]) {
   for (const [key, route] of Object.entries(ROUTES)) {
@@ -406,7 +404,7 @@ async function answerTo(
 
   const found = findRoute(method, url.pathname.split("/").slice(2));
   if (!found) return json({ error: "not found" }, 404);
-  if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here, but an admin can" }, 403);
+  if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an admin" }, 403);
   const result = await found.route.run({ caller, id: found.id, body });
   return result instanceof Response ? result : json(result ?? {});
 }

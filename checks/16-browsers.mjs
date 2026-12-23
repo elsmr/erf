@@ -80,12 +80,15 @@ async function check(browser) {
   // A member.
   expect((await mum.getByRole("button", { name: "Install" }).count()) > 0, "an admin can't install");
   expect((await phone.getByRole("button", { name: "Install" }).count()) === 0, "a member sees Install");
-  expect((await phone.getByLabel("Settings").count()) === 0, "a member sees Settings");
+  await phone.getByLabel("Settings").click();
+  await phone.getByText(/^Sam · This device · Connected today$/).waitFor();
+  expect((await phone.getByLabel(/^Remove /).count()) === 1, "a member sees more than its own devices");
   expect((await post("join/status", { secret: attacker.secret })).state === "refused", "the attacker got in");
 
   await mum.getByLabel("Settings").click();
   await mum.getByText(/^Sam · Last used today · Connected today$/).waitFor();
   await mum.getByLabel(/^Remove /).nth(1).click();
+  await mum.getByText("It can’t open this page anymore").waitFor();
   await mum.getByRole("button", { name: "Remove", exact: true }).click();
   await phone.getByRole("button", { name: "Ask to be let in" }).click();
   await mum.getByRole("button", { name: "No, keep it out" }).click();

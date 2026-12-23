@@ -363,7 +363,7 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
                 </kbd>
               </div>
             )}
-            {may("devices.manage") && (
+            {may("devices.own") && (
               <Button
                 variant="ghost"
                 size="icon"
@@ -395,7 +395,7 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
             {box.hostName} is almost full, so changes may fail. Remove an app you don’t use to make space.
           </p>
         )}
-        {inSettings && box && may("devices.manage") ? (
+        {inSettings && box && may("devices.own") ? (
           <Section title="Devices">
             <Devices hostName={box.hostName} version={box} send={send} />
           </Section>

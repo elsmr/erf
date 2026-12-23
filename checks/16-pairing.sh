@@ -133,11 +133,11 @@ echo "ok: others get in when an admin says yes to their code"
 # second is Sam, a member. Ids that do not exist: 404 is allowed but not there, 403 is not allowed.
 expect 404 "restart by a member" as second apps/nope/restart "{}"
 expect 404 "restart by an admin" as first apps/nope/restart "{}"
-for path in joins people devices; do
+for path in joins people; do
   expect 403 "a member, GET $path" as second $path
   expect 200 "an admin, GET $path" as first $path
 done
-for path in apps/nope/{install,remove,start,stop} joins/123456/{approve,deny} people/x/{change,remove} devices/x/{rename,remove}; do
+for path in apps/nope/{install,remove,start,stop} joins/123456/{approve,deny} people/x/{change,remove}; do
   expect 403 "a member, POST $path" as second $path "{\"name\":\"x\"}"
   expect 404 "an admin, POST $path" as first $path "{\"name\":\"x\"}"
 done
@@ -145,16 +145,28 @@ expect 403 "a member adding people" as second people/add "{\"name\":\"Eve\",\"ro
 expect 403 "a member changing itself" as second people/$sam/change "{\"role\":\"admin\"}"
 restart; join fifth Fifth
 as second apps >/dev/null
-[ "$(body "[.me.name, .me.role, (.joins | length), (.me.permissions | join(\" \"))] | join(\", \")")" = "Sam, member, 0, status.read apps.open apps.restart" ] || fail "what a member sees: $(body .me) $(body .joins)"
+[ "$(body "[.me.name, .me.role, (.joins | length), (.me.permissions | join(\" \"))] | join(\", \")")" = "Sam, member, 0, status.read apps.open apps.restart devices.own" ] || fail "what a member sees: $(body .me) $(body .joins)"
 cp $work/body $work/apps; as second session >/dev/null
 [ "$(body "[.state, (.me | tojson)] | join(\" \")")" = "paired $(jq -r ".me | tojson" $work/apps)" ] || fail "the session says something else: $(cat $work/body)"
 as first apps >/dev/null
 [ "$(body "[.me.role, (.joins | length)] | join(\" \")")" = "admin 1" ] || fail "what an admin sees: $(body .me)"
 
+own=$(jq -r ".devices[] | select(.person == \"$sam\").id" $file)
+anns=$(jq -r ".devices[0].id" $file)
+as second devices >/dev/null
+[ "$(body "map(.id + .personName) | join(\" \")")" = "${own}Sam" ] || fail "a member sees more than its own devices: $(cat $work/body)"
+expect 200 "a member renaming its own" as second devices/$own/rename "{\"name\":\"Mine\"}"
+expect 200 "and back" as second devices/$own/rename "{\"name\":\"Second\"}"
+expect 404 "a member renaming another" as second devices/$anns/rename "{\"name\":\"Mine\"}"
+expect 404 "a member removing another" as second devices/$anns/remove "{}"
+as first devices >/dev/null
+[ "$(body "map(.name + (.isLast | tostring)) | join(\" \")")" = "Firsttrue Secondfalse" ] || fail "the last one that lets others in: $(cat $work/body)"
+
 sam() { as first people/$sam/change "$1"; }
 expect 200 "a new role" sam "{\"role\":\"admin\"}"
 expect 200 "a new role works at once" as second people
 expect 200 "yes by the new admin" as second joins/$shown/approve "{\"person\":\"$sam\"}"
+as first devices >/dev/null; [ "$(body "map(select(.isLast)) | length")" = 0 ] || fail "the last of two"
 expect 200 "back to member" sam "{\"role\":\"member\"}"
 expect 403 "the old role ends at once" as second people
 [ "$(joined fifth)" = refused ] || fail "let in by someone who is no admin anymore"
@@ -172,8 +184,22 @@ expect 400 "an end that is no date" sam "{\"expiresAt\":\"soon\"}"
 
 ann=$(jq -r ".people[0].id" $file)
 expect 200 "an admin for a while" sam "{\"role\":\"admin\",\"expiresAt\":$(($(date +%s) + 3600))}"
+# May do all else, but not make that last.
+for path in joins people; do expect 403 "an admin for a while, GET $path" as second $path; done
+for path in people/add people/$sam/change people/$ann/change people/$ann/remove joins/123456/approve joins/123456/deny; do
+  expect 403 "an admin for a while, POST $path" as second $path "{\"name\":\"Eve\",\"expiresAt\":null}"
+done
+expect 404 "installing, an admin for a while" as second apps/nope/install "{}"
+expect 200 "renaming others, an admin for a while" as second devices/$anns/rename "{\"name\":\"First\"}"
+as second session >/dev/null
+[ "$(body ".me.permissions | (index(\"people.manage\") == null) and (index(\"devices.manage\") != null)")" = true ] || fail "an admin for a while: $(cat $work/body)"
+join sixth Sixth
+expect 200 "no end" sam "{\"expiresAt\":null}"
+expect 200 "yes by the second admin" as second joins/$shown/approve "{\"person\":\"$sam\"}"
+expect 200 "an admin for a while" sam "{\"expiresAt\":$(($(date +%s) + 3600))}"
+[ "$(joined sixth)" = refused ] || fail "let in by someone who has an end date by now"
 for change in "change {\"role\":\"member\"}" "change {\"expiresAt\":1999999999}" "remove {}"; do
-  expect 409 "the last lasting admin: $change" as second people/$ann/${change%% *} "${change#* }"
+  expect 409 "the last lasting admin: $change" as first people/$ann/${change%% *} "${change#* }"
 done
 expect 200 "back to member" sam "{\"role\":\"member\",\"expiresAt\":null}"
 

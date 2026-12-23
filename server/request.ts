@@ -78,8 +78,11 @@ export const PERMISSIONS = [
   "backups.manage",
   /** To see or replace the recovery code. */
   "backups.code",
+  /** To see, rename and remove one's own devices. */
+  "devices.own",
+  /** The same for everyone's; needs `devices.own` too. */
   "devices.manage",
-  /** Includes letting devices in, as those can be anyone's. So it is as good as all others. */
+  /** Includes letting devices in, as those can be anyone's. So it is as good as all others; see `permissionsOf`. */
   "people.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
@@ -87,9 +90,11 @@ export type Permission = (typeof PERMISSIONS)[number];
 /** Checks are for a permission, never for a role: another set only has to be added here. */
 export const ROLES: Record<string, readonly Permission[]> = {
   admin: PERMISSIONS,
-  member: ["status.read", "apps.open", "apps.restart"],
+  member: ["status.read", "apps.open", "apps.restart", "devices.own"],
 };
-export const can = (role: string, permission: Permission) => ROLES[role]?.includes(permission) ?? false;
+/** Who has an end date doesn't get to manage people: they could move the date, or let themselves in as someone else. */
+export const permissionsOf = ({ role, expiresAt }: { role: string; expiresAt: number | null }) =>
+  (ROLES[role] ?? []).filter((permission) => permission !== "people.manage" || expiresAt === null);
 
 export type Me = { id: string; name: string; role: string; permissions: readonly Permission[] };
 /** One in `GET /api/people`. `expiresAt`: Unix seconds; from then on none of their devices can do anything. */
@@ -119,14 +124,19 @@ export type JoinAnswer = { code: string; secret: string };
 export type JoinStatus = { state: "waiting" | "paired" | "refused" };
 /** The device shows the same code. */
 export type JoinInfo = { code: string; name: string };
-/** One in `GET /api/devices`. `person`: the id. `added` and `used`: Unix seconds; `used` is right to the day. */
+/**
+ * One in `GET /api/devices`: one's own, or everyone's with `devices.manage`. `person`: the id. `added` and `used`: Unix
+ * seconds; `used` is right to the day. `isLast`: without it, nobody is left who can let devices in.
+ */
 export type DeviceInfo = {
   id: string;
   name: string;
   person: string;
+  personName: string;
   added: number;
   used: number;
   current: boolean;
+  isLast: boolean;
 };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;

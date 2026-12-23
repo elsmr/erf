@@ -14,11 +14,12 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { readJson, write } from "./lib.ts";
 import {
-  can,
   type DeviceInfo,
   type JoinInfo,
   type JoinStatus,
   type Me,
+  type Permission,
+  permissionsOf,
   type PersonInfo,
   ROLES,
   type Session,
@@ -168,8 +169,13 @@ export function callerOf(request: Request, secure: boolean): { caller?: Visitor;
 const activePerson = ({ people }: Stored, id: string) =>
   people.find((person) => person.id === id && (person.expiresAt === null || person.expiresAt > seconds()));
 
-const canLetIn = (stored: Stored, device: Device) =>
-  can(activePerson(stored, device.person)?.role ?? "", "people.manage");
+export const mayDo = (caller: Caller, permission: Permission) =>
+  caller === "root" || permissionsOf(caller.person).includes(permission);
+
+function canLetIn(stored: Stored, device: Device) {
+  const person = activePerson(stored, device.person);
+  return person !== undefined && permissionsOf(person).includes("people.manage");
+}
 
 export function sessionOf(caller: Caller | undefined, hostName: string): Session {
   if (caller) return { state: "paired", hostName, ...(caller !== "root" && { me: meOf(caller) }) };
@@ -177,11 +183,11 @@ export function sessionOf(caller: Caller | undefined, hostName: string): Session
   return { state: "new", hostName, canAsk: stored.devices.some((device) => canLetIn(stored, device)) };
 }
 
-export const meOf = ({ person: { id, name, role } }: Visitor): Me => ({
-  id,
-  name,
-  role,
-  permissions: ROLES[role] ?? [],
+export const meOf = ({ person }: Visitor): Me => ({
+  id: person.id,
+  name: person.name,
+  role: person.role,
+  permissions: permissionsOf(person),
 });
 
 // --- getting in ---
@@ -220,8 +226,8 @@ export function claim(address: string, typed: unknown, name: string, personName:
   }
   const known = stored.people.find((person) => isSameName(person.name, personName));
   // Whoever has a code gets in to manage the box; there may be nobody else left who can.
-  if (known && !can(activePerson(stored, known.id)?.role ?? "", "people.manage")) {
-    throw new Refused(409, `There is already someone called ${known.name} here, who is not an admin. Use another name`);
+  if (known && !permissionsOf(known).includes("people.manage")) {
+    throw new Refused(409, `There is already someone called ${known.name} here, who can’t let devices in. Use another name`);
   }
   const person = known ?? { id: randomUUID(), name: personName, role: "admin", expiresAt: null };
   // It may have asked before someone found it a code.
@@ -328,7 +334,7 @@ export function changePerson(id: string, body: Record<string, unknown> | null, b
   const others = stored.people.filter((other) => other !== person);
   const changed = body && { ...person, ...parsePerson({ name: person.name, ...body }, person, others) };
   const people = stored.people.flatMap((other) => (other !== person ? [other] : changed ? [changed] : []));
-  const canStay = (all: Person[]) => all.some(({ role, expiresAt }) => expiresAt === null && can(role, "people.manage"));
+  const canStay = (all: Person[]) => all.some((other) => permissionsOf(other).includes("people.manage"));
   if (by !== "root" && canStay(stored.people) && !canStay(people)) {
     throw new Refused(409, "Someone has to be an admin without an end date. Make someone else one first");
   }
@@ -339,19 +345,33 @@ export function changePerson(id: string, body: Record<string, unknown> | null, b
 
 // --- devices that are in ---
 
-export const listDevices = (caller: Caller): DeviceInfo[] =>
-  read().devices.map(({ id, name, person, added, used }) => ({ id, name, person, added, used, current: caller !== "root" && id === caller.device.id }));
+const mayManage = (caller: Caller, device: Device) =>
+  mayDo(caller, "devices.manage") || (caller !== "root" && device.person === caller.person.id);
 
-function change(id: string, update: (device: Device) => Device[]) {
+export function listDevices(caller: Caller): DeviceInfo[] {
   const stored = read();
-  if (!stored.devices.some((device) => device.id === id)) throw new Refused(404, "That device was already removed");
-  write(FILE, { ...stored, devices: stored.devices.flatMap((device) => (device.id === id ? update(device) : [device])) });
+  const lettingIn = stored.devices.filter((device) => canLetIn(stored, device));
+  return stored.devices
+    .filter((device) => mayManage(caller, device))
+    .map((device) => {
+      const { id, name, person, added, used } = device;
+      const personName = stored.people.find((other) => other.id === person)?.name ?? "";
+      const current = caller !== "root" && id === caller.device.id;
+      return { id, name, person, personName, added, used, current, isLast: lettingIn.length === 1 && lettingIn[0] === device };
+    });
 }
 
-export const rename = (id: string, name: string) => change(id, (device) => [{ ...device, name }]);
+function change(id: string, by: Caller, update: (device: Device) => Device[]) {
+  const stored = read();
+  const device = stored.devices.find((other) => other.id === id);
+  if (!device || !mayManage(by, device)) throw new Refused(404, "That device was already removed");
+  write(FILE, { ...stored, devices: stored.devices.flatMap((other) => (other === device ? update(device) : [other])) });
+}
+
+export const rename = (id: string, name: string, by: Caller) => change(id, by, (device) => [{ ...device, name }]);
 
 export function remove(id: string, by: Caller) {
-  change(id, () => []);
+  change(id, by, () => []);
   console.log(`${nameOf(by)} removed device ${id}`);
 }
 
