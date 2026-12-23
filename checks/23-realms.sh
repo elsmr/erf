@@ -130,8 +130,8 @@ services:
   web:
     image: localhost:5999/erf/cut:1@$(cat /var/lib/check-cut 2>/dev/null || printf 'sha256:%064d' 0)
     restart: unless-stopped
-    entrypoint: ["/bin/busybox", "nc", "-lk", "-p", "9994", "-e", "/bin/busybox", "printf", "HTTP/1.0 200 OK\r\n\r\n"]
-    ports: ["9994:9994"]
+    environment: { PUID: 0, PGID: 0 }
+    ports: ["9994:9117"]
 YML
 platform "setup for checks/23"
 [ -e /var/lib/check-cut ] || fail "the registry was not there yet; run this again"
@@ -377,7 +377,7 @@ if wants cuts; then
   box <<'EOF'
 install checkcut
 # Every file in the image, to compare with after a power cut.
-d checkcut exec checkcut-web-1 sh -c 'find /app /usr /bin /lib /etc/s6-overlay -xdev -type f -exec md5sum {} + | sort -k 2' > /var/lib/check-cut.md5
+d checkcut exec checkcut-web-1 sh -c 'find /app /usr /bin /lib -xdev -type f -exec md5sum {} + | sort -k 2' > /var/lib/check-cut.md5
 wc -l < /var/lib/check-cut.md5
 EOF
   for moment in "during 0.2" "during 0.6" "during 1" "during 1.5" "during 2.5" "after 0" "after 0.5" "after 2" "after 6" "after 15"; do
@@ -396,8 +396,8 @@ EOF
 start=$(date +%s); await $id applied
 for _ in $(seq 60); do answers 9994 && break; sleep 1; done
 answers 9994 || fail "checkcut does not answer"
-d checkcut exec checkcut-web-1 sh -c 'find /app /usr /bin /lib /etc/s6-overlay -xdev -type f -exec md5sum {} + | sort -k 2' | cmp - /var/lib/check-cut.md5 || fail "a power cut damaged the image"
-btrfs=$(nix build --no-link --print-out-paths nixpkgs#btrfs-progs)/bin/btrfs
+d checkcut exec checkcut-web-1 sh -c 'find /app /usr /bin /lib -xdev -type f -exec md5sum {} + | sort -k 2' | cmp - /var/lib/check-cut.md5 || fail "a power cut damaged the image"
+btrfs=$(nix build --no-link --print-out-paths nixpkgs#btrfs-progs.out)/bin/btrfs
 [ "$($btrfs device stats /data | awk '{ n += $2 } END { print n }')" = 0 ] || fail "btrfs found errors"
 echo "ok: power cut ($moment), running $(($(date +%s) - start)) s after login"
 EOF

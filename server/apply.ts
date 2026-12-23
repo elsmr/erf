@@ -533,12 +533,18 @@ async function update(job: Job, { healthy }: NonNullable<Job["update"]>) {
   for (const app of running) await pruneRealm(app, next);
 }
 
-async function undoUpdate(job: Job, cause: Failed) {
+async function undoUpdate(job: Job, healthy: string[], cause: Failed) {
+  // Their retries would come in between, and Compose does not like being interrupted.
+  const failing = healthy.map((app) => `erf-app-${app}.service`).filter((unit) => unitState(unit) !== "active");
+  if (failing.length > 0) await run("systemctl", "stop", ...failing);
   if (git("rev-parse", "HEAD") !== job.commit) {
     git("checkout", "-q", job.commit, "--", LOCK);
     if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "box: update"\n\n${cause.message}`, "--", LOCK);
   }
-  if (fs.realpathSync(CURRENT) !== job.system) await switchTo(job.system);
+  if (fs.realpathSync(CURRENT) === job.system) return;
+  await switchTo(job.system);
+  const stillDown = (await Promise.all(healthy.map((app) => appFailure(app, { enabled: true, running: true }, now())))).find(Boolean);
+  if (stillDown) console.log(`after undoing: ${stillDown.message}`);
 }
 
 async function processUpdate(job: Job, { id, healthy }: NonNullable<Job["update"]>) {
@@ -553,7 +559,7 @@ async function processUpdate(job: Job, { id, healthy }: NonNullable<Job["update"
     },
   );
   if (failure) {
-    await undoUpdate(job, failure).catch((error: unknown) => {
+    await undoUpdate(job, healthy, failure).catch((error: unknown) => {
       write(INFLIGHT, { ...job, undoing: { reason: failure.message, log: failure.log } });
       throw error;
     });
