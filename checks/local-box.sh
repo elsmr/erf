@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 # Sourced by the checks that start on this Mac: the dashboard's server as a box runs it, at http://localhost:$port, with
-# its files in $dir. Needs `npm ci` in server/ and `pnpm build` in dashboard/.
+# its files in $dir. A free port, unless $port is set. Needs `npm ci` in server/ and `pnpm build` in dashboard/.
 start_local_box() {
   local_box_functions
+  port=${port:-$(bun -e 'const { port } = Bun.serve({ port: 0, fetch: () => new Response() }); console.log(port); process.exit()')}
   ! curl -s -o /dev/null "http://localhost:$port" || { echo "something else is on port $port, maybe another run of this"; exit 1; }
   dir=$(mktemp -d /tmp/erf-local.XXXX)
   trap 'stop; rm -rf "$dir"' EXIT

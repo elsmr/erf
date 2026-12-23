@@ -1,13 +1,12 @@
 // The pages of signing in, in one browser (chromium, webkit or firefox), with an "app" on another port that plants a
-// cookie. 16-sign-in.sh starts the server and this; SERVER is that server's directory.
+// cookie. 16-sign-in.sh starts the server, at URL, and this; SERVER is that server's directory.
 import { execFileSync } from "node:child_process";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
 const playwright = createRequire(join(process.env.PLAYWRIGHT, "/"))("playwright-core");
-const URL = "http://127.0.0.1:8016";
-const APP = "http://127.0.0.1:9016";
+const { URL } = process.env;
 const PASSWORD = "correct horse battery";
 
 const root = (...args) => execFileSync("bun", [join(process.env.SERVER, "server/erf.ts"), ...args]).toString();
@@ -21,7 +20,9 @@ const app = http.createServer((_, response) => {
   response.setHeader("content-type", "text/html");
   response.end("<h1>app</h1>");
 });
-await new Promise((resolve) => app.listen(9016, resolve));
+await new Promise((resolve) => app.listen(0, resolve));
+// The same host as URL: cookies don't tell ports apart.
+const APP = `http://127.0.0.1:${app.address().port}`;
 
 async function check(browser) {
   const open = async () => (await browser.newContext()).newPage();

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Who may use the dashboard and for what: nobody without signing in, by claim code, invite link or password. Runs the
 # server on this Mac first, then the same steps plus what needs a real box (apps, the console, file modes) on ERF_TARGET.
-# LOCAL=1 stops after the Mac; KEEP=1 with it leaves the server running at http://localhost:8016. PLAYWRIGHT=<node_modules
+# LOCAL=1 stops after the Mac; KEEP=1 with it leaves the server running and says where. PLAYWRIGHT=<node_modules
 # that have playwright-core> also goes through the UI in three browsers (16-browsers.mjs). Needs `npm ci` in server/.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -476,7 +476,6 @@ cp $dir/server/api.good.js $dir/server/api.js; restart
 echo "ok: a last day that passes ends access"
 '
 
-port=8016
 . "$repo/checks/local-box.sh"
 local_box() {
   start_local_box
@@ -485,14 +484,14 @@ local_box() {
   address=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')")
   [ "$(curl -s -o /dev/null -w "%{http_code}" "http://$address:$port/api/session")" = 403 ] || { echo "FAIL: the API answers the box's own address"; exit 1; }
   [ -n "${PLAYWRIGHT:-}" ] || return 0
-  for browser in chromium webkit firefox; do erf people remove --all; restart; SERVER=$dir node "$repo/checks/16-browsers.mjs" $browser; done
+  for browser in chromium webkit firefox; do erf people remove --all; restart; URL=http://127.0.0.1:$port SERVER=$dir node "$repo/checks/16-browsers.mjs" $browser; done
 }
 
 # KEEP leaves it running, with a code to get in, to look at the UI.
 (
   local_box
   [ -n "${KEEP:-}" ] || exit 0
-  erf claim-code; echo "Really at http://localhost:8016, until Ctrl-C"
+  erf claim-code; echo "Really at $url, until Ctrl-C"
   while sleep 1; do :; done
 )
 echo "PASS on this Mac"
