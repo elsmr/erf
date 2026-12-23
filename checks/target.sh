@@ -1,0 +1,97 @@
+# shellcheck shell=bash
+# Sourced by the checks: which box they run on, from ERF_TARGET. See README.md.
+target=${ERF_TARGET:-lima:erf}
+target_name=${target#*:}
+repo=${repo:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+
+# Apple's ssh: macOS keeps other programs off the local network when a background process started them.
+ssh_keyed=(/usr/bin/ssh -F none -i "${ERF_KEY:-$HOME/.ssh/erf_admin}" -o IdentityAgent=none -o IdentitiesOnly=yes -o LogLevel=ERROR)
+lab_ssh=("${ssh_keyed[@]}" -o BatchMode=yes -o ConnectTimeout=10
+  -o "UserKnownHostsFile=${ERF_FLEET:-$HOME/projects/github/elsmr/erf-fleet}/known_hosts")
+lab_host=${ERF_LAB:-admin@lab.local}
+
+# ssh hands its arguments to a shell on the other side.
+quoted() { printf '%q ' "$@"; }
+lab() { "${lab_ssh[@]}" "$lab_host" "$(quoted sudo "$@")"; }
+
+# target_host and target_ssh are how to get to the box's sshd, for checks that log in themselves.
+case $target in
+  lima:*)
+    host_config=dev/lima-host.nix
+    target_host=127.0.0.1
+    target_ssh=(-p "$(limactl list --format '{{.SSHLocalPort}}' "$target_name")")
+    on_box() { limactl shell --workdir / "$target_name" -- sudo "$@"; }
+    ;;
+  # For dev/lab-vm.sh: lab itself.
+  lab:) ;;
+  lab:*)
+    host_config=dev/test-vm.nix
+    target_host=127.0.0.1
+    target_port=$(lab cat "/var/lib/erf-test/$target_name.port") || { echo "no test VM $target_name on lab; see dev/lab-vm.sh" >&2; exit 1; }
+    # Every VM has a new host key; the way there is through lab, whose key is known.
+    target_ssh=(-p "$target_port" -o "ProxyCommand=$(quoted "${lab_ssh[@]}" -W "127.0.0.1:$target_port" "$lab_host")")
+    on_box() {
+      "${ssh_keyed[@]}" "${target_ssh[@]}" -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        "admin@$target_host" "$(quoted sudo "$@")"
+    }
+    ;;
+  ssh:*)
+    host_config=dev/test-vm.nix
+    target_host=${target_name#*@}
+    target_ssh=()
+    on_box() { /usr/bin/ssh -o ConnectTimeout=10 -o ServerAliveInterval=5 "$target_name" "$(quoted sudo "$@")"; }
+    # The checks replace what is in /etc/nixos.
+    on_box bash -c '[ -z "$(ls -A /etc/nixos 2>/dev/null)" ] || grep -qs path:/var/lib/erf-src /etc/nixos/flake.nix' ||
+      { echo "$target_name is not a test box (or not reachable): its /etc/nixos is not from checks/01" >&2; exit 1; }
+    ;;
+  *) echo "ERF_TARGET is lima:<vm>, lab:<vm> or ssh:<user@host>, not $target" >&2; exit 1 ;;
+esac
+
+boot_id() { on_box cat /proc/sys/kernel/random/boot_id 2>/dev/null </dev/null; }
+# wait_for_box [boot id it had before]
+wait_for_box() {
+  local id
+  for _ in $(seq 100); do
+    id=$(boot_id) && [ "$id" != "${1:-}" ] && return
+    sleep 2
+  done
+  echo "FAIL: $target does not come back" >&2; return 1
+}
+
+reboot_box() {
+  local before
+  case $target in
+    lima:*) limactl stop "$target_name" >/dev/null 2>&1; limactl start "$target_name" >/dev/null 2>&1 ;;
+    *) before=$(boot_id); on_box systemctl reboot >/dev/null 2>&1 || true; wait_for_box "$before" ;;
+  esac
+}
+
+# Drops whatever the box has not written out yet.
+cut_power() {
+  case $target in
+    lima:*) limactl stop -f "$target_name" >/dev/null 2>&1; limactl start "$target_name" >/dev/null 2>&1 ;;
+    lab:*) lab systemctl kill -s KILL "erf-test-$target_name"; wait_for_box ;;
+    ssh:*) on_box bash -c 'echo b > /proc/sysrq-trigger' >/dev/null 2>&1 || true; wait_for_box ;;
+  esac
+}
+
+# <command on the box> | cut_power_on_cue: cuts when it prints "cue". Waiting for it to end would take too long: a box in
+# the middle of a switch needs a second to close a session.
+cut_power_on_cue() {
+  local line
+  while IFS= read -r line; do
+    [ "$line" != cue ] || { cut_power; return; }
+    echo "$line"
+  done
+  return 1
+}
+
+# source_tar: this worktree as it is, without what git ignores.
+source_tar() (
+  cd "$repo"
+  git ls-files -zco --exclude-standard | while IFS= read -r -d '' file; do [ ! -e "$file" ] || printf '%s\0' "$file"; done |
+    COPYFILE_DISABLE=1 tar --no-xattrs --null -T - -cf -
+)
+# unpack <directory>: replaces it, on the other side.
+unpack='set -e; rm -rf "$0.new"; mkdir -p "$0.new"; tar --no-same-owner -xf - -C "$0.new"; rm -rf "$0"; mv "$0.new" "$0"'
+sync_source() { source_tar | on_box bash -c "$unpack" /var/lib/erf-src; }

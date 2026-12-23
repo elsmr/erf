@@ -4,10 +4,11 @@
 # Needs a read-only access token for docker.io/elsmr/skoop in the box's /var/lib/erf/secrets/skoop.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/checks/target.sh"
 
 "$repo/checks/01-skeleton.sh" | tail -n 1
 
-box() { limactl shell --workdir / erf -- sudo bash -c "set -euo pipefail; $1"; }
+box() { on_box bash -c "set -euo pipefail; $1"; }
 
 # set_app <id> <nix attrset>: writes state.json, commits, switches.
 set_app="
@@ -66,7 +67,6 @@ systemctl restart erf-app-skoop.target
 $up_checks
 echo 'ok: restarts offline'"
 
-limactl stop erf >/dev/null 2>&1
-limactl start erf >/dev/null 2>&1
+reboot_box
 box "$up_checks"
 echo PASS

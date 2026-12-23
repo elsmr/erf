@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Installs jackett in the Lima box, checks the app contract, restarts the VM, then removes it.
+# Installs jackett in the test box, checks the app contract, restarts the VM, then removes it.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/checks/target.sh"
 
 "$repo/checks/01-skeleton.sh" | tail -n 1
 
-box() { limactl shell --workdir / erf -- sudo bash -c "set -euo pipefail; $1"; }
+box() { on_box bash -c "set -euo pipefail; $1"; }
 
 set_enabled() {
   box "
@@ -33,8 +34,7 @@ set_enabled false
 set_enabled true
 assert_up
 
-limactl stop erf >/dev/null 2>&1
-limactl start erf >/dev/null 2>&1
+reboot_box
 assert_up
 
 # A stopped app's image survives prune, so it starts without network.

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Drives the dashboard's API in the Lima box over HTTP: install, stop, start, restart, remove, usage numbers, requests
+# Drives the dashboard's API in the test box over HTTP: install, stop, start, restart, remove, usage numbers, requests
 # other websites could make a browser send, and what the server's user cannot do. How changes get applied: checks/09.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/checks/target.sh"
 
 lib='
 set -euo pipefail
@@ -30,7 +31,7 @@ eventually() {
   fail "$1 never got to $2: $(app $1 .)"
 }
 '
-box() { limactl shell --workdir / erf -- sudo bash -c "$lib$(cat)"; }
+box() { on_box bash -c "$lib$(cat)"; }
 reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done

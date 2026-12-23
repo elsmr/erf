@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Who can reach the Lima box, and by which name: the admin over SSH from the Mac, and devices in network namespaces
+# Who can reach the test box, and by which name: the admin over SSH from the Mac, and devices in network namespaces
 # cabled to the box with addresses inside and outside the private ranges. Needs ~/.ssh/erf_admin.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/checks/target.sh"
 
 [ -n "${SKIP_SWITCH:-}" ] || "$repo/checks/01-skeleton.sh" | tail -n 1
 
-box() { limactl shell --workdir / erf -- sudo bash -c "$(cat)"; }
-port=$(limactl list --format '{{.SSHLocalPort}}' erf)
-as() { ssh -F none -p "$port" -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$@"; }
+box() { on_box bash -c "$(cat)"; }
+as() { ssh -F none ${target_ssh[@]+"${target_ssh[@]}"} -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$@"; }
 fail() { echo "FAIL: $1"; exit 1; }
 
-[ "$(as -i ~/.ssh/erf_admin admin@127.0.0.1 sudo id -un)" = root ] || fail "the admin cannot log in and become root"
-out=$(as -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=0 admin@127.0.0.1 true 2>&1) && fail "logged in without a key"
+[ "$(as -i ~/.ssh/erf_admin "admin@$target_host" sudo id -un)" = root ] || fail "the admin cannot log in and become root"
+out=$(as -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=0 "admin@$target_host" true 2>&1) && fail "logged in without a key"
 grep -qF '(publickey)' <<<"$out" || fail "sshd offers more than keys: $out"
-as -i ~/.ssh/erf_admin root@127.0.0.1 true 2>/dev/null && fail "root can log in"
+as -i ~/.ssh/erf_admin "root@$target_host" true 2>/dev/null && fail "root can log in"
 grep -qix 'permitrootlogin no' <<<"$(box <<<'sshd -T')" || fail "sshd allows root"
 echo "ok: ssh, by key, as admin only"
 

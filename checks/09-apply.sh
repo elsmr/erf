@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Drives app changes through erf-apply in the Lima box as the unprivileged `erf` user: install, stop, start, invalid
+# Drives app changes through erf-apply in the test box as the unprivileged `erf` user: install, stop, start, invalid
 # requests, broken apps, a broken platform, and an apply killed or powered off halfway. Restarts the VM and cuts its
 # power several times, unless given `--no-reboot`.
 set -euo pipefail
 no_reboot=${1:-}
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/checks/target.sh"
 
 lib='
 set -euo pipefail
@@ -46,7 +47,7 @@ subjects() { git log -n $1 --format=%s; }
 in_switch() { for _ in $(seq 3000); do systemctl is-active -q erf-switch && return; sleep 0.2; done; fail "no switch started"; }
 platform() { nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: $1"; { nixos-rebuild switch --flake /etc/nixos#box 2>&1 || true; } | tail -n 1 | cut -c1-120; }
 '
-box() { limactl shell --workdir / erf -- sudo bash -c "$lib$(cat)"; }
+box() { on_box bash -c "$lib$(cat)"; }
 reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
@@ -57,7 +58,7 @@ git diff --quiet || git commit -qam "box: reset for checks/09"
 systemctl stop erf-check-registry erf-check-dashboard 2>/dev/null || true
 rm -rf /var/lib/erf/apply/*.json /tmp/erf-registry /etc/containers/registries.conf.d/erf-check.conf /var/lib/erf/secrets/check
 EOF
-  # Its rsync --delete drops the throwaway apps.
+  # It replaces the box's copy of the platform, which drops the throwaway apps.
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
 }
 # The power cuts and downloads below fill the dev box's disk, which only shrinks on the Mac when trimmed.
@@ -88,8 +89,7 @@ agree
 EOF
 
 if [ "$no_reboot" != --no-reboot ]; then
-  limactl stop erf >/dev/null 2>&1
-  limactl start erf >/dev/null 2>&1
+  reboot_box
 fi
 box <<'EOF'
 systemctl is-system-running --wait >/dev/null || true
@@ -305,8 +305,7 @@ fi
 
 # With what a power cut can do to Nix's cache; the applies below need Nix.
 box <<<'gone; for file in /root/.cache/nix/*.sqlite; do head -c 16384 /dev/urandom > $file; done; rm -f /root/.cache/nix/*-wal /root/.cache/nix/*-shm; sync'
-limactl stop erf >/dev/null 2>&1
-limactl start erf >/dev/null 2>&1
+reboot_box
 box <<'EOF'
 healed
 echo "ok: downloads a missing image at boot"
@@ -315,16 +314,15 @@ EOF
 # Power cuts right after a download, which must not leave a damaged image that counts as there.
 for moment in "sleep 0" "sleep 1" "sleep 3"; do
   id=pull-$(date +%s)
-  { echo "id=$id moment='$moment'"; cat <<'EOF'; } | box
+  { echo "id=$id moment='$moment'"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
 request $id-off '{"app":"jackett","enabled":false}'
 await $id-off applied
 pruned
 request $id '{"app":"jackett","enabled":true}'
 until podman image exists $image; do sleep 0.05; done
 $moment
+echo cue
 EOF
-  limactl stop -f erf >/dev/null 2>&1
-  limactl start erf >/dev/null 2>&1
   { echo "id=$id moment='$moment'"; cat <<'EOF'; } | box
 await $id applied
 answers || fail "jackett does not answer"
@@ -335,18 +333,17 @@ echo "ok: power cut after a download ($moment)"
 EOF
 done
 
-# Power cuts at different moments of an apply. `limactl stop -f` drops whatever the guest had not written out yet.
+# Power cuts at different moments of an apply. A cut drops whatever the guest had not written out yet.
 running=true
 for moment in in_switch "sleep 0" "sleep 2" "sleep 4" "sleep 6" "sleep 8" "sleep 11" in_switch; do
   [ $running = true ] && running=false || running=true
   vars="id=cut-$(date +%s) running=$running moment='$moment'"
-  { echo "$vars"; cat <<'EOF'; } | box
+  { echo "$vars"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
 request $id "{\"app\":\"jackett\",\"running\":$running}"
 until [ -n "$(status $id state)" ]; do sleep 0.1; done
 $moment
+echo cue
 EOF
-  limactl stop -f erf >/dev/null 2>&1
-  limactl start erf >/dev/null 2>&1
   { echo "$vars"; cat <<'EOF'; } | box
 await $id applied
 interrupted=$(grep -c "resuming an interrupted apply" < <(journalctl -b -u erf-apply -o cat) || true)

@@ -72,5 +72,15 @@
           }
         ];
       };
+
+      # The image that dev/lab-vm.sh starts test boxes from.
+      nixosConfigurations.testvm = nixpkgs.lib.nixosSystem {
+        specialArgs.erf = self;
+        modules = [
+          self.nixosModules.default
+          ./dev/test-vm.nix
+          { erf.stateFile = ./templates/box/state.json; }
+        ];
+      };
     };
 }

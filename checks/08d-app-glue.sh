@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Checks the app glue with throwaway apps that exist only in the Lima box's copy of the platform: catalog assertions,
+# Checks the app glue with throwaway apps that exist only in the test box's copy of the platform: catalog assertions,
 # images built by Nix (loaded once, not on every start).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/checks/target.sh"
 
-box() { limactl shell --workdir / erf -- sudo bash -c "set -euo pipefail; $1"; }
+box() { on_box bash -c "set -euo pipefail; $1"; }
 jq='PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin'
 cleanup() {
   box "$jq"'
@@ -13,7 +14,7 @@ cd /etc/nixos
 jq "del(.apps.checkstream, .apps.checktar)" state.json > state.json.new; mv state.json.new state.json
 git -c user.name=erf -c user.email=erf@localhost commit -qam "box: drop check apps" || true
 '
-  # Its rsync --delete drops the throwaway apps.
+  # It replaces the box's copy of the platform, which drops the throwaway apps.
   "$repo/checks/01-skeleton.sh" | tail -n 1
   box 'systemctl start podman-prune.service'
 }
