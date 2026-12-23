@@ -88,6 +88,9 @@ export function Network({ box, boxName, send }: { box: BoxInfo; boxName: string;
       <div className="space-y-10">
         <div className="space-y-1">
           <Title>{title()}</Title>
+          {wifi === null && !network && (
+            <p className="text-muted-foreground">{t("network.unknown", { box: boxName, address: `http://${hostName}.local` })}</p>
+          )}
           {wifi?.cable && (
             <p className="text-muted-foreground">
               {t(wifi.networks.some(canTakeOver) ? "network.cable.backup" : "network.cable.only", { box: boxName })}

@@ -211,6 +211,7 @@ export const en = {
   "share.left": "Free",
   "share.others": "Other apps",
   "overview.title": "Overview",
+  "overview.nothing": "Nothing to see yet. Once there are apps, this shows what they use.",
   "overview.uptime": "On for",
   "overview.temperature": "Temperature",
   "overview.degrees": "{degrees} °C",
@@ -483,6 +484,7 @@ export const en = {
   "trouble.incomplete": "Some files couldn’t be read.",
   "trouble.unknown": "Something went wrong. Try again, or ask the person who set up the box.",
 
+  "network.unknown": "{box} is at {address}. This page can’t show or change more about its network.",
   "network.title": "Network and Wi-Fi",
   "network.byCable": "Cable",
   "network.cable": "Connected by cable",

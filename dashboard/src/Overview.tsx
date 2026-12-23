@@ -98,6 +98,8 @@ export function Overview({ box, boxName, range, setRange }: Props) {
   const metrics = useMetrics("metrics", range)
   const { health, lastBackup } = box
   const [disk, memory] = [shareOfBox(box, boxName, "disk"), shareOfBox(box, boxName, "memory")]
+  // null: this box keeps no numbers. Undefined: still loading, so nothing is said yet.
+  const hasNothing = metrics === null && !health && !lastBackup && !disk && !memory && !Object.values(box.apps).some(isHere)
   return (
     <div className="space-y-10">
       <div className="space-y-5">
@@ -105,6 +107,7 @@ export function Overview({ box, boxName, range, setRange }: Props) {
           <Title>{t("overview.title")}</Title>
           {metrics && <RangeSwitch range={range} setRange={setRange} />}
         </div>
+        {hasNothing && <p className="text-muted-foreground">{t("overview.nothing")}</p>}
         {(health || lastBackup) && (
           <dl className="flex flex-wrap gap-x-8 gap-y-4 sm:gap-x-10">
             {health && (

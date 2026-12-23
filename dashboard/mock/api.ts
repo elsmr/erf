@@ -250,6 +250,8 @@ const SCENARIOS: Record<string, Scenario> = {
   empty: { ...fine, box: { ...box, apps: {} } },
   // What the API sends as long as the contract is not built.
   old: { ...attention, box: { ...oldBox, apps: oldApps }, isOld: true },
+  // The same on a box where nothing is installed.
+  oldfirst: { ...fine, box: { ...oldBox, apps: Object.fromEntries(Object.entries(oldApps).map(([id, info]) => [id, { ...info, ...available, busy: null, failure: null }])), full: false, stuck: false }, isOld: true },
   colour: { ...fine, box: { ...box, look: { name: "Casa Janssens", color: "#f2b705" } } },
   onwifi: {
     ...fine,
