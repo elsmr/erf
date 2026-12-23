@@ -37,7 +37,7 @@ import { themeCss } from "../../server/look.ts"
 import { connections, destinations, log, metrics } from "./history.ts"
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; proof?: Proof & { until: number }; isDown?: true; isOld?: true }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true }
 
 const GB = 1024 ** 3
 const now = () => Math.floor(Date.now() / 1000)
@@ -547,6 +547,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   const signIn = (id: string, people = state.people) =>
     save({
       session: fine.session,
+      signedIn: true,
       tries: 0,
       people: people.map((person) => ({ ...person, isMe: person.id === id })),
     })
@@ -577,6 +578,13 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (person) signIn(person.id, state.people.map((one) => (one === person ? { ...one, hasPassword: true, invite: null } : one)))
     else signIn("p1", [first])
     return prove()
+  }
+  // An app asks with /?mock=fine&sig=x; with &prompt=login it wants the password again.
+  if (resource === "continue") {
+    const asked = new URLSearchParams(String(body.query))
+    if (asked.get("client_id") === "gone") return json({ error: "not found" }, 404)
+    if (asked.get("prompt") === "login" && !state.signedIn) return json({ error: "Type your password first", code: "password-needed" }, 403)
+    return json({ to: "/wifi-setup?back-in-the-app" })
   }
   if (resource === "sign-out") {
     save({ session: { state: "signed-out", hostName: "maple", isNew: false } })

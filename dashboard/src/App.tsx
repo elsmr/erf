@@ -21,7 +21,7 @@ import { Mark, Offline } from "./parts.tsx"
 import { AddPerson, People, PersonPage } from "./People.tsx"
 import { RecoverySheetPage } from "./RecoverySheetPage.tsx"
 import { About, ModePage, SettingsFrame } from "./Settings.tsx"
-import { AccountPage, AskPassword, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
+import { AccountPage, AppRefused, AskPassword, BackToApp, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
 import { Space } from "./Space.tsx"
 import { UserMenu } from "./UserMenu.tsx"
 
@@ -268,6 +268,11 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   )
 }
 
+/** What an app asked, when the box sent someone here to sign in for it. It stays in the address until they go back. */
+const appRequest = new URLSearchParams(location.search).has("sig") ? location.search.slice(1) : undefined
+/** Or why the box refuses it. */
+const appError = new URLSearchParams(location.search).get("error")
+
 export default function App() {
   const [session, setSession] = useState<Session>()
   // The box refused this device though the session looks fine: an app on another port can plant a cookie that does that.
@@ -303,9 +308,13 @@ export default function App() {
   }, [refresh, isSignedIn])
 
   const [first, second = ""] = useRoute().split("/").slice(1)
+  if (session && appError !== null) return <AppRefused box={boxNameOf(session)} reason={appError} />
   if (session) {
     // Also for who is signed in: an invite can be someone else's, on the same computer.
     const isInvite = first === "invite"
+    if (isSignedIn && !isInvite && appRequest !== undefined) {
+      return <BackToApp session={session} query={appRequest} onSignedOut={onSignedOut} onSignedIn={onSignedIn} />
+    }
     if (isSignedIn && !isInvite) return <Dashboard key={session.me?.id} session={session} onSignedOut={onSignedOut} />
     return (
       <>
@@ -320,7 +329,7 @@ export default function App() {
         ) : session.state === "signed-out" && session.isNew ? (
           <FirstAdminPage session={session} onSignedIn={onSignedIn} />
         ) : (
-          <SignInPage session={session} onSignedIn={onSignedIn} />
+          <SignInPage session={session} note={appRequest === undefined ? undefined : t("toApp.note")} onSignedIn={onSignedIn} />
         )}
       </>
     )

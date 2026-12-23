@@ -38,33 +38,33 @@ async function check(browser) {
   const code = run("bun", join(process.env.SERVER, "server/erf.ts"), "claim-code").match(/[0-9A-Z]{4}-[0-9A-Z]{4}/)[0];
   const page = await (await browser.newContext()).newPage();
   await page.goto(BOX);
-  await page.getByLabel("Your claim code").fill(code);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("Ann");
-  await page.getByLabel("Choose a password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByPlaceholder("Search apps…").waitFor();
+  await page.getByLabel("Claim code", { exact: true }).fill(code);
+  await page.getByLabel(/^Your name/).fill("Ann");
+  await page.getByLabel("New password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.getByRole("button", { name: "Menu of Ann" }).waitFor();
   const photos = page.getByRole("heading", { name: "Photos of Ann" });
   await page.goto(APP);
   await photos.waitFor();
 
-  const signIn = async (other) => {
-    await other.getByLabel("Name", { exact: true }).fill("Ann");
+  const signIn = async (other, why) => {
+    await other.getByText(why).waitFor();
+    await other.getByLabel("Your name", { exact: true }).fill("Ann");
     await other.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await other.getByRole("button", { name: "Sign in" }).click();
     await other.getByRole("heading", { name: "Photos of Ann" }).waitFor();
   };
   const stranger = await (await browser.newContext()).newPage();
   await stranger.goto(APP);
-  await signIn(stranger);
+  await signIn(stranger, /^An app sent you here/);
   await stranger.goto(BOX);
-  await stranger.getByPlaceholder("Search apps…").waitFor();
+  await stranger.getByRole("button", { name: "Menu of Ann" }).waitFor();
 
   await page.goto(`${APP}/?prompt=login`);
-  await signIn(page);
+  await signIn(page, /wants to be sure it is you/);
 
   await page.goto(`${APP}/?redirect_uri=http://evil.example/`);
-  await page.getByRole("alert").getByText("not in a way that").waitFor();
+  await page.getByRole("heading", { name: "That app can’t sign you in" }).waitFor();
   expect(new URL(page.url()).origin === BOX, `sent to ${page.url()}`);
 
   // A new day, on a browser that only uses the app.

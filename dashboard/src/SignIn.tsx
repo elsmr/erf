@@ -15,7 +15,7 @@ import { roleName } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { deviceName, isOpenLine, useProblem } from "@/lib/session"
 import { boxNameOf, rich, t } from "@/lib/text"
-import { type CodeInfo, type ConfirmPassword, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type NewName, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { type CodeInfo, type ConfirmPassword, type Continue, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type NewName, type Proof, type Session, type SignIn } from "../../server/request.ts"
 import { Back, Mark, Section, Title } from "./parts.tsx"
 
 function Frame({ box, children }: { box: string; children: ReactNode }) {
@@ -114,8 +114,9 @@ function Name({ value, set, isNew = false }: NameProps) {
 
 type Done = { onSignedIn: () => Promise<unknown> }
 
-export function SignInPage({ session, onSignedIn }: { session: Session } & Done) {
-  const [name, setName] = useState("")
+/** `note`: why someone has to, when it was not their idea. */
+export function SignInPage({ session, note, onSignedIn }: { session: Session; note?: string } & Done) {
+  const [name, setName] = useState((session.state === "signed-in" && session.me?.name) || "")
   const [password, setPassword] = useState("")
   const [isSending, setIsSending] = useState(false)
   const { problem, isWaiting, show, clear } = useProblem()
@@ -132,7 +133,10 @@ export function SignInPage({ session, onSignedIn }: { session: Session } & Done)
   }
   return (
     <Frame box={box}>
-      <Title>{t("signIn.title", { box })}</Title>
+      <div className="space-y-1">
+        <Title>{t("signIn.title", { box })}</Title>
+        {note && <p className="text-muted-foreground">{note}</p>}
+      </div>
       <form className="space-y-4" onSubmit={submit}>
         <Name value={name} set={setName} />
         <Password kind="current-password" label={t("signIn.password")} value={password} set={setPassword} />
@@ -154,6 +158,74 @@ export function SignInPage({ session, onSignedIn }: { session: Session } & Done)
           </p>
         </div>
       </details>
+    </Frame>
+  )
+}
+
+type BackProps = { session: Session; query: string; onSignedOut: () => void } & Done
+
+/** An app sent someone here, and they are signed in: back to it. The box may want the password first. */
+export function BackToApp({ session, query, onSignedOut, onSignedIn }: BackProps) {
+  const [tries, setTries] = useState(0)
+  const [error, setError] = useState<Error>()
+  useEffect(() => {
+    let isStopped = false
+    post<{ to: string }>("continue", { query } satisfies Continue).then(
+      ({ to }) => isStopped || location.replace(to),
+      (cause) => {
+        if (isStopped) return
+        if (cause instanceof ApiError && cause.status === 401) onSignedOut()
+        else setError(cause)
+      },
+    )
+    return () => {
+      isStopped = true
+    }
+  }, [query, tries, onSignedOut])
+  const again = () => {
+    setError(undefined)
+    setTries(tries + 1)
+  }
+  if (error instanceof ApiError && error.code === "password-needed") {
+    return <SignInPage session={session} note={t("toApp.again")} onSignedIn={() => onSignedIn().then(again)} />
+  }
+  const box = boxNameOf(session)
+  if (!error) {
+    return (
+      <Frame box={box}>
+        <p role="status">{t("toApp.going")}</p>
+      </Frame>
+    )
+  }
+  return (
+    <Frame box={box}>
+      <Title>{t("toApp.failed")}</Title>
+      <Problem>{error instanceof ApiError && (error.status === 0 || error.code) ? error.message : t("error.other")}</Problem>
+      <Button className="w-full" onClick={again}>
+        {t("toApp.retry")}
+      </Button>
+      <ToBox box={box} />
+    </Frame>
+  )
+}
+
+/** Without what the app asked in the address. */
+const ToBox = ({ box }: { box: string }) => (
+  <a className="w-fit rounded-md text-sm underline decoration-input underline-offset-3 hover:decoration-current" href="/">
+    {t("toApp.box", { box })}
+  </a>
+)
+
+/** `reason` comes from the address, so anyone can make it up: only shown when it looks like one of the standard's codes. */
+export function AppRefused({ box, reason }: { box: string; reason: string }) {
+  return (
+    <Frame box={box}>
+      <div className="space-y-1">
+        <Title>{t("toApp.refused")}</Title>
+        <p className="text-muted-foreground">{t("toApp.refused.text", { box })}</p>
+        {/^[a-z_]{1,40}$/.test(reason) && <p className="font-mono text-xs text-muted-foreground">{reason}</p>}
+      </div>
+      <ToBox box={box} />
     </Frame>
   )
 }
