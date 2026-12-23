@@ -453,6 +453,11 @@ export type ConfirmPassword = { password: string };
  */
 export type Proof = { proof: string; seconds: number };
 export const PROOF_HEADER = "x-erf-proof";
+/**
+ * `POST /api/continue`, for who is signed in and came to the page with an app's request in its address (`sig` is in it).
+ * `query`: all after the ?. Answers where to go next, `to`; or `password-needed`: then sign in, not just confirm.
+ */
+export type Continue = { query: string };
 /** `GET /api/session`, the one thing anyone can see. `name`: of Look. */
 export type Session = { hostName: string; name?: string | null } & (
   /** `me`: missing for root. */

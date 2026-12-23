@@ -56,6 +56,17 @@ in
       type = lib.types.port;
       default = 80;
     };
+    oauth = {
+      enable = lib.mkEnableOption ''
+        signing in to apps with the box, as an OpenID Connect provider. Not with apps on ports of the box's own name: they
+        get to see the cookie for it, if they have something under /auth'';
+      address = lib.mkOption {
+        type = lib.types.str;
+        default = "http://${config.networking.hostName}.local";
+        defaultText = lib.literalExpression ''"http://''${config.networking.hostName}.local"'';
+        description = "Where apps know the box. They don't recognise people anymore when it changes.";
+      };
+    };
     extraNames = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -97,6 +108,7 @@ in
     environment.etc."erf/apps.json".text = builtins.toJSON {
       inherit (cfg.state) version;
       inherit (config.networking) hostName;
+      ${if cfg.oauth.enable then "oauth" else null} = { inherit (cfg.oauth) address; };
       # Lowercase, as browsers send them.
       names = map lib.toLower (
         [

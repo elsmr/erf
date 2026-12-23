@@ -1,0 +1,416 @@
+// An app that signs people in with the box, over plain http, and what someone could try with it. 33-oauth.sh starts the
+// server; `dir` is its directory. Each step is one line on what holds.
+import { Database } from "bun:sqlite";
+import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
+
+const dir = process.env.dir!;
+const BOX = "http://localhost:8033";
+const ISSUER = `${BOX}/auth`;
+const PASSWORD = "correct horse battery";
+const DAY = 86_400;
+
+const isTrue = (condition: unknown, what: string) => {
+  if (!condition) throw new Error(what);
+};
+const same = (got: unknown, want: unknown, what: string) =>
+  isTrue(Bun.deepEquals(got, want), `${what}: ${JSON.stringify(got)} instead of ${JSON.stringify(want)}`);
+const sha = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("base64url");
+const sql = <T = Record<string, unknown>>(query: string, ...values: (string | number | null)[]) => {
+  const db = new Database(`${dir}/state/people.sqlite`);
+  db.run("pragma busy_timeout = 5000");
+  try {
+    return db.query<T, (string | number | null)[]>(query).all(...values);
+  } finally {
+    db.close();
+  }
+};
+const restart = async () => {
+  const done = Bun.spawnSync(["bash", "-c", '. "$checks/local-box.sh"; local_box_functions; restart'], { env: { ...process.env } });
+  isTrue(done.exitCode === 0, `restart: ${done.stderr}`);
+};
+const root = async (path: string, body: unknown = {}) =>
+  (await fetch(`http://localhost/api/${path}`, { unix: `${dir}/run/erf-dashboard/admin.sock`, method: "POST", body: JSON.stringify(body) })).json() as Promise<Record<string, string>>;
+
+/** With cookies by path, as browsers do, and without following redirects. */
+class Browser {
+  cookies = new Map<string, { path: string; value: string }>();
+  proof = "";
+  async send(url: string, init: { method?: string; form?: Record<string, string>; json?: unknown; headers?: Record<string, string> } = {}) {
+    const { pathname } = new URL(url, BOX);
+    const cookie = [...this.cookies].filter(([, { path }]) => pathname.startsWith(path)).map(([key, { value }]) => `${key.split(" ")[0]}=${value}`).join("; ");
+    const answer = await fetch(new URL(url, BOX), {
+      method: init.method ?? (init.form || init.json ? "POST" : "GET"),
+      redirect: "manual",
+      headers: {
+        ...(cookie && { cookie }),
+        ...(init.json ? { "content-type": "application/json", "x-erf": "1", "x-erf-proof": this.proof, origin: BOX } : { accept: "text/html", "sec-fetch-mode": "navigate", ...(init.form && { origin: BOX }) }),
+        ...init.headers,
+      },
+      body: init.json ? JSON.stringify(init.json) : init.form ? new URLSearchParams(init.form) : undefined,
+    });
+    for (const line of answer.headers.getSetCookie()) {
+      const [, name, value, path] = line.match(/^([^=]+)=([^;]*).*?; Path=([^;]+)/i)!;
+      if (/Max-Age=0/i.test(line)) this.cookies.delete(`${name} ${path}`);
+      else this.cookies.set(`${name} ${path}`, { path: path!, value: value! });
+      seenCookies.push(line);
+    }
+    return answer;
+  }
+  async api(path: string, json?: unknown) {
+    const answer = await this.send(`/api/${path}`, json === undefined ? {} : { json });
+    const body = (await answer.json()) as Record<string, any>;
+    if (body.proof) this.proof = body.proof;
+    return { status: answer.status, body };
+  }
+  signIn = (name: string, password = PASSWORD) => this.api("sign-in", { name, password, device: "Phone" });
+  /** What the dashboard's page does when the box sends someone there for an app. */
+  async page(location: string, signIn?: string): Promise<{ status: number; body: Record<string, any> }> {
+    const query = new URL(location, BOX).search.slice(1);
+    if (signIn) same((await this.signIn(signIn)).status, 200, `signing in as ${signIn}`);
+    return this.api("continue", { query });
+  }
+}
+const seenCookies: string[] = [];
+
+// --- the app ---
+
+const APP = "http://photos.local:9033";
+const CALLBACK = `${APP}/callback`;
+const SECRET = "the secret of photos";
+const VERIFIER = "v".repeat(64);
+const heard: { token: string }[] = [];
+const app = Bun.serve({
+  port: 9033,
+  hostname: "127.0.0.1",
+  async fetch(request) {
+    heard.push({ token: new URLSearchParams(await request.text()).get("logout_token") ?? "" });
+    return new Response("");
+  },
+});
+function addApp(id: string, more: Record<string, unknown> = {}) {
+  const row: Record<string, unknown> = {
+    id: crypto.randomUUID(), clientId: id, clientSecret: sha(SECRET), name: id, redirectUris: [CALLBACK], postLogoutRedirectUris: [`${APP}/bye`],
+    tokenEndpointAuthMethod: "client_secret_basic", applicationType: "web", grantTypes: ["authorization_code", "refresh_token"], responseTypes: ["code"],
+    requirePKCE: 1, skipConsent: 1, enableEndSession: 1, backchannelLogoutUri: "http://127.0.0.1:9033/signed-out", createdAt: new Date().toISOString(), ...more,
+  };
+  const values = Object.values(row).map((value) => (typeof value === "object" && value !== null ? JSON.stringify(value) : (value as string | number | null)));
+  sql(`insert into oauthClient (${Object.keys(row).join(", ")}) values (${values.map(() => "?").join(", ")})`, ...values);
+}
+const authorize = (more: Record<string, string | null> = {}) => {
+  const asked = { response_type: "code", client_id: "photos", redirect_uri: CALLBACK, scope: "openid profile email groups", state: "a state", nonce: "a nonce", code_challenge: sha(VERIFIER), code_challenge_method: "S256", ...more };
+  return `/auth/oauth2/authorize?${new URLSearchParams(Object.entries(asked).filter((pair): pair is [string, string] => pair[1] !== null))}`;
+};
+const basic = (id = "photos", secret = SECRET) => ({ authorization: `Basic ${btoa(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`)}` });
+const token = async (form: Record<string, string>, headers: Record<string, string> = basic()) => {
+  const answer = await fetch(`${ISSUER}/oauth2/token`, { method: "POST", headers, body: new URLSearchParams(form) });
+  return { status: answer.status, ...((await answer.json()) as Record<string, any>) } as Record<string, any>;
+};
+const exchange = (code: string | null, more = {}, headers = basic()) => token({ grant_type: "authorization_code", code: code ?? "", redirect_uri: CALLBACK, code_verifier: VERIFIER, ...more }, headers);
+const refresh = (refresh_token: string) => token({ grant_type: "refresh_token", refresh_token });
+const userInfo = async (access: string) => {
+  const answer = await fetch(`${ISSUER}/oauth2/userinfo`, { headers: { authorization: `Bearer ${access}` } });
+  return { status: answer.status, body: (await answer.json()) as Record<string, any> };
+};
+const paramsOf = (answer: Response) => new URL(answer.headers.get("location") ?? "", BOX).searchParams;
+/** For someone who is signed in. */
+async function code(browser: Browser, more: Record<string, string | null> = {}) {
+  const answer = await browser.send(authorize(more));
+  const got = paramsOf(answer).get("code");
+  isTrue(got, `no code: ${answer.status} ${answer.headers.get("location")}`);
+  return got;
+}
+const offline = { scope: "openid offline_access" };
+const get = async (path: string) => {
+  const answer = await fetch(new URL(path, BOX));
+  return { status: answer.status, body: (await answer.json().catch(() => ({}))) as Record<string, any> };
+};
+const keys = async () => createLocalJWKSet((await get("/auth/jwks")).body as any);
+const until = async (condition: () => boolean, what: string) => {
+  for (let i = 0; i < 40 && !condition(); i++) await Bun.sleep(50);
+  isTrue(condition(), what);
+};
+
+// --- steps ---
+
+const steps: [string, () => Promise<void>][] = [];
+const step = (what: string, run: () => Promise<void>) => void steps.push([what, run]);
+const ann = new Browser(), sam = new Browser();
+const id: Record<string, string> = {};
+
+step("the first Admin and a Member", async () => {
+  const { code } = await root("claim-code", { hours: 1 });
+  same((await ann.api("codes/use", { code, password: PASSWORD, device: "Laptop", name: "Ann" })).status, 200, "claiming");
+  const added = await ann.api("people/add", { name: "Sam" });
+  same((await sam.api("codes/use", { code: added.body.code, password: PASSWORD, device: "Phone" })).status, 200, "the invite");
+  id.ann = (await ann.api("session")).body.me.id;
+  id.sam = added.body.id;
+  addApp("photos");
+  addApp("docs", { backchannelLogoutUri: null });
+});
+
+step("it says where everything is, wherever the standards look", async () => {
+  const { status, body } = await get("/auth/.well-known/openid-configuration");
+  same(status, 200, "discovery");
+  same(body.issuer, ISSUER, "issuer");
+  same([body.response_types_supported, body.code_challenge_methods_supported, body.grant_types_supported], [["code"], ["S256"], ["authorization_code", "refresh_token"]], "only the safe ways");
+  same(body.id_token_signing_alg_values_supported, ["RS256"], "signatures");
+  same(body.registration_endpoint, undefined, "registering is closed");
+  for (const path of ["/.well-known/openid-configuration/auth", "/.well-known/oauth-authorization-server/auth", "/auth/.well-known/oauth-authorization-server"]) {
+    same((await get(path)).body.token_endpoint, `${ISSUER}/oauth2/token`, path);
+  }
+  for (const [name, url] of Object.entries(body)) {
+    if (name.endsWith("_endpoint") || name === "jwks_uri") isTrue((await fetch(url as string, { redirect: "manual" })).status !== 404, `${name} is announced but closed`);
+  }
+});
+
+step("an app learns who someone is, no more than it asked", async () => {
+  const answer = await ann.send(authorize());
+  same([paramsOf(answer).get("state"), paramsOf(answer).get("iss")], ["a state", ISSUER], "state and iss");
+  const got = await exchange(paramsOf(answer).get("code"));
+  same([got.status, got.token_type, got.expires_in, got.refresh_token], [200, "Bearer", 300, undefined], "tokens");
+  same(decodeProtectedHeader(got.id_token).alg, "RS256", "alg");
+  const { payload } = await jwtVerify(got.id_token, await keys(), { issuer: ISSUER, audience: "photos" });
+  same([payload.sub, payload.nonce, payload.preferred_username, payload.groups], [id.ann, "a nonce", "ann", ["admin"]], "id token");
+  const info = await userInfo(got.access_token);
+  same([info.body.sub, info.body.name, info.body.groups, info.body.email_verified], [id.ann, "Ann", ["admin"], false], "userinfo");
+  isTrue(/@people\.invalid$/.test(info.body.email), "an address that can't exist");
+  const less = await exchange(await code(ann, { scope: "openid" }));
+  same(Object.keys((await userInfo(less.access_token)).body), ["sub"], "only openid");
+  same((await jwtVerify(less.id_token, await keys())).payload.groups, undefined, "groups nobody asked for");
+  same((await exchange(await code(ann, { scope: null }))).scope, "openid", "without a scope");
+  same((await exchange(await code(sam))).status, 200, "a Member");
+});
+
+step("the wrong app, callback, code or secret gets nothing", async () => {
+  const error = async (more: Record<string, string | null>) => {
+    const answer = await ann.send(authorize(more));
+    // The implicit flow has its answers after a #.
+    const all = `${answer.headers.get("location")}`.replace("#", "&");
+    isTrue(!/[?&](code|access_token|id_token)=/.test(all), `got something: ${all}`);
+    return new URLSearchParams(all.slice(all.search(/[?&]/) + 1)).get("error");
+  };
+  isTrue(await error({ redirect_uri: `${CALLBACK}/more` }), "a longer callback");
+  isTrue(await error({ redirect_uri: "http://evil.local/callback" }), "a callback elsewhere");
+  isTrue(new URL((await ann.send(authorize({ redirect_uri: "http://evil.local/callback" }))).headers.get("location")!, BOX).host === new URL(BOX).host, "sent to a callback elsewhere");
+  same(await error({ code_challenge: null, code_challenge_method: null }), "invalid_request", "without PKCE");
+  same(await error({ code_challenge: VERIFIER, code_challenge_method: "plain" }), "invalid_request", "plain PKCE");
+  same(await error({ response_type: "token" }), "unsupported_response_type", "the implicit flow");
+  same(await error({ response_type: "code id_token" }), "unsupported_response_type", "a hybrid flow");
+  same(await error({ scope: "openid people.manage" }), "invalid_scope", "a scope nobody has");
+  same((await exchange(await code(ann), { code_verifier: "w".repeat(64) })).status >= 400, true, "another verifier");
+  same((await exchange(await code(ann), {}, basic("photos", "wrong"))).status, 401, "a wrong secret");
+  same((await exchange(await code(ann), {}, basic("docs"))).status >= 400, true, "the code of another app");
+  same((await token({ grant_type: "password", username: "Ann", password: PASSWORD })).error, "unsupported_grant_type", "a password");
+  same((await token({ grant_type: "client_credentials" })).error, "unsupported_grant_type", "an app by itself");
+  const used = await code(ann);
+  const first = await exchange(used);
+  same((await exchange(used)).error, "invalid_grant", "a code twice");
+  same((await userInfo(first.access_token)).status, 401, "what the first one got");
+});
+
+step("who isn't signed in does that first, and gets back to the app", async () => {
+  const stranger = new Browser();
+  const answer = await stranger.send(authorize());
+  isTrue(answer.headers.get("location")!.startsWith("/?"), `sent to ${answer.headers.get("location")}`);
+  same(paramsOf(await stranger.send(authorize({ prompt: "none" }))).get("error"), "login_required", "without asking");
+  const back = await stranger.page(answer.headers.get("location")!, "Ann");
+  same(back.status, 200, "back to the app");
+  same(paramsOf(await stranger.send(back.body.to)).get("state"), "a state", "with a code");
+  isTrue(paramsOf(await stranger.send(authorize({ client_id: "docs" }))).get("code"), "the next app, without a password");
+});
+
+step("an app can have the password asked again, without signing out the others", async () => {
+  const mine = new Browser();
+  await mine.signIn("Ann");
+  const before = await exchange(await code(mine, offline));
+  const old = (await jwtVerify(before.id_token, await keys())).payload;
+  await Bun.sleep(1100);
+  for (const more of [{ prompt: "login" }, { max_age: "0" }]) {
+    const answer = await mine.send(authorize({ client_id: "docs", ...more }));
+    const page = answer.headers.get("location")!;
+    isTrue(page.startsWith("/?"), `not asked for ${JSON.stringify(more)}`);
+    same((await mine.page(page)).body.code, "password-needed", "going on without it");
+    const back = await mine.page(page, "Ann");
+    const got = await exchange(paramsOf(await mine.send(back.body.to)).get("code"), {}, basic("docs"));
+    const now = (await jwtVerify(got.id_token, await keys())).payload;
+    isTrue((now.auth_time as number) > (old.auth_time as number), "auth_time");
+    same(now.sid, old.sid, "the same session");
+    await Bun.sleep(1100);
+  }
+  same((await refresh(before.refresh_token)).status, 200, "photos goes on");
+  isTrue(paramsOf(await mine.send(authorize({ max_age: "1000" }))).get("code"), "recent enough");
+});
+
+step("refresh tokens change each time; an old one ends them all", async () => {
+  const one = await exchange(await code(ann, offline));
+  const two = await refresh(one.refresh_token);
+  isTrue(two.status === 200 && two.refresh_token !== one.refresh_token, "not a new one");
+  same((await refresh(one.refresh_token)).error, "invalid_grant", "the old one");
+  same((await refresh(two.refresh_token)).error, "invalid_grant", "the newest after that");
+  const other = await exchange(await code(ann, offline));
+  same((await token({ grant_type: "refresh_token", refresh_token: other.refresh_token }, basic("docs"))).status >= 400, true, "by another app");
+  const revoked = await fetch(`${ISSUER}/oauth2/revoke`, { method: "POST", headers: basic(), body: new URLSearchParams({ token: other.refresh_token }) });
+  same([revoked.status, (await refresh(other.refresh_token)).error], [200, "invalid_grant"], "given back");
+  const late = await exchange(await code(ann, offline));
+  sql("update oauthRefreshToken set authTime = ? where revoked is null", new Date(Date.now() - 181 * DAY * 1000).toISOString());
+  await restart();
+  same((await refresh(late.refresh_token)).error, "invalid_grant", "after half a year");
+});
+
+step("the cookie for apps doesn't open the dashboard, and the other way round", async () => {
+  const mine = new Browser();
+  await mine.signIn("Ann");
+  const apps = mine.cookies.get("erf-apps /auth")!.value, box = mine.cookies.get("erf-device /api")!.value;
+  const line = seenCookies.findLast((one) => one.startsWith("erf-apps="))!;
+  isTrue(/HttpOnly/.test(line) && /SameSite=Lax/.test(line) && /Path=\/auth/.test(line), line);
+  same((await fetch(`${BOX}/api/apps`, { headers: { cookie: `erf-device=${apps}` } })).status, 401, "the apps' cookie at the dashboard");
+  const asked = async (cookie: string) => paramsOf(await fetch(new URL(authorize(), BOX), { redirect: "manual", headers: { cookie } })).get("code");
+  isTrue(await asked(`erf-apps=${apps}`), "control: the apps' cookie");
+  same(await asked(`erf-apps=${box}`), null, "the dashboard's cookie, for apps");
+  same(await asked(`better-auth.session_token=${sql<{ token: string }>("select token from session")[0]!.token}`), null, "Better Auth's own, unsigned");
+  // On a new day, the dashboard's page has to get the new one first.
+  sql("update session set used = used - ?", DAY);
+  same(await asked(`erf-apps=${apps}`), null, "yesterday's");
+  isTrue(paramsOf(await mine.send(authorize({ prompt: "none" }))).get("code"), "an app that can't show a page");
+  const back = await mine.page((await mine.send(authorize())).headers.get("location")!);
+  isTrue(paramsOf(await mine.send(back.body.to)).get("code"), "after that");
+  isTrue(mine.cookies.get("erf-apps /auth")!.value !== apps, "the same cookie on a new day");
+  for (let day = 0; day < 7; day++) {
+    sql("update session set used = used - ?", DAY);
+    const next = await mine.page((await mine.send(authorize())).headers.get("location")!);
+    isTrue(paramsOf(await mine.send(next.body.to)).get("code"), `only using apps, day ${day}`);
+  }
+});
+
+step("signing out from an app signs out here, and tells the others", async () => {
+  const mine = new Browser();
+  await mine.signIn("Ann");
+  const got = await exchange(await code(mine));
+  heard.length = 0;
+  const query = new URLSearchParams({ id_token_hint: got.id_token, post_logout_redirect_uri: `${APP}/bye`, state: "z" });
+  const answer = await mine.send(`/auth/oauth2/end-session?${query}`);
+  same(answer.headers.get("location"), `${APP}/bye?state=z`, "back to the app");
+  same((await mine.api("session")).body.state, "signed-out", "the dashboard");
+  same(mine.cookies.size, 1, "cookies left besides the one for wrong tries");
+  await until(() => heard.length > 0, "photos wasn't told");
+  const { payload, protectedHeader } = await jwtVerify(heard[0]!.token, await keys(), { issuer: ISSUER, audience: "photos" });
+  same([payload.sub, protectedHeader.typ, payload.nonce], [id.ann, "logout+jwt", undefined], "what it was told");
+  isTrue(payload.events && "http://schemas.openid.net/event/backchannel-logout" in (payload.events as object), "events");
+  isTrue((await mine.send(`/auth/oauth2/end-session?${new URLSearchParams({ post_logout_redirect_uri: "http://evil.local/" })}`)).headers.get("location") === null, "sent elsewhere");
+  // Another page can send someone here, too: without the app's token it has to ask.
+  await mine.signIn("Ann");
+  const page = await mine.send("/auth/oauth2/end-session");
+  isTrue(page.status === 200 && (await page.text()).includes("Confirm"), "signs out without asking");
+  same((await mine.api("session")).body.state, "signed-in", "before the answer");
+  await mine.send("/auth/oauth2/end-session/confirm", { method: "POST", form: { action: "confirm" } });
+  same((await mine.api("session")).body.state, "signed-out", "after the answer");
+  isTrue(!seenCookies.some((one) => one.startsWith("better-auth.session_token=")), "Better Auth's cookie left the box");
+  // From the dashboard: apps still have to know who tells them.
+  const file = `${dir}/etc/apps.json`;
+  const config = await Bun.file(file).json();
+  for (const address of ["http://box.example", "https://box.example"]) {
+    await mine.signIn("Ann");
+    await exchange(await code(mine));
+    heard.length = 0;
+    await Bun.write(file, JSON.stringify({ ...config, oauth: { address } }));
+    await mine.api("sign-out", {});
+    await until(() => heard.length > 0, "photos wasn't told");
+    await Bun.write(file, JSON.stringify(config));
+    same((await jwtVerify(heard[0]!.token, await keys())).payload.iss, `${address}/auth`, "who tells it");
+  }
+});
+
+step("whatever ends someone's access ends it in apps", async () => {
+  sql("update oauthClient set backchannelLogoutUri = null where clientId = 'docs'");
+  const tidy = async () => {
+    await ann.api(`people/${id.sam}/change`, { role: "member", expiresAt: null });
+    same((await sam.signIn("Sam")).status, 200, "Sam signs in");
+  };
+  same((await ann.signIn("Ann")).status, 200, "Ann signs in");
+  const change = (body: unknown) => async () => same((await ann.api(`people/${id.sam}/change`, body)).status, 200, JSON.stringify(body));
+  const ways: [string, () => Promise<unknown>, boolean][] = [
+    ["a new role", change({ role: "admin" }), false],
+    ["a last day in the past", change({ expiresAt: 1 }), true],
+    ["a last day that passes", async () => sql("update user set endsAt = ? where id = ?", Math.floor(Date.now() / 1000) - 1, id.sam!), false],
+    ["a new password by an invite", async () => {
+      const invite = await ann.api(`people/${id.sam}/invite`, {});
+      same((await new Browser().api("codes/use", { code: invite.body.code, password: PASSWORD, device: "x" })).status, 200, "the invite");
+    }, true],
+    ["their own new password", async () => same((await sam.api("password", { current: PASSWORD, password: PASSWORD })).status, 200, "a new password"), false],
+    ["removing them", async () => same((await ann.api(`people/${id.sam}/remove`, {})).status, 200, "removing"), true],
+  ];
+  for (const [what, end, isTold] of ways) {
+    await tidy();
+    // On another device, as one's own new password leaves this one alone.
+    const other = new Browser();
+    await other.signIn("Sam");
+    const got = await exchange(await code(other, offline));
+    const waiting = await code(other, offline);
+    heard.length = 0;
+    await end();
+    same((await refresh(got.refresh_token)).error, "invalid_grant", `${what}: refreshing`);
+    same((await exchange(waiting)).error, "invalid_grant", `${what}: a code that wasn't used yet`);
+    isTrue((await userInfo(got.access_token)).status !== 200, `${what}: the access token`);
+    if (isTold) await until(() => heard.length > 0, `${what}: photos wasn't told`);
+  }
+});
+
+step("signing out a device ends what apps got from it, except what works without", async () => {
+  const mine = new Browser();
+  await mine.signIn("Ann");
+  const web = await exchange(await code(mine)), tool = await exchange(await code(mine, offline));
+  const { sid } = (await jwtVerify(web.id_token, await keys())).payload;
+  heard.length = 0;
+  same((await ann.api(`devices/${sid}/remove`, {})).status, 200, "signing out the device");
+  await until(() => heard.length > 0, "photos wasn't told");
+  same((await userInfo(web.access_token)).status, 401, "its access token");
+  same((await refresh(tool.refresh_token)).status, 200, "an app that stays connected");
+});
+
+step("nothing else of Better Auth is open", async () => {
+  const closed = ["sign-in/username", "sign-in/email", "sign-up/email", "sign-out", "get-session", "token", "update-user", "change-password", "list-sessions", "error", "ok",
+    "oauth2/register", "oauth2/consent", "oauth2/continue", "oauth2/create-client", "oauth2/get-clients", "oauth2/public-client", "oauth2/delete-client", "oauth2/get-consents",
+    "admin/oauth2/create-client", "admin/oauth2/resources", "oauth2/authorize/", "oauth2/../sign-out", "OAUTH2/token", "constructor", "__proto__"];
+  for (const path of closed) {
+    for (const init of [{}, { json: {} }]) {
+      const { status } = await ann.send(`/auth/${path}`, init);
+      isTrue(status === 404, `${path} answers ${status}`);
+    }
+  }
+  const errors = async () => (await Bun.file(`${dir}/log`).text()).split("Better Auth:").length - 1;
+  const cookie = "better-auth.session_token.oauth_logout_confirmation=x";
+  for (let i = 0; i < 100; i++) await fetch(`${ISSUER}/oauth2/end-session/confirm`, { method: "POST", headers: { cookie } });
+  same([await errors(), (await Bun.file(`${dir}/log`).text()).includes("Better Auth]")], [0, false], "errors that anyone can put in the log");
+  const host = async (name: string) => (await fetch(`${BOX}/auth/.well-known/openid-configuration`, { headers: { host: name } })).status;
+  same([await host("evil.example"), await host("localhost:8033")], [403, 200], "another name");
+  const forwarded = await fetch(`${BOX}/auth/.well-known/openid-configuration`, { headers: { "x-forwarded-host": "evil.example", "x-forwarded-proto": "https" } });
+  same(((await forwarded.json()) as { issuer: string }).issuer, ISSUER, "the address someone claims");
+});
+
+step("after a restore, without the box's secret, it makes new keys", async () => {
+  const before = (await get("/auth/jwks")).body.keys[0].kid;
+  sql("delete from erf_setting where name = 'secret'");
+  await restart();
+  await ann.signIn("Ann");
+  const got = await exchange(await code(ann));
+  isTrue(decodeProtectedHeader(got.id_token).kid !== before, "the same key");
+  await jwtVerify(got.id_token, await keys(), { issuer: ISSUER, audience: "photos" });
+});
+
+step("starting over leaves no app, key or token", async () => {
+  await exchange(await code(ann, offline));
+  await root("reset-people");
+  for (const table of ["user", "session", "oauthClient", "oauthRefreshToken", "oauthAccessToken", "oauthConsent", "jwks", "verification"]) same(sql(`select 1 from ${table}`), [], table);
+});
+
+for (const [what, run] of steps) {
+  try {
+    await run();
+    console.log(`ok: ${what}`);
+  } catch (error) {
+    console.log(`FAIL: ${what}: ${(error as Error).message}`);
+    process.exit(1);
+  }
+}
+app.stop();
+process.exit(0);

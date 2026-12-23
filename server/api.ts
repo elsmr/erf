@@ -19,6 +19,7 @@ import {
   changePerson,
   claimCode,
   confirm,
+  continueToApp,
   invite,
   isConfirmed,
   listDevices,
@@ -37,6 +38,8 @@ import {
   useCode,
   withdrawInvite,
 } from "./people.ts";
+import { answerApps, isForApps } from "./oauth.ts";
+import { provider } from "./oauth-config.ts";
 import {
   type Action,
   ACTIONS,
@@ -420,6 +423,12 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
         return json(lookAtCode(body.code, place.address));
       case "POST /api/codes/use":
         return signedIn(await useCode(body, place));
+      case "POST /api/continue": {
+        if (!caller || caller === "root" || !provider()) return json({ error: "not found" }, 404);
+        const { to, cookie } = continueToApp(caller, body.query, request, secure);
+        // Today's new ones include it.
+        return withCookies(json({ to }), cookies.length === 0 && cookie ? [cookie] : cookies);
+      }
       default:
         return caller ? answerTo(method, request, url, body, caller, secure) : json({ error: "not found" }, 404);
     }
@@ -451,11 +460,11 @@ async function answerTo(
     const hours = Number(body.hours);
     if (name === "POST /api/claim-code" && hours > 0) return json(claimCode(hours));
     if (name === "POST /api/reset-people") {
-      removeAll();
+      await removeAll();
       return json({});
     }
   } else {
-    if (name === "POST /api/sign-out") return withCookies(json({}), signOut(caller, secure).cookies);
+    if (name === "POST /api/sign-out") return withCookies(json({}), (await signOut(caller, secure)).cookies);
     if (name === "POST /api/password") {
       await changePassword(caller, body);
       return json({});
@@ -483,6 +492,7 @@ async function handle(request: Request, client: Client): Promise<Response> {
   const isApi = url.pathname.startsWith("/api/");
   if (!isAllowedHost(url.hostname)) return isApi ? json({ error: "not allowed" }, 403) : otherName();
   if (isApi) return api(request, url, client);
+  if (isForApps(url.pathname)) return client.isAdmin ? json({ error: "not found" }, 404) : answerApps(request, url, client.address);
   if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method not allowed" }, 405);
   const file = site.get(url.pathname);
   return file ? new Response(file.body, { headers: file.headers }) : json({ error: "not found" }, 404);

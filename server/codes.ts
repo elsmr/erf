@@ -58,7 +58,8 @@ const wrong = new Map<string, { count: number; until: number; last: number; isLo
 const recent = new Map<string, number[]>();
 const loggedTotals = new Map<string, number>();
 
-function lastMinute(key: string) {
+/** When it was counted. */
+export function lastMinute(key: string) {
   const times = (recent.get(key) ?? []).filter((time) => performance.now() - time < MINUTE);
   if (times.length > 0) recent.set(key, times);
   else recent.delete(key);
