@@ -123,7 +123,7 @@ export type NewPerson = { name: string; role?: string; expiresAt?: number | null
 export type PersonChange = Partial<NewPerson>;
 /**
  * `POST /api/people/<id>/invite`, also for a forgotten password. Works once, until then (Unix seconds), or until their
- * password, role or access changes. As a link, with the
+ * password, role or access changes, or `POST /api/people/<id>/invite/withdraw`. As a link, with the
  * code after the # so that no server or log gets to see it: http://<hostName>.local/#/invite/<code>
  */
 export type Invite = { code: string; until: number };

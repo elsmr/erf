@@ -33,6 +33,7 @@ import {
   signIn,
   signOut,
   useCode,
+  withdrawInvite,
 } from "./people.ts";
 import {
   type Action,
@@ -340,6 +341,7 @@ const ROUTES: Record<string, Route> = {
   "GET people": { needs: "people.manage", run: ({ caller }) => listPeople(caller) },
   "POST people/add": { needs: "people.manage", asksPassword: true, run: ({ body, caller }) => addPerson(body, caller) },
   "POST people/:id/invite": { needs: "people.manage", asksPassword: true, run: ({ id, caller }) => invite(id, caller) },
+  "POST people/:id/invite/withdraw": { needs: "people.manage", run: ({ id, caller }) => withdrawInvite(id, caller) },
   "POST people/:id/change": { needs: "people.manage", asksPassword: true, run: ({ id, body, caller }) => changePerson(id, body, caller) },
   "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
   "GET devices": { needs: "devices.own", run: ({ caller }) => listDevices(caller) },

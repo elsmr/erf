@@ -506,6 +506,13 @@ export function invite(id: string, by: Caller): Invite {
   return addCode(id, INVITE_HOURS);
 }
 
+/** For one that got into the wrong hands. Without asking for the password: it only takes away. */
+export function withdrawInvite(id: string, by: Caller) {
+  const person = personById(id);
+  if (!person || endInvite(id).changes === 0) throw new Refused(404, "There is no invite link to withdraw");
+  console.log(`${nameOf(by)} withdrew the invite link of ${describe(person)}`);
+}
+
 function findCode(typed: unknown) {
   const code = db
     .query<{ hash: string; person: string | null }, [string, number]>("select hash, person from erf_code where hash = ? and expires >= ?")

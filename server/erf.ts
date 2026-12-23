@@ -9,6 +9,7 @@ const ROLE_NAMES = Object.keys(ROLES).join("|");
 const USAGE = `erf people                              list people and the devices they are signed in on
 erf people add <name> [${ROLE_NAMES}]     add someone, with an invite link to choose a password
 erf people reset <name>                 a new invite link, for a forgotten password
+erf people withdraw <name>              their invite link stops working
 erf people role <name> <${ROLE_NAMES}>
 erf people last-day <name> <yyyy-mm-dd>|none    from the day after, they can't sign in and are signed out
 erf people remove <name>|--all          and sign them out
@@ -102,6 +103,7 @@ async function people([action, name, value, ...rest]: string[]) {
   else if (action === "remove" && name === "--all") await call("reset-people", {});
   else if (action === "remove" && !value) await post("remove");
   else if (action === "reset" && !value) await showInvite(name, await post("invite"));
+  else if (action === "withdraw" && !value) await post("invite/withdraw");
   else if (action === "role" && value) await post("change", { role: value });
   else if (action === "last-day" && value) await post("change", { expiresAt: value === "none" ? null : endOf(value) });
   else if (action === "sign-out" && !value) await call(`devices/${name}/remove`, {});

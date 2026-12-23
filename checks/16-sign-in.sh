@@ -47,7 +47,7 @@ good="correct horse battery"
 erf people remove --all; restart
 [ "$(erf people)" = nobody ] || fail "not empty: $(erf people)"
 for path in apps devices people claim-code nope apps/jackett; do expect 401 "signed out, GET $path" as stranger $path; done
-for path in apps/jackett/install apps/jackett/restart devices/x/{remove,rename} people/add people/x/{change,remove,invite} password sign-out claim-code reset-people claim join nope; do
+for path in apps/jackett/install apps/jackett/restart devices/x/{remove,rename} people/add people/x/{change,remove,invite,invite/withdraw} password sign-out claim-code reset-people claim join nope; do
   expect 401 "signed out, POST $path" as stranger $path "{\"hours\":1,\"name\":\"x\"}"
 done
 for path in auth/sign-in/username auth/sign-up/email auth/get-session api/auth/sign-in/username; do
@@ -223,6 +223,12 @@ expect 200 "back to member" as first people/$sam/change "{\"role\":\"member\"}"
 invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 expect 200 "a new name, with an invite open" as first people/$sam/change "{\"name\":\"Sam\"}"
 expect 200 "which keeps the invite" as thief codes/look "{\"code\":\"$invite\"}"
+proof=; expect 403 "withdrawing by a member" as sam people/$sam/invite/withdraw "{}"
+expect 200 "withdrawing the invite, without the password again" as first people/$sam/invite/withdraw "{}"
+refused code-refused 403 "an invite that was withdrawn" use thief $invite "$good"
+expect 404 "withdrawing it twice" as first people/$sam/invite/withdraw "{}"
+expect 200 "someone whose invite was withdrawn stays signed in" as sam apps
+logged "^Ann (device .*) withdrew the invite link of Sam (member)$" || fail "withdrawing is not in the log"
 echo "ok: people choose their own password, by invite"
 
 restart; sure sam
@@ -342,6 +348,8 @@ expect 200 "a new Admin" as max people
 restart; expect 200 "a new password at the console" use max2 $({ sleep 1; echo ann; } | erf claim-code --console | found) "other horse battery"
 [ "$(state first)" = signed-out ] || fail "Ann is still signed in"
 as max2 session >/dev/null; [ "$(body .me.name)" = Ann ] || fail "the console made an invite for $(cat $work/body)"
+invite=$(erf people reset Lee | found); erf people withdraw lee
+refused code-refused 403 "withdrawn by root" as lee codes/look "{\"code\":\"$invite\"}"
 erf people remove max; erf people remove Lee; expect 401 "removed by root" as lee apps
 restart; good="other horse battery"; expect 200 "signing in" in_as ann Ann; sure ann
 expect 200 "adding Bob" as ann people/add "{\"name\":\"Bob\",\"role\":\"admin\"}"; bob=$(body .id)
