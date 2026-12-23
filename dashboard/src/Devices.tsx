@@ -12,122 +12,10 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { formatCode, get } from "@/lib/api"
-import { type Approval, type DeviceInfo, type JoinInfo, type PersonInfo, ROLES } from "../../server/request.ts"
+import { get, post } from "@/lib/api"
+import type { DeviceInfo } from "../../server/request.ts"
 
 type Send = (path: string, body?: Record<string, unknown>) => void
-
-const SELECT = "h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm"
-
-function WhoIsThis({ onSay, onCancel }: { onSay: (who: Approval) => void; onCancel: () => void }) {
-  const [people, setPeople] = useState<PersonInfo[]>()
-  const [id, setId] = useState("")
-  const [name, setName] = useState("")
-  const [role, setRole] = useState("member")
-  const [lastDay, setLastDay] = useState("")
-  useEffect(() => {
-    const isActive = ({ expiresAt }: PersonInfo) => expiresAt === null || expiresAt * 1000 > Date.now()
-    get<PersonInfo[]>("people").then((all) => setPeople(all.filter(isActive)), () => {})
-  }, [])
-  // The end of that day, here.
-  const expiresAt = lastDay ? Math.floor(new Date(`${lastDay}T23:59:59`).getTime() / 1000) : null
-  return (
-    <form
-      className="space-y-3 text-sm"
-      onSubmit={(e) => {
-        e.preventDefault()
-        onSay(id ? { person: id } : { newPerson: { name, role, expiresAt } })
-      }}
-    >
-      <label className="block space-y-2">
-        <span className="block">Who is this?</span>
-        <select className={SELECT} value={id} onChange={(e) => setId(e.target.value)}>
-          <option value="">Someone new</option>
-          {people?.map((person) => (
-            <option key={person.id} value={person.id}>
-              {person.name} ({person.role})
-            </option>
-          ))}
-        </select>
-      </label>
-      {!id && (
-        <>
-          <label className="block space-y-2">
-            <span className="block">Their name</span>
-            <Input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
-          </label>
-          <label className="block space-y-2">
-            <span className="block">What they can do</span>
-            <select className={SELECT} value={role} onChange={(e) => setRole(e.target.value)}>
-              {Object.keys(ROLES).map((key) => (
-                <option key={key} value={key}>
-                  {{ admin: "Admin: everything, also letting others in", member: "Member: use apps and restart them" }[key] ?? key}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-2">
-            <span className="block">Last day, if it is only for a while</span>
-            <Input type="date" value={lastDay} onChange={(e) => setLastDay(e.target.value)} />
-          </label>
-        </>
-      )}
-      <div className="flex gap-2">
-        <Button type="button" variant="outline" onClick={onCancel}>
-          Back
-        </Button>
-        <Button type="submit" disabled={!id && !name.trim()}>
-          Let in
-        </Button>
-      </div>
-    </form>
-  )
-}
-
-function JoinRequest({ code, name, others, send }: JoinInfo & { others: number; send: Send }) {
-  // It can take the place of another one just as someone answers that.
-  const [isReady, setIsReady] = useState(false)
-  const [isSame, setIsSame] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setIsReady(true), 1000)
-    return () => clearTimeout(timer)
-  }, [])
-  return (
-    <section className="space-y-4 rounded-lg border border-amber-500/40 px-5 py-5" role="alert">
-      <div className="space-y-1">
-        <h2 className="text-sm font-medium">A device wants to connect. It calls itself “{name}”.</h2>
-        <p className="text-sm text-muted-foreground">
-          Look at its screen. Does it show exactly this code? If you can’t see it, or it shows something else, say no.
-        </p>
-      </div>
-      <p className="font-mono text-3xl tracking-wider">{formatCode(code)}</p>
-      {isSame ? (
-        <WhoIsThis onSay={(who) => send(`joins/${code}/approve`, who)} onCancel={() => setIsSame(false)} />
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" disabled={!isReady} onClick={() => send(`joins/${code}/deny`)}>
-            No, keep it out
-          </Button>
-          <Button disabled={!isReady} onClick={() => setIsSame(true)}>
-            Yes, same code
-          </Button>
-        </div>
-      )}
-      {others > 0 && (
-        <p className="text-sm text-amber-500">
-          {others === 1 ? "Another device is" : `${others} other devices are`} asking too, and will show up here after this
-          one. Not expecting that? Then someone may be trying to get in: check the code well.
-        </p>
-      )}
-    </section>
-  )
-}
-
-/** Shown wherever someone is: the person at the other device is waiting. One at a time, so that none moves under a finger. */
-export function JoinRequests({ joins, send }: { joins: JoinInfo[]; send: Send }) {
-  const [first] = joins
-  return first && <JoinRequest key={first.code} {...first} others={joins.length - 1} send={send} />
-}
 
 function RemoveDevice({ device, onClose, send }: { device?: DeviceInfo; onClose: () => void; send: Send }) {
   return (
@@ -135,19 +23,18 @@ function RemoveDevice({ device, onClose, send }: { device?: DeviceInfo; onClose:
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            Remove {device?.name}
+            Sign out on {device?.name}
             {device?.current && ", the device you’re using now"}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {device?.isLast
-              ? "It is the only device that can let others in. After this nobody can, until someone plugs a screen and a keyboard into the box to get a new code. The apps keep running."
-              : "It can’t open this page anymore, until someone lets it in again. Apps have their own sign-ins: on a lost phone, sign out there too."}
+            Whoever uses it has to sign in again. Apps have their own sign-ins: on a lost phone, sign out there too, and
+            change the password.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={() => device && send(`devices/${device.id}/remove`)}>
-            {device?.isLast ? "Remove the last one" : "Remove"}
+            Sign out
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -187,7 +74,7 @@ function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: (
       <div className="min-w-0 grow">
         <p className="truncate text-sm">{device.name}</p>
         <p className="text-xs text-muted-foreground">
-          {device.personName} · {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Connected {formatDay(device.added)}
+          {device.personName} · {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Signed in {formatDay(device.added)}
         </p>
       </div>
       {device.canChange && (
@@ -195,7 +82,7 @@ function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: (
           <Button variant="ghost" size="icon-sm" aria-label={`Rename ${device.name}`} onClick={() => setName(device.name)}>
             <Pencil />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Remove ${device.name}`} onClick={onRemove}>
+          <Button variant="ghost" size="icon-sm" aria-label={`Sign out on ${device.name}`} onClick={onRemove}>
             <Trash2 />
           </Button>
         </>
@@ -214,9 +101,7 @@ export function Devices({ hostName, version, send }: { hostName: string; version
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        These phones and computers can open this page and manage the apps. To connect another one, open{" "}
-        <span className="text-foreground">http://{hostName}.local</span> on it and ask to be let in. Remove those
-        nobody knows or uses.
+        On these phones and computers someone is signed in to {hostName}. Sign out on those that nobody knows or uses.
       </p>
       <div className="divide-y rounded-lg border">
         {devices?.map((device) => (
@@ -225,5 +110,49 @@ export function Devices({ hostName, version, send }: { hostName: string; version
       </div>
       <RemoveDevice device={removing} send={send} onClose={() => setRemoving(undefined)} />
     </div>
+  )
+}
+
+/** Signs out one's other devices as well. */
+export function ChangePassword() {
+  const [current, setCurrent] = useState("")
+  const [password, setPassword] = useState("")
+  const [answer, setAnswer] = useState<string>()
+  return (
+    <form
+      className="max-w-sm space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault()
+        post("password", { current, password }).then(
+          () => {
+            setCurrent("")
+            setPassword("")
+            setAnswer("Changed. Your other devices are signed out")
+          },
+          (cause: Error) => setAnswer(cause.message),
+        )
+      }}
+    >
+      <label className="block space-y-2 text-sm">
+        <span className="block">Your password now</span>
+        <Input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+      </label>
+      <label className="block space-y-2 text-sm">
+        <span className="block">New password</span>
+        <Input
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={12}
+          maxLength={128}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </label>
+      {answer && <p className="text-sm" role="status">{answer}.</p>}
+      <Button type="submit" variant="outline">
+        Change password
+      </Button>
+    </form>
   )
 }

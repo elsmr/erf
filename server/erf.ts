@@ -1,0 +1,121 @@
+// `erf` on the box, for root: over SSH, and the claim code also from the console's login. Goes through the dashboard's
+// socket, so the same rules and log apply.
+
+import { createInterface } from "node:readline/promises";
+import { ADMIN_SOCKET } from "./lib.ts";
+import { type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session } from "./request.ts";
+
+const ROLE_NAMES = Object.keys(ROLES).join("|");
+const USAGE = `erf people                              list people and the devices they are signed in on
+erf people add <name> [${ROLE_NAMES}]     add someone, with an invite link to choose a password
+erf people reset <name>                 a new invite link, for a forgotten password
+erf people role <name> <${ROLE_NAMES}>
+erf people last-day <name> <yyyy-mm-dd>|none    from the day after, they can't sign in and are signed out
+erf people remove <name>|--all          and sign them out
+erf people sign-out <device>            by its id
+erf claim-code [hours]                  a code that makes a new Admin, by default within an hour`;
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const init = { unix: ADMIN_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
+  const response = await fetch(`http://localhost/api/${path}`, init as RequestInit).catch(() => {
+    throw new Error("The dashboard is not running. Try again in a minute; if that does not help: journalctl -u erf-dashboard");
+  });
+  const answer = (await response.json()) as T & { error: string };
+  if (!response.ok) throw new Error(answer.error);
+  return answer;
+}
+
+const formatDay = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("sv");
+const isOver = (seconds: number) => seconds * 1000 <= Date.now();
+
+function describe({ name, role, expiresAt, hasPassword, invite }: PersonInfo) {
+  const notes = [
+    role,
+    ...(expiresAt === null ? [] : [`${isOver(expiresAt) ? "ended" : "until"} ${formatDay(expiresAt)}`]),
+    ...(hasPassword ? [] : ["no password yet"]),
+    ...(invite === null ? [] : [`invite link works until ${formatDay(invite)}`]),
+  ];
+  return `${name} (${notes.join(", ")})`;
+}
+
+async function findPerson(name: string) {
+  const found = (await call<PersonInfo[]>("people")).find((person) => person.name.toLowerCase() === name.toLowerCase());
+  if (!found) throw new Error(`There is nobody called ${name}`);
+  return found;
+}
+
+async function list() {
+  const [people, devices] = await Promise.all([call<PersonInfo[]>("people"), call<DeviceInfo[]>("devices")]);
+  const lines = people.flatMap((person) => [
+    describe(person),
+    ...devices
+      .filter((device) => device.person === person.id)
+      .map(({ id, name, added, used }) => `  ${id}  signed in ${formatDay(added)}  last used ${formatDay(used)}  ${name}`),
+  ]);
+  console.log(lines.join("\n") || "nobody");
+}
+
+async function showInvite(name: string, { code, until }: Invite) {
+  const { hostName } = await call<Session>("session");
+  console.log(`For ${name}, to choose a password. Works once, until ${formatDay(until)}:
+
+    http://${hostName}.local/#/invite/${code}`);
+}
+
+async function claimCode(hours: number) {
+  const { hostName } = await call<Session>("session");
+  const { code } = await call<Invite>("claim-code", { hours });
+  const time = hours === 1 ? "hour" : hours < 48 ? `${hours} hours` : `${Math.floor(hours / 24)} days`;
+  console.log(`On a phone or computer, open http://${hostName}.local and type this claim code:
+
+    ${code}
+
+It works once, for the next ${time}. Whoever uses it becomes an Admin and can manage everything.`);
+}
+
+/** At the console, by someone who can't get in. */
+async function atConsole() {
+  const people = await call<PersonInfo[]>("people");
+  if (people.length === 0) return claimCode(1);
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  console.log(`On this box: ${people.map(({ name }) => name).join(", ")}\n`);
+  const name = (await terminal.question("Who can't sign in? Type their name, or just Enter for a new Admin: ")).trim();
+  terminal.close();
+  console.log();
+  if (!name) return claimCode(1);
+  const person = await findPerson(name);
+  await showInvite(person.name, await call<Invite>(`people/${person.id}/invite`, {}));
+}
+
+/** The end of that day, here. */
+function endOf(day: string) {
+  const time = new Date(`${day}T23:59:59`).getTime();
+  if (!/^\d{4}-\d\d-\d\d$/.test(day) || Number.isNaN(time)) throw new Error(`Not a day like 2027-01-31: ${day}`);
+  return Math.floor(time / 1000);
+}
+
+async function people([action, name, value, ...rest]: string[]) {
+  if (action === undefined) return list();
+  if (!name || rest.length > 0) throw new Error(USAGE);
+  const post = async (path: string, body: unknown = {}) => call<Invite>(`people/${(await findPerson(name)).id}/${path}`, body);
+  if (action === "add") await showInvite(name, await call<Invite>("people/add", { name, role: value }));
+  else if (action === "remove" && name === "--all") await call("reset-people", {});
+  else if (action === "remove" && !value) await post("remove");
+  else if (action === "reset" && !value) await showInvite(name, await post("invite"));
+  else if (action === "role" && value) await post("change", { role: value });
+  else if (action === "last-day" && value) await post("change", { expiresAt: value === "none" ? null : endOf(value) });
+  else if (action === "sign-out" && !value) await call(`devices/${name}/remove`, {});
+  else throw new Error(USAGE);
+}
+
+async function main([command, ...args]: string[]) {
+  if (command === "people") await people(args);
+  else if (command === "claim-code" && args[0] === "--console") await atConsole();
+  else if (command === "claim-code" && args.length <= 1) await claimCode(Number(args[0] ?? 1));
+  else throw new Error(USAGE);
+}
+
+await main(process.argv.slice(2)).catch((error: Error) => {
+  console.error(error.message);
+  process.exit(1);
+});

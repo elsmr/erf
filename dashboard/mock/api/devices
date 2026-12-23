@@ -7,7 +7,6 @@
     "used": 1797939819,
     "person": "p1",
     "personName": "Mum",
-    "isLast": false,
     "canChange": true
   },
   {
@@ -18,7 +17,6 @@
     "used": 1797839819,
     "person": "p1",
     "personName": "Mum",
-    "isLast": false,
     "canChange": true
   }
 ]

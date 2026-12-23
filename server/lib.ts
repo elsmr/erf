@@ -8,7 +8,7 @@ export const REQUESTS = "/run/erf/requests";
 export const STATUS = "/var/lib/erf/apply";
 export const INFLIGHT = "/var/lib/erf/inflight.json";
 
-/** The API without pairing, for root: the directory is closed to everyone else. */
+/** The API without signing in, for root: the directory is closed to everyone else. */
 export const ADMIN_SOCKET = "/run/erf-dashboard/admin.sock";
 
 export const readJson = <T>(path: string): T => JSON.parse(fs.readFileSync(path, "utf8"));

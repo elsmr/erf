@@ -30,7 +30,7 @@ in
     ./apps.nix
     ./apply.nix
     ./network.nix
-    ./pairing.nix
+    ./people.nix
   ];
 
   options.erf = {
@@ -128,15 +128,16 @@ in
       serviceConfig = {
         User = "erf";
         Group = "erf";
-        ExecStart = "${lib.getExe pkgs.bun} ${../server}/api.ts ${toString cfg.dashboardPort} ${site}";
+        # Bun would otherwise download a package it can't find, while it runs.
+        ExecStart = "${lib.getExe pkgs.bun} --no-install ${pkgs.callPackage ../server { }}/api.js ${toString cfg.dashboardPort} ${site}";
         Restart = "always";
         RestartSec = 3;
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
         ProtectSystem = "strict";
         ReadWritePaths = [ "/run/erf/requests" ];
-        # The paired devices.
-        StateDirectory = "erf/pairing";
+        # People, their passwords and where they are signed in.
+        StateDirectory = "erf/people";
         StateDirectoryMode = "0700";
         # The socket for root; see ADMIN_SOCKET in server/lib.ts.
         RuntimeDirectory = "erf-dashboard";
@@ -192,7 +193,7 @@ in
     };
 
     networking.firewall.allowedTCPPorts = [ cfg.dashboardPort ];
-    # An app gets to see the cookie of a paired device that opens it (see server/pairing.ts), and must not control the
+    # An app gets to see the cookie of a signed-in device that opens it (see server/people.ts), and must not control the
     # others with that. Bridged containers come in through podman's interfaces; ones on the host's network share its
     # loopback, but run as their app's uid (see apps.nix). This doesn't stop the way round through the router.
     networking.firewall.extraCommands = ''

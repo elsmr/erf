@@ -55,8 +55,6 @@ export type BoxInfo = {
   full: boolean;
   /** Undoing a change keeps failing; until it works, no other change is made. */
   stuck: boolean;
-  /** Devices asking to be let in; empty for who can't answer them (`people.manage`). */
-  joins: JoinInfo[];
   /** Who is looking, as in Session; here it follows changes. Missing for root. */
   me?: Me;
   apps: Record<string, AppInfo>;
@@ -73,18 +71,21 @@ export const PERMISSIONS = [
   "apps.run",
   "apps.install",
   "apps.remove",
+  /** Who can open an app, and what it can reach. */
+  "apps.network",
+  /** To open an app to anyone with the link. Closing it again only takes `apps.network`. */
+  "apps.public",
   "settings.manage",
+  /** The box's own connection and address. */
   "network.manage",
-  /** To open an app to everyone on the internet. Closing it again only takes `network.manage`. */
-  "network.public",
   "backups.manage",
   /** To see or replace the recovery code. */
   "backups.code",
-  /** To see, rename and remove one's own devices. */
+  /** To see, rename and sign out one's own devices. */
   "devices.own",
   /** The same for everyone's; needs `devices.own` too. */
   "devices.manage",
-  /** Includes letting devices in, as those can be anyone's. So it is as good as all others; see `permissionsOf`. */
+  /** Includes a new password for anyone. So it is as good as all others; see `permissionsOf`. */
   "people.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
@@ -95,45 +96,69 @@ export const ROLES: Record<string, readonly Permission[]> = {
   member: ["status.read", "apps.open", "apps.restart", "devices.own"],
 };
 /**
- * Not for who has an end date. With `people.manage` they could move the date, or let themselves in as someone else; what
- * they open to everyone would stay open after they are gone, and they would still have the recovery code.
+ * Not for who has a last day. With `people.manage` they could move that day, or sign in as someone else; what they open to
+ * everyone would stay open after they are gone, and they would still have the recovery code.
  */
-const LASTING: readonly Permission[] = ["people.manage", "network.public", "backups.code"];
+const LASTING: readonly Permission[] = ["people.manage", "apps.public", "backups.code"];
 export const permissionsOf = ({ role, expiresAt }: { role: string; expiresAt: number | null }) =>
   (ROLES[role] ?? []).filter((permission) => expiresAt === null || !LASTING.includes(permission));
 
 export type Me = { id: string; name: string; role: string; permissions: readonly Permission[] };
-/** One in `GET /api/people`. `expiresAt`: Unix seconds; from then on none of their devices can do anything. */
-export type PersonInfo = { id: string; name: string; role: string; expiresAt: number | null; isMe: boolean };
-/** `POST /api/people/add`, which answers `{ id }`. `role`: member if missing. */
+/**
+ * One in `GET /api/people`. `expiresAt`: the end of their last day, in Unix seconds; from then on none of their devices can
+ * do anything. `invite`: until when their unused invite link works.
+ */
+export type PersonInfo = {
+  id: string;
+  name: string;
+  role: string;
+  expiresAt: number | null;
+  isMe: boolean;
+  hasPassword: boolean;
+  invite: number | null;
+};
+/** `POST /api/people/add`, which answers an Invite and the `id`. `role`: member if missing. */
 export type NewPerson = { name: string; role?: string; expiresAt?: number | null };
-/** `POST /api/people/<id>/change`. */
+/** `POST /api/people/<id>/change`. The name is what they sign in with. */
 export type PersonChange = Partial<NewPerson>;
-/** `POST /api/joins/<code>/approve`: whose device it is, by id or someone new. */
-export type Approval = { person: string } | { newPerson: NewPerson };
-/** `POST /api/claim`. Gets in as `person`, by name: an admin, new or known. */
-export type Claim = { code: string; name: string; person: string };
+/**
+ * `POST /api/people/<id>/invite`, also for a forgotten password. Works once, until then (Unix seconds). As a link, with the
+ * code after the # so that no server or log gets to see it: http://<hostName>.local/#/invite/<code>
+ */
+export type Invite = { code: string; until: number };
 
-/** `GET /api/session`, the one thing a device that is not paired can see. */
+// --- signing in ---
+
+/** `POST /api/sign-in`. `device`: what to call this one. */
+export type SignIn = { name: string; password: string; device: string };
+/** `POST /api/codes/look` with a `code`, which doesn't use it up. Whose invite it is, or null for a claim code. */
+export type CodeInfo = { person: string | null };
+/** `POST /api/codes/use`: chooses a password and signs in. `name`: only with a claim code, which makes a new Admin. */
+export type UseCode = { code: string; password: string; device: string; name?: string };
+/** `POST /api/password`. Signs out one's other devices. */
+export type NewPassword = { current: string; password: string };
+/** For a page with words of its own. `wait` comes with `seconds`. */
+export type ErrorCode =
+  | "access-ended"
+  | "code-refused"
+  | "last-admin"
+  | "name-invalid"
+  | "name-taken"
+  | "password-long"
+  | "password-short"
+  | "wait"
+  | "wrong-password";
+
+/** `GET /api/session`, the one thing anyone can see. */
 export type Session = { hostName: string } & (
   /** `me`: missing for root. */
-  | { state: "paired"; me?: Me }
-  /** `canAsk`: there is a device of someone who could say yes. */
-  | { state: "new"; canAsk: boolean }
+  | { state: "signed-in"; me?: Me }
+  /** `isNew`: nobody is on it yet, so it takes a claim code. */
+  | { state: "signed-out"; isNew: boolean }
 );
 /**
- * `POST /api/join` with a `name`. The page must show this code and keep the secret, both out of cookies: apps on other
- * ports can set those, and so make it show the code of someone else.
- */
-export type JoinAnswer = { code: string; secret: string };
-/** `POST /api/join/status` with the `secret`. `paired` comes with the cookie, once. `refused`: or it took too long. */
-export type JoinStatus = { state: "waiting" | "paired" | "refused" };
-/** The device shows the same code. */
-export type JoinInfo = { code: string; name: string };
-/**
  * One in `GET /api/devices`: one's own, or everyone's with `devices.manage`. `person`: the id. `added` and `used`: Unix
- * seconds; `used` is right to the day. `isLast`: without it, nobody is left who can let devices in. `canChange`: rename
- * and remove; not an admin's device by someone with an end date.
+ * seconds; `used` is right to the day. `canChange`: rename and sign out; not an Admin's by someone with a last day.
  */
 export type DeviceInfo = {
   id: string;
@@ -143,7 +168,6 @@ export type DeviceInfo = {
   added: number;
   used: number;
   current: boolean;
-  isLast: boolean;
   canChange: boolean;
 };
 

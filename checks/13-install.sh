@@ -160,8 +160,8 @@ act() {
 succeeds() { result=$(act $1 $2); [ -z "$result" ] || fail "$2 $1: $result"; }
 opens() { curl -sf -m 10 --retry 10 --retry-all-errors --retry-delay 2 -o /dev/null http://127.0.0.1:$1; }
 curl -sf $dashboard/ | grep -q "<html" || fail "no dashboard"
-pair() { post claim "{\"code\":\"$(grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}' "$1")\",\"name\":\"check\",\"person\":\"Check\"}"; }
-erf claim $at > "$out"; pair "$out" || fail "the code from erf claim does not work"
+sign_in() { post codes/use "{\"code\":\"$(grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}' "$1")\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"check\"}"; }
+erf claim $at > "$out"; sign_in "$out" || fail "the code from erf claim does not work"
 opens 2217 || fail "jackett does not open"
 opens 2257 || fail "skoop does not open"
 succeeds jackett remove
@@ -246,7 +246,7 @@ echo testbox | erf handover $at > "$out"
 ! root test -e /data/apps/jackett/config/check-13 || fail "handover kept data"
 root test -e /data/apps/jackett/config/Jackett || fail "jackett did not start over"
 root test -e /data/apps/skoop/config/config.toml || fail "skoop did not start over"
-! app jackett .enabled 2>/dev/null || fail "a device from before the handover is still connected"
-pair "$out" || fail "the code from the handover does not work"
+! app jackett .enabled 2>/dev/null || fail "someone from before the handover is still signed in"
+sign_in "$out" || fail "the code from the handover does not work"
 ok "handover"
 echo PASS

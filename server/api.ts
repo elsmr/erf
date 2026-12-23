@@ -1,5 +1,5 @@
 // The dashboard's web server: the built UI, app icons and the API. Runs as `erf`, which can do two things to the box:
-// queue a request for erf-apply and try-restart an app. Only people's own devices may use the API (see pairing.ts), and other
+// queue a request for erf-apply and try-restart an app. Only people who signed in may use the API (see people.ts), and other
 // websites open in their browsers may not (see `isAllowedHost` and `isFromDashboard`). Root gets in through a socket.
 
 import { randomUUID } from "node:crypto";
@@ -8,29 +8,30 @@ import { isIP } from "node:net";
 import { availableParallelism, networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
 import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
+import { isFromBox, Refused } from "./codes.ts";
 import {
   addPerson,
-  answer,
-  ask,
   type Caller,
   callerOf,
+  changePassword,
   changePerson,
-  claim,
-  isFromBox,
-  joinRequests,
-  joinStatus,
+  claimCode,
+  invite,
   listDevices,
   listPeople,
+  lookAtCode,
   mayDo,
   meOf,
-  newClaimCode,
   parseName,
-  Refused,
-  remove,
   removeAll,
-  rename,
+  removeDevice,
+  renameDevice,
   sessionOf,
-} from "./pairing.ts";
+  type SignedIn,
+  signIn,
+  signOut,
+  useCode,
+} from "./people.ts";
 import {
   type Action,
   ACTIONS,
@@ -210,7 +211,6 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
     hostName,
     full: isFull(),
     stuck: isStuck(),
-    joins: mayDo(caller, "people.manage") ? joinRequests() : [],
     ...(caller !== "root" && { me: meOf(caller) }),
     apps: Object.fromEntries(Object.entries(apps).map(info)),
   };
@@ -316,11 +316,12 @@ const isFromDashboard = (request: Request, url: URL) =>
 
 type Client = { isAdmin: true } | { isAdmin: false; address: string };
 
-/** The first one wins: a device that got in just now needs that cookie, not a new one for who it was. */
-const withCookie = (response: Response, cookie: string | undefined) => {
-  if (cookie && !response.headers.has("set-cookie")) response.headers.set("set-cookie", cookie);
+const withCookies = (response: Response, cookies: string[]) => {
+  for (const cookie of cookies) response.headers.append("set-cookie", cookie);
   return response;
 };
+
+const refusal = ({ message, status, code, seconds }: Refused) => json({ error: message, code, seconds }, status);
 
 type Call = { caller: Caller; id: string; body: Record<string, unknown> };
 type Route = { needs: Permission; run: (call: Call) => unknown };
@@ -333,16 +334,14 @@ const ROUTES: Record<string, Route> = {
   "POST apps/:id/stop": { needs: "apps.run", run: ({ id }) => change(id, "stop") },
   "POST apps/:id/install": { needs: "apps.install", run: ({ id }) => change(id, "install") },
   "POST apps/:id/remove": { needs: "apps.remove", run: ({ id }) => change(id, "remove") },
-  "GET joins": { needs: "people.manage", run: joinRequests },
-  "POST joins/:id/approve": { needs: "people.manage", run: ({ id, body, caller }) => answer(id, true, body, caller) },
-  "POST joins/:id/deny": { needs: "people.manage", run: ({ id, body, caller }) => answer(id, false, body, caller) },
   "GET people": { needs: "people.manage", run: ({ caller }) => listPeople(caller) },
-  "POST people/add": { needs: "people.manage", run: ({ body, caller }) => ({ id: addPerson(body, caller) }) },
+  "POST people/add": { needs: "people.manage", run: ({ body, caller }) => addPerson(body, caller) },
+  "POST people/:id/invite": { needs: "people.manage", run: ({ id, caller }) => invite(id, caller) },
   "POST people/:id/change": { needs: "people.manage", run: ({ id, body, caller }) => changePerson(id, body, caller) },
   "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
   "GET devices": { needs: "devices.own", run: ({ caller }) => listDevices(caller) },
-  "POST devices/:id/rename": { needs: "devices.own", run: ({ id, body, caller }) => rename(id, parseName(body.name), caller) },
-  "POST devices/:id/remove": { needs: "devices.own", run: ({ id, caller }) => remove(id, caller) },
+  "POST devices/:id/rename": { needs: "devices.own", run: ({ id, body, caller }) => renameDevice(id, parseName(body.name), caller) },
+  "POST devices/:id/remove": { needs: "devices.own", run: ({ id, caller }) => removeDevice(id, caller) },
 };
 
 function findRoute(method: string, segments: string[]) {
@@ -355,61 +354,69 @@ function findRoute(method: string, segments: string[]) {
   return undefined;
 }
 
+/** For anyone, as this is how they get in. */
+const PUBLIC = ["GET /api/session", "POST /api/sign-in", "POST /api/codes/look", "POST /api/codes/use"];
+
 async function api(request: Request, url: URL, client: Client): Promise<Response> {
   if (!client.isAdmin && isFromBox(client.address)) return json({ error: "not allowed" }, 403);
-  // Before looking at who is asking: a device could otherwise send its last bytes after it was removed.
+  // Before looking at who is asking: a device could otherwise send its last bytes after it was signed out.
   const sent: unknown = request.method === "POST" ? await request.json().catch(() => null) : null;
   const body = (typeof sent === "object" && sent !== null ? sent : {}) as Record<string, unknown>;
 
   const secure = url.protocol === "https:";
-  const { caller, cookie } = client.isAdmin ? { caller: "root" as const } : callerOf(request, secure);
-  const isPublic = ["/api/session", "/api/claim", "/api/join", "/api/join/status"].includes(url.pathname);
-  if (!caller && !isPublic) return json({ error: "this device is not connected" }, 401);
-  // A refusal has to bring the new cookie along as well.
-  const response = await answerTo(request, url, body, client, caller, secure).catch((error: unknown) => {
-    if (error instanceof Refused) return json({ error: error.message }, error.status);
-    throw error;
-  });
-  return withCookie(response, cookie);
-}
-
-async function answerTo(
-  request: Request,
-  url: URL,
-  body: Record<string, unknown>,
-  client: Client,
-  caller: Caller | undefined,
-  secure: boolean,
-): Promise<Response> {
+  const { caller, cookies } = client.isAdmin ? { caller: "root" as const, cookies: [] } : callerOf(request, secure);
   const method = request.method === "HEAD" ? "GET" : request.method;
+  const name = `${method} ${url.pathname}`;
+  if (!caller && !PUBLIC.includes(name)) return json({ error: "this device is not signed in" }, 401);
   if (method !== "GET" && method !== "POST") return json({ error: "method not allowed" }, 405);
   if (method === "POST" && !client.isAdmin && !isFromDashboard(request, url)) return json({ error: "not allowed" }, 403);
 
+  const place = { request, address: client.isAdmin ? "root" : client.address, secure };
+  const signedIn = ({ cookies }: SignedIn) => withCookies(json({}), cookies);
+  const answer = async () => {
+    switch (name) {
+      case "GET /api/session":
+        return json(sessionOf(caller, readBox().hostName));
+      case "POST /api/sign-in":
+        return signedIn(await signIn(body, place));
+      case "POST /api/codes/look":
+        return json(lookAtCode(body.code, place.address));
+      case "POST /api/codes/use":
+        return signedIn(await useCode(body, place));
+      default:
+        return caller ? answerTo(method, url, body, caller, secure) : json({ error: "not found" }, 404);
+    }
+  };
+  // A refusal has to bring the new cookie along as well.
+  const response = await answer().catch((error: unknown) => {
+    if (error instanceof Refused) return refusal(error);
+    throw error;
+  });
+  // Someone who signed in or out just now needs that cookie, not a new one for who it was.
+  return response.headers.has("set-cookie") ? response : withCookies(response, cookies);
+}
+
+/** Someone who is signed in, or root. */
+async function answerTo(method: string, url: URL, body: Record<string, unknown>, caller: Caller, secure: boolean): Promise<Response> {
   const name = `${method} ${url.pathname}`;
-  if (name === "GET /api/session") return json(sessionOf(caller, readBox().hostName));
-  if (client.isAdmin) {
+  if (caller === "root") {
     const hours = Number(body.hours);
-    if (name === "POST /api/claim-code" && hours > 0) return json({ code: newClaimCode(hours) });
-    if (name === "POST /api/reset-devices") {
+    if (name === "POST /api/claim-code" && hours > 0) return json(claimCode(hours));
+    if (name === "POST /api/reset-people") {
       removeAll();
       return json({});
     }
   } else {
-    if (name === "POST /api/claim") {
-      return withCookie(json({}), claim(client.address, body.code, parseName(body.name), parseName(body.person), secure));
-    }
-    if (name === "POST /api/join") return json(ask(client.address, parseName(body.name)));
-    if (name === "POST /api/join/status") {
-      const { status, cookie } = joinStatus(body.secret, secure);
-      return withCookie(json(status), cookie);
+    if (name === "POST /api/sign-out") return withCookies(json({}), signOut(caller, secure).cookies);
+    if (name === "POST /api/password") {
+      await changePassword(caller, body);
+      return json({});
     }
   }
-  // The public ones, by the wrong method.
-  if (!caller) return json({ error: "not found" }, 404);
 
   const found = findRoute(method, url.pathname.split("/").slice(2));
   if (!found) return json({ error: "not found" }, 404);
-  if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an admin" }, 403);
+  if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an Admin" }, 403);
   const result = await found.route.run({ caller, id: found.id, body });
   return result instanceof Response ? result : json(result ?? {});
 }
@@ -425,18 +432,6 @@ async function handle(request: Request, client: Client): Promise<Response> {
   const file = site.get(url.pathname);
   return file ? new Response(file.body, { headers: file.headers }) : json({ error: "not found" }, 404);
 }
-
-type Server = { requestIP(request: Request): { address: string } | null };
-declare const Bun: {
-  serve(
-    options: ({ port: number } | { unix: string }) & {
-      development: false;
-      maxRequestBodySize: number;
-      fetch(request: Request, server: Server): Promise<Response>;
-      error(error: Error): Response;
-    },
-  ): Server;
-};
 
 const options = {
   development: false,

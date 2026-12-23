@@ -21,5 +21,3 @@ export const post = <T,>(path: string, body: Record<string, unknown> = {}) =>
     headers: { "content-type": "application/json", "x-erf": "1" },
     body: JSON.stringify(body),
   }).then(answer<T>)
-
-export const formatCode = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`

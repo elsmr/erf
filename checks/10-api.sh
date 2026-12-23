@@ -12,7 +12,7 @@ fail() { echo "FAIL: $1"; journalctl -u erf-dashboard -n 20 --no-pager -o cat; e
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "$@"; }
 # app <id> <jq filter>
 app() { curl -sf --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq -r ".apps.$1 | $2"; }
-# post <path> [headers]: by default the ones the dashboard sends; as a paired device; prints the status code
+# post <path> [headers]: by default the ones the dashboard sends; as someone who is signed in; prints the status code
 post() {
   path=$1; shift
   [ $# -gt 0 ] || set -- "Origin: http://localhost" "X-Erf: 1" "Content-Type: application/json"
@@ -37,7 +37,7 @@ reset() {
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
 jq '.apps = { jackett: { enabled: false } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 rm -f /var/lib/erf/apply/*.json /tmp/check-10
-! command -v erf-devices >/dev/null || erf-devices remove --all
+! command -v erf >/dev/null || erf people remove --all
 git diff --quiet || git commit -qam "box: reset for checks/10"
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
@@ -46,8 +46,8 @@ reset
 trap reset EXIT
 
 box <<'EOF'
-code=$(erf-devices code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
-curl -sf -o /dev/null -c /tmp/check-10 -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"name\":\"checks/10\",\"person\":\"Check\"}" localhost/api/claim || fail "cannot pair"
+code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
+curl -sf -o /dev/null -c /tmp/check-10 -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"checks/10\"}" localhost/api/codes/use || fail "cannot sign in"
 server=$(systemctl show -p InvocationID --value erf-dashboard)
 [ "$(app jackett .enabled)" = false ] || fail "jackett is installed before the check"
 act jackett install

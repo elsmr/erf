@@ -1,5 +1,5 @@
 {
-  "state": "paired",
+  "state": "signed-in",
   "hostName": "erf",
   "me": {
     "id": "p1",
@@ -12,9 +12,10 @@
       "apps.run",
       "apps.install",
       "apps.remove",
+      "apps.network",
+      "apps.public",
       "settings.manage",
       "network.manage",
-      "network.public",
       "backups.manage",
       "backups.code",
       "devices.own",

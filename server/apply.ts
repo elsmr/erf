@@ -213,7 +213,7 @@ async function build() {
 async function platformProblem() {
   const down = Object.entries(CONF.platformUnits).find(([unit]) => unitState(unit) !== "active");
   if (down) return down[1];
-  // Over the network everything but this needs a paired device.
+  // Over the network everything but this needs someone who is signed in.
   const reachable = await answers(CONF.dashboardPort, "/api/session");
   const works = reachable && (await answers(CONF.dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
   return works ? null : "the dashboard stopped answering";

@@ -1,0 +1,12 @@
+{
+  "name": "erf-server",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "dependencies": {
+    "better-auth": "1.7.31"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0"
+  }
+}

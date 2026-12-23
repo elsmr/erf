@@ -15,8 +15,8 @@ erf install <box> --target <host>       ERASE the machine running the installer 
 erf check <box>                         is it reachable, are its apps up
 erf pull <box>                          copy the box's apps (state.json) into the fleet
 erf deploy <box>                        apply the fleet's configuration on the box
-erf claim <box>                         a code that connects one phone or computer to the dashboard, within an hour
-erf handover <box>                      ERASE what the apps stored while testing and disconnect everyone, to give the
+erf claim <box>                         a claim code: whoever uses it within an hour becomes an Admin
+erf handover <box>                      ERASE what the apps stored while testing and remove its people, to give the
                                         box to someone else; they start with a code that works for 30 days
 
 A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy, claim
@@ -389,7 +389,7 @@ function problemNow(box: string, target: Target, direct: boolean): string | null
   if (direct && !run("/usr/bin/curl", ["-sf", "-m", "10", `http://${target.host}/api/session`], quiet).ok) {
     return `http://${target.host} does not answer`;
   }
-  // The rest needs a paired device, or root.
+  // The rest needs someone who is signed in, or root.
   const { ok, out } = onBox(box, target, "curl -sf -m 10 --unix-socket /run/erf-dashboard/admin.sock http://localhost/api/apps", quiet);
   if (!ok) return "the dashboard does not answer";
   const { apps, stuck, full } = JSON.parse(out) as Api;
@@ -498,7 +498,7 @@ async function handover(box: string, target: Target, direct: boolean) {
   dirOf(box);
   const { ok, out } = onBox(box, target, "cd /data/apps; du -sh -- * 2>/dev/null || true");
   if (!ok) stop(`cannot reach ${box}`);
-  confirm(`This disconnects every device from ${box} and ERASES everything its apps stored:\n${out || "(nothing)"}`, box);
+  confirm(`This removes everyone from ${box} and ERASES everything its apps stored:\n${out || "(nothing)"}`, box);
   const wiped = onBox(
     box,
     target,
@@ -511,14 +511,14 @@ async function handover(box: string, target: Target, direct: boolean) {
   );
   if (!wiped.ok) stop("could not erase everything; run it again");
   await check(box, target, direct, 300);
-  const code = onBox(box, target, "erf-devices remove --all; erf-devices code 720");
-  if (!code.ok) stop("could not disconnect the devices; run it again");
+  const code = onBox(box, target, "erf people remove --all; erf claim-code 720");
+  if (!code.ok) stop("could not remove the people; run it again");
   console.log(`\nFor whoever gets the box:\n\n${code.out}`);
 }
 
 function claim(box: string, target: Target) {
   dirOf(box);
-  const { ok, out } = onBox(box, target, "erf-devices code");
+  const { ok, out } = onBox(box, target, "erf claim-code");
   if (!ok) stop(`could not get a code from ${box}`);
   console.log(out);
 }

@@ -3,12 +3,6 @@
   "hostName": "erf",
   "full": false,
   "stuck": false,
-  "joins": [
-    {
-      "code": "421708",
-      "name": "iPhone"
-    }
-  ],
   "me": {
     "id": "p1",
     "name": "Mum",
@@ -20,9 +14,10 @@
       "apps.run",
       "apps.install",
       "apps.remove",
+      "apps.network",
+      "apps.public",
       "settings.manage",
       "network.manage",
-      "network.public",
       "backups.manage",
       "backups.code",
       "devices.own",

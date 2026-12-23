@@ -23,8 +23,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ApiError, get, post } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { Action, AppInfo, BoxInfo, Permission, Session } from "../../server/request.ts"
-import { Devices, JoinRequests } from "./Devices.tsx"
-import Pairing from "./Pairing.tsx"
+import { ChangePassword, Devices } from "./Devices.tsx"
+import SignIn from "./SignIn.tsx"
 
 type Failure = NonNullable<AppInfo["failure"]>
 type AnyAction = Action | "restart"
@@ -275,7 +275,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
+function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
   const [inSettings, setInSettings] = useState(false)
   const [query, setQuery] = useState("")
   const [box, setBox] = useState<BoxInfo>()
@@ -291,9 +291,9 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
           setBox(loaded)
           setOffline(false)
         },
-        (cause) => (cause instanceof ApiError && cause.status === 401 ? onDisconnected() : setOffline(true)),
+        (cause) => (cause instanceof ApiError && cause.status === 401 ? onSignedOut() : setOffline(true)),
       ),
-    [onDisconnected],
+    [onSignedOut],
   )
 
   const may: May = (permission) => box?.me?.permissions.includes(permission) ?? false
@@ -383,7 +383,6 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
             {offline ? `Can’t reach ${box?.hostName ?? "the box"}. Trying again…` : error}
           </p>
         )}
-        {box && <JoinRequests joins={box.joins} send={send} />}
         {box?.stuck && (
           <p className="rounded-lg border border-amber-500/40 px-5 py-3 text-sm text-amber-500" role="alert">
             Undoing a change on {box.hostName} hasn’t worked yet, so other changes have to wait. It keeps trying; switching
@@ -396,9 +395,17 @@ function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
           </p>
         )}
         {inSettings && box && may("devices.own") ? (
-          <Section title="Devices">
-            <Devices hostName={box.hostName} version={box} send={send} />
-          </Section>
+          <>
+            <Section title="Signed-in devices">
+              <Devices hostName={box.hostName} version={box} send={send} />
+            </Section>
+            <Section title={`You: ${box.me?.name}`}>
+              <ChangePassword />
+              <Button variant="outline" onClick={() => void post("sign-out").finally(onSignedOut)}>
+                Sign out
+              </Button>
+            </Section>
+          </>
         ) : (
           <>
             <Section title="Apps">
@@ -439,15 +446,15 @@ export default function App() {
     [],
   )
 
-  const isPaired = session?.state === "paired"
+  const isSignedIn = session?.state === "signed-in"
   useEffect(() => {
     void refresh()
-    if (isPaired) return
+    if (isSignedIn) return
     const timer = setInterval(() => document.hidden || void refresh(), 2000)
     return () => clearInterval(timer)
-  }, [refresh, isPaired])
+  }, [refresh, isSignedIn])
 
-  if (session?.state === "paired") return <Dashboard onDisconnected={refresh} />
+  if (session?.state === "signed-in") return <Dashboard onSignedOut={refresh} />
   return (
     <>
       {offline && (
@@ -455,7 +462,7 @@ export default function App() {
           Can’t reach {session?.hostName ?? "the box"}. Trying again…
         </p>
       )}
-      {session && <Pairing session={session} refresh={refresh} />}
+      {session && <SignIn session={session} refresh={refresh} />}
     </>
   )
 }
