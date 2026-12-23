@@ -1,0 +1,335 @@
+// What the dashboard knows about backups. It only reads what server/backup.ts, which runs as root, left behind.
+
+import * as fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { exec, jsonFiles, readJson } from "./lib.ts";
+import {
+  type AppPatch,
+  type Backup,
+  type BackupDisk,
+  type BackupErrorCode,
+  type BackupInfo,
+  type BackupPolicy,
+  type BackupState,
+  type BackupTrouble,
+  type BackupWarning,
+  PLACE_NAME,
+  type PlaceSetting,
+  isPlaceSetting,
+  PlaceRefused,
+  placeOf,
+  settingOf,
+} from "./request.ts";
+
+/** Readable by the dashboard, so nothing secret goes in. */
+export const STATE = "/var/lib/erf/backup";
+export const WAITING = `${STATE}/waiting.json`;
+export const SHEET_SHOWN = `${STATE}/sheet-shown.json`;
+
+export const SETUP = `${STATE}/setup.json`;
+/** For requests that have a sign-in with them. */
+export const SETUP_REQUESTS = "/run/erf/backup-setup";
+/** Bytes. The longest private keys people have take 3400. */
+export const SETUP_LIMIT = 16_384;
+const SIGN_IN_LIMIT = 12_000;
+/** `trustNewHost`: the server got replaced, so it may identify itself differently than before. */
+export type SetupRequest = { name: string; setting: PlaceSetting | null; secret?: string; trustNewHost?: boolean };
+
+/** For root, which can't rely on the checks in `savePlaceRequest`. */
+export function parseSetup(text: string): SetupRequest {
+  const { name, setting, secret, trustNewHost } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
+  const isValid =
+    typeof name === "string" &&
+    PLACE_NAME.test(name) &&
+    (setting === null || isPlaceSetting(setting)) &&
+    (secret === undefined || typeof secret === "string") &&
+    (trustNewHost === undefined || (trustNewHost === true && secret !== undefined));
+  if (!isValid) throw new Error("not a request to set up a backup place");
+  return { name, setting, secret, trustNewHost };
+}
+
+export type Place = {
+  repository: string;
+  kind: "ssh" | "s3" | "disk";
+  /** In the dashboard, instead of host.nix. */
+  chosen: boolean;
+  hasPreset: boolean;
+  disk: string | null;
+  secretFile: string | null;
+  mount: string | null;
+  device: string | null;
+};
+export type App = {
+  name: string;
+  port: number;
+  path: string;
+  target: string;
+  slice: string;
+  dataDir: string;
+  shouldRun: boolean;
+  folders: Record<string, { name: string | null; policy: BackupPolicy; on: boolean }>;
+};
+/** `uploadLimit`: KiB per second. */
+export type Conf = { hostName: string; dataDir: string; uploadLimit: number | null; places: Record<string, Place>; apps: Record<string, App> };
+
+/** As the box last saw it: a disk that is not plugged in has no name. */
+export type DiskName = Pick<BackupDisk, "label" | "model">;
+/** What a job left in STATE/<job>.json. */
+export type Report = {
+  time: number;
+  /** `backups`: by app, or `config`; newest first. */
+  places: Record<
+    string,
+    { repository: string; problem: BackupWarning | null; log?: string; backups: Record<string, Backup[]>; used: number | null; diskName?: DiskName }
+  >;
+  /** App -> why it could not be backed up anywhere, or what is odd about its backups. */
+  apps: Record<string, BackupWarning>;
+  /** App -> folder -> bytes. */
+  sizes: Record<string, Record<string, number>>;
+};
+export type Job = "config" | "data" | "check";
+
+// Read every time: switching to a new system replaces it.
+export const readConf = () => readJson<Conf>("/etc/erf/backup.json");
+
+export function readReport(job: Job, conf: Conf): Report | null {
+  if (!fs.existsSync(`${STATE}/${job}.json`)) return null;
+  const report = readJson<Report>(`${STATE}/${job}.json`);
+  // What was at another place under this name says nothing about the one there is now.
+  const same = Object.entries(report.places).filter(([name, { repository }]) => conf.places[name]?.repository === repository);
+  return { ...report, places: Object.fromEntries(same) };
+}
+
+/** Restored without their data. Starting one, which is allowed, means it starts empty. */
+export const waitingApps = (conf: Conf): string[] =>
+  fs.existsSync(WAITING) ? readJson<string[]>(WAITING).filter((id) => !conf.apps[id]?.shouldRun) : [];
+
+const STALE = 48 * 3600;
+const warn = (code: BackupTrouble, text: string): BackupWarning => ({ code, text });
+const NO_PLACE = warn("no-place", "not backed up: there is no backup place yet");
+
+const backupsOf = (report: Report | null, key: string) =>
+  Object.values(report?.places ?? {})
+    .flatMap(({ backups }) => backups[key] ?? [])
+    .toSorted((a, b) => b.time - a.time);
+
+function stale(backups: Backup[]) {
+  // One made while the clock was wrong would hide for years that there are no new ones.
+  const newest = backups.find(({ time }) => time < Date.now() / 1000 + 86_400);
+  if (!newest) return warn("never", "not backed up yet");
+  const age = Date.now() / 1000 - newest.time;
+  return age > STALE ? warn("old", `last backed up ${Math.floor(age / 86_400)} days ago`) : null;
+}
+
+function appWarning(app: App, backups: Backup[], problem: BackupWarning | undefined, hasPlace: boolean) {
+  const folders = Object.values(app.folders);
+  if (folders.every(({ on }) => !on)) return warn("off", "not backed up: it is switched off");
+  if (!hasPlace) return NO_PLACE;
+  if (problem) return problem;
+  const isPartlyOff = folders.some(({ policy, on }) => policy === "required" && !on);
+  return stale(backups) ?? (isPartlyOff ? warn("partly-off", "partly not backed up: it is switched off") : null);
+}
+
+async function units() {
+  const names = ["erf-backup.service", "erf-backup.timer", "erf-backup-setup.service"];
+  const { stdout } = await exec("systemctl", ["show", "--timestamp=unix", "-p", "ActiveState,Job,NextElapseUSecRealtime", ...names]);
+  const [service = "", timer = "", setup = ""] = stdout.split("\n\n");
+  const next = Number(timer.match(/^NextElapseUSecRealtime=@(\d+)/m)?.[1]);
+  // With a job, it is about to: the box's settings go first.
+  const isRunning = (unit: string) => /^(ActiveState=activating|Job=[1-9]\d*)$/m.test(unit);
+  return { running: isRunning(service), next: next || null, isSettingUp: isRunning(setup) };
+}
+
+function lastSetup(isSettingUp: boolean): BackupInfo["setup"] {
+  // A second one waits for the first.
+  const [queued] = jsonFiles(SETUP_REQUESTS).flatMap((path) => {
+    try {
+      return [readJson<SetupRequest>(path)];
+    } catch {
+      // Picked up in the meantime.
+      return [];
+    }
+  });
+  if (queued) return { name: queued.name, time: Math.floor(Date.now() / 1000), state: "checking", fingerprint: null, warning: null };
+  const setup = fs.existsSync(SETUP) ? readJson<NonNullable<BackupInfo["setup"]>>(SETUP) : null;
+  const isCutOff = setup && !isSettingUp && (setup.state === "checking" || setup.state === "saving");
+  return isCutOff ? { ...setup, state: "failed", warning: warn("unknown", "the box stopped halfway; try again") } : setup;
+}
+
+/** `isManager`: may also see where the backups are. */
+export async function backupInfo(isBusy: (id: string) => boolean, isManager = true): Promise<BackupInfo> {
+  const conf = readConf();
+  const [config, data, check] = [readReport("config", conf), readReport("data", conf), readReport("check", conf)];
+  const waiting = waitingApps(conf);
+  const hasPlace = Object.keys(conf.places).length > 0;
+  const lastJobs = [config, data].filter((report) => report !== null).toSorted((a, b) => b.time - a.time);
+
+  const places = Object.entries(conf.places).map(([name, { kind, chosen, disk, repository }]) => {
+    const checked = check?.places[name];
+    const last = lastJobs.map((report) => report.places[name]).find((result) => result !== undefined);
+    const info = {
+      kind,
+      place: disk ? { kind: "disk" as const, disk, ...config?.places[name]?.diskName } : placeOf({ repository }),
+      preset: !chosen,
+      warning: checked?.problem ?? last?.problem ?? null,
+      checked: check && checked && !checked.problem ? check.time : null,
+      used: data?.places[name]?.used ?? null,
+    };
+    return [name, info] as const;
+  });
+
+  const apps = Object.entries(conf.apps)
+    .filter(([id, app]) => app.shouldRun || waiting.includes(id) || fs.existsSync(app.dataDir))
+    .map(([id, app]) => {
+      const backups = backupsOf(data, id);
+      const isWaiting = waiting.includes(id);
+      const info: BackupState = {
+        backups,
+        warning: isWaiting
+          ? warn("waiting", "waiting for its data to be restored")
+          : appWarning(app, backups, data?.apps[id] ?? check?.apps[id], hasPlace),
+      };
+      const folders = Object.fromEntries(
+        Object.entries(app.folders).map(([path, folder]) => [path, { ...folder, size: data?.sizes[id]?.[path] ?? null }]),
+      );
+      return [id, { ...info, folders, waiting: isWaiting, busy: isBusy(id) }] as const;
+    });
+
+  const backups = backupsOf(config, "config");
+  const { isSettingUp, running, next } = await units();
+  return {
+    running,
+    next,
+    setup: isManager ? lastSetup(isSettingUp) : null,
+    sheetShown: fs.existsSync(SHEET_SHOWN) ? readJson<number>(SHEET_SHOWN) : null,
+    places: isManager ? Object.fromEntries(places) : {},
+    config: { backups, warning: hasPlace ? stale(backups) : NO_PLACE },
+    apps: Object.fromEntries(apps),
+  };
+}
+
+export type Answer = { status: number; body: unknown };
+const refuse = (status: number, error: string, code?: BackupErrorCode): Answer => ({ status, body: { error, code } });
+
+/** `POST /api/backups` with an empty body: make one now. */
+export async function backUpNow(): Promise<Answer> {
+  if (Object.keys(readConf().places).length === 0) return refuse(409, "there is no backup place yet", "no-place");
+  await exec("systemctl", ["--no-ask-password", "--no-block", "start", "erf-backup.service"]);
+  return { status: 202, body: {} };
+}
+
+/** `POST /api/backups/apps/<id>/<on|off>` with `{ folder, understood? }`. */
+export function chooseBackup(
+  id: string,
+  action: "on" | "off",
+  body: Record<string, unknown>,
+  queue: (app: string, patch: AppPatch) => void,
+): Answer {
+  const { apps } = readConf();
+  const app = Object.hasOwn(apps, id) ? apps[id]! : null;
+  const folder = String(body.folder);
+  if (!app || !Object.hasOwn(app.folders, folder)) return refuse(404, "unknown app or folder");
+  if (action === "off" && app.folders[folder]!.policy === "required" && body.understood !== true) {
+    const what = folder === "." ? `What ${app.name} stores` : `${app.folders[folder]!.name ?? folder} in ${app.name}`;
+    return {
+      status: 409,
+      body: {
+        warning: `${what} will only be on this box from then on. If the box breaks or gets stolen, it is gone for good`,
+      },
+    };
+  }
+  queue(id, { backup: { [folder]: action === "on" } });
+  return { status: 202, body: {} };
+}
+
+/**
+ * `POST /api/backups/places/<name>/save` with `{ place?, secret?, trustNewHost? }`: adds or changes one, once
+ * signing in works. Without `place` only its sign-in changes. How that goes is `setup` in `GET /api/backups`.
+ */
+export function savePlaceRequest(name: string, body: Record<string, unknown>): Answer {
+  const { hostName, places } = readConf();
+  if (!PLACE_NAME.test(name)) return refuse(400, "a name has only a-z, 0-9 and -", "place-name-invalid");
+  const { place, secret, trustNewHost } = body;
+  if (secret !== undefined && (typeof secret !== "string" || !secret.trim())) {
+    return refuse(400, "fill in the sign-in", "place-sign-in-empty");
+  }
+  if (secret?.startsWith("PuTTY-User-Key-File")) {
+    return refuse(400, "PuTTY keys don't work here; export it as an OpenSSH key", "place-key-format");
+  }
+  // Or whoever answers instead of the server would get the password that is kept here.
+  if (trustNewHost === true && secret === undefined) return refuse(400, "fill in the sign-in", "place-sign-in-empty");
+  if (secret && secret.length > SIGN_IN_LIMIT) return refuse(400, "that sign-in is too long", "place-sign-in-too-long");
+  const current = Object.hasOwn(places, name) ? places[name]! : null;
+  if (place === undefined && !current) return refuse(404, "there is no such backup place", "place-gone");
+  try {
+    const setting = place === undefined ? null : settingOf(place, hostName);
+    // Or the old password would go to another server.
+    const stays = setting === null || (current && "repository" in setting && setting.repository === current.repository);
+    if (!stays && !(setting && "disk" in setting) && secret === undefined) {
+      return refuse(400, "fill in the sign-in", "place-sign-in-empty");
+    }
+    return spool({
+      name,
+      setting,
+      ...(secret !== undefined && { secret: `${secret.trim()}\n` }),
+      ...(trustNewHost === true && { trustNewHost }),
+    });
+  } catch (error) {
+    if (error instanceof PlaceRefused) return refuse(400, error.message, error.code);
+    throw error;
+  }
+}
+
+/** `POST /api/backups/places/<name>/remove` with `{ understood? }`. The backups there stay. */
+export function removePlaceRequest(name: string, body: Record<string, unknown>): Answer {
+  const { places } = readConf();
+  if (!Object.hasOwn(places, name)) return refuse(404, "there is no such backup place", "place-gone");
+  if (body.understood !== true) {
+    const isLast = Object.keys(places).length === 1;
+    const warning = isLast
+      ? "Nothing on this box is backed up from then on. What is there now stays there"
+      : "Nothing new is saved there from then on. What is there now stays there";
+    return { status: 409, body: { warning } };
+  }
+  return spool({ name, setting: { removed: true } });
+}
+
+function spool(request: SetupRequest): Answer {
+  if (jsonFiles(SETUP_REQUESTS).length > 0) return refuse(503, "another change is waiting", "place-busy");
+  const id = randomUUID();
+  const tmp = join(SETUP_REQUESTS, `.${id}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(request), { mode: 0o600 });
+  fs.renameSync(tmp, join(SETUP_REQUESTS, `${id}.json`));
+  return { status: 202, body: {} };
+}
+
+type Block = {
+  uuid: string | null;
+  label: string | null;
+  model: string | null;
+  size: number;
+  tran: string | null;
+  fstype: string | null;
+  children?: Block[];
+};
+const FILESYSTEMS = ["btrfs", "exfat", "ext4", "ntfs", "vfat", "xfs"];
+
+/** `GET /api/backups/disks`: plugged in, and formatted already. */
+export const listDisks = async () => (await disks()).filter(({ isUsb }) => isUsb).map(({ disk, label, model, size }) => ({ disk, label, model, size }));
+
+export async function disks(): Promise<(BackupDisk & { isUsb: boolean })[]> {
+  const { stdout } = await exec("lsblk", ["-bJ", "-o", "UUID,LABEL,MODEL,SIZE,TRAN,FSTYPE"]);
+  const { blockdevices } = JSON.parse(stdout) as { blockdevices: Block[] };
+  return blockdevices.flatMap((disk) =>
+    [disk, ...(disk.children ?? [])]
+      .filter(({ uuid, fstype }) => uuid && fstype && FILESYSTEMS.includes(fstype))
+      .map(({ uuid, label, size }) => ({
+        disk: uuid!,
+        label,
+        model: disk.model?.trim() || null,
+        size,
+        isUsb: disk.tran === "usb",
+      })),
+  );
+}

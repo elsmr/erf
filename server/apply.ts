@@ -9,8 +9,18 @@ import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { ADMIN_SOCKET, answers, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, syncDir, wait, write } from "./lib.ts";
-import { ACTIONS, type AppPatch, type ApplyStatus, parseRequest, REQUEST_ID } from "./request.ts";
+import { ADMIN_SOCKET, answers, INFLIGHT, jsonFiles, readJson, readSpooled, REQUESTS, STATUS, syncDir, wait, write } from "./lib.ts";
+import {
+  ACTIONS,
+  type AppPatch,
+  type ApplyStatus,
+  PLACE,
+  type PlaceSetting,
+  isSetting,
+  mergePatch,
+  parseRequest,
+  REQUEST_ID,
+} from "./request.ts";
 
 type Conf = {
   dashboardPort: number;
@@ -27,7 +37,7 @@ type App = {
   path: string;
 };
 type Entry = AppPatch | undefined;
-type State = { version: number; apps: Record<string, AppPatch> };
+type State = { version: number; apps: Record<string, AppPatch>; backup?: { places?: Record<string, PlaceSetting> } };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string };
 type Job = {
   attempt: number;
@@ -110,21 +120,10 @@ function userName(uid: number) {
   }
 }
 
-/** The spool is writable by the unprivileged dashboard, so nothing about the file can be assumed. */
 function readRequest(path: string): Omit<Claimed, "id"> {
-  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
-  const fd = fs.openSync(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-  try {
-    const info = fs.fstatSync(fd);
-    if (!info.isFile()) throw new Error("not a regular file");
-    const buffer = Buffer.alloc(4097);
-    const size = fs.readSync(fd, buffer);
-    if (size === buffer.length) throw new Error("request too large");
-    const { app, ...patch } = parseRequest(buffer.toString("utf8", 0, size), (id) => Object.hasOwn(CONF.apps, id));
-    return { app, patch, by: userName(info.uid) };
-  } finally {
-    fs.closeSync(fd);
-  }
+  const { text, uid } = readSpooled(path);
+  const { app, ...patch } = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
+  return { app, patch, by: userName(uid) };
 }
 
 const setStatus = (status: Omit<ApplyStatus, "time">) =>
@@ -178,15 +177,32 @@ function claim(): Job | null {
 
 const stateAt = (commit: string): State => JSON.parse(git("show", `${commit}:state.json`));
 
+/** `app` can also be PLACE and a name: a backup place, which has its own part of the state. */
+function entryOf(state: State, app: string): Entry {
+  if (!app.startsWith(PLACE)) return state.apps[app];
+  const place = state.backup?.places?.[app.slice(PLACE.length)];
+  return place && { place };
+}
+function withEntry(state: State, app: string, entry: Entry): State {
+  if (!app.startsWith(PLACE)) {
+    const { [app]: _, ...others } = state.apps;
+    return { ...state, apps: entry ? { ...others, [app]: entry } : others };
+  }
+  const name = app.slice(PLACE.length);
+  const { [name]: _, ...others } = state.backup?.places ?? {};
+  const { place } = entry ?? {};
+  return { ...state, backup: { ...state.backup, places: place ? { ...others, [name]: place } : others } };
+}
+
 /** HEAD is the truth, not the working tree: a crash may have left state.json written but not committed. */
 function commit(app: string, entry: Entry, message: string) {
   const state = stateAt("HEAD");
-  const { [app]: current, ...others } = state.apps;
-  if (isDeepStrictEqual(current, entry)) {
+  const next = withEntry(state, app, entry);
+  if (isDeepStrictEqual(next, state)) {
     git("checkout", "-q", "HEAD", "--", "state.json");
     return;
   }
-  write(join(REPO, "state.json"), { ...state, apps: entry ? { ...others, [app]: entry } : others });
+  write(join(REPO, "state.json"), next);
   git("commit", "-q", "-m", message, "--", "state.json");
 }
 
@@ -299,14 +315,14 @@ async function appFailure(app: string, entry: Entry, since: number): Promise<Fai
   return new Failed(reason, log);
 }
 
-type Change = { app: string; before: Entry; wanted: AppPatch; message: string };
+type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean };
 
 async function undo(changes: Change[], failures: Map<string, Failed>) {
-  for (const { app, before, message } of changes) {
+  for (const { app, before, message, settingOnly } of changes) {
     const failure = failures.get(app);
     if (!failure) continue;
     commit(app, before, `Revert "${message}"\n\n${failure.message}`);
-    await setRuntime(app, before);
+    if (!settingOnly) await setRuntime(app, before);
   }
 }
 
@@ -319,20 +335,24 @@ const failuresOf = async (changes: Change[], check: (change: Change) => Promise<
 async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> {
   if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
   // Not after the downloads: stopping an app should not wait for another one's.
-  for (const { app, wanted } of changes) if (!shouldRun(wanted)) await setRuntime(app, wanted);
+  for (const { app, wanted, settingOnly } of changes) if (!settingOnly && !shouldRun(wanted)) await setRuntime(app, wanted);
 
-  const missing = await failuresOf(changes, async ({ app, wanted }) => (shouldRun(wanted) ? downloadFailure(app) : null));
+  const missing = await failuresOf(changes, async ({ app, wanted, settingOnly }) =>
+    shouldRun(wanted) && !settingOnly ? downloadFailure(app) : null,
+  );
   const ready = changes.filter(({ app }) => !missing.has(app));
   // Only an interrupted attempt has anything to undo here.
   await undo(changes, missing);
   if (ready.length === 0 && git("rev-parse", "HEAD") === job.commit) return missing;
 
-  for (const { app, wanted, message } of ready) {
+  for (const { app, wanted, message, settingOnly } of ready) {
     commit(app, wanted, message);
-    await setRuntime(app, wanted);
+    if (!settingOnly) await setRuntime(app, wanted);
   }
   await switchTo(await build());
-  const unhealthy = await failuresOf(ready, ({ app, wanted }) => appFailure(app, wanted, job.started));
+  const unhealthy = await failuresOf(ready, async ({ app, wanted, settingOnly }) =>
+    settingOnly ? null : appFailure(app, wanted, job.started),
+  );
   if (unhealthy.size > 0) {
     await undo(changes, unhealthy);
     await switchTo(await build());
@@ -368,17 +388,18 @@ async function processJob(claimed: Job) {
   write(INFLIGHT, job);
   if (job.attempt > 1) await recover();
 
-  const before = stateAt(job.commit).apps;
+  const state = stateAt(job.commit);
   const changes = unique(job.requests.map(({ app }) => app)).map((app): Change => {
     const requests = job.requests.filter((request) => request.app === app);
-    const patch: AppPatch = Object.assign({}, ...requests.map((request) => request.patch));
-    const what = Object.entries(patch).map(([key, value]) => `${key}=${value}`);
+    const patch = requests.map((request) => request.patch).reduce(mergePatch);
+    const what = Object.entries(patch).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
     const by = unique(requests.map((request) => request.by));
     return {
       app,
-      before: before[app],
-      wanted: { ...before[app], ...patch },
+      before: entryOf(state, app),
+      wanted: mergePatch(entryOf(state, app) ?? {}, patch),
       message: `${app}: ${what.join(", ")} (by ${by.join(", ")})`,
+      settingOnly: isSetting(patch),
     };
   });
 
@@ -403,7 +424,7 @@ async function processJob(claimed: Job) {
   syncDir(dirname(INFLIGHT));
   for (const path of jsonFiles(STATUS).slice(0, -KEEP_STATUS)) fs.rmSync(path);
   // Frees the space of its images, as soon as this process ends: podman-prune waits for that.
-  if (changes.some(({ app, wanted }) => !wanted.enabled && !failures.has(app))) {
+  if (changes.some(({ app, wanted, settingOnly }) => !settingOnly && !wanted.enabled && !failures.has(app))) {
     await run("systemctl", "start", "--no-block", "podman-prune.service");
   }
 }

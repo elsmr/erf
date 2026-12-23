@@ -27,6 +27,22 @@ export function write(path: string, value: unknown) {
   syncDir(dirname(path));
 }
 
+/** For what the unprivileged dashboard left for root: nothing about the file can be assumed. */
+export function readSpooled(path: string, limit = 4096): { text: string; uid: number } {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const fd = fs.openSync(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    const info = fs.fstatSync(fd);
+    if (!info.isFile()) throw new Error("not a regular file");
+    const buffer = Buffer.alloc(limit + 1);
+    const size = fs.readSync(fd, buffer);
+    if (size === buffer.length) throw new Error("request too large");
+    return { text: buffer.toString("utf8", 0, size), uid: info.uid };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Oldest first. */
 export const jsonFiles = (dir: string) =>
   fs

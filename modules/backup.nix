@@ -1,0 +1,378 @@
+# Encrypted backups of the box in other places, made by restic; see server/backup.ts. The box itself (settings, secrets,
+# which apps it has) is copied after every change, the apps' data every night.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.erf;
+  inherit (config.networking) hostName;
+  inherit (lib) mkOption types;
+  places = cfg.backup.active;
+  inState = cfg.state.backup.places or { };
+  isRemoved = setting: setting.removed or false;
+
+  place =
+    { name, config, ... }:
+    {
+      options = {
+        repository = mkOption {
+          type = types.str;
+          example = "sftp://u123-sub1@u123.your-storagebox.de:23/backups";
+          description = ''
+            Where the backups go, as restic writes it: `sftp://<user>@<host>:<port>/<directory>` or
+            `s3:https://<host>/<bucket>`. One per box.
+          '';
+        };
+        disk = mkOption {
+          type = types.nullOr (types.strMatching "[A-Za-z0-9-]+");
+          default = null;
+          description = "Instead: UUID of a filesystem on a disk plugged into the box, from `lsblk -o NAME,SIZE,UUID`.";
+        };
+        secret = mkOption {
+          type = types.strMatching "[a-z0-9-]+";
+          default = "${hostName}-backup-${name}";
+          description = ''
+            Name of the sign-in in /var/lib/erf/secrets: for SFTP a private SSH key or a password, for S3
+            `<key id>:<secret key>`.
+          '';
+        };
+        kind = mkOption {
+          type = types.enum [
+            "ssh"
+            "s3"
+            "disk"
+          ];
+          readOnly = true;
+          default =
+            if config.disk != null then
+              "disk"
+            else if lib.hasPrefix "s3:" config.repository then
+              "s3"
+            else
+              "ssh";
+        };
+        mount = mkOption {
+          type = types.str;
+          readOnly = true;
+          default = "/mnt/backup-${name}";
+        };
+      };
+      config.repository = lib.mkIf (config.disk != null) "${config.mount}/${hostName}";
+    };
+
+  secretFile = { disk, secret, ... }: if disk == null then "/var/lib/erf/secrets/${secret}" else null;
+
+  # ssh runs it to ask for a password.
+  askpass = pkgs.writeShellScript "erf-backup-askpass" ''exec ${pkgs.coreutils}/bin/cat "$ERF_BACKUP_PASSWORD_FILE"'';
+
+  erf-backup = pkgs.writeShellApplication {
+    name = "erf-backup";
+    runtimeInputs = [
+      config.nix.package
+      pkgs.bun
+      pkgs.coreutils
+      pkgs.gitMinimal
+      pkgs.openssh
+      pkgs.restic
+      pkgs.rsync
+      pkgs.sqlite
+      pkgs.util-linux
+      config.systemd.package
+    ];
+    # Whoever works with the apps' data has it to themselves; the box's own settings don't wait for that.
+    text = ''
+      # bun runs what a bunfig.toml in the current folder tells it to, and an app can write one in its own.
+      cd /
+      export RESTIC_CACHE_DIR=/var/cache/erf-backup RESTIC_HOST=${hostName} SSH_ASKPASS=${askpass}
+      run() { exec bun --no-install ${../server}/backup.ts "$@"; }
+      case "''${1:-}" in
+        data | check) exec 9>/run/erf-backup.lock; flock 9 ;;
+        # Whoever has it does this first anyway.
+        undo) exec 9>/run/erf-backup.lock; flock -n 9 || exit 0 ;;
+        restore | restore-config | replace-code)
+          exec 9>/run/erf-backup.lock
+          flock -n 9 || { echo "a backup is running; try again when it is done" >&2; exit 1; } ;;
+      esac
+      run "$@"
+    '';
+  };
+
+  job = description: {
+    inherit description;
+    # Not cut short by the box updating itself.
+    restartIfChanged = false;
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      Nice = 19;
+      CPUWeight = "idle";
+      IOSchedulingClass = "idle";
+    };
+  };
+in
+{
+  options.erf = {
+    backup.chosen = mkOption {
+      type = types.attrsOf (types.submodule place);
+      internal = true;
+      readOnly = true;
+      default = lib.filterAttrs (_: setting: !isRemoved setting) inState;
+      description = "The ones set up in the dashboard, from state.json.";
+    };
+    backup.active = mkOption {
+      type = types.attrs;
+      internal = true;
+      readOnly = true;
+      default =
+        removeAttrs cfg.backup.places (lib.attrNames (lib.filterAttrs (_: isRemoved) inState))
+        // cfg.backup.chosen;
+    };
+    backup.uploadLimit = mkOption {
+      type = types.nullOr types.ints.positive;
+      default = null;
+      example = 2000;
+      description = "KiB per second, where backups otherwise slow down the internet for everyone else.";
+    };
+    backup.places = mkOption {
+      type = types.attrsOf (types.submodule place);
+      default = { };
+      example = lib.literalExpression ''
+        {
+          offsite.repository = "sftp://u123-sub1@u123.your-storagebox.de:23/backups";
+          usb.disk = "0f9b8d0e-6a55-4c0e-8f0a-3f4f6f0d2c11";
+        }
+      '';
+      description = ''
+        Every one gets everything. One outside the house is what counts. What is chosen in the dashboard wins.
+      '';
+    };
+
+    apps = mkOption {
+      type = types.attrsOf (
+        types.submodule (
+          { name, ... }:
+          {
+            options.backup = mkOption {
+              type = types.attrsOf (
+                types.submodule {
+                  options = {
+                    policy = mkOption {
+                      type = types.enum [
+                        "required"
+                        "optional"
+                        "none"
+                      ];
+                      description = ''
+                        required: backed up unless someone turns it off; optional: only when someone turns it on; none:
+                        can be made again.
+                      '';
+                    };
+                    name = mkOption {
+                      type = types.nullOr types.str;
+                      default = null;
+                      example = "Photos and videos";
+                      description = "What it is, for the box's people.";
+                    };
+                  };
+                }
+              );
+              default = (import ../apps/${name}).backup or { };
+              # Too much is safer than too little.
+              apply =
+                folders:
+                {
+                  "." = {
+                    policy = "required";
+                    name = null;
+                  };
+                }
+                // folders;
+              description = ''Folders in the app's data that are not like the rest of it, which is "." and required.'';
+            };
+          }
+        )
+      );
+    };
+  };
+
+  config = {
+    assertions =
+      lib.concatLists (
+        lib.mapAttrsToList (
+          id: app:
+          let
+            folders = lib.remove "." (lib.attrNames app.backup);
+          in
+          [
+            {
+              # They end up in restic's patterns, and in tags that are separated by commas.
+              assertion = lib.all (
+                folder:
+                builtins.match "[A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*" folder != null
+                && !lib.any (part: part == "." || part == "..") (lib.splitString "/" folder)
+              ) folders;
+              message = "erf: app '${id}' has a backup folder that is not a plain relative path";
+            }
+            {
+              assertion = !lib.any (a: lib.any (b: lib.hasPrefix "${a}/" b) folders) folders;
+              message = "erf: app '${id}' has a backup folder inside another one";
+            }
+          ]
+        ) cfg.apps
+      )
+      ++ lib.mapAttrsToList (name: place: {
+        assertion =
+          place.disk != null
+          || lib.any (scheme: lib.hasPrefix scheme place.repository) [
+            "sftp://"
+            "s3:"
+          ];
+        message = "erf: backup place '${name}' must be sftp://…, s3:… or a disk";
+      }) places;
+
+    # What server/backup.ts and the dashboard know about it.
+    environment.etc."erf/backup.json".text = builtins.toJSON {
+      inherit (cfg) dataDir;
+      inherit hostName;
+      inherit (cfg.backup) uploadLimit;
+      places = lib.mapAttrs (name: place: {
+        inherit (place) repository kind disk;
+        chosen = cfg.backup.chosen ? ${name};
+        hasPreset = cfg.backup.places ? ${name};
+        secretFile = secretFile place;
+        mount = if place.disk == null then null else place.mount;
+        device = if place.disk == null then null else "/dev/disk/by-uuid/${place.disk}";
+      }) places;
+      apps = lib.mapAttrs (id: app: {
+        inherit (app.meta) name port path;
+        inherit (app) target slice dataDir;
+        shouldRun = app.enable && app.running;
+        folders = lib.mapAttrs (folder: { policy, name }: {
+          inherit policy name;
+          on = cfg.state.apps.${id}.backup.${folder} or (policy == "required");
+        }) app.backup;
+      }) cfg.apps;
+    };
+
+    environment.systemPackages = [ erf-backup ];
+    systemd.tmpfiles.rules = [
+      "d /var/lib/erf/backup 0750 root erf"
+      # Has sign-ins in it for a moment, so in memory and not with the other requests, whose contents get kept.
+      "d /run/erf/backup-setup 0770 root erf"
+    ];
+    systemd.services.erf-dashboard = {
+      path = [ pkgs.util-linux ];
+      serviceConfig.ReadWritePaths = [ "/run/erf/backup-setup" ];
+    };
+
+    fileSystems = lib.mapAttrs' (
+      _: place:
+      lib.nameValuePair place.mount {
+        device = "/dev/disk/by-uuid/${place.disk}";
+        fsType = "auto";
+        # Only there while it is used, so it can be unplugged.
+        options = [
+          "noauto"
+          "nofail"
+          "x-systemd.automount"
+          "x-systemd.idle-timeout=1min"
+          "x-systemd.device-timeout=10s"
+          "nosuid"
+          "nodev"
+          "noexec"
+        ];
+      }
+    ) (lib.filterAttrs (_: place: place.disk != null) places);
+
+    systemd.services = {
+      # Undoes a restore that lost its power halfway, before the app starts on half of its data.
+      erf-backup-undo = {
+        description = "Undo a restore that was cut off";
+        wantedBy = [ "multi-user.target" ];
+        before = lib.mapAttrsToList (_: app: app.slice) cfg.apps;
+        unitConfig.RequiresMountsFor = cfg.dataDir;
+        restartIfChanged = false;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${lib.getExe erf-backup} undo";
+        };
+      };
+      erf-backup-config = lib.recursiveUpdate (job "Back up the box's settings") {
+        # Every change starts it, and hitting the limit would stop erf-backup-config.path from watching.
+        startLimitIntervalSec = 0;
+        serviceConfig.ExecStart = "${lib.getExe erf-backup} config";
+      };
+      erf-backup = lib.mkMerge [
+        (job "Back up the apps' data")
+        {
+          # First, because it is small, and what makes a new place for backups ready.
+          wants = [ "erf-backup-config.service" ];
+          after = [ "erf-backup-config.service" ];
+          unitConfig.RequiresMountsFor = cfg.dataDir;
+          serviceConfig = {
+            ExecStart = "${lib.getExe erf-backup} data";
+            ExecStopPost = "${lib.getExe erf-backup} undo";
+          };
+        }
+      ];
+      erf-backup-setup = {
+        description = "Set up a backup place";
+        restartIfChanged = false;
+        startLimitIntervalSec = 0;
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${lib.getExe erf-backup} setup";
+        };
+      };
+      erf-backup-check = lib.recursiveUpdate (job "Check the backups and drop old ones") {
+        serviceConfig.ExecStart = "${lib.getExe erf-backup} check";
+      };
+    };
+
+    systemd.paths.erf-backup-setup = {
+      wantedBy = [ "multi-user.target" ];
+      pathConfig.PathExistsGlob = "/run/erf/backup-setup/*.json";
+    };
+    systemd.paths.erf-backup-config = {
+      wantedBy = [ "multi-user.target" ];
+      pathConfig.PathChanged = [
+        # Every commit adds a line.
+        "/etc/nixos/.git/logs/HEAD"
+        "/var/lib/erf/secrets"
+        "/var/lib/erf/people"
+      ];
+    };
+
+    systemd.timers = {
+      erf-backup = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "02:00";
+          RandomizedDelaySec = "1h";
+          Persistent = true;
+        };
+      };
+      erf-backup-check = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "Sun 05:00";
+          RandomizedDelaySec = "1h";
+          Persistent = true;
+        };
+      };
+    };
+
+    security.polkit.extraConfig = ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.systemd1.manage-units" && subject.isInGroup("erf")
+          && action.lookup("unit") == "erf-backup.service" && action.lookup("verb") == "start")
+          return polkit.Result.YES;
+      });
+    '';
+  };
+}

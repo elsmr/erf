@@ -1,7 +1,18 @@
 // The contract between the dashboard's UI, its API, which queues requests, and erf-apply, which carries them out as root.
 // Spool: write /run/erf/requests/.<id>.tmp, then rename it to <id>.json. Result: /var/lib/erf/apply/<id>.json.
 
-export type AppPatch = { enabled?: boolean; running?: boolean };
+export type AppPatch = {
+  enabled?: boolean;
+  running?: boolean;
+  /** Folder of the app's data -> whether to back it up, where that differs from what the catalog says. */
+  backup?: Record<string, boolean>;
+  /** Not of an app: see PLACE. null takes it away. */
+  place?: PlaceSetting | null;
+};
+/** As in erf.backup.places.<name>, without its sign-in. `removed`: not to be used though host.nix has it. */
+export type PlaceSetting = { repository: string } | { disk: string } | { removed: true };
+/** With a name after it: what a request has as its `app` when it is about a backup place. */
+export const PLACE = "backup:";
 export type AppRequest = AppPatch & { app: string };
 
 export type ApplyStatus = {
@@ -530,7 +541,7 @@ export type BackupInfo = {
   next: number | null;
   /** When the recovery sheet was last shown to someone; null if never with the recovery code there is now. */
   sheetShown: number | null;
-  /** `checked`: when the backups there were last read back and found intact. `used`: space taken there. */
+  /** Only for `backups.manage`, like `setup`; else empty. `checked`: when the backups there were last read back and found intact. `used`: space taken there. */
   places: Record<
     string,
     {
@@ -578,18 +589,99 @@ export type RecoverySheet = { code: string; places: string[] };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
-/** Throws on anything but a known app plus at least one of the two booleans. */
+/** Changes only how erf treats the app: nothing to start, download or check. */
+export const isSetting = ({ enabled, running }: AppPatch) => enabled === undefined && running === undefined;
+
+export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
+  ...first,
+  ...second,
+  ...(second.backup && { backup: { ...first.backup, ...second.backup } }),
+});
+
+// Only one from the catalog has any effect; this keeps odd things out of state.json.
+const FOLDER = /^[A-Za-z0-9._ /-]{1,200}$/;
+const isChoice = (value: unknown): value is Record<string, boolean> =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.entries(value).every(([folder, on]) => FOLDER.test(folder) && typeof on === "boolean");
+
+export const PLACE_NAME = /^[a-z0-9](-?[a-z0-9]){0,30}$/;
+// They end up in a command that root runs, and in a URL.
+const HOST = "[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?";
+const PATH = "[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*";
+const SFTP = new RegExp(`^sftp://(?<user>[A-Za-z0-9_][A-Za-z0-9._-]*)@(?<host>${HOST}):(?<port>\\d{1,5})/(?<path>${PATH})$`);
+const BUCKET = /^[a-z0-9][a-z0-9.-]+$/;
+const S3 = new RegExp(`^s3:(?<endpoint>https?://${HOST}(:\\d{1,5})?)/(?<bucket>${BUCKET.source.slice(1, -1)})$`);
+const DISK = /^[A-Za-z0-9-]{4,40}$/;
+
+export class PlaceRefused extends Error {
+  readonly code: BackupErrorCode;
+  constructor(code: BackupErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Throws PlaceRefused on anything that is not a place the box can use. */
+export function settingOf(place: unknown, hostName: string): PlaceSetting {
+  const { kind, host = "", port, user = "", path, endpoint = "", bucket = "", disk } = (place ?? {}) as Record<string, unknown>;
+  if (kind === "disk") {
+    if (typeof disk !== "string" || !DISK.test(disk)) throw new PlaceRefused("place-disk-invalid", "choose a disk");
+    return { disk };
+  }
+  if (kind !== "ssh" && kind !== "s3") throw new PlaceRefused("place-address-invalid", "kind must be ssh, s3 or disk");
+  // Storage Boxes take restic's SFTP on another port than usual.
+  const usual = String(host).endsWith(".your-storagebox.de") ? 23 : 22;
+  const repository =
+    kind === "s3"
+      ? `s3:${String(endpoint).replace(/\/$/, "").replace(/^(?!https?:)/, "https://")}/${bucket}`
+      : `sftp://${user}@${host}:${port ?? usual}/${path || `backups/${hostName}`}`;
+  if (kind === "s3" && !BUCKET.test(String(bucket))) throw new PlaceRefused("place-bucket-invalid", "check the name of the bucket");
+  if (!(kind === "s3" ? S3 : SFTP).test(repository)) {
+    throw new PlaceRefused("place-address-invalid", "check the address, the user name and the folder");
+  }
+  return { repository };
+}
+
+/** For showing it. null: one from host.nix that is written in another way. */
+export function placeOf(setting: PlaceSetting): BackupPlace | null {
+  if ("removed" in setting) return null;
+  if ("disk" in setting) return { kind: "disk", disk: setting.disk };
+  const ssh = SFTP.exec(setting.repository)?.groups;
+  if (ssh) return { kind: "ssh", host: ssh.host!, port: Number(ssh.port), user: ssh.user!, path: ssh.path! };
+  const s3 = S3.exec(setting.repository)?.groups;
+  return s3 ? { kind: "s3", endpoint: s3.endpoint!, bucket: s3.bucket! } : null;
+}
+
+export const isPlaceSetting = (value: unknown): value is PlaceSetting => {
+  if (typeof value !== "object" || value === null || Object.keys(value).length !== 1) return false;
+  const { repository, disk, removed } = value as Record<string, unknown>;
+  if (removed !== undefined) return removed === true;
+  if (disk !== undefined) return typeof disk === "string" && DISK.test(disk);
+  return typeof repository === "string" && (SFTP.test(repository) || S3.test(repository));
+};
+
+/** Throws on anything but a known app plus at least one change to it, or a backup place. */
 export function parseRequest(raw: string, isKnownApp: (app: string) => boolean): AppRequest {
   const body: unknown = JSON.parse(raw);
   if (typeof body !== "object" || body === null || Array.isArray(body)) throw new Error("not an object");
   const { app, ...patch } = body as Record<string, unknown>;
-  if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
   const keys = Object.keys(patch);
-  if (keys.length === 0 || !keys.every((key) => key === "enabled" || key === "running")) {
-    throw new Error("expected app plus enabled and/or running");
+  if (typeof app === "string" && app.startsWith(PLACE)) {
+    const { place } = patch;
+    if (!PLACE_NAME.test(app.slice(PLACE.length)) || keys.length !== 1) throw new Error("not a backup place");
+    if (place !== null && !isPlaceSetting(place)) throw new Error("not a backup place");
+    return { app, place };
   }
-  if (!Object.values(patch).every((value) => typeof value === "boolean")) {
+  if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
+  if (keys.length === 0 || !keys.every((key) => key === "enabled" || key === "running" || key === "backup")) {
+    throw new Error("expected app plus enabled, running and/or backup");
+  }
+  const { backup, ...switches } = patch;
+  if (!Object.values(switches).every((value) => typeof value === "boolean")) {
     throw new Error("enabled and running must be booleans");
   }
+  if (backup !== undefined && !isChoice(backup)) throw new Error("backup must be folders with booleans");
   return { app, ...patch };
 }

@@ -1,0 +1,1085 @@
+// Backs up the box to other places and restores it, with restic; see modules/backup.nix for when. Runs as root.
+//
+// Every place has one encrypted repository for this box, opened by its recovery code. Backups are tagged
+// `config` (the box itself) or `data` plus `app=<id>`, with `path=<folder>` and `without=<folder>` for what is in them:
+// restoring one must leave alone what it does not have.
+
+import * as fs from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { basename, dirname, join } from "node:path";
+import {
+  type App,
+  backupInfo,
+  type DiskName,
+  disks,
+  parseSetup,
+  type Place,
+  type Job,
+  readConf,
+  readReport,
+  type Report,
+  SETUP,
+  SETUP_LIMIT,
+  SETUP_REQUESTS,
+  type SetupRequest,
+  SHEET_SHOWN,
+  STATE,
+  WAITING,
+  waitingApps,
+} from "./backup-api.ts";
+import { answers, exec, INFLIGHT, jsonFiles, readJson, readSpooled, REQUESTS, STATUS, syncDir, wait, write } from "./lib.ts";
+import {
+  ACTIONS,
+  type AppPatch,
+  type ApplyStatus,
+  type BackupInfo,
+  type BackupState,
+  type BackupTrouble,
+  type BackupWarning,
+  PLACE,
+  type PlaceSetting,
+} from "./request.ts";
+
+const REPO = "/etc/nixos";
+const SECRETS = "/var/lib/erf/secrets";
+const CODE = `${SECRETS}/recovery-code`;
+const NEXT_CODE = `${CODE}.next`;
+// Restored, but not in use before the rest of the box is: with it, this box would add its own empty self to the backups.
+const RESTORED_CODE = `${SECRETS}/.recovery-code-restored`;
+/** Who may use the dashboard; server/people.ts writes to it all the time. */
+const PEOPLE = "/var/lib/erf/people/people.sqlite";
+const PEOPLE_COPY = "/var/lib/erf/people-backup/people.sqlite";
+/** Restored, but not in use yet, like RESTORED_CODE. */
+const RESTORED_PEOPLE = "/var/lib/erf/people-restored/people.sqlite";
+const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY];
+const KNOWN = `${STATE}/known.json`;
+const KNOWN_HOSTS = `${STATE}/known_hosts`;
+const DEPLOY = "/var/lib/erf/deploy";
+/** Has the secrets in it for as long as a restore of the settings takes. */
+const RESTORED = "/var/lib/erf/restored";
+/** In REPO: what `erf install` found in the machine. */
+const HARDWARE = "facter.json";
+
+// On the apps' filesystem, because folders get moved between them.
+const WORK = join(readConf().dataDir, ".backup");
+const JOURNAL = `${STATE}/moving.json`;
+const STOPPED = "/run/erf-backup-stopped";
+const KEEP_REPLACED_DAYS = 7;
+const APP_TIMEOUT = 180;
+const SPARE = 2 ** 30;
+
+const KEEP_CONFIG = ["--keep-last=20", "--keep-daily=30", "--keep-monthly=24"];
+const KEEP_DATA = ["--keep-daily=7", "--keep-weekly=5", "--keep-monthly=12"];
+
+/** The message is for the box's people. */
+class Problem extends Error {
+  readonly code: BackupTrouble;
+  readonly log: string;
+  constructor(code: BackupTrouble, message: string, log = "") {
+    super(message);
+    this.code = code;
+    this.log = log.slice(-4096);
+  }
+}
+const UNKNOWN = "something went wrong with the backup; ask whoever set up the box";
+/** For the box's people, whatever happened. */
+const warningOf = (error: unknown): BackupWarning =>
+  error instanceof Problem ? { code: error.code, text: error.message } : { code: "unknown", text: UNKNOWN };
+
+const now = () => Math.floor(Date.now() / 1000);
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+function writeSecret(path: string, text: string) {
+  const tmp = join(dirname(path), `.${basename(path)}.tmp`);
+  fs.writeFileSync(tmp, text, { mode: 0o600, flush: true });
+  fs.renameSync(tmp, path);
+  syncDir(dirname(path));
+}
+const readSecret = (path: string) => fs.readFileSync(path, "utf8").trim();
+
+/** Bytes. */
+async function sizeOf(paths: string[]) {
+  const existing = paths.filter((path) => fs.existsSync(path));
+  if (existing.length === 0) return 0;
+  const { stdout } = await exec("du", ["-sk", "--", ...existing]);
+  return stdout.trimEnd().split("\n").reduce((sum, line) => sum + Number(line.split("\t")[0]) * 1024, 0);
+}
+
+function needSpace(bytes: number, what: string) {
+  const { bavail, bsize } = fs.statfsSync(WORK);
+  if (bavail * bsize < bytes + SPARE) throw new Problem("box-full", `the box is too full to ${what}`);
+}
+
+// --- restic ---
+
+const TOO_LONG = -1;
+type Result = { code: number; out: string; log: string };
+
+/** `at`: another place than the one in use under this name. */
+type Options = { cwd?: string; code?: string; timeout?: number; at?: Address };
+type Address = Pick<Place, "repository" | "kind" | "secretFile"> & { knownHosts?: string };
+
+async function attempt(name: string, args: string[], options: Options = {}): Promise<Result> {
+  const { repository, kind, secretFile, knownHosts = KNOWN_HOSTS }: Address = options.at ?? readConf().places[name]!;
+  const code = options.code ?? (fs.existsSync(CODE) ? readSecret(CODE) : "unknown");
+  const [keyId, ...key] = kind === "s3" ? readSecret(secretFile!).split(":") : [];
+  const env = {
+    ...process.env,
+    RESTIC_REPOSITORY: repository,
+    RESTIC_PASSWORD: code,
+    ...(kind === "s3" && { AWS_ACCESS_KEY_ID: keyId, AWS_SECRET_ACCESS_KEY: key.join(":") }),
+    ...(kind === "ssh" && { ERF_BACKUP_PASSWORD_FILE: secretFile!, SSH_ASKPASS_REQUIRE: "force" }),
+  };
+  // Whoever answers first is what we stay with: a false one can refuse backups, but neither read nor change them.
+  const ssh = () => {
+    const signIn = readSecret(secretFile!).startsWith("-----BEGIN")
+      ? `-i ${secretFile} -o IdentitiesOnly=yes -o BatchMode=yes`
+      : "-o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1";
+    const host = `-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${knownHosts}`;
+    return `-F none ${signIn} ${host} -o ConnectTimeout=30 -o ServerAliveInterval=30`;
+  };
+  /** restic sometimes stops before it has passed on what ssh said. */
+  const askSsh = async () => {
+    const [, server, port] = /^sftp:\/\/([^:/]+):(\d+)/.exec(repository) ?? [];
+    if (!server) return "";
+    const asked = exec("ssh", [...ssh().split(" "), "-p", port!, server, "-s", "sftp"], { env, timeout: 45_000 });
+    asked.child.stdin?.end();
+    return asked.then(() => "", ({ stderr }: { stderr: string }) => `${stderr}\n`);
+  };
+  const { uploadLimit } = readConf();
+  const limit = uploadLimit && kind !== "disk" ? [`--limit-upload=${uploadLimit}`] : [];
+  const ours = ["--retry-lock=30m", ...limit, ...(kind === "ssh" ? ["-o", `sftp.args=${ssh()}`] : [])];
+  try {
+    const { stdout, stderr } = await exec("restic", [...ours, ...args], {
+      cwd: options.cwd ?? "/",
+      env,
+      maxBuffer: 2 ** 28,
+      timeout: options.timeout ?? 0,
+    });
+    return { code: 0, out: stdout, log: stderr };
+  } catch (error) {
+    const failed = error as { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string };
+    if (typeof failed.code !== "number" && !failed.signal) throw error;
+    const said = `${failed.stderr ?? ""}\n${failed.stdout ?? ""}`.trim();
+    const log = said.includes("unable to start the sftp session") ? `${await askSsh()}${said}` : said;
+    console.error(`${name}: restic ${args[0]} failed (${failed.killed ? "took too long" : (failed.signal ?? failed.code)})\n${log}`);
+    return { code: failed.killed ? TOO_LONG : Number(failed.code), out: failed.stdout ?? "", log };
+  }
+}
+
+function explain({ code, log }: Result): [BackupTrouble, string] {
+  if (code === 10) return ["gone", "there are no backups of this box there"];
+  if (code === 12) return ["wrong-code", "the recovery code on this box does not open the backups there"];
+  if (code === 3) return ["incomplete", "some files could not be read"];
+  if (code === 11) return ["busy", "something else is still busy with the backups there"];
+  if (/host key verification failed|identification has changed/i.test(log)) {
+    return ["other-host", "a different computer answers there than before"];
+  }
+  // Not made here: how a bucket is set up (region, how long deleted files are kept) is up to whoever pays for it.
+  if (/bucket does not exist/i.test(log)) return ["gone", "the bucket for backups does not exist"];
+  if (/no space left|quota|disk full|insufficient storage/i.test(log)) return ["full", "the backup place is full"];
+  if (/permission denied|access ?denied|invalid ?access ?key|signature we calculated|forbidden/i.test(log)) {
+    return ["sign-in-refused", "the sign-in to the backup place does not work"];
+  }
+  if (/contains errors|ciphertext verification failed|invalid data returned/i.test(log)) {
+    return ["damaged", "the backups there are damaged"];
+  }
+  if (code === TOO_LONG || /resolve host|no such host|refused|timed? ?out|no route|unreachable|closed connection|i\/o error/i.test(log)) {
+    return ["unreachable", "the backup place cannot be reached"];
+  }
+  return ["unknown", UNKNOWN];
+}
+
+async function restic(name: string, args: string[], options?: Options) {
+  const result = await attempt(name, args, options);
+  if (result.code !== 0) throw new Problem(...explain(result), result.log);
+  return result.out;
+}
+
+/**
+ * Backs up `paths` under `tag`. restic also keeps a copy when it could not read everything; that one gets another tag, so
+ * that nothing takes it for a good one: not the reports, not what gets restored, not the choice of what to drop.
+ */
+async function save(name: string, tag: string, args: string[], cwd = "/") {
+  const result = await attempt(name, ["backup", `--tag=${tag}`, "--group-by=host,tags", "--quiet", "--json", ...args], { cwd });
+  if (result.code === 3) {
+    const id = /"snapshot_id":"([0-9a-f]+)"/.exec(result.out)?.[1];
+    // It takes no id together with a host, which RESTIC_HOST sets.
+    if (id) await restic(name, ["tag", "--host=", `--remove=${tag}`, `--add=${INCOMPLETE}${tag}`, id]);
+  }
+  if (result.code !== 0) throw new Problem(...explain(result), result.log);
+}
+const INCOMPLETE = "incomplete-";
+
+/** What restic calls a snapshot. */
+type Saved = { id: string; time: string; tags?: string[]; summary?: { total_bytes_processed: number } };
+const savedAt = async (name: string, tag: string, code?: string): Promise<Saved[]> =>
+  JSON.parse(await restic(name, ["snapshots", "--json", `--tag=${tag}`], { code }));
+const secondsOf = ({ time }: Saved) => Math.floor(Date.parse(time) / 1000);
+const sizeIn = ({ summary }: Saved) => summary?.total_bytes_processed ?? 0;
+const byAge = (a: Saved, b: Saved) => secondsOf(b) - secondsOf(a);
+const tagged = ({ tags }: Saved, key: string) =>
+  (tags ?? []).flatMap((tag) => (tag.startsWith(`${key}=`) ? [tag.slice(key.length + 1)] : []));
+
+/** Throws unless there is something to talk to. */
+function checkAccess(name: string) {
+  const { secretFile, device, mount } = readConf().places[name]!;
+  if (secretFile && !fs.existsSync(secretFile)) {
+    throw new Problem("sign-in-missing", "the sign-in to the backup place is missing", `${secretFile} does not exist`);
+  }
+  if (!device || !mount) return;
+  if (!fs.existsSync(device)) throw new Problem("unplugged", "the backup disk is not plugged in");
+  try {
+    // Going there mounts it.
+    fs.readdirSync(mount);
+  } catch (error) {
+    throw new Problem("disk-broken", "the backup disk does not work", messageOf(error));
+  }
+  // Or the backups would fill up the box itself.
+  if (fs.statSync(mount).dev === fs.statSync(dirname(mount)).dev) throw new Problem("disk-broken", "the backup disk does not work", `${mount} is not mounted`);
+}
+
+/** Without waiting for whoever is using it: that would look like a place that cannot be reached. */
+const PROBE = ["cat", "config", "--no-lock"];
+
+async function open(name: string, code?: string) {
+  checkAccess(name);
+  await restic(name, PROBE, { code, timeout: 120_000 });
+  await dropStaleLocks(name, code);
+}
+
+/** Only of processes that are gone. One that a power cut left during a check or prune would stop everything else. */
+const dropStaleLocks = (name: string, code?: string) => restic(name, ["unlock"], { code });
+
+const FOREIGN = "there are backups of this box there already, and it does not have their recovery code";
+
+/** Without a code: do backups exist that need the one this box should have had? Then it must not make up another. */
+async function replacesAnother(names: string[]) {
+  if (fs.existsSync(CODE)) return false;
+  const probes = names.map(async (name) => {
+    try {
+      checkAccess(name);
+      return (await attempt(name, PROBE, { timeout: 120_000 })).code === 12;
+    } catch (error) {
+      if (error instanceof Problem) return false;
+      throw error;
+    }
+  });
+  return (await Promise.all(probes)).includes(true);
+}
+
+/** Also makes a new place ready. Only for the config job: there is never more than one of it. */
+async function openOrCreate(name: string, isReplacement: boolean) {
+  checkAccess(name);
+  const { repository } = readConf().places[name]!;
+  const known = fs.existsSync(KNOWN) ? readJson<string[]>(KNOWN) : [];
+  const probe = await attempt(name, PROBE, { timeout: 120_000 });
+  if (probe.code === 12 && !fs.existsSync(CODE)) throw new Problem("wrong-code", FOREIGN);
+  if (probe.code === 10) {
+    if (known.includes(repository)) throw new Problem("gone", "the backups that were there are gone", `see ${KNOWN}`);
+    if (isReplacement) throw new Problem("wrong-code", "there are backups of this box in another place, and it does not have their recovery code");
+    if (!fs.existsSync(CODE)) writeSecret(CODE, `${newCode()}\n`);
+    await restic(name, ["init"]);
+  } else if (probe.code !== 0) throw new Problem(...explain(probe), probe.log);
+  else await dropStaleLocks(name);
+  if (!known.includes(repository)) write(KNOWN, [...known, repository]);
+}
+
+// --- recovery code ---
+
+// Without I, L, O and U.
+const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/** 120 bits, in the form that restic gets it too: whoever has the paper can use restic by itself. */
+const newCode = () =>
+  [...randomBytes(24)].map((byte) => ALPHABET[byte % ALPHABET.length]).join("").match(/.{4}/g)!.join("-");
+
+function currentCode() {
+  if (!fs.existsSync(CODE)) throw new Problem("unknown", "there is no recovery code yet; the first backup makes it");
+  return readSecret(CODE);
+}
+
+/** The new code works everywhere before the old one stops working anywhere, so an interruption never locks anyone out. */
+async function replaceCode() {
+  await finishReplacing();
+  const names = Object.keys(readConf().places);
+  const old = currentCode();
+  for (const name of names) await open(name);
+  writeSecret(NEXT_CODE, `${newCode()}\n`);
+  for (const name of names) await restic(name, ["key", "add", `--new-password-file=${NEXT_CODE}`], { code: old });
+  fs.rmSync(SHEET_SHOWN, { force: true });
+  writeSecret(CODE, `${readSecret(NEXT_CODE)}\n`);
+  // Not a failure from here on: the new code is the one to write down.
+  await finishReplacing().catch((error: unknown) =>
+    console.error(`The old recovery code still works in some places, which is tried again every night: ${messageOf(error)}`),
+  );
+}
+
+async function finishReplacing() {
+  if (!fs.existsSync(NEXT_CODE)) return;
+  if (fs.existsSync(CODE) && readSecret(CODE) === readSecret(NEXT_CODE)) {
+    for (const name of Object.keys(readConf().places)) {
+      await open(name);
+      const keys = JSON.parse(await restic(name, ["key", "list", "--json"])) as { id: string; current: boolean }[];
+      for (const { id, current } of keys) if (!current) await restic(name, ["key", "remove", id]);
+    }
+  }
+  fs.rmSync(NEXT_CODE);
+}
+
+function sheet() {
+  const hostname = process.env.RESTIC_HOST;
+  const code = currentCode();
+  write(SHEET_SHOWN, now());
+  const places = Object.entries(readConf().places).map(([name, { repository }]) => `  ${name}: ${repository}`);
+  return `Recovery sheet for ${hostname}
+
+Recovery code:   ${code}
+
+The backups of ${hostname} can only be opened with this code. If the box breaks and this code is lost, everything on it
+is gone: nobody can make a new one. Keep this paper somewhere safe outside the house, or with someone you trust. Whoever
+has it can read the backups.
+
+If the box is broken or gone:
+1. Get a new machine, and ask whoever helps you with the box to set it up as ${hostname}.
+2. Give them this recovery code.
+3. Apps come back first, then what was in them, one by one.
+
+For whoever helps: the backups are restic repositories, and the code with its dashes is the password. Signing in to the
+place itself is separate from it.
+${places.join("\n")}`;
+}
+
+// --- backup places ---
+
+/** Carries out what the dashboard asked for, one at a time. */
+async function setUp() {
+  for (const path of jsonFiles(SETUP_REQUESTS)) {
+    const read = (): SetupRequest | null => {
+      try {
+        return parseSetup(readSpooled(path, SETUP_LIMIT).text);
+      } catch (error) {
+        console.error(`ignoring a request: ${messageOf(error)}`);
+        return null;
+      }
+    };
+    const request = read();
+    // It has a sign-in in it, and would start this again.
+    fs.rmSync(path, { recursive: true, force: true });
+    if (!request) continue;
+    const { name } = request;
+    const report = (state: NonNullable<BackupInfo["setup"]>["state"], fingerprint: string | null, warning: BackupWarning | null = null) =>
+      write(SETUP, { name, time: now(), state, fingerprint, warning } satisfies BackupInfo["setup"]);
+    report("checking", null);
+    try {
+      const isRemoval = request.setting && "removed" in request.setting;
+      report("done", isRemoval ? await removePlace(name) : await savePlace(request, (fingerprint) => report("saving", fingerprint)));
+    } catch (error) {
+      console.error(`${name}: ${messageOf(error)}`);
+      const other = error instanceof Problem && error.code === "other-host" ? FINGERPRINT.exec(error.log)?.[0] : null;
+      report("failed", other ?? null, warningOf(error));
+    }
+  }
+}
+
+const FINGERPRINT = /SHA256:[A-Za-z0-9+/]{43}/;
+
+/** Resolves to the fingerprint of the server that answered, to compare with what its owner says it is. */
+async function savePlace({ name, setting, secret, trustNewHost }: SetupRequest, saving: (fingerprint: string | null) => void) {
+  const { hostName, places } = readConf();
+  const current = Object.hasOwn(places, name) ? places[name]! : null;
+  const secretFile = current?.secretFile ?? `${SECRETS}/${hostName}-backup-${name}`;
+  const place = await placeToTry(setting, current, secretFile);
+  const newSecret = `${SECRETS}/.${basename(secretFile)}.new`;
+  // Nobody new is trusted unless signing in there works.
+  const newHosts = `${KNOWN_HOSTS}.new`;
+  let fingerprint: string | null = null;
+  try {
+    if (secret !== undefined) writeSecret(newSecret, secret);
+    if (place) {
+      const [, address, port] = /^sftp:\/\/[^@]+@([^:/]+):(\d+)/.exec(place.repository) ?? [];
+      const host = port === "22" ? address : `[${address}]:${port}`;
+      fs.rmSync(newHosts, { force: true });
+      if (fs.existsSync(KNOWN_HOSTS)) fs.copyFileSync(KNOWN_HOSTS, newHosts);
+      if (trustNewHost && address && fs.existsSync(newHosts)) await exec("ssh-keygen", ["-R", host!, "-f", newHosts]);
+      const tried = await attempt(name, PROBE, {
+        at: { ...place, secretFile: secret === undefined ? secretFile : newSecret, knownHosts: newHosts },
+        // restic keeps trying S3, also when it says no; someone is waiting for the answer.
+        timeout: place.kind === "s3" ? 20_000 : 60_000,
+      });
+      // Empty is fine. So are backups of a box that this one replaces: `restore-config` needs the place first.
+      const works = tried.code === 0 || tried.code === 10 || (tried.code === 12 && !fs.existsSync(CODE));
+      if (!works) throw new Problem(...explain(tried), tried.log);
+      if (address) {
+        fs.renameSync(newHosts, KNOWN_HOSTS);
+        const { stdout } = await exec("ssh-keygen", ["-l", "-F", host!, "-f", KNOWN_HOSTS]);
+        fingerprint = FINGERPRINT.exec(stdout)?.[0] ?? null;
+      }
+    }
+    saving(fingerprint);
+    const before = fs.existsSync(secretFile) ? readSecret(secretFile) : null;
+    if (secret !== undefined) fs.renameSync(newSecret, secretFile);
+    const failure = setting && (await apply(`${PLACE}${name}`, { place: setting }));
+    if (failure) {
+      if (before === null) fs.rmSync(secretFile, { force: true });
+      else writeSecret(secretFile, `${before}\n`);
+      throw new Problem("unknown", failure);
+    }
+  } finally {
+    for (const file of [newSecret, newHosts, `${newHosts}.old`]) fs.rmSync(file, { force: true });
+  }
+  await exec("systemctl", ["start", "--no-block", "erf-backup-config.service", "erf-backup.service"]);
+  return fingerprint;
+}
+
+/** null for a disk, which only has to be there: it gets mounted once it is in the configuration. */
+async function placeToTry(setting: PlaceSetting | null, current: Place | null, secretFile: string): Promise<Address | null> {
+  if (setting && "repository" in setting) {
+    return { repository: setting.repository, kind: setting.repository.startsWith("s3:") ? "s3" : "ssh", secretFile };
+  }
+  if (setting && "disk" in setting) {
+    // Or it could be the box's own disk, which breaks together with the box.
+    const isThere = (await disks()).some(({ disk, isUsb }) => disk === setting.disk && isUsb);
+    if (!isThere) throw new Problem("unplugged", "that is not a USB disk that is plugged in");
+    return null;
+  }
+  if (current?.device && !fs.existsSync(current.device)) throw new Problem("unplugged", "the backup disk is not plugged in");
+  return current?.device ? null : current;
+}
+
+async function removePlace(name: string) {
+  const { places } = readConf();
+  if (!Object.hasOwn(places, name)) return null;
+  const { hasPreset, secretFile, repository } = places[name]!;
+  const failure = await apply(`${PLACE}${name}`, { place: hasPreset ? { removed: true } : null });
+  if (failure) throw new Problem("unknown", failure);
+  if (secretFile) fs.rmSync(secretFile, { force: true });
+  // Whoever adds it again later may have emptied it.
+  if (fs.existsSync(KNOWN)) write(KNOWN, readJson<string[]>(KNOWN).filter((known) => known !== repository));
+  return null;
+}
+
+// --- jobs ---
+
+/** Written after every step, so that what is already done shows during a long first backup. */
+function reporter(job: Job) {
+  const conf = readConf();
+  const names = Object.keys(conf.places);
+  const before = readReport(job, conf);
+  // Copies stay as they were last seen while a place is out of reach.
+  const report: Report = {
+    time: now(),
+    places: Object.fromEntries(
+      names.map((name) => {
+        const { backups = {}, used = null, diskName } = before?.places[name] ?? {};
+        return [name, { repository: conf.places[name]!.repository, problem: null, backups, used, diskName }];
+      }),
+    ),
+    apps: {},
+    sizes: before?.sizes ?? {},
+  };
+  const save = () => write(join(STATE, `${job}.json`), { ...report, time: now() });
+  return {
+    names,
+    failed(name: string, error: unknown) {
+      console.error(`${name}: ${messageOf(error)}`);
+      const log = error instanceof Problem ? error.log : messageOf(error);
+      report.places[name] = { ...report.places[name]!, problem: warningOf(error), log };
+      save();
+    },
+    /** From the place itself: what we believe to have sent says nothing about what is there. */
+    async saw(name: string, tag: string, key: string) {
+      report.places[name]!.backups[key] = (await savedAt(name, tag))
+        .toSorted(byAge)
+        .map((backup) => ({ place: name, id: backup.id.slice(0, 8), time: secondsOf(backup), size: sizeIn(backup) }));
+      save();
+    },
+    disk(name: string, diskName: DiskName) {
+      report.places[name]!.diskName = diskName;
+      save();
+    },
+    used(name: string, bytes: number) {
+      report.places[name]!.used = bytes;
+      save();
+    },
+    sizes(id: string, sizes: Record<string, number>) {
+      report.sizes[id] = sizes;
+      save();
+    },
+    app(id: string, problem: BackupWarning) {
+      console.error(`${id}: ${problem.text}`);
+      report.apps[id] = problem;
+      save();
+    },
+    save,
+  };
+}
+
+const head = async () => (await exec("git", ["-C", REPO, "rev-parse", "HEAD"])).stdout.trim();
+
+/** What the settings backup has in it; a change during a backup would otherwise wait for the night. */
+const version = async () => {
+  const changed = [SECRETS, PEOPLE].map((path) => fs.statSync(path, { throwIfNoEntry: false })?.mtimeMs);
+  return [await head(), ...changed].join();
+};
+
+const sqlite = async (file: string, sql: string, ...options: string[]) =>
+  (await exec("sqlite3", ["-bail", "-cmd", ".timeout 10000", ...options, file, sql])).stdout;
+
+const PEOPLE_TABLES = ["user", "account", "verification", "erf_setting", "oauthClient", "oauthResource", "oauthClientResource", "oauthConsent"];
+/** What lets a device or an app in, and keys that the dashboard makes again. Stay in the backup without their rows. */
+const EMPTY_TABLES = ["session", "erf_code", "jwks", "oauthAccessToken", "oauthRefreshToken", "oauthClientAssertion"];
+
+/** Whole, unlike the file itself while it is in use. Without what lets a device in: a restore signs everyone out. */
+async function copyPeople() {
+  fs.rmSync(dirname(PEOPLE_COPY), { recursive: true, force: true });
+  if (!fs.existsSync(PEOPLE)) return;
+  fs.mkdirSync(dirname(PEOPLE_COPY), { mode: 0o700 });
+  await sqlite(PEOPLE, `vacuum into '${PEOPLE_COPY}'`, "-readonly");
+  const tables = (await sqlite(PEOPLE_COPY, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%'")).trim().split("\n");
+  // An update can add a table with secrets, so one that is in neither list stays out until someone looked at it.
+  const unknown = tables.filter((table) => ![...PEOPLE_TABLES, ...EMPTY_TABLES].includes(table));
+  if (unknown.length > 0) console.error(`not in the backup, as this version does not know them: ${unknown.join(", ")} in ${PEOPLE}`);
+  const quoted = (table: string) => `"${table.replaceAll('"', '""')}"`;
+  await sqlite(
+    PEOPLE_COPY,
+    [
+      ...unknown.map((table) => `drop table ${quoted(table)}`),
+      ...tables.filter((table) => EMPTY_TABLES.includes(table)).map((table) => `delete from ${quoted(table)}`),
+      // It signs cookies; the dashboard makes another one.
+      "delete from erf_setting where name = 'secret'",
+      // Deleted rows would otherwise still be in the file.
+      "vacuum",
+    ].join("; "),
+  );
+}
+
+async function backUpConfig() {
+  // Once started, an app is no longer waiting, also not when it is stopped later.
+  if (fs.existsSync(WAITING)) write(WAITING, waitingApps(readConf()));
+  const report = reporter("config");
+  const isReplacement = await replacesAnother(report.names);
+  for (const name of report.names) {
+    try {
+      const { disk } = readConf().places[name]!;
+      const found = disk && (await disks()).find((other) => other.disk === disk);
+      if (found) report.disk(name, { label: found.label, model: found.model });
+      await openOrCreate(name, isReplacement);
+    } catch (error) {
+      report.failed(name, error);
+      continue;
+    }
+    for (let saved = ""; saved !== (await version()); ) {
+      saved = await version();
+      try {
+        await copyPeople();
+        // Not the code: whoever got into these backups with an old one would find the new one in them.
+        await save(name, "config", [`--exclude=${CODE}*`, `--exclude=${RESTORED_CODE}`, ...CONFIG.filter((path) => fs.existsSync(path))]);
+        await report.saw(name, "config", "config");
+      } catch (error) {
+        report.failed(name, error);
+        break;
+      }
+    }
+  }
+  fs.rmSync(dirname(PEOPLE_COPY), { recursive: true, force: true });
+  report.save();
+}
+
+async function backUpData() {
+  await undoUnfinished();
+  await finishReplacing().catch((error: unknown) => console.error(`replacing the recovery code: ${messageOf(error)}`));
+  dropOldWork();
+  const report = reporter("data");
+  const reachable = await opened(report);
+  report.save();
+  const conf = readConf();
+  const waiting = waitingApps(conf);
+  for (const [id, app] of Object.entries(conf.apps)) {
+    // restic refuses to back up nothing.
+    if (!fs.existsSync(app.dataDir) || fs.readdirSync(app.dataDir).length === 0 || waiting.includes(id)) continue;
+    const on = Object.keys(app.folders).filter((folder) => app.folders[folder]!.on);
+    try {
+      report.sizes(id, await sizesOf(app));
+      if (reachable.length > 0 && on.length > 0) await backUpApp(id, app, on, reachable, report);
+    } catch (error) {
+      if (!(error instanceof Problem)) console.error(error);
+      report.app(id, warningOf(error));
+    }
+  }
+  for (const name of reachable) {
+    const stats = await attempt(name, ["stats", "--json", "--mode=raw-data"]);
+    if (stats.code === 0) report.used(name, JSON.parse(stats.out).total_size);
+  }
+}
+
+/** "." without the folders that have their own line. */
+async function sizesOf({ dataDir, folders }: App) {
+  const listed = Object.keys(folders).filter((folder) => folder !== ".");
+  const sizes = await Promise.all(listed.map(async (folder) => [folder, await sizeOf([join(dataDir, folder)])] as const));
+  const rest = sizes.reduce((left, [, size]) => left - size, await sizeOf([dataDir]));
+  return { ...Object.fromEntries(sizes), ".": Math.max(0, rest) };
+}
+
+async function opened(report: ReturnType<typeof reporter>) {
+  const names: string[] = [];
+  for (const name of report.names) {
+    try {
+      await open(name);
+      names.push(name);
+    } catch (error) {
+      report.failed(name, error);
+    }
+  }
+  return names;
+}
+
+async function backUpApp(id: string, app: App, on: string[], names: string[], report: ReturnType<typeof reporter>) {
+  const paths = on.includes(".") ? ["."] : on.filter((folder) => fs.existsSync(join(app.dataDir, folder)));
+  const without = on.includes(".") ? Object.keys(app.folders).filter((folder) => !on.includes(folder)) : [];
+  if (paths.length === 0) return;
+  const { path: source, release } = await snapshot(id, app, paths, without);
+  try {
+    const tags = ["data", ...paths.map((path) => `path=${path}`), ...without.map((path) => `without=${path}`)];
+    for (const name of names) {
+      try {
+        // Copies have new inodes, and would all be read again without --ignore-inode.
+        const excludes = without.map((path) => `--exclude=${join(source, path)}`);
+        await save(name, `app=${id}`, [`--tag=${tags.join(",")}`, "--ignore-inode", ...excludes, "--", ...paths], source);
+        await report.saw(name, `app=${id}`, id);
+      } catch (error) {
+        report.failed(name, error);
+      }
+    }
+  } finally {
+    release();
+  }
+}
+
+// --- the apps' data ---
+
+/**
+ * What an app has stored at one moment, in a directory that stays as it is until `release`. Reading along with a running
+ * app is not that: it gave broken databases without any error.
+ *
+ * TEMPORARY, until /data can make snapshots: stops the app while its data is copied, which takes as long as it takes and
+ * the same space again. With btrfs this becomes: freeze the app's slice, snapshot its subvolume, thaw.
+ */
+async function snapshot(id: string, app: App, paths: string[], without: string[]) {
+  const copy = join(WORK, "copy", id);
+  const release = () => fs.rmSync(copy, { recursive: true, force: true });
+  release();
+  fs.mkdirSync(copy, { recursive: true });
+  const inside = (folders: string[]) => folders.map((folder) => join(app.dataDir, folder));
+  needSpace((await sizeOf(inside(paths))) - (await sizeOf(inside(without))), `back up ${app.name}`);
+  await stopApp(id, app);
+  const lastStart = await lastStartOf(app);
+  try {
+    const excludes = without.map((path) => `--exclude=/${path}`);
+    // `./` is where the paths in the copy start.
+    await exec("rsync", ["-aHAXR", ...excludes, "--", ...paths.map((path) => `./${path}`), `${copy}/`], { cwd: app.dataDir });
+    if ((await lastStartOf(app)) !== lastStart) throw new Problem("busy", `${app.name} was started while it was being backed up`);
+  } catch (error) {
+    release();
+    throw error;
+  } finally {
+    await startStopped();
+  }
+  return { path: copy, release };
+}
+
+const lastStartOf = async ({ slice }: App) =>
+  (await exec("systemctl", ["show", "-p", "InactiveExitTimestampMonotonic", "--value", slice])).stdout.trim();
+
+const isActive = async (unit: string) =>
+  (await exec("systemctl", ["show", "-p", "ActiveState", "--value", unit])).stdout.trim() !== "inactive";
+
+async function stopApp(id: string, app: App) {
+  const busy = await wait(async () => (fs.existsSync(INFLIGHT) ? "busy" : null), 3600);
+  if (busy) throw new Problem("busy", "the box was busy with another change for too long");
+  fs.mkdirSync(STOPPED, { recursive: true });
+  fs.writeFileSync(join(STOPPED, id), "");
+  // The slice as well: a target does not wait for its containers, which may still write.
+  await exec("systemctl", ["stop", app.target, app.slice]).catch(() => {});
+  if (!(await isActive(app.slice))) return;
+  await startStopped();
+  throw new Problem("app-stuck", `${app.name} did not stop`);
+}
+
+async function startApp({ target }: App) {
+  const { stdout } = await exec("systemctl", ["show", "-p", "Wants", "--value", target]);
+  // systemd gives up on what kept crashing, for instance on data that is being replaced here.
+  await exec("systemctl", ["reset-failed", ...stdout.trim().split(" ")]).catch(() => {});
+  await exec("systemctl", ["start", "--no-block", target]);
+}
+
+/** As it should be by now: someone may have stopped the app in the meantime. */
+async function startStopped() {
+  if (!fs.existsSync(STOPPED)) return;
+  for (const id of fs.readdirSync(STOPPED)) {
+    const app = readConf().apps[id];
+    if (app?.shouldRun) await startApp(app);
+    fs.rmSync(join(STOPPED, id));
+  }
+}
+
+/** After anything that ended halfway. At boot this runs before the apps start. */
+async function undoUnfinished() {
+  fs.rmSync(RESTORED, { recursive: true, force: true });
+  if (fs.existsSync(JOURNAL)) {
+    const { app: id, moves } = readJson<Journal>(JOURNAL);
+    const app = readConf().apps[id];
+    if (app && (await isActive(app.slice))) {
+      fs.mkdirSync(STOPPED, { recursive: true });
+      fs.writeFileSync(join(STOPPED, id), "");
+      await exec("systemctl", ["stop", app.target, app.slice]);
+    }
+    undo(moves);
+    fs.rmSync(JOURNAL);
+    console.log(`${id}: undid a restore that did not finish`);
+  }
+  await startStopped();
+}
+
+function dropOldWork() {
+  for (const dir of ["copy", "restore"]) fs.rmSync(join(WORK, dir), { recursive: true, force: true });
+  const replaced = join(WORK, "replaced");
+  // Named <app>-<Unix seconds>.
+  const isOld = (name: string) => Number(name.split("-").at(-1)) < now() - KEEP_REPLACED_DAYS * 86_400;
+  if (!fs.existsSync(replaced)) return;
+  for (const name of fs.readdirSync(replaced).filter(isOld)) fs.rmSync(join(replaced, name), { recursive: true });
+}
+
+// --- checking ---
+
+async function check() {
+  await finishReplacing().catch((error: unknown) => console.error(`replacing the recovery code: ${messageOf(error)}`));
+  const report = reporter("check");
+  for (const name of await opened(report)) {
+    try {
+      // Before anything gets deleted.
+      await restic(name, ["check", "--read-data-subset=5%"]);
+      await restic(name, ["forget", "--tag=config", "--group-by=host", ...KEEP_CONFIG]);
+      const data = (await savedAt(name, "data")).filter((backup) => tagged(backup, "app").length > 0);
+      const all = Map.groupBy(data, (backup) => tagged(backup, "app")[0]!);
+      for (const [id, ofApp] of all) {
+        if (shrank(ofApp)) report.app(id, { code: "shrunk", text: "much smaller than before: is something missing? Older backups are kept for now" });
+        else await restic(name, ["forget", `--tag=app=${id}`, "--group-by=host", ...KEEP_DATA]);
+      }
+      for (const tag of ["config", ...Object.keys(readConf().apps).map((id) => `app=${id}`)]) {
+        await restic(name, ["forget", `--tag=${INCOMPLETE}${tag}`, "--group-by=host", "--keep-last=3"]);
+      }
+      await restic(name, ["prune"]);
+    } catch (error) {
+      report.failed(name, error);
+    }
+  }
+  report.save();
+}
+
+/** To less than half within a month. Dropping old backups could then drop the only good ones. */
+function shrank(ofApp: Saved[]) {
+  const recent = ofApp.toSorted(byAge).filter((backup) => secondsOf(backup) > now() - 30 * 86_400).map((backup) => sizeIn(backup));
+  const most = Math.max(0, ...recent);
+  return most > 10e6 && recent[0]! < most / 2;
+}
+
+// --- restoring ---
+
+type Move = [from: string, to: string];
+type Journal = { app: string; moves: Move[] };
+
+/**
+ * The renames that put `next` in the place of `current`, which ends up in `old`. What the backup does not have
+ * (`covered` is false for it) moves along from `current`: turning off the backup of a folder must not empty it.
+ */
+export function movesFor(current: string, next: string, old: string, covered: Map<string, boolean>): Move[] {
+  const keep = (folder: string, isCovered: boolean): Move[] =>
+    fs.readdirSync(join(current, folder)).flatMap((name): Move[] => {
+      const path = join(folder, name);
+      const here = covered.get(path) ?? isCovered;
+      const isAbove = [...covered.keys()].some((other) => other.startsWith(`${path}/`));
+      if (!isAbove) return here ? [] : [[join(current, path), join(next, path)]];
+      const { mode, uid, gid } = realFolder(join(current, path))!;
+      if (!realFolder(join(next, path))) {
+        fs.mkdirSync(join(next, path));
+        fs.chownSync(join(next, path), uid, gid);
+        fs.chmodSync(join(next, path), mode);
+      }
+      return keep(path, here);
+    });
+  const exists = fs.existsSync(current);
+  return [...(exists ? [...keep("", covered.get(".") ?? false), [current, old] as Move] : []), [next, current]];
+}
+
+/** An app could make one a link to another app's folder. */
+function realFolder(path: string) {
+  const found = fs.lstatSync(path, { throwIfNoEntry: false });
+  if (found && !found.isDirectory()) throw new Problem("unknown", `${path} is not a folder`);
+  return found;
+}
+
+export function move(moves: Move[]) {
+  for (const [from, to] of moves) fs.renameSync(from, to);
+  for (const dir of new Set(moves.flat().map((path) => dirname(path)))) if (fs.existsSync(dir)) syncDir(dir);
+}
+
+/** From any point: only what was moved is moved back. */
+export function undo(moves: Move[]) {
+  for (const [from, to] of moves.toReversed()) if (!fs.existsSync(from) && fs.existsSync(to)) fs.renameSync(to, from);
+}
+
+/** The newest one, of all places that can be reached, or the one asked for. */
+async function find(tag: string, from: string | undefined, wanted: string | undefined, code?: string) {
+  const names = Object.keys(readConf().places).filter((name) => !from || name === from);
+  if (names.length === 0) throw new Problem("unknown", from ? `there is no backup place called ${from}` : "there is no backup place");
+  const problems: string[] = [];
+  const found: { name: string; backup: Saved }[] = [];
+  for (const name of names) {
+    try {
+      await open(name, code);
+      const incomplete = wanted ? await savedAt(name, `${INCOMPLETE}${tag}`, code) : [];
+      const all = [...(await savedAt(name, tag, code)), ...incomplete];
+      found.push(...all.filter(({ id }) => !wanted || id.startsWith(wanted)).map((backup) => ({ name, backup })));
+    } catch (error) {
+      if (!(error instanceof Problem)) throw error;
+      problems.push(`${name}: ${error.message}`);
+    }
+  }
+  const newest = found.toSorted((a, b) => byAge(a.backup, b.backup))[0];
+  return newest ?? (() => { throw new Problem("unknown", ["no such backup", ...problems].join("\n")); })();
+}
+
+const dateOf = (backup: Saved) => new Date(backup.time).toLocaleString("sv").slice(0, 16);
+
+async function restoreApp(id: string, from: string | undefined, wanted: string | undefined) {
+  const conf = readConf();
+  const app = Object.hasOwn(conf.apps, id) ? conf.apps[id]! : null;
+  if (!app) throw new Problem("unknown", `this box has no app ${id}`);
+  const { name, backup } = await find(`app=${id}`, from, wanted);
+  console.log(`${app.name} as it was on ${dateOf(backup)}, from ${name}`);
+
+  const dir = join(WORK, "restore", id);
+  fs.rmSync(dir, { recursive: true, force: true });
+  const next = join(dir, "next");
+  fs.mkdirSync(next, { recursive: true });
+  needSpace(sizeIn(backup), `restore ${app.name} next to what it has now`);
+  await restic(name, ["restore", backup.id, `--target=${next}`, "--quiet"]);
+  if (fs.existsSync(app.dataDir)) {
+    const { mode, uid, gid } = fs.statSync(app.dataDir);
+    fs.chownSync(next, uid, gid);
+    fs.chmodSync(next, mode);
+  }
+
+  const covered = new Map([
+    [".", false] as const,
+    ...tagged(backup, "path").map((path) => [path, true] as const),
+    ...tagged(backup, "without").map((path) => [path, false] as const),
+  ]);
+  const isWaiting = waitingApps(conf).includes(id);
+  await stopApp(id, app);
+  const old = join(dir, "old");
+  const moves = movesFor(app.dataDir, next, old, covered);
+  write(JOURNAL, { app: id, moves } satisfies Journal);
+  move(moves);
+
+  if (app.shouldRun) {
+    await startStopped();
+    const down = await wait(async () => ((await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
+    if (down) throw new Problem("unknown", `${app.name} does not work with that data, so it has what it had before again`);
+  }
+  fs.rmSync(JOURNAL);
+  if (fs.existsSync(old)) {
+    fs.mkdirSync(join(WORK, "replaced"), { recursive: true });
+    fs.renameSync(old, join(WORK, "replaced", `${id}-${now()}`));
+  }
+  await startStopped();
+  if (!isWaiting) return;
+  // Only now: from here on it counts as an app like any other.
+  write(WAITING, readJson<string[]>(WAITING).filter((other) => other !== id));
+  const failure = await apply(id, ACTIONS.start);
+  if (failure) throw new Problem("unknown", `the data is back, but the app does not start: ${failure}`);
+}
+
+/** Has erf-apply change state.json, like the dashboard does. Resolves to why that did not work. */
+async function apply(app: string, patch: AppPatch): Promise<string | null> {
+  const request = randomUUID();
+  const tmp = join(REQUESTS, `.${request}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify({ app, ...patch }));
+  fs.renameSync(tmp, join(REQUESTS, `${request}.json`));
+  const status = join(STATUS, `${request}.json`);
+  const result = () => (fs.existsSync(status) ? readJson<ApplyStatus>(status) : null);
+  await wait(async () => (["applied", "reverted", "failed", "rejected"].includes(result()?.state ?? "") ? null : "busy"), 7200);
+  const done = result();
+  return done?.state === "applied" ? null : (done?.reason ?? "it takes too long");
+}
+
+/**
+ * Prepares a system with the apps and settings from a backup in DEPLOY, for `erf` to try out, and puts the secrets in
+ * place. Only what describes the machine stays as it was just installed. Apps with data in the backups will not start
+ * before they have it back.
+ */
+async function restoreConfig(from: string | undefined, wanted: string | undefined, code: string) {
+  const { name, backup } = await find("config", from, wanted, code);
+  console.log(`settings from ${dateOf(backup)}, from ${name}`);
+  const dir = RESTORED;
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { mode: 0o700 });
+  try {
+    await restic(name, ["restore", backup.id, `--target=${dir}`, "--quiet"], { code });
+    const git = async (...args: string[]) =>
+      (await exec("git", ["-C", DEPLOY, "-c", "user.name=erf", "-c", "user.email=erf@localhost", ...args])).stdout;
+    fs.rmSync(DEPLOY, { recursive: true, force: true });
+    await exec("git", ["clone", "-q", REPO, DEPLOY]);
+    await git("fetch", "-q", join(dir, REPO), "HEAD");
+    // Keeps the history of both.
+    await git("merge", "-q", "-s", "ours", "--no-commit", "--allow-unrelated-histories", "FETCH_HEAD");
+    const saved = (await git("ls-tree", "-rz", "--name-only", "FETCH_HEAD")).split("\0").filter(Boolean);
+    const isOurs = (file: string) => file === HARDWARE && fs.existsSync(join(DEPLOY, HARDWARE));
+    await git("checkout", "FETCH_HEAD", "--", ...saved.filter((file) => !isOurs(file)));
+
+    // A box that made these backups itself still has its apps' data.
+    const known = fs.existsSync(KNOWN) ? readJson<string[]>(KNOWN) : [];
+    const isNew = !known.includes(readConf().places[name]!.repository);
+    const stateFile = join(DEPLOY, "state.json");
+    type State = {
+      apps: Record<string, { enabled?: boolean; running?: boolean }>;
+      backup?: { places?: Record<string, PlaceSetting> };
+    };
+    const state = readJson<State>(stateFile);
+    // Someone may have had to enter the way to the backups on this box.
+    const { places } = readJson<State>(join(REPO, "state.json")).backup ?? {};
+    const choices = { ...state.backup, places: { ...state.backup?.places, ...places } };
+    const withData = new Set(
+      (await savedAt(name, "data", code)).flatMap((backup) => [...tagged(backup, "app"), ...tagged(backup, `${INCOMPLETE}app`)]),
+    );
+    const stillWaiting = fs.existsSync(join(dir, WAITING)) ? readJson<string[]>(join(dir, WAITING)) : [];
+    const waiting = !isNew ? [] : Object.entries(state.apps).flatMap(([id, { enabled, running = true }]) =>
+      enabled && ((running && withData.has(id)) || stillWaiting.includes(id)) ? [id] : [],
+    );
+    const apps = Object.entries(state.apps).map(([id, entry]) => [id, waiting.includes(id) ? { ...entry, running: false } : entry]);
+    fs.writeFileSync(stateFile, `${JSON.stringify({ ...state, backup: choices, apps: Object.fromEntries(apps) }, null, 2)}\n`);
+    await git("add", "-A");
+    await git("commit", "-q", "--allow-empty", "-m", `box: restored from the backup of ${dateOf(backup)}`);
+    const system = `git+file://${DEPLOY}#nixosConfigurations.box.config.system.build.toplevel`;
+    await exec("nix", ["build", "--out-link", `${DEPLOY}-system`, system], { maxBuffer: 2 ** 28 }).catch((error: { stderr: string }) => {
+      throw new Problem("unknown", "the settings from the backup do not work on this machine", error.stderr);
+    });
+
+    if (isNew) {
+      write(WAITING, waiting);
+      fs.rmSync(join(dir, CODE), { force: true });
+      writeSecret(RESTORED_CODE, `${code}\n`);
+    }
+    await exec("cp", ["-a", "--update=none", `${join(dir, SECRETS)}/.`, SECRETS]);
+    // Only for a new box, and once the rest works: on this one it would let in whoever was removed since.
+    fs.rmSync(dirname(RESTORED_PEOPLE), { recursive: true, force: true });
+    if (isNew && fs.existsSync(join(dir, PEOPLE_COPY))) await exec("cp", ["-a", dirname(join(dir, PEOPLE_COPY)), dirname(RESTORED_PEOPLE)]);
+    console.log(waiting.length > 0 ? `waiting for their data: ${waiting.join(", ")}` : "no app is waiting for its data");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function restorePeople() {
+  if (!fs.existsSync(RESTORED_PEOPLE)) return;
+  const namesIn = async (file: string) =>
+    (await sqlite(file, "select name || ' (' || role || ')' from user order by name", "-readonly")).trim().split("\n").filter(Boolean);
+  if (fs.existsSync(PEOPLE) && (await namesIn(PEOPLE)).length > 0) {
+    console.log("someone can already sign in to this box, so the people from the backup were left out");
+  } else {
+    const names = await namesIn(RESTORED_PEOPLE);
+    await exec("systemctl", ["stop", "erf-dashboard.service"]);
+    fs.mkdirSync(dirname(PEOPLE), { recursive: true, mode: 0o700 });
+    // With its journal: that belongs to the one before.
+    for (const file of [PEOPLE, `${PEOPLE}-journal`, `${PEOPLE}-wal`, `${PEOPLE}-shm`]) fs.rmSync(file, { force: true });
+    fs.copyFileSync(RESTORED_PEOPLE, PEOPLE);
+    fs.chmodSync(PEOPLE, 0o600);
+    await exec("chown", ["-R", "erf:erf", dirname(PEOPLE)]);
+    await exec("systemctl", ["start", "erf-dashboard.service"]);
+    console.log(`These people are back, with the passwords they had; who had none yet needs a new invite. Remove who should not be here:\n  ${names.join("\n  ")}`);
+  }
+  fs.rmSync(dirname(RESTORED_PEOPLE), { recursive: true, force: true });
+}
+
+/** Once the restored system runs: from now on this box adds to the backups it came from. */
+async function finishRestore() {
+  await restorePeople();
+  if (fs.existsSync(RESTORED_CODE)) fs.renameSync(RESTORED_CODE, CODE);
+  // Not `start`: one that already runs began without the code, and its complaint would stay until the next change.
+  await exec("systemctl", ["restart", "--no-block", "erf-backup-config.service"]);
+}
+
+// --- command line ---
+
+/** Fails when something needs attention. */
+async function printStatus() {
+  const { places, config, apps, running, next } = await backupInfo(() => false);
+  const at = (time: number | null) => (time ? new Date(time * 1000).toLocaleString("sv").slice(0, 16) : "never");
+  const note = (warning: BackupWarning | null) => (warning ? `  ! ${warning.text}` : "");
+  const megabytes = (size: number | null) => (size === null ? "" : `${Math.ceil(size / 1e6)} MB`);
+  const line = (name: string, { backups: [newest], warning }: BackupState) =>
+    `${name.padEnd(12)} ${at(newest?.time ?? null).padEnd(17)} ${megabytes(newest?.size ?? null)}${note(warning)}`;
+  const placeLines = Object.entries(places).map(
+    ([name, { warning, checked, used }]) => `to ${name.padEnd(9)} checked ${at(checked)}, uses ${megabytes(used)}${note(warning)}`,
+  );
+  console.log([line("the box", config), ...Object.entries(apps).map(([id, app]) => line(id, app)), ...placeLines].join("\n"));
+  console.log(running ? "a backup is running" : `next backup: ${at(next)}`);
+  if ([config, ...Object.values(apps), ...Object.values(places)].some(({ warning }) => warning)) process.exitCode = 1;
+}
+
+const USAGE = `erf-backup config | data | check                          what the timers do
+erf-backup list <app>                                     backups of an app
+erf-backup restore <app> [place] [backup]                 restore an app's data
+erf-backup status                                         is everything backed up
+erf-backup code | replace-code                            show the recovery sheet, or replace the recovery code first`;
+
+async function main([command, ...args]: string[]) {
+  const [first, second, third] = args.map((arg) => arg || undefined);
+  switch (command) {
+    case "config":
+      return backUpConfig();
+    case "data":
+      fs.mkdirSync(WORK, { recursive: true, mode: 0o700 });
+      return backUpData();
+    case "check":
+      return check();
+    case "undo":
+      return undoUnfinished();
+    case "setup":
+      return setUp();
+    case "list": {
+      for (const name of Object.keys(readConf().places)) {
+        await open(name);
+        for (const backup of (await savedAt(name, first === "config" ? first : `app=${first}`)).toSorted(byAge)) {
+          console.log(`${backup.id.slice(0, 8)}  ${dateOf(backup)}  ${Math.ceil(sizeIn(backup) / 1e6)} MB  ${name}`);
+        }
+      }
+      return;
+    }
+    case "restore":
+      if (!first) break;
+      fs.mkdirSync(WORK, { recursive: true, mode: 0o700 });
+      await undoUnfinished();
+      return restoreApp(first, second, third).finally(undoUnfinished);
+    case "restore-config":
+      return restoreConfig(first, second, fs.readFileSync(0, "utf8").trim());
+    case "finish-restore":
+      return finishRestore();
+    case "status":
+      return printStatus();
+    case "code":
+      return console.log(sheet());
+    case "replace-code":
+      await replaceCode();
+      return console.log(sheet());
+  }
+  throw new Problem("unknown", USAGE);
+}
+
+if (import.meta.main) {
+  await main(process.argv.slice(2)).catch((error: unknown) => {
+    if (!(error instanceof Problem)) throw error;
+    console.error([error.message, error.log].filter(Boolean).join("\n"));
+    process.exit(1);
+  });
+}

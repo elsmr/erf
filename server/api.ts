@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import { isIP } from "node:net";
 import { availableParallelism, networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
+import { type Answer, backupInfo, backUpNow, chooseBackup, listDisks, removePlaceRequest, savePlaceRequest } from "./backup-api.ts";
 import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import {
@@ -43,6 +44,7 @@ import {
   type AppPatch,
   type ApplyStatus,
   type BoxInfo,
+  isSetting,
   parseRequest,
   type Permission,
 } from "./request.ts";
@@ -126,17 +128,15 @@ function isStuck() {
 const restarting = new Set<string>();
 
 function pending(apps: Box["apps"]) {
-  return new Map(
-    jsonFiles(REQUESTS).flatMap((path) => {
-      try {
-        const { app, ...patch } = parseRequest(fs.readFileSync(path, "utf8"), (id) => Object.hasOwn(apps, id));
-        return [[app, patch] as const];
-      } catch {
-        // Claimed by erf-apply in the meantime.
-        return [];
-      }
-    }),
-  );
+  return jsonFiles(REQUESTS).flatMap((path) => {
+    try {
+      const { app, ...patch } = parseRequest(fs.readFileSync(path, "utf8"), (id) => Object.hasOwn(apps, id));
+      return [[app, patch] as const];
+    } catch {
+      // Claimed by erf-apply in the meantime.
+      return [];
+    }
+  });
 }
 
 function statuses() {
@@ -177,8 +177,8 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
   const { version, hostName, apps } = readBox();
   const disk = diskUsage();
   // In this order: a request moves from the queue to a status, so it is never in neither.
-  const queued = pending(apps);
-  const last = new Map(statuses().map((status) => [status.app, status]));
+  const queued = new Map(pending(apps).filter(([, patch]) => !isSetting(patch)));
+  const last = new Map(statuses().filter(({ patch }) => !isSetting(patch ?? {})).map((status) => [status.app, status]));
 
   // "[not set]" while nothing runs in the slice.
   const read = (sample: Sample | undefined, app: App, name: string) => {
@@ -256,6 +256,21 @@ function change(id: string, action: Action | "restart"): Response {
   return json({}, 202);
 }
 
+// --- backups ---
+
+function backups(caller: Caller) {
+  const changing = new Set([
+    ...pending(readBox().apps).map(([app]) => app),
+    ...statuses().flatMap(({ app, state }) => (app && state === "applying" ? [app] : [])),
+  ]);
+  return backupInfo((app) => changing.has(app), mayDo(caller, "backups.manage"));
+}
+
+const chooseFolder = (id: string, action: "on" | "off", body: Record<string, unknown>): Answer =>
+  jsonFiles(REQUESTS).length >= MAX_QUEUED
+    ? { status: 503, body: { error: "too many changes are waiting" } }
+    : chooseBackup(id, action, body, queue);
+
 // --- http ---
 
 const json = (body: unknown, status = 200) =>
@@ -331,6 +346,8 @@ type Call = { caller: Caller; id: string; body: Record<string, unknown> };
 /** `asksPassword`: for what would let whoever has a copy of the cookie stay. */
 type Route = { needs: Permission; asksPassword?: true; run: (call: Call) => unknown };
 
+const answered = ({ status, body }: Answer) => json(body, status);
+
 /** Anything here answers with JSON: a Response, or what goes in one. */
 const ROUTES: Record<string, Route> = {
   "GET apps": { needs: "status.read", run: ({ caller }) => boxInfo(caller) },
@@ -339,6 +356,18 @@ const ROUTES: Record<string, Route> = {
   "POST apps/:id/stop": { needs: "apps.run", run: ({ id }) => change(id, "stop") },
   "POST apps/:id/install": { needs: "apps.install", run: ({ id }) => change(id, "install") },
   "POST apps/:id/remove": { needs: "apps.remove", run: ({ id }) => change(id, "remove") },
+  "GET backups": { needs: "status.read", run: ({ caller }) => backups(caller) },
+  "GET backups/disks": { needs: "backups.manage", run: listDisks },
+  "POST backups": { needs: "backups.manage", run: async () => answered(await backUpNow()) },
+  "POST backups/apps/:id/on": { needs: "backups.manage", run: ({ id, body }) => answered(chooseFolder(id, "on", body)) },
+  "POST backups/apps/:id/off": { needs: "backups.manage", run: ({ id, body }) => answered(chooseFolder(id, "off", body)) },
+  // Whoever has the cookie could have every backup sent to a server of their own from then on.
+  "POST backups/places/:id/save": {
+    needs: "backups.manage",
+    asksPassword: true,
+    run: ({ id, body }) => answered(savePlaceRequest(id, body)),
+  },
+  "POST backups/places/:id/remove": { needs: "backups.manage", run: ({ id, body }) => answered(removePlaceRequest(id, body)) },
   "GET people": { needs: "people.manage", run: ({ caller }) => listPeople(caller) },
   "POST people/add": { needs: "people.manage", asksPassword: true, run: ({ body, caller }) => addPerson(body, caller) },
   "POST people/:id/invite": { needs: "people.manage", asksPassword: true, run: ({ id, caller }) => invite(id, caller) },

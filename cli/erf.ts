@@ -16,11 +16,17 @@ erf check <box>                         is it reachable, are its apps up
 erf pull <box>                          copy the box's apps (state.json) into the fleet
 erf deploy <box>                        apply the fleet's configuration on the box
 erf claim <box>                         a claim code: whoever uses it within an hour becomes an Admin
+erf backup status|now <box>             is everything backed up; make a backup now
+erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here;
+                                        --replace makes a new recovery code first
+erf backup restore <box> --app <id>     restore an app's data; --list shows the backups there are
+erf backup restore <box> --config       bring a newly installed box back to its settings and apps, without their data;
+                                        --from <place> and --backup <id> pick another backup than the newest
 erf handover <box>                      ERASE what the apps stored while testing and remove its people, to give the
                                         box to someone else; they start with a code that works for 30 days
 
-A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy, claim
-and handover take --target too, for when neither works. A target is <host[:port]>.`;
+A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy, claim,
+backup and handover take --target too, for when neither works. A target is <host[:port]>.`;
 
 const HOME = homedir();
 const ERF = resolve(import.meta.dirname, "..");
@@ -238,12 +244,17 @@ const planOf = (dir: string): Plan & { system: string } =>
   JSON.parse(
     nix(["eval", "--json", `path:${dir}#nixosConfigurations.box.config`, "--apply", `config: {
       disks = map (disk: { inherit (disk) device destroy; }) (builtins.attrValues config.disko.devices.disk);
-      secrets = builtins.mapAttrs (_: app: { inherit (app) enable; secret = app.login.secret or null; }) config.erf.apps;
+      secrets = builtins.mapAttrs (_: app: { inherit (app) enable; secret = app.login.secret or null; }) config.erf.apps
+        // builtins.listToAttrs (map (name: {
+          name = "the backup to \${name}";
+          value = let to = config.erf.backup.places.\${name}; in { enable = true; secret = if to.disk == null then to.secret else null; };
+        }) (builtins.attrNames (builtins.intersectAttrs config.erf.backup.active
+          (removeAttrs config.erf.backup.places (builtins.attrNames config.erf.backup.chosen)))));
       system = config.system.build.toplevel.drvPath;
     }`]),
   );
 
-/** The tokens of every app that needs one: the family can install the app later, without the admin. */
+/** Sign-ins for the backups, and the tokens of every app that needs one: the box's people can install it later, without this computer. */
 const tokensFor = ({ secrets }: Plan) =>
   Object.entries(secrets).flatMap(([app, { enable, secret }]) => {
     if (!secret) return [];
@@ -416,10 +427,6 @@ function pull(box: string, target: Target) {
   commitFleet(`${box}: apps from the box`, join(dir, "state.json"));
 }
 
-/**
- * Runs the new system before making it the one that boots. Until then a timer on the box undoes it, so a configuration
- * that cuts the box off goes away without anyone near it.
- */
 async function deploy(box: string, target: Target, direct: boolean) {
   const dir = dirOf(box);
   pull(box, target);
@@ -446,7 +453,14 @@ async function deploy(box: string, target: Target, direct: boolean) {
   );
   if (!built.ok) stop("nothing was changed on the box");
   if (built.out === "nothing to deploy") return console.log(built.out);
+  await tryOut(box, target, direct);
+}
 
+/**
+ * Runs the system in /var/lib/erf/deploy-system before making it the one that boots, and the commit in deploy the box's
+ * own. Until then a timer on the box undoes it, so a configuration that cuts the box off goes away without anyone near it.
+ */
+async function tryOut(box: string, target: Target, direct: boolean) {
   // Tries again when an app change is switching at that moment. Not the exit code: that is about units that failed.
   const back = `PATH=/run/current-system/sw/bin; system=$(realpath ${PROFILE})
     "$system/bin/switch-to-configuration" test; [ "$(realpath /run/current-system)" = "$system" ]`;
@@ -505,7 +519,7 @@ async function handover(box: string, target: Target, direct: boolean) {
     `[ ! -e /var/lib/erf/inflight.json ]; mountpoint -q /data
     # The slice as well: a target does not wait for its containers, which may still write.
     systemctl stop 'erf-app-*.target' erf-app.slice || ! systemctl is-active -q erf-app.slice
-    wiped=0; find /data/apps -mindepth 1 -delete || wiped=1
+    wiped=0; find /data/apps /data/.backup -mindepth 1 -delete || wiped=1
     systemctl show -p Wants --value multi-user.target | tr ' ' '\\n' | sed -n '/^erf-app-.*\\.target$/p' | xargs -r systemctl start
     exit $wiped`,
   );
@@ -521,6 +535,84 @@ function claim(box: string, target: Target) {
   const { ok, out } = onBox(box, target, "erf claim-code");
   if (!ok) stop(`could not get a code from ${box}`);
   console.log(out);
+}
+
+// --- backups ---
+
+const codeFile = (box: string) => join(SECRETS, `${box}-recovery-code`);
+
+/** Keeps what was there: it may be the only way into older backups. */
+function keepCode(box: string, code: string) {
+  const file = codeFile(box);
+  if (fs.existsSync(file)) {
+    if (fs.readFileSync(file, "utf8").trim() === code) return;
+    fs.renameSync(file, `${file}.${Date.now()}`);
+  }
+  fs.mkdirSync(SECRETS, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, `${code}\n`, { mode: 0o600 });
+}
+
+function showCode(box: string, target: Target, replace: boolean) {
+  if (replace) confirm(`The recovery code on ${box}'s recovery sheet stops working. The box's people need a new sheet.`, box);
+  const { ok, out } = onBox(box, target, `erf-backup ${replace ? "replace-code" : "code"}`);
+  if (!ok) stop(`no recovery code from ${box}`);
+  keepCode(box, out.match(/^Recovery code: +(\S+)$/m)?.[1] ?? stop("cannot read the recovery code"));
+  console.log(`${out}\n`);
+  console.error(`(a copy of the recovery code is in ${codeFile(box)}; to print the sheet: erf backup code ${box} | lpr)`);
+}
+
+type Which = { from?: string; backup?: string };
+const LETTERS = /^[a-z0-9-]*$/;
+
+function restoreApp(box: string, target: Target, app: string, { from = "", backup = "" }: Which) {
+  confirm(
+    `This stops ${app} on ${box} and replaces what it stored with ${backup ? `backup ${backup}` : "the newest backup"}.
+What it has now is kept on the box for a week, in /data/.backup/replaced.`,
+    box,
+  );
+  // Its own unit, so that it finishes when this connection breaks.
+  const { ok } = onBox(
+    box,
+    target,
+    `systemd-run --quiet --collect --wait --verbose --output=cat --unit=erf-backup-restore --property=RequiresMountsFor=/data \
+      --property=ExecStopPost='/run/current-system/sw/bin/erf-backup undo' \
+      /run/current-system/sw/bin/erf-backup restore ${app} "${from}" "${backup}"`,
+    { stdio: "inherit" },
+  );
+  if (!ok) stop(`${app} was not restored`);
+}
+
+async function restoreConfig(box: string, target: Target, direct: boolean, { from = "", backup = "" }: Which) {
+  const file = codeFile(box);
+  const typed = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ask("The recovery code, from the recovery sheet:");
+  const letters = typed.toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1");
+  const code = letters.match(/.{1,4}/g)?.join("-") ?? stop("no recovery code");
+  confirm(`This gives ${box} the settings, secrets and apps from ${backup ? `backup ${backup}` : "its newest backup"}.`, box);
+  const prepared = onBox(box, target, `erf-backup restore-config "${from}" "${backup}"`, {
+    input: code,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (!prepared.ok) stop("nothing was changed on the box");
+  await tryOut(box, target, direct);
+  if (!onBox(box, target, "erf-backup finish-restore", { stdio: "inherit" }).ok) stop("the box is restored, but makes no backups yet; run it again");
+  keepCode(box, code);
+  pull(box, target);
+}
+
+async function backup(action: string, box: string, target: Target, direct: boolean, options: Which & { app?: string; config?: boolean; list?: boolean; replace?: boolean }) {
+  dirOf(box);
+  // They end up in a command for the box.
+  if ([options.app, options.from, options.backup].some((value) => value !== undefined && !LETTERS.test(value))) stop(USAGE);
+  const show = (script: string) => onBox(box, target, script, { stdio: "inherit" }).ok;
+  if (action === "status" || action === "now") {
+    if (action === "now" && !show("systemctl start erf-backup.service")) stop("the backup did not run");
+    if (!show("erf-backup status")) stop(`${box}: not everything is backed up`);
+  } else if (action === "code") showCode(box, target, options.replace ?? false);
+  else if (action === "restore" && options.list && (options.app || options.config)) {
+    if (!show(`erf-backup list ${options.app ?? "config"}`)) stop("cannot list the backups");
+  } else if (action === "restore" && options.app && !options.config) restoreApp(box, target, options.app, options);
+  else if (action === "restore" && options.config && !options.app) await restoreConfig(box, target, direct, options);
+  else stop(USAGE);
 }
 
 // --- command line ---
@@ -539,9 +631,20 @@ const nameOf = (box: string) =>
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { apps: { type: "string" }, target: { type: "string" }, system: { type: "string" } },
+    options: {
+      apps: { type: "string" },
+      target: { type: "string" },
+      system: { type: "string" },
+      app: { type: "string" },
+      from: { type: "string" },
+      backup: { type: "string" },
+      config: { type: "boolean" },
+      list: { type: "boolean" },
+      replace: { type: "boolean" },
+    },
   });
-  const [command, box = "", ...rest] = positionals;
+  const action = positionals[0] === "backup" ? positionals[1] : undefined;
+  const [command, box = "", ...rest] = action === undefined ? positionals : ["backup", ...positionals.slice(2)];
   if (rest.length > 0 || (command !== "iso" && !box)) stop(USAGE);
   if (command === "new") return create(box, values.apps?.split(",").filter(Boolean) ?? []);
   if (command === "iso") return iso(values.system ?? "x86_64-linux");
@@ -561,6 +664,8 @@ async function main() {
       return deploy(box, target, direct);
     case "claim":
       return claim(box, target);
+    case "backup":
+      return backup(action ?? "", box, target, direct, values);
     case "handover":
       return handover(box, target, direct);
     default:

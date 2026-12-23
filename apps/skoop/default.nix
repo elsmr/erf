@@ -6,6 +6,11 @@
     port = 5700;
   };
   compose = ./compose.nix;
+  backup.media = {
+    name = "Movies and shows";
+    # Big, and can be downloaded again.
+    policy = "optional";
+  };
   # A private repository; the secret is a read-only access token for it.
   login = {
     registry = "docker.io";

@@ -29,6 +29,7 @@ in
   imports = [
     ./apps.nix
     ./apply.nix
+    ./backup.nix
     ./network.nix
     ./people.nix
   ];
