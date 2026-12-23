@@ -282,7 +282,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
         </div>
       </form>
       {person.isMe ? (
-        <a className="block w-fit rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.myPassword}>
+        <a className="block w-fit rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.account}>
           {t("password.title")}
         </a>
       ) : (

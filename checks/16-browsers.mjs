@@ -82,7 +82,10 @@ async function check(browser) {
   expect(!phone.url().includes("invite"), "the invite stays in the address");
   expect(!asked.some((url) => url.includes(invite.slice(-9))), "the invite was sent as part of an address");
   expect((await phone.getByRole("button", { name: "Add apps" }).count()) === 0, "a Member sees Add apps");
-  expect((await phone.getByRole("link", { name: "Settings" }).count()) === 0, "a Member sees Settings");
+  await phone.getByRole("link", { name: "Settings" }).click();
+  await phone.getByRole("link", { name: "My account" }).waitFor();
+  const settings = await phone.getByRole("navigation", { name: "Settings" }).getByRole("link").allInnerTexts();
+  expect(settings.join() === "My account,My signed-in devices,Light or dark,About", `a Member's settings: ${settings}`);
   await press(phone, "Menu of Sam");
   await phone.getByRole("menuitem", { name: "My signed-in devices" }).click();
   await phone.getByText("This device. Signed in today.").waitFor();
@@ -122,7 +125,7 @@ async function check(browser) {
 
   // One's own password, which signs out the other devices.
   await press(other, "Menu of Ann");
-  await other.getByRole("menuitem", { name: "Change password" }).click();
+  await other.getByRole("menuitem", { name: "My account" }).click();
   await field(other, "Password you have now").fill("wrong horse battery");
   await field(other, "New password").fill(`${PASSWORD} two`);
   await press(other, "Change password");

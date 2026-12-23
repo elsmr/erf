@@ -11,11 +11,12 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiError, keepProof, passwordPrompt, post } from "@/lib/api"
+import { roleName } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { deviceName, isOpenLine, useProblem } from "@/lib/session"
 import { boxNameOf, rich, t } from "@/lib/text"
-import { type CodeInfo, type ConfirmPassword, type UseCode, MIN_PASSWORD, type NewPassword, type Proof, type Session, type SignIn } from "../../server/request.ts"
-import { Mark, Title } from "./parts.tsx"
+import { type CodeInfo, type ConfirmPassword, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { Back, Mark, Section, Title } from "./parts.tsx"
 
 function Frame({ box, children }: { box: string; children: ReactNode }) {
   return (
@@ -385,7 +386,8 @@ export function AskPassword({ name }: { name: string }) {
   )
 }
 
-export function PasswordPage({ name }: { name: string }) {
+/** Everyone has this one, also who can't change anything about the box. */
+export function AccountPage({ me }: { me: Me }) {
   const [current, setCurrent] = useState("")
   const [password, setPassword] = useState("")
   const [isSending, setIsSending] = useState(false)
@@ -406,21 +408,34 @@ export function PasswordPage({ name }: { name: string }) {
       .finally(() => setIsSending(false))
   }
   return (
-    <div className="max-w-sm space-y-6">
-      <div className="space-y-1">
-        <Title>{t("password.title")}</Title>
-        <p className="text-muted-foreground">{t("password.text")}</p>
+    <div>
+      <Back href={links.settings}>{t("settings.title")}</Back>
+      <div className="space-y-12">
+        <div className="space-y-1">
+          <Title>{t("account.title")}</Title>
+          <p>{t("account.name", { name: me.name, role: roleName(me.role) })}</p>
+          {me.permissions.includes("people.manage") ? (
+            <a className="block w-fit rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.person(me.id)}>
+              {t("account.rename")}
+            </a>
+          ) : (
+            <p className="text-muted-foreground">{t("account.ask")}</p>
+          )}
+        </div>
+        <Section title={t("password.title")}>
+          <p className="text-muted-foreground">{t("password.text")}</p>
+          <form className="max-w-sm space-y-4" onSubmit={submit}>
+            <input type="text" name="username" autoComplete="username" value={me.name} readOnly hidden />
+            <Password kind="current-password" label={t("password.current")} value={current} set={setCurrent} />
+            <Password kind="new-password" label={t("password.new")} value={password} set={setPassword} />
+            <Problem>{problem}</Problem>
+            <Button type="submit" disabled={isSending || isWaiting || !current || password.length < MIN_PASSWORD}>
+              {t("password.yes")}
+            </Button>
+            {isDone && <p role="status">{t("password.done")}</p>}
+          </form>
+        </Section>
       </div>
-      <form className="space-y-4" onSubmit={submit}>
-        <input type="text" name="username" autoComplete="username" value={name} readOnly hidden />
-        <Password kind="current-password" label={t("password.current")} value={current} set={setCurrent} />
-        <Password kind="new-password" label={t("password.new")} value={password} set={setPassword} />
-        <Problem>{problem}</Problem>
-        <Button type="submit" disabled={isSending || isWaiting || !current || password.length < MIN_PASSWORD}>
-          {t("password.yes")}
-        </Button>
-        {isDone && <p role="status">{t("password.done")}</p>}
-      </form>
     </div>
   )
 }

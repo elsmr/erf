@@ -1,9 +1,11 @@
 import { ChevronRight } from "lucide-react"
 import { type ReactNode, useSyncExternalStore } from "react"
+import { MODES, setMode, useMode } from "@/lib/mode"
+import { links } from "@/lib/route"
 import { GROUPS, settingsFor } from "@/lib/settings"
 import { formatDate, t } from "@/lib/text"
 import type { BoxInfo } from "../../server/request.ts"
-import { Title } from "./parts.tsx"
+import { Back, Segments, Title } from "./parts.tsx"
 
 const wide = window.matchMedia("(min-width: 64rem)")
 const subscribe = (onChange: () => void) => {
@@ -54,19 +56,39 @@ export function SettingsFrame({ box, current, children }: Props) {
   )
 }
 
+/** Of this browser: a phone in the dark says nothing about someone's laptop. */
+export function ModePage() {
+  const mode = useMode()
+  return (
+    <div>
+      <Back href={links.settings}>{t("settings.title")}</Back>
+      <div className="space-y-6">
+        <div className="space-y-1">
+          <Title>{t("mode.title")}</Title>
+          <p className="text-muted-foreground">{t("mode.text")}</p>
+        </div>
+        <Segments label={t("mode.title")} value={mode} set={setMode} options={MODES.map((one) => ({ value: one, label: t(`mode.${one}`) }))} />
+      </div>
+    </div>
+  )
+}
+
 export function About({ box: { platform } }: { box: BoxInfo }) {
   return (
-    <div className="space-y-3">
-      <Title>{t("about.title")}</Title>
-      <p>
-        {platform ? t("about.version", { version: platform.version, date: formatDate(platform.updated) }) : t("about.name")}
-      </p>
-      <p className="text-muted-foreground">
-        {t("about.license")}{" "}
-        <a className="underline decoration-input underline-offset-3 hover:decoration-current" href="https://github.com/elsmr/erf">
-          {t("about.source")}
-        </a>
-      </p>
+    <div>
+      <Back href={links.settings}>{t("settings.title")}</Back>
+      <div className="space-y-3">
+        <Title>{t("about.title")}</Title>
+        <p>
+          {platform ? t("about.version", { version: platform.version, date: formatDate(platform.updated) }) : t("about.name")}
+        </p>
+        <p className="text-muted-foreground">
+          {t("about.license")}{" "}
+          <a className="underline decoration-input underline-offset-3 hover:decoration-current" href="https://github.com/elsmr/erf">
+            {t("about.source")}
+          </a>
+        </p>
+      </div>
     </div>
   )
 }

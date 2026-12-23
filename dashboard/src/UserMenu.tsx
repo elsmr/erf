@@ -1,9 +1,9 @@
-import { Check, KeyRound, LogOut } from "lucide-react"
+import { Check, LogOut } from "lucide-react"
 import { DropdownMenu } from "radix-ui"
 import { useState } from "react"
 import { keepProof, post } from "@/lib/api"
-import { DevicesIcon } from "@/lib/icons"
-import { type Mode, MODES, readMode, setMode } from "@/lib/mode"
+import { AccountIcon, DevicesIcon } from "@/lib/icons"
+import { type Mode, MODES, setMode, useMode } from "@/lib/mode"
 import { may, roleName } from "@/lib/people"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
@@ -11,9 +11,9 @@ import type { BoxInfo, Me } from "../../server/request.ts"
 
 const item = "flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent"
 
-/** What is of the person, or of this browser. What is of the box is under Settings. */
+/** What is of the person, or of this browser, close by. All of it is under Settings too. */
 export function UserMenu({ box, me, onSignedOut }: { box: BoxInfo; me: Me; onSignedOut: () => void }) {
-  const [mode, setModeState] = useState(readMode)
+  const mode = useMode()
   const [problem, setProblem] = useState<string>()
   const signOut = () =>
     void post("sign-out").then(
@@ -41,10 +41,7 @@ export function UserMenu({ box, me, onSignedOut }: { box: BoxInfo; me: Me; onSig
             <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">{t("me.theme")}</DropdownMenu.Label>
             <DropdownMenu.RadioGroup
               value={mode}
-              onValueChange={(value) => {
-                setMode(value as Mode)
-                setModeState(value as Mode)
-              }}
+              onValueChange={(value) => setMode(value as Mode)}
             >
               {MODES.map((one) => (
                 <DropdownMenu.RadioItem key={one} value={one} className={item} onSelect={(e) => e.preventDefault()}>
@@ -57,23 +54,21 @@ export function UserMenu({ box, me, onSignedOut }: { box: BoxInfo; me: Me; onSig
                 </DropdownMenu.RadioItem>
               ))}
             </DropdownMenu.RadioGroup>
-            {may(box, "devices.own") && (
-              <>
-                <DropdownMenu.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
-                <DropdownMenu.Item asChild className={item}>
-                  <a href={links.myDevices}>
-                    <DevicesIcon className="size-4 text-muted-foreground" aria-hidden />
-                    {t("me.devices")}
-                  </a>
-                </DropdownMenu.Item>
-              </>
-            )}
+            <DropdownMenu.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
             <DropdownMenu.Item asChild className={item}>
-              <a href={links.myPassword}>
-                <KeyRound className="size-4 text-muted-foreground" aria-hidden />
-                {t("password.title")}
+              <a href={links.account}>
+                <AccountIcon className="size-4 text-muted-foreground" aria-hidden />
+                {t("account.title")}
               </a>
             </DropdownMenu.Item>
+            {may(box, "devices.own") && (
+              <DropdownMenu.Item asChild className={item}>
+                <a href={links.myDevices}>
+                  <DevicesIcon className="size-4 text-muted-foreground" aria-hidden />
+                  {t("me.devices")}
+                </a>
+              </DropdownMenu.Item>
+            )}
             <DropdownMenu.Item
               className={item}
               onSelect={(e) => {

@@ -20,8 +20,8 @@ import { Palette, type PaletteMode } from "./Palette.tsx"
 import { Mark, Offline } from "./parts.tsx"
 import { AddPerson, People, PersonPage } from "./People.tsx"
 import { RecoverySheetPage } from "./RecoverySheetPage.tsx"
-import { About, SettingsFrame } from "./Settings.tsx"
-import { AskPassword, FirstAdminPage, InvitePage, PasswordPage, SignInPage } from "./SignIn.tsx"
+import { About, ModePage, SettingsFrame } from "./Settings.tsx"
+import { AccountPage, AskPassword, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
 import { Space } from "./Space.tsx"
 import { UserMenu } from "./UserMenu.tsx"
 
@@ -35,7 +35,7 @@ type Place = (typeof PLACES)[number]["place"]
 type HeaderProps = { box?: BoxInfo; boxName: string; place?: Place; search: () => void; onSignedOut: () => void }
 
 function Header({ box, boxName, place, search, onSignedOut }: HeaderProps) {
-  const places = PLACES.filter((one) => box && (one.place !== "settings" || settingsFor(box).length > 0))
+  const places = box ? PLACES : []
   return (
     <header className="border-b print:hidden">
       <div className="mx-auto flex h-15 max-w-5xl items-center gap-2 px-4 sm:gap-3 sm:px-6">
@@ -167,10 +167,9 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const app = first === "apps" && box && Object.hasOwn(box.apps, second) ? box.apps[second] : undefined
   const settings = box ? settingsFor(box) : []
   // Anything else, also an address from someone who may do more, is Home.
-  const isMine = first === "me" && (second === "devices" || second === "password")
   const isOverview = first === "overview"
-  const isSettings = first === "settings" && settings.length > 0
-  const isHome = !app && !isMine && !isOverview && !isSettings
+  const isSettings = first === "settings"
+  const isHome = !app && !isOverview && !isSettings
   const place: Place | undefined = isOverview ? "overview" : isSettings ? "settings" : isHome || app ? "home" : undefined
   const all = box ? (box.notices ?? noticesOf(box)) : []
   const notices = all.filter(({ kind }) => box && may(box, NOTICE_NEEDS[kind]))
@@ -178,6 +177,12 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
 
   const setting = (id: string, box: BoxInfo) => {
     switch (id) {
+      case "account":
+        return box.me && <AccountPage me={box.me} />
+      case "my-devices":
+        return <Devices key="mine" isMine box={box} boxName={boxName} send={send} />
+      case "mode":
+        return <ModePage />
       case "people":
         if (third === "add") return <AddPerson box={box} />
         if (third) return <PersonPage key={third} id={third} box={box} boxName={boxName} send={send} />
@@ -228,8 +233,6 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
       )
     }
     if (isOverview) return <Overview box={box} boxName={boxName} range={range} setRange={setRange} />
-    if (isMine && second === "password") return <PasswordPage name={box.me?.name ?? ""} />
-    if (isMine) return <div className="max-w-2xl"><Devices key="mine" isMine box={box} boxName={boxName} send={send} /></div>
     if (isSettings) return <SettingsFrame box={box} current={second}>{(id) => setting(id, box)}</SettingsFrame>
     return (
       <Home
@@ -244,7 +247,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     )
   }
 
-  const placeTitle = app?.name ?? (isMine ? t(second === "password" ? "password.title" : "me.devices") : settings.find(({ id }) => isSettings && id === second)?.title ?? (place && t(`nav.${place}`)))
+  const placeTitle = app?.name ?? settings.find(({ id }) => isSettings && id === second)?.title ?? (place && t(`nav.${place}`))
   return (
     <>
       <title>{isHome ? boxName : `${placeTitle} · ${boxName}`}</title>

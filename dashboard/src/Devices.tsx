@@ -94,7 +94,7 @@ export function Devices({ box, boxName, send, isMine = false }: Props) {
 
   return (
     <div>
-      {!isMine && <Back href={links.settings}>{t("settings.title")}</Back>}
+      <Back href={links.settings}>{t("settings.title")}</Back>
       <div className="space-y-12">
         <div className="space-y-6">
           <div className="space-y-1">

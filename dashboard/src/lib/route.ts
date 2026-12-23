@@ -6,8 +6,9 @@ export const links = {
   overview: "#/overview",
   add: "#/add",
   settings: "#/settings",
-  myDevices: "#/me/devices",
-  myPassword: "#/me/password",
+  account: "#/settings/account",
+  myDevices: "#/settings/my-devices",
+  mode: "#/settings/mode",
   /** Without a code: to type one. */
   invite: (code = "") => `#/invite/${code}`,
   people: "#/settings/people",
