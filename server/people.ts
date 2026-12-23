@@ -189,6 +189,8 @@ if (migrations.toBeCreated.length + migrations.toBeAdded.length > 0) {
   if (!isNew) {
     db.query("vacuum into ?").run(COPY);
     fs.chmodSync(COPY, 0o600);
+    // From before it signed people in to apps: the cookies of those devices would work as the ones for apps, for good.
+    if (migrations.toBeCreated.some(({ table }) => table === "oauthClient")) db.run("delete from session");
   }
   await migrations.runMigrations();
 }
@@ -439,11 +441,15 @@ async function endSessions(devices: Pick<Device, "id">[]) {
   }
 }
 
-/** What apps got to act for someone, also when they only have a code for it yet. Not what they did with it. */
+/**
+ * What apps got to act for someone, also when they only have a code for it yet. Not what they did with it. Access tokens
+ * stay, as Better Auth goes by them when it tells apps that someone signed out; so they can't go along with a refresh token.
+ */
 function endTokens(person: string, except = "") {
   const old = "userId = $person and sessionId is not $except";
   db.transaction(() => {
-    for (const table of ["oauthAccessToken", "oauthRefreshToken"]) db.query(`delete from ${table} where ${old}`).run({ person, except });
+    db.query(`update oauthAccessToken set revoked = $now, refreshId = null where ${old}`).run({ person, except, now: new Date().toISOString() });
+    db.query(`delete from oauthRefreshToken where ${old}`).run({ person, except });
     db.query("delete from oauthConsent where userId = ?").run(person);
     db.query("delete from verification where json_valid(value) and json_extract(value, '$.userId') = ?").run(person);
   })();
@@ -487,11 +493,23 @@ async function endPassed() {
 // Caught: a full disk is one, and an error in a timer would end the server, which people need to make space.
 setInterval(() => void inTurn(endPassed).catch((error) => console.error("ending access:", error)), CHECK_EVERY);
 
-/** Better Auth leaves these. The refresh tokens of an app that keeps using them would work forever. */
+/**
+ * Better Auth leaves these. The refresh tokens of an app that keeps using them would work forever. Of each app's access
+ * tokens the last one of a session stays: see `endTokens`.
+ */
 function cleanUp() {
   const at = (days: number) => new Date(Date.now() - days * DAY * 1000).toISOString();
-  db.query("delete from oauthRefreshToken where expiresAt < $now or authTime < $first").run({ now: at(0), first: at(REFRESH_DAYS) });
-  for (const table of ["oauthAccessToken", "verification", "oauthClientAssertion"]) db.query(`delete from ${table} where expiresAt < ?`).run(at(0));
+  const [now, first] = [at(0), at(REFRESH_DAYS)];
+  const ended = "expiresAt < $now or authTime < $first";
+  db.transaction(() => {
+    db.query(`update oauthAccessToken set refreshId = null where refreshId in (select id from oauthRefreshToken where ${ended})`).run({ now, first });
+    db.query(`delete from oauthRefreshToken where ${ended}`).run({ now, first });
+    db.query(
+      `delete from oauthAccessToken where expiresAt < ? and rowid not in (
+         select max(rowid) from oauthAccessToken where sessionId is not null group by clientId, sessionId)`,
+    ).run(now);
+    for (const table of ["verification", "oauthClientAssertion"]) db.query(`delete from ${table} where expiresAt < ?`).run(now);
+  })();
 }
 const cleanUpSafely = () => {
   try {
@@ -534,17 +552,22 @@ function refuseIfEnded(caller: Caller, permission?: Permission) {
   if (permission && !permissionsOf(person).includes(permission)) throw new Refused(403, "You can’t do that here. Ask an Admin");
 }
 
-export async function changePassword(caller: Visitor, body: Record<string, unknown>) {
+/** Also puts out whoever has a copy of this device's cookies, or a token that an app got with them. */
+export async function changePassword(caller: Visitor, body: Record<string, unknown>, secure: boolean): Promise<Pick<SignedIn, "cookies">> {
   const { person, device } = caller;
   const password = parsePassword(body.password);
   const wasRight = countOwn(caller);
-  await inTurn(async () => {
+  return inTurn(async () => {
     await checkOwn(caller, body.current, wasRight);
     const hash = await hashing.hash(password);
     refuseIfEnded(caller);
     await internalAdapter.updatePassword(person.id, hash);
+    const token = newToken();
+    db.query("update session set hash = ?, previous = null, missed = 0 where id = ?").run(hashOf(hashOf(token)), device.id);
+    endTokens(person.id);
     await endAccess(person.id, device.id);
     console.log(`${nameOf(caller)} changed their password`);
+    return { cookies: cookiesFor(token, secure) };
   });
 }
 

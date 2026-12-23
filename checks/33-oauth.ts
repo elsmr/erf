@@ -154,7 +154,7 @@ step("it says where everything is, wherever the standards look", async () => {
   same(body.issuer, ISSUER, "issuer");
   same([body.response_types_supported, body.code_challenge_methods_supported, body.grant_types_supported], [["code"], ["S256"], ["authorization_code", "refresh_token"]], "only the safe ways");
   same(body.id_token_signing_alg_values_supported, ["RS256"], "signatures");
-  same(body.registration_endpoint, undefined, "registering is closed");
+  same([body.registration_endpoint, body.introspection_endpoint], [undefined, undefined], "registering and introspection are closed");
   for (const path of ["/.well-known/openid-configuration/auth", "/.well-known/oauth-authorization-server/auth", "/auth/.well-known/oauth-authorization-server"]) {
     same((await get(path)).body.token_endpoint, `${ISSUER}/oauth2/token`, path);
   }
@@ -303,6 +303,11 @@ step("signing out from an app signs out here, and tells the others", async () =>
   const page = await mine.send("/auth/oauth2/end-session");
   isTrue(page.status === 200 && (await page.text()).includes("Confirm"), "signs out without asking");
   same((await mine.api("session")).body.state, "signed-in", "before the answer");
+  same(page.headers.get("referrer-policy"), "same-origin", "or browsers leave out where the answer comes from");
+  for (const origin of ["null", "http://localhost:9033", "http://evil.local"]) {
+    await mine.send("/auth/oauth2/end-session/confirm", { method: "POST", form: { action: "confirm" }, headers: { origin } });
+    same((await mine.api("session")).body.state, "signed-in", `an answer from ${origin}`);
+  }
   await mine.send("/auth/oauth2/end-session/confirm", { method: "POST", form: { action: "confirm" } });
   same((await mine.api("session")).body.state, "signed-out", "after the answer");
   isTrue(!seenCookies.some((one) => one.startsWith("better-auth.session_token=")), "Better Auth's cookie left the box");
@@ -356,6 +361,77 @@ step("whatever ends someone's access ends it in apps", async () => {
   }
 });
 
+step("apps are told, also long after someone signed in", async () => {
+  sql("delete from user where id = ?", id.sam!);
+  const added = await ann.api("people/add", { name: "Sam" });
+  id.sam = added.body.id;
+  same((await sam.api("codes/use", { code: added.body.code, password: PASSWORD, device: "Phone" })).status, 200, "the invite");
+  const past = (days: number) => new Date(Date.now() - days * DAY * 1000).toISOString();
+  const change = (body: unknown) => async () => {
+    await ann.api("password/confirm", { password: PASSWORD });
+    same((await ann.api(`people/${id.sam}/change`, body)).status, 200, JSON.stringify(body));
+  };
+  const ways: [string, string, () => Promise<unknown>][] = [
+    ["signing out", "openid", async () => same((await sam.api("sign-out", {})).status, 200, "signing out")],
+    ["signing out after half a year", offline.scope, async () => same((await sam.api("sign-out", {})).status, 200, "signing out")],
+    ["a last day in the past", "openid", change({ expiresAt: 1 })],
+    ["removing them", "openid", async () => same((await ann.api(`people/${id.sam}/remove`, {})).status, 200, "removing")],
+  ];
+  for (const [what, scope, end] of ways) {
+    await change({ expiresAt: null })();
+    await sam.signIn("Sam");
+    for (let i = 0; i < 2; i++) await exchange(await code(sam, { scope }));
+    sql("update oauthRefreshToken set authTime = ?", past(181));
+    if (scope === "openid") sql("update oauthAccessToken set expiresAt = ?", past(1));
+    // It cleans up when it starts.
+    await restart();
+    same(sql("select 1 from oauthRefreshToken"), [], `${what}: refresh tokens left`);
+    heard.length = 0;
+    await end();
+    await until(() => heard.length > 0, `${what}: photos wasn't told`);
+    await Bun.sleep(100);
+    same(heard.length, 1, `${what}: how often`);
+  }
+  await exchange(await code(ann));
+  sql("update oauthAccessToken set expiresAt = ?, sessionId = null", past(1));
+  await restart();
+  same(sql("select 1 from oauthAccessToken"), [], "access tokens of sessions that ended");
+});
+
+step("a new password puts out who copied this device's cookies", async () => {
+  const mine = new Browser();
+  await mine.signIn("Ann");
+  const got = await exchange(await code(mine, offline));
+  const copies = [mine.cookies.get("erf-device /api")!.value, mine.cookies.get("erf-apps /auth")!.value];
+  const work = async () => [
+    ((await (await fetch(`${BOX}/api/session`, { headers: { cookie: `erf-device=${copies[0]}` } })).json()) as { state: string }).state === "signed-in",
+    paramsOf(await fetch(new URL(authorize(), BOX), { redirect: "manual", headers: { cookie: `erf-apps=${copies[1]}` } })).has("code"),
+  ];
+  same(await work(), [true, true], "control: the copies before");
+  same((await mine.api("password", { current: PASSWORD, password: PASSWORD })).status, 200, "a new password");
+  same(await work(), [false, false], "the copies after");
+  same((await refresh(got.refresh_token)).error, "invalid_grant", "an app that stays connected");
+  same((await mine.api("session")).body.state, "signed-in", "the device itself");
+  isTrue(await code(mine), "the device itself, for apps");
+  heard.length = 0;
+  await mine.api("sign-out", {});
+  await until(() => heard.length > 0, "photos wasn't told when that device signed out");
+  await ann.signIn("Ann");
+});
+
+step("an app can't get around the scopes it has", async () => {
+  sql("update oauthClient set scopes = ? where clientId = 'docs'", '["openid"]');
+  const answer = await ann.send(authorize({ client_id: "docs", scope: "openid", claims: '{"userinfo":{"name":null,"email":{"essential":true}},"id_token":{"email":null}}' }));
+  const got = await exchange(paramsOf(answer).get("code"), {}, basic("docs"));
+  same(Object.keys((await userInfo(got.access_token)).body), ["sub"], "by asking for claims");
+  const [path, query] = authorize({ client_id: "docs", scope: "openid" }).split("?");
+  const posted = await ann.send(`${path}?claims=${encodeURIComponent('{"userinfo":{"name":null}}')}`, { form: Object.fromEntries(new URLSearchParams(query)) });
+  const second = await exchange(paramsOf(posted).get("code"), {}, basic("docs"));
+  same(Object.keys((await userInfo(second.access_token)).body), ["sub"], "by asking in the address of a form");
+  same((await jwtVerify(got.id_token, await keys())).payload.email, undefined, "in the id token");
+  same((await get("/auth/.well-known/openid-configuration")).body.claims_parameter_supported, false, "announced");
+});
+
 step("signing out a device ends what apps got from it, except what works without", async () => {
   const mine = new Browser();
   await mine.signIn("Ann");
@@ -370,7 +446,7 @@ step("signing out a device ends what apps got from it, except what works without
 
 step("nothing else of Better Auth is open", async () => {
   const closed = ["sign-in/username", "sign-in/email", "sign-up/email", "sign-out", "get-session", "token", "update-user", "change-password", "list-sessions", "error", "ok",
-    "oauth2/register", "oauth2/consent", "oauth2/continue", "oauth2/create-client", "oauth2/get-clients", "oauth2/public-client", "oauth2/delete-client", "oauth2/get-consents",
+    "oauth2/introspect", "oauth2/register", "oauth2/consent", "oauth2/continue", "oauth2/create-client", "oauth2/get-clients", "oauth2/public-client", "oauth2/delete-client", "oauth2/get-consents",
     "admin/oauth2/create-client", "admin/oauth2/resources", "oauth2/authorize/", "oauth2/../sign-out", "OAUTH2/token", "constructor", "__proto__"];
   for (const path of closed) {
     for (const init of [{}, { json: {} }]) {
@@ -380,12 +456,26 @@ step("nothing else of Better Auth is open", async () => {
   }
   const errors = async () => (await Bun.file(`${dir}/log`).text()).split("Better Auth:").length - 1;
   const cookie = "better-auth.session_token.oauth_logout_confirmation=x";
-  for (let i = 0; i < 100; i++) await fetch(`${ISSUER}/oauth2/end-session/confirm`, { method: "POST", headers: { cookie } });
+  for (let i = 0; i < 100; i++) await fetch(`${ISSUER}/oauth2/end-session/confirm`, { method: "POST", headers: { cookie, origin: BOX } });
   same([await errors(), (await Bun.file(`${dir}/log`).text()).includes("Better Auth]")], [0, false], "errors that anyone can put in the log");
   const host = async (name: string) => (await fetch(`${BOX}/auth/.well-known/openid-configuration`, { headers: { host: name } })).status;
   same([await host("evil.example"), await host("localhost:8033")], [403, 200], "another name");
   const forwarded = await fetch(`${BOX}/auth/.well-known/openid-configuration`, { headers: { "x-forwarded-host": "evil.example", "x-forwarded-proto": "https" } });
   same(((await forwarded.json()) as { issuer: string }).issuer, ISSUER, "the address someone claims");
+});
+
+step("devices from before the box signed in to apps have to sign in again", async () => {
+  const mine = new Browser();
+  await mine.signIn("Ann");
+  for (const { name } of sql<{ name: string }>("select name from sqlite_master where type = 'table' and (name like 'oauth%' or name = 'jwks')")) sql(`drop table "${name}"`);
+  await restart();
+  same((await mine.api("session")).body.state, "signed-out", "it");
+  same(sql("select 1 from session"), [], "sessions");
+  await restart();
+  await ann.signIn("Ann");
+  await restart();
+  same((await ann.api("session")).body.state, "signed-in", "only once");
+  addApp("photos");
 });
 
 step("after a restore, without the box's secret, it makes new keys", async () => {

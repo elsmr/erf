@@ -2,6 +2,7 @@
 // so that the browser's rules for cookies count. 33-oauth.sh starts the server and this; SERVER is that server's directory.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -33,6 +34,41 @@ const app = http.createServer(async (request, response) => {
   } else response.writeHead(404).end();
 });
 await new Promise((resolve) => app.listen(9033, "127.0.0.1", resolve));
+
+/** The names a box has at home: at localhost, browsers send more about where something comes from. */
+const HOST = `${JSON.parse(readFileSync(`${process.env.SERVER}/etc/apps.json`)).hostName}.local`;
+const proxy = http.createServer((request, response) => {
+  const { port, pathname, search } = new URL(request.url);
+  const passed = http.request({ host: "127.0.0.1", port, path: pathname + search, method: request.method, headers: request.headers }, (answer) => {
+    response.writeHead(answer.statusCode, answer.rawHeaders);
+    answer.pipe(response);
+  });
+  request.pipe(passed.on("error", () => response.destroy()));
+});
+await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+
+async function checkSignOut(browser) {
+  const page = await (await browser.newContext({ proxy: { server: `http://127.0.0.1:${proxy.address().port}` } })).newPage();
+  const box = `http://${HOST}:8033`;
+  await page.goto(box);
+  await page.getByLabel("Your name", { exact: true }).fill("Ann");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Menu of Ann" }).waitFor();
+  await page.goto(`http://${HOST}:9033/none`);
+  await page.evaluate(async (url) => {
+    const asked = { mode: "no-cors", credentials: "include", headers: { accept: "text/html" } };
+    await fetch(url, asked);
+    await fetch(`${url}/confirm`, { ...asked, method: "POST", body: new URLSearchParams({ action: "confirm" }) });
+  }, `${box}/auth/oauth2/end-session`);
+  const state = () => page.evaluate(() => fetch("/api/session").then((answer) => answer.json()).then((body) => body.state));
+  await page.goto(box);
+  expect((await state()) === "signed-in", "an app on a port signs people out of the box");
+  await page.goto(`${box}/auth/oauth2/end-session`);
+  await Promise.all([page.waitForResponse(/confirm/), page.getByRole("button", { name: "Confirm logout" }).click()]);
+  await page.goto(box);
+  expect((await state()) === "signed-out", "confirming doesn't sign out");
+}
 
 async function check(browser) {
   const code = run("bun", join(process.env.SERVER, "server/erf.ts"), "claim-code").match(/[0-9A-Z]{4}-[0-9A-Z]{4}/)[0];
@@ -71,6 +107,8 @@ async function check(browser) {
   run("sqlite3", `${process.env.SERVER}/state/people.sqlite`, "update session set used = used - 86400");
   await stranger.goto(APP);
   await stranger.getByRole("heading", { name: "Photos of Ann" }).waitFor();
+
+  await checkSignOut(browser);
 }
 
 const name = process.argv[2];
@@ -84,4 +122,5 @@ try {
 } finally {
   await browser.close();
   app.close();
+  proxy.close();
 }
