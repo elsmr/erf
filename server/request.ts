@@ -122,7 +122,8 @@ export type NewPerson = { name: string; role?: string; expiresAt?: number | null
 /** `POST /api/people/<id>/change`. The name is what they sign in with. */
 export type PersonChange = Partial<NewPerson>;
 /**
- * `POST /api/people/<id>/invite`, also for a forgotten password. Works once, until then (Unix seconds). As a link, with the
+ * `POST /api/people/<id>/invite`, also for a forgotten password. Works once, until then (Unix seconds), or until their
+ * password, role or access changes. As a link, with the
  * code after the # so that no server or log gets to see it: http://<hostName>.local/#/invite/<code>
  */
 export type Invite = { code: string; until: number };
@@ -137,6 +138,14 @@ export type CodeInfo = { person: string | null };
 export type UseCode = { code: string; password: string; device: string; name?: string };
 /** `POST /api/password`. Signs out one's other devices. */
 export type NewPassword = { current: string; password: string };
+/** `POST /api/password/confirm`, after `password-needed`. Answers a Proof. */
+export type ConfirmPassword = { password: string };
+/**
+ * That someone just typed their password, for `seconds`. `POST /api/sign-in` and `/api/codes/use` answer one too. To be sent
+ * back as PROOF_HEADER, and kept in memory only: apps get to see the cookie, but not what is in the page.
+ */
+export type Proof = { proof: string; seconds: number };
+export const PROOF_HEADER = "x-erf-proof";
 /** For a page with words of its own. `wait` comes with `seconds`. */
 export type ErrorCode =
   | "access-ended"
@@ -145,6 +154,7 @@ export type ErrorCode =
   | "name-invalid"
   | "name-taken"
   | "password-long"
+  | "password-needed"
   | "password-short"
   | "wait"
   | "wrong-password";

@@ -33,9 +33,12 @@ export function newCode() {
   return { code: `${code.slice(0, 4)}-${code.slice(4)}`, hash: hashOf(code) };
 }
 
+/** What someone sent. Anything but text counts as nothing: turning it into text can throw. */
+export const textOf = (sent: unknown) => (typeof sent === "string" ? sent : "");
+
 /** Of a code as people type it. */
 export const hashOfTyped = (typed: unknown) =>
-  hashOf(String(typed).toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1"));
+  hashOf(textOf(typed).toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1"));
 
 // --- limits; in memory, as only root can restart this ---
 
@@ -44,7 +47,7 @@ const DAY = 24 * 60 * MINUTE;
 const FREE_TRIES = 5;
 const MAX_WAIT = 15 * MINUTE;
 // A minute, for whoever keeps taking new addresses. At that rate, guessing a code within the 30 days one can last has a
-// chance of 1 in 400,000. Each kind has its own, so that one can't keep out who uses the other.
+// chance of 1 in 400,000.
 const MAX_TOTAL = 60;
 
 type Kind = "code" | "password";
@@ -52,20 +55,42 @@ type Kind = "code" | "password";
 export type Counted = { key: string; label: string };
 
 const wrong = new Map<string, { count: number; until: number; last: number; isLogged: boolean }>();
-const recent: Record<Kind, number[]> = { code: [], password: [] };
-const loggedTotal: Record<Kind, number> = { code: -MINUTE, password: -MINUTE };
+const recent = new Map<string, number[]>();
+const loggedTotals = new Map<string, number>();
 
-const refuse = (until: number, now: number) => {
+function lastMinute(key: string) {
+  const times = (recent.get(key) ?? []).filter((time) => performance.now() - time < MINUTE);
+  if (times.length > 0) recent.set(key, times);
+  else recent.delete(key);
+  return times;
+}
+
+const refuse = (kind: Kind, until: number, now: number) => {
   const seconds = Math.ceil((until - now) / 1000);
   const time = seconds > 60 ? `${Math.ceil(seconds / 60)} minutes` : "a minute";
-  return new Refused(429, `Too many tries. Wait ${time}, then try again`, "wait", seconds);
+  const orElse = kind === "password" ? ". Or ask an Admin for an invite link" : "";
+  return new Refused(429, `Too many tries. Wait ${time}, then try again${orElse}`, "wait", seconds);
 };
+
+/** Of all together with that key, whether right or wrong. For the log, `label` goes with it. */
+export function limitPerMinute(kind: Kind, key: string, max: number, label: string) {
+  const [now, times] = [performance.now(), lastMinute(key)];
+  if (times.length < max) return;
+  if (now - (loggedTotals.get(key) ?? -MINUTE) >= MINUTE) {
+    console.warn(`too many tries with a ${kind}, ${label}`);
+    loggedTotals.set(key, now);
+  }
+  throw refuse(kind, times[0]! + MINUTE, now);
+}
+
+export const countInMinute = (key: string) => void recent.set(key, [...lastMinute(key), performance.now()]);
 
 /**
  * Counts a try as wrong before it is known to be, or many at once would all get through. The answer takes it back, for a
  * right one: `forget` as a whole, the others only for this try, as whoever guesses may have an account here as well.
+ * `total`: whose tries count together. People who are known have their own, so that nobody else can use it up.
  */
-export function countTry(kind: Kind, counted: Counted[], forget?: Counted): () => void {
+export function countTry(kind: Kind, counted: Counted[], forget?: Counted, total: Counted = { key: kind, label: "from all devices together" }): () => void {
   const now = performance.now();
   for (const [key, { last }] of wrong) if (now - last > DAY) wrong.delete(key);
   for (const { key, label } of counted) {
@@ -73,16 +98,11 @@ export function countTry(kind: Kind, counted: Counted[], forget?: Counted): () =
     if (!before || before.until <= now) continue;
     if (!before.isLogged) console.warn(`${before.count} wrong tries with a ${kind} ${label}; it has to wait`);
     wrong.set(key, { ...before, isLogged: true });
-    throw refuse(before.until, now);
+    throw refuse(kind, before.until, now);
   }
 
-  recent[kind] = recent[kind].filter((time) => now - time < MINUTE);
-  if (recent[kind].length >= MAX_TOTAL) {
-    if (now - loggedTotal[kind] > MINUTE) console.warn(`too many tries with a ${kind}, from all devices together`);
-    loggedTotal[kind] = now;
-    throw refuse(recent[kind][0]! + MINUTE, now);
-  }
-  recent[kind].push(now);
+  limitPerMinute(kind, total.key, MAX_TOTAL, total.label);
+  recent.set(total.key, [...lastMinute(total.key), now]);
 
   for (const { key } of counted) {
     const count = (wrong.get(key)?.count ?? 0) + 1;
@@ -90,6 +110,7 @@ export function countTry(kind: Kind, counted: Counted[], forget?: Counted): () =
     wrong.set(key, { count, until: now + wait, last: now, isLogged: false });
   }
   return () => {
+    recent.set(total.key, lastMinute(total.key).filter((time) => time !== now));
     for (const { key } of counted) {
       const after = wrong.get(key);
       if (!after || key === forget?.key || after.count <= 1) wrong.delete(key);
@@ -99,7 +120,9 @@ export function countTry(kind: Kind, counted: Counted[], forget?: Counted): () =
   };
 }
 
-export const forgetTries = () => wrong.clear();
+export function forgetTries() {
+  for (const map of [wrong, recent, loggedTotals]) map.clear();
+}
 
 // --- where a request is from ---
 

@@ -111,7 +111,7 @@ for name in erf.local $(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d
 done
 ! grep -qi refresh <<<"$page" || fail "the page for other names leaves by itself"
 ! curl -s localhost/ | grep -q "<title>" || fail "the page has a title before it knows the box's name"
-code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: http://evil.example" -H "Access-Control-Request-Headers: x-erf" localhost/api/apps/jackett/install); [ $code = 401 ] || fail "preflight returned $code"
+code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: http://evil.example" -H "Access-Control-Request-Headers: x-erf" localhost/api/apps/jackett/install); [ $code = 405 ] || fail "preflight returned $code"
 code=$(curl -s -o /dev/null -w "%{http_code}" --path-as-is localhost/../../etc/passwd); [ $code = 404 ] || fail "path traversal returned $code"
 ! curl -sI localhost/ | grep -qi "^access-control" || fail "CORS headers"
 curl -sI localhost/ | grep -qi "^content-security-policy: default-src 'none'" || fail "no CSP on the page"

@@ -7,7 +7,11 @@
   ...
 }:
 let
-  erf = pkgs.writeShellScriptBin "erf" ''exec ${lib.getExe pkgs.bun} --no-install ${../server}/erf.ts "$@"'';
+  erf = pkgs.writeShellScriptBin "erf" ''
+    # Bun runs what a bunfig.toml in the current folder says, and an app can write one in its own.
+    cd /
+    exec ${lib.getExe pkgs.bun} --no-install ${../server}/erf.ts "$@"
+  '';
 
   # agetty passes on what was typed as the user name.
   login = pkgs.writeShellScript "erf-login" ''

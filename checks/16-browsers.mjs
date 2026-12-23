@@ -47,11 +47,16 @@ async function check(browser) {
   // What a page asks for, for the box to see: the code has to stay in the page until it is used.
   const asked = [];
   phone.on("request", (request) => asked.push(request.url()));
-  const link = await mum.evaluate(() =>
-    fetch("/api/people/add", { method: "POST", headers: { "x-erf": "1", "content-type": "application/json" }, body: '{"name":"Sam"}' })
-      .then((response) => response.json())
-      .then(({ code }) => `/#/invite/${code}`),
-  );
+  const link = await mum.evaluate(async (password) => {
+    const post = (path, body, proof = "") =>
+      fetch(`/api/${path}`, {
+        method: "POST",
+        headers: { "x-erf": "1", "x-erf-proof": proof, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }).then((response) => response.json());
+    const { proof } = await post("password/confirm", { password });
+    return `/#/invite/${(await post("people/add", { name: "Sam" }, proof)).code}`;
+  }, PASSWORD);
   await phone.goto(URL + link);
   await phone.getByLabel("Choose a password").waitFor();
   expect((await phone.getByLabel("Name", { exact: true }).inputValue()) === "Sam", "the page doesn't say whose invite it is");

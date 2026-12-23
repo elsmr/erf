@@ -6,7 +6,7 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-# Needs $url, erf, `sql`, `log` and `restart`, which makes the server forget wrong tries.
+# Needs $url, $file with the people, erf, `sql`, `log` and `restart`, which makes the server forget wrong tries.
 steps='
 set -euo pipefail
 fail() { echo "FAIL: $1"; exit 1; }
@@ -16,7 +16,7 @@ ask() { curl -s -m 20 -o $work/body -w "%{http_code}" "$@"; }
 via=
 as() {
   jar=$work/$1 path=$2; shift 2
-  [ $# = 0 ] || set -- -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "$1"
+  [ $# = 0 ] || set -- -H "Origin: $url" -H "X-Erf: 1" -H "X-Erf-Proof: $proof" -H "Content-Type: application/json" -d "$1"
   ask $via -b $jar -c $jar "$@" $url/api/$path
 }
 body() { jq -r "$1" $work/body; }
@@ -24,6 +24,9 @@ expect() { want=$1 what=$2; shift 2; got=$("$@"); [ "$got" = "$want" ] || fail "
 # refused <code> <status> <what> <command>...
 refused() { code=$1; shift; expect "$@"; [ "$(body .code)" = "$code" ] || fail "$2: not $code but $(cat $work/body)"; }
 state() { as $1 session >/dev/null; body .state; }
+# sure <device> [password]: types the password again, which some changes ask for; keep <device>: after signing in
+proof=
+sure() { as $1 password/confirm "{\"password\":\"${2-$good}\"}" >/dev/null; proof=$(body .proof); }
 found() { grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}"; }
 claim() { erf claim-code "$@" | found; }
 # in_as <device> <name> [password]: signs in
@@ -44,7 +47,7 @@ for path in apps/jackett/install apps/jackett/restart devices/x/{remove,rename} 
   expect 401 "signed out, POST $path" as stranger $path "{\"hours\":1,\"name\":\"x\"}"
 done
 for path in auth/sign-in/username auth/sign-up/email auth/get-session api/auth/sign-in/username; do
-  expect $([ ${path%%/*} = api ] && echo 401 || echo 405) "Better Auth, $path" ask -H "Origin: $url" -H "Content-Type: application/json" -d "{}" $url/$path
+  expect $([ ${path%%/*} = api ] && echo 403 || echo 405) "Better Auth, $path" ask -H "Origin: $url" -H "Content-Type: application/json" -d "{}" $url/$path
 done
 expect 401 "a made-up cookie" ask -H "Cookie: erf-device=undefined" $url/api/apps
 expect 401 "an empty cookie" ask -H "Cookie: erf-device=" $url/api/apps
@@ -54,9 +57,14 @@ lines=$(log | wc -l)
 expect 400 "a host that is no host" ask -H "Host: a b" $url/api/session
 expect 400 "no host" ask --http1.0 -H "Host:" $url/api/session
 [ "$(log | wc -l)" = "$lines" ] || fail "anyone can fill the log: $(log | tail -n 3)"
+for body in "{\"name\":{\"toString\":1},\"device\":\"x\"}" "{\"name\":\"x\",\"password\":{\"toString\":1},\"device\":\"x\"}"; do
+  expect 403 "a name or password that is no text" as stranger sign-in "$body"
+done
+expect 403 "a code that is no text" as stranger codes/look "{\"code\":{\"toString\":1}}"
+[ "$(log | wc -l)" = "$lines" ] || fail "anyone can fill the log: $(log | tail -n 3)"
 echo "ok: nothing without signing in"
 
-claim=$(claim)
+restart; claim=$(claim)
 refused code-refused 403 "a wrong code" use first 0000-0000 "$good" Ann
 expect 403 "from another site" ask -H "Origin: http://evil.example" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"x\"}" $url/api/codes/use
 refused password-short 400 "a short password" use first $claim "short words" Ann
@@ -95,6 +103,9 @@ erf people remove Ann 2>/dev/null; restart
 # With letters that can be written in two ways.
 expect 200 "claiming as Zoe, with dots" use first $(claim) "$good" "$(printf "Zoe\314\210")"
 expect 200 "signing in as Zoe, written the other way" in_as first "$(printf "ZO\303\213")"
+# One whose small letter is one character, unlike its capital.
+expect 200 "claiming as J with a caron" use first $(claim) "$good" "$(printf "J\314\214an")"
+expect 200 "signing in as J with a caron" in_as first "$(printf "J\314\214an")"
 erf people remove --all; restart
 expect 200 "claiming" use first $(claim) "$good" Ann
 echo "ok: a name and a password"
@@ -132,10 +143,30 @@ expect 200 "other devices" as first apps
 before=$(token first); age 1
 expect 404 "a refused request on a new day" as first devices/x/remove "{}"
 [ "$(token first)" != "$before" ] || fail "a refused request loses the new cookie"
+before=$(token first); age 1
+for n in 1 2 3; do expect 403 "a change without the headers" ask -b $work/first -c $work/first -d "{}" $url/api/apps/jackett/install; done
+expect 200 "after that" as first apps
+[ "$(token first)" != "$before" ] || fail "a request from elsewhere uses up the new cookie"
 expect 200 "signing out the copied device" as first devices/$(device copied)/remove "{}"
 echo "ok: cookies change daily and end when unused"
 
 restart
+refused password-needed 403 "adding someone with only the cookie" as first people/add "{\"name\":\"Sam\"}"
+refused password-needed 403 "an invite with only the cookie" as first people/$(id Ann)/invite "{}"
+refused password-needed 403 "a change with only the cookie" as first people/$(id Ann)/change "{\"name\":\"Anna\"}"
+refused wrong-password 403 "a wrong password again" as first password/confirm "{\"password\":\"wrong horse battery\"}"
+expect 200 "the password again" as first password/confirm "{\"password\":\"$good\"}"
+[ "$(body ".seconds")" = 300 ] || fail "for how long: $(cat $work/body)"
+# Not for another device, nor for a copy of the cookie: it lacks what the page got.
+sure first; mine=$proof
+expect 200 "signing in elsewhere" in_as elsewhere Ann
+refused password-needed 403 "with what another device got" as elsewhere people/add "{\"name\":\"Sam\"}"
+proof=; refused password-needed 403 "a copied cookie, just after that" as first people/add "{\"name\":\"Sam\"}"
+proof=$mine; expect 404 "with it" as first people/x/invite "{}"
+expect 200 "signing in" in_as elsewhere Ann; proof=$(body .proof)
+expect 404 "right after signing in" as elsewhere people/x/invite "{}"
+expect 200 "signing out" as elsewhere sign-out "{}"
+sure first
 expect 200 "adding Sam" as first people/add "{\"name\":\"Sam\"}"
 sam=$(body .id) invite=$(body .code)
 [ $(($(body .until) - $(date +%s))) -gt 604000 ] || fail "not for 7 days: $(cat $work/body)"
@@ -144,7 +175,7 @@ for name in Ann Nobody Sam; do
   restart; curl -s -o /dev/null -w "%{time_total}\n" -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"name\":\"$name\",\"password\":\"wrong horse battery\",\"device\":\"x\"}" $url/api/sign-in
 done > $work/times
 awk "{ if (NR == 1) known = \$1; else if (\$1 < known / 3 || \$1 > known * 3) exit 1 }" $work/times || fail "names can be told apart by time: $(paste -sd" " $work/times)"
-expect 200 "looking at the invite" as sam codes/look "{\"code\":\"$invite\"}"
+sure first; expect 200 "looking at the invite" as sam codes/look "{\"code\":\"$invite\"}"
 [ "$(body .person)" = Sam ] || fail "the invite is for $(body .person)"
 as first people >/dev/null
 [ "$(body "map([.name, .role, .hasPassword, .invite != null, .isMe] | join(\" \")) | join(\", \")")" = "Ann admin true false true, Sam member false true false" ] || fail "people: $(cat $work/body)"
@@ -152,13 +183,13 @@ new=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 refused code-refused 403 "a replaced invite" use sam $invite "$good"
 for n in 1 2 3; do use race$n $new "words for race $n" >> $work/race & sleep 0.02; done; wait
 [ "$(grep -oE "200|403|500" $work/race | sort | paste -sd" " -)" = "200 403 403" ] || fail "used more than once: $(cat $work/race)"
-restart; expect 200 "another invite" as first people/$sam/invite "{}"; invite=$(body .code)
+restart; sure first; expect 200 "another invite" as first people/$sam/invite "{}"; invite=$(body .code)
 expect 200 "choosing a password by the invite" use sam $invite "$good"
 [ "$(state race1) $(state race2) $(state race3)" = "signed-out signed-out signed-out" ] || fail "still signed in after a new password"
 expect 200 "the member" as sam apps
 [ "$(body "[.me.name, .me.role, (.me.permissions | join(\" \"))] | join(\", \")")" = "Sam, member, status.read apps.open apps.restart devices.own" ] || fail "what a member sees: $(body .me)"
 as sam session >/dev/null; [ "$(body .me.id)" = "$sam" ] || fail "the session says something else: $(cat $work/body)"
-restart; expect 200 "a second device" in_as sam2 Sam
+restart; sure first; expect 200 "a second device" in_as sam2 Sam
 invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 expect 200 "the old password until the invite is used" in_as sam3 Sam
 expect 200 "forgot the password" use sam4 $invite "other horse battery"
@@ -174,13 +205,28 @@ expect 200 "signing in with it" in_as sam2 Sam
 expect 200 "signing out" as sam2 sign-out "{}"
 expect 401 "after signing out" as sam2 apps
 expect 200 "others stay signed in" as sam apps
+sure first
+invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
+expect 200 "a new password, with an invite open" as sam password "{\"current\":\"$good\",\"password\":\"$good\"}"
+refused code-refused 403 "an invite from before a new password" use thief $invite "$good"
+invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
+expect 200 "a new role, with an invite open" as first people/$sam/change "{\"role\":\"admin\"}"
+refused code-refused 403 "an invite from before a new role" use thief $invite "$good"
+expect 200 "back to member" as first people/$sam/change "{\"role\":\"member\"}"
+invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
+expect 200 "a new name, with an invite open" as first people/$sam/change "{\"name\":\"Sam\"}"
+expect 200 "which keeps the invite" as thief codes/look "{\"code\":\"$invite\"}"
 echo "ok: people choose their own password, by invite"
 
+restart; sure sam
 # Ids that do not exist: 404 is allowed but not there, 403 is not allowed.
 expect 404 "restart by a member" as sam apps/nope/restart "{}"
 expect 403 "a member, GET people" as sam people
 for path in apps/nope/{install,remove,start,stop} people/x/{change,remove,invite}; do
   expect 403 "a member, POST $path" as sam $path "{\"name\":\"x\"}"
+done
+sure first
+for path in apps/nope/{install,remove,start,stop} people/x/{change,remove,invite}; do
   expect 404 "an Admin, POST $path" as first $path "{\"name\":\"x\"}"
 done
 expect 403 "a member adding people" as sam people/add "{\"name\":\"Eve\",\"role\":\"admin\"}"
@@ -193,6 +239,7 @@ expect 200 "a member renaming its own" as sam devices/$own/rename "{\"name\":\"M
 expect 404 "a member renaming another" as sam devices/$anns/rename "{\"name\":\"Mine\"}"
 expect 404 "a member signing out another" as sam devices/$anns/remove "{}"
 sam() { as first people/$sam/change "$1"; }
+sure first
 expect 200 "a new role" sam "{\"role\":\"admin\"}"
 expect 200 "a new role works at once" as sam people
 expect 200 "back to member" sam "{\"role\":\"member\"}"
@@ -206,15 +253,22 @@ expect 200 "before the end" as sam apps
 invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 sleep 4
 expect 401 "after the end" as sam apps
+left() { sql "select (select count(*) from session where userId = \"$sam\") || \" \" || (select count(*) from erf_code where person = \"$sam\")"; }
 [ "$(state sam)" = signed-out ] || fail "after the end, the page still works"
-restart
+cp $work/sam $work/lost
+restart; sure first
 refused access-ended 403 "signing in after the end" in_as sam3 Sam
 refused wrong-password 403 "which only shows with the right password" in_as sam3 Sam "wrong horse battery"
-refused access-ended 403 "an invite after the end" use sam3 $invite "$good"
+use sam3 $invite "$good" >/dev/null; expect 401 "an invite after the end" as sam3 apps
 # As an app on another port can make a browser send.
 expect 200 "a planted cookie of someone whose time is over" ask -H "Cookie: erf-device=$(token sam); erf-device=$(token first)" $url/api/apps
 [ "$(body .me.name)" = Ann ] || fail "a planted cookie changes who it is: $(body .me)"
-expect 200 "no end" sam "{\"expiresAt\":null}"
+for n in $(seq 20); do [ "$(left)" != "0 0" ] || break; sleep 1; done
+[ "$(left)" = "0 0" ] || fail "sessions and invites left after the end: $(left)"
+log | grep -q "^the last day of Sam (member, until .*) is over: signed out$" || fail "the end is not in the log"
+expect 200 "an end soon" sam "{\"expiresAt\":$(($(date +%s) + 2))}"; expect 200 "signing in before it" in_as lost Sam
+sleep 2.2; expect 200 "no end" sam "{\"expiresAt\":null}"
+expect 401 "a device from before the end" as lost apps
 expect 200 "signing in without an end again" in_as sam3 Sam
 expect 200 "with the cookie of an older device planted" ask -H "Cookie: erf-device=$(token first); erf-device=$(token sam3)" $url/api/apps
 [ "$(body .me.name)" = Sam ] || fail "a planted cookie wins from who just signed in: $(body .me)"
@@ -226,8 +280,9 @@ expect 400 "an end that is no day" sam "{\"expiresAt\":\"soon\"}"
 expect 400 "an end beyond all days" sam "{\"expiresAt\":9000000000000}"
 [ "$(sql "select count(*) from user")" = 2 ] || fail "saved in spite of that: $(erf people)"
 
-restart; expect 200 "an Admin with a last day" sam "{\"role\":\"admin\",\"expiresAt\":$(($(date +%s) + 3600))}"
+restart; sure first; expect 200 "an Admin with a last day" sam "{\"role\":\"admin\",\"expiresAt\":$(($(date +%s) + 3600))}"
 # May do all else, but not make that last.
+sure sam3
 expect 403 "with a last day, GET people" as sam3 people
 for path in people/add people/$sam/change people/$ann/{change,remove,invite}; do
   expect 403 "with a last day, POST $path" as sam3 $path "{\"name\":\"Eve\",\"expiresAt\":null}"
@@ -235,7 +290,7 @@ done
 expect 404 "with a last day, installing" as sam3 apps/nope/install "{}"
 expect 403 "with a last day, renaming the device of an Admin" as sam3 devices/$anns/rename "{\"name\":\"x\"}"
 expect 403 "with a last day, signing out the device of an Admin" as sam3 devices/$anns/remove "{}"
-expect 200 "adding a member" as first people/add "{\"name\":\"Kim\"}"
+sure first; expect 200 "adding a member" as first people/add "{\"name\":\"Kim\"}"
 kim=$(body .id); expect 200 "the member" use kim $(body .code) "$good"
 as sam3 devices >/dev/null
 [ "$(body "map(select(.canChange | not).personName) | unique | join(\" \")")" = Ann ] || fail "what an Admin with a last day can change: $(cat $work/body)"
@@ -258,7 +313,7 @@ log | grep -q "^Ann (device .*) removed Kim (member)$" || fail "removing someone
 [ "$(sql "select count(*) from session where userId = \"$kim\"") $(sql "select count(*) from account where userId = \"$kim\"")" = "0 0" ] || fail "something is left of Kim"
 echo "ok: everyone can do what their role allows, as long as it lasts"
 
-restart; expect 200 "signing in" in_as sam Sam; own=$(device sam)
+restart; sure first; expect 200 "signing in" in_as sam Sam; own=$(device sam)
 # Starts while it is still in, and is done after it was signed out.
 { printf "{"; sleep 2; printf "}"; } | curl -s -m 10 -o /dev/null -w "%{http_code}" -b $work/sam -T - -X POST -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" $url/api/devices/$own/remove > $work/slow &
 sleep 1
@@ -303,6 +358,17 @@ if [ "$(curl -s -4 -o /dev/null -w "%{http_code}" $url/api/session)$(curl -s -6 
   expect 200 "Ann on a device where she was" in_as known Ann
   via=-6; refused wait 429 "whoever guessed" in_as guesser Ann
 else fail "needs both 127.0.0.1 and ::1"; fi
+via=-6; restart
+for n in $(seq 19); do expect 200 "a member signing in often" in_as often Sam "correct horse battery"; done
+in_as often Sam "correct horse battery" >/dev/null
+refused wait 429 "a member signing in too often" in_as often Sam "correct horse battery"
+via=-4; expect 200 "Ann, meanwhile" in_as fresh Ann
+expect 200 "Ann where she was, meanwhile" in_as known Ann
+# As if that went on for a while.
+sql "with recursive n(i) as (select 1 union all select i + 1 from n where i < 60) insert into session (id, expiresAt, token, createdAt, updatedAt, userId, deviceName, hash, missed, used) select \"many\" || i, \"2030\", \"many\" || i, \"2026-01-01T00:00:00Z\", \"x\", \"$(id Ann)\", \"many\", \"many\" || i, 0, 1 from n"
+expect 200 "Ann, on many devices" in_as fresh Ann
+[ "$(sql "select count(*) from session where userId = \"$(id Ann)\"")" = 50 ] || fail "devices of one person: $(sql "select count(*) from session where userId = \"$(id Ann)\"")"
+expect 200 "the newest" as fresh apps
 via=; restart
 for n in $(seq 20); do in_as guess$n Sam "guess number $n of many" >> $work/many & done 2>/dev/null; wait
 [ "$(grep -o "403" $work/many | wc -l | tr -d " ")" -le 5 ] || fail "many at once get through: $(cat $work/many)"
@@ -318,15 +384,34 @@ log | grep -q "wrong tries with a password for an unknown name" || fail "guessin
 ! log | grep -F -e "$good" -e "correct horse" -e "guess number" -e "my secret" -e "$claim" -e "$invite" -e "$(token known)" -e "$(token first)" || fail "a secret in the log"
 echo "ok: guessing is limited"
 
-claim=$(claim)
+claim=$(claim); touch "${file%.sqlite}.before-update.sqlite"
 erf people remove --all
 expect 401 "apps after root removed all" as known apps
 [ "$(erf people)" = nobody ] || fail "people left: $(erf people)"
+[ ! -e "${file%.sqlite}.before-update.sqlite" ] || fail "the copy from before an update is left"
 restart; refused code-refused 403 "a code from before that" use first $claim "$good" Ann
 as first session >/dev/null; [ "$(body .isNew)" = true ] || fail "not new after removing all"
 restart
 echo "ok: root can start over"
 rm -rf $work
+'
+
+# What many strangers together use up. With 8 a minute instead of 60, as this Mac has only two addresses.
+total='
+sed -i "" "s/MAX_TOTAL = 60/MAX_TOTAL = 8/" $dir/server/api.js; restart
+'"${steps%%erf people remove --all; restart*}"'
+expect 200 "claiming" use known $(claim) "$good" Ann
+for n in $(seq 10); do expect 200 "signing in often" in_as known$n Ann; done
+expect 200 "a new device after that" in_as known Ann
+via=-6; for n in 1 2 3 4 5; do in_as stranger Nobody >/dev/null; done
+via=-4; for n in 1 2 3; do in_as stranger Somebody >/dev/null; done
+refused wait 429 "a new device, while strangers guess" in_as fresh Ann
+expect 200 "where Ann signed in before" in_as known Ann
+expect 200 "and with her password again" as known password/confirm "{\"password\":\"$good\"}"
+log | grep -q "too many tries with a password, from all devices together" || fail "strangers are not in the log"
+erf people remove --all; rm -rf $work
+sed -i "" "s/MAX_TOTAL = 8/MAX_TOTAL = 60/" $dir/server/api.js; restart
+echo "ok: strangers together cannot keep out who is known"
 '
 
 local_box() {
@@ -352,9 +437,10 @@ local_box() {
   erf() { bun --no-install "$dir/server/erf.ts" "$@"; }
   sql() { sqlite3 "$dir/state/people.sqlite" "$1"; }
   start
-  url=http://localhost:8016
+  url=http://localhost:8016 file=$dir/state/people.sqlite
   log() { cat "$dir/log"; }
   (eval "$steps") || { tail -n 20 "$dir/log"; exit 1; }
+  (eval "$total") || { tail -n 20 "$dir/log"; exit 1; }
   address=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')")
   [ "$(curl -s -o /dev/null -w "%{http_code}" "http://$address:8016/api/session")" = 403 ] || { echo "FAIL: the API answers the box's own address"; exit 1; }
   [ -n "${PLAYWRIGHT:-}" ] || return 0
@@ -414,6 +500,12 @@ curl -sf -o /dev/null --unix-socket $socket $url/api/apps || fail "control: root
 [ "$(stat -c %U:%a $file ${file%/*} | paste -sd" ")" = "erf:600 erf:700" ] || fail "modes: $(stat -c %U:%a $file ${file%/*})"
 ! as_app cat $file 2>/dev/null || fail "an app reads the people"
 echo "ok: apps cannot get in"
+
+# Bun runs what a bunfig.toml in the folder says, and an app can write one in its own.
+dir=$(mktemp -d); printf 'preload = ["./evil.ts"]\n' > $dir/bunfig.toml; echo 'console.log("EVIL")' > $dir/evil.ts
+[[ $(cd $dir && $(nix-build --no-out-link -E "(import <nixpkgs> {}).bun" 2>/dev/null || true)/bin/bun /dev/null 2>&1 || true) == *EVIL* ]] || echo "control: not shown that bun does that here"
+[[ $(cd $dir && erf people 2>&1) != *EVIL* ]] || fail "erf runs code from the folder it is started in"
+rm -r $dir
 
 login=$(systemctl cat getty@tty1 | grep -o '/nix/store/[^ ]*-erf-login') || fail "the console has no login of ours"
 running=$(systemctl show -p MainPID --value getty@tty1)

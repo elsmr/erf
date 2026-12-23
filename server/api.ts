@@ -16,7 +16,9 @@ import {
   changePassword,
   changePerson,
   claimCode,
+  confirm,
   invite,
+  isConfirmed,
   listDevices,
   listPeople,
   lookAtCode,
@@ -324,7 +326,8 @@ const withCookies = (response: Response, cookies: string[]) => {
 const refusal = ({ message, status, code, seconds }: Refused) => json({ error: message, code, seconds }, status);
 
 type Call = { caller: Caller; id: string; body: Record<string, unknown> };
-type Route = { needs: Permission; run: (call: Call) => unknown };
+/** `asksPassword`: for what would let whoever has a copy of the cookie stay. */
+type Route = { needs: Permission; asksPassword?: true; run: (call: Call) => unknown };
 
 /** Anything here answers with JSON: a Response, or what goes in one. */
 const ROUTES: Record<string, Route> = {
@@ -335,9 +338,9 @@ const ROUTES: Record<string, Route> = {
   "POST apps/:id/install": { needs: "apps.install", run: ({ id }) => change(id, "install") },
   "POST apps/:id/remove": { needs: "apps.remove", run: ({ id }) => change(id, "remove") },
   "GET people": { needs: "people.manage", run: ({ caller }) => listPeople(caller) },
-  "POST people/add": { needs: "people.manage", run: ({ body, caller }) => addPerson(body, caller) },
-  "POST people/:id/invite": { needs: "people.manage", run: ({ id, caller }) => invite(id, caller) },
-  "POST people/:id/change": { needs: "people.manage", run: ({ id, body, caller }) => changePerson(id, body, caller) },
+  "POST people/add": { needs: "people.manage", asksPassword: true, run: ({ body, caller }) => addPerson(body, caller) },
+  "POST people/:id/invite": { needs: "people.manage", asksPassword: true, run: ({ id, caller }) => invite(id, caller) },
+  "POST people/:id/change": { needs: "people.manage", asksPassword: true, run: ({ id, body, caller }) => changePerson(id, body, caller) },
   "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
   "GET devices": { needs: "devices.own", run: ({ caller }) => listDevices(caller) },
   "POST devices/:id/rename": { needs: "devices.own", run: ({ id, body, caller }) => renameDevice(id, parseName(body.name), caller) },
@@ -363,16 +366,18 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   const sent: unknown = request.method === "POST" ? await request.json().catch(() => null) : null;
   const body = (typeof sent === "object" && sent !== null ? sent : {}) as Record<string, unknown>;
 
-  const secure = url.protocol === "https:";
-  const { caller, cookies } = client.isAdmin ? { caller: "root" as const, cookies: [] } : callerOf(request, secure);
   const method = request.method === "HEAD" ? "GET" : request.method;
-  const name = `${method} ${url.pathname}`;
-  if (!caller && !PUBLIC.includes(name)) return json({ error: "this device is not signed in" }, 401);
   if (method !== "GET" && method !== "POST") return json({ error: "method not allowed" }, 405);
+  // Before that as well: a request from elsewhere must not use up the day's new cookie.
   if (method === "POST" && !client.isAdmin && !isFromDashboard(request, url)) return json({ error: "not allowed" }, 403);
 
+  const secure = url.protocol === "https:";
+  const { caller, cookies } = client.isAdmin ? { caller: "root" as const, cookies: [] } : callerOf(request, secure);
+  const name = `${method} ${url.pathname}`;
+  if (!caller && !PUBLIC.includes(name)) return json({ error: "this device is not signed in" }, 401);
+
   const place = { request, address: client.isAdmin ? "root" : client.address, secure };
-  const signedIn = ({ cookies }: SignedIn) => withCookies(json({}), cookies);
+  const signedIn = ({ cookies, proof }: SignedIn) => withCookies(json(proof), cookies);
   const answer = async () => {
     switch (name) {
       case "GET /api/session":
@@ -384,7 +389,7 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
       case "POST /api/codes/use":
         return signedIn(await useCode(body, place));
       default:
-        return caller ? answerTo(method, url, body, caller, secure) : json({ error: "not found" }, 404);
+        return caller ? answerTo(method, request, url, body, caller, secure) : json({ error: "not found" }, 404);
     }
   };
   // A refusal has to bring the new cookie along as well.
@@ -397,7 +402,14 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
 }
 
 /** Someone who is signed in, or root. */
-async function answerTo(method: string, url: URL, body: Record<string, unknown>, caller: Caller, secure: boolean): Promise<Response> {
+async function answerTo(
+  method: string,
+  request: Request,
+  url: URL,
+  body: Record<string, unknown>,
+  caller: Caller,
+  secure: boolean,
+): Promise<Response> {
   const name = `${method} ${url.pathname}`;
   if (caller === "root") {
     const hours = Number(body.hours);
@@ -412,11 +424,13 @@ async function answerTo(method: string, url: URL, body: Record<string, unknown>,
       await changePassword(caller, body);
       return json({});
     }
+    if (name === "POST /api/password/confirm") return json(await confirm(caller, body));
   }
 
   const found = findRoute(method, url.pathname.split("/").slice(2));
   if (!found) return json({ error: "not found" }, 404);
   if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an Admin" }, 403);
+  if (found.route.asksPassword && !isConfirmed(caller, request)) throw new Refused(403, "Type your password first", "password-needed");
   const result = await found.route.run({ caller, id: found.id, body });
   return result instanceof Response ? result : json(result ?? {});
 }
