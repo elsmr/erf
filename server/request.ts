@@ -95,10 +95,10 @@ export const ROLES: Record<string, readonly Permission[]> = {
   member: ["status.read", "apps.open", "apps.restart", "devices.own"],
 };
 /**
- * Not for who has an end date. With `people.manage` they could move the date, or let themselves in as someone else; and
- * what they open to everyone would stay open after they are gone.
+ * Not for who has an end date. With `people.manage` they could move the date, or let themselves in as someone else; what
+ * they open to everyone would stay open after they are gone, and they would still have the recovery code.
  */
-const LASTING: readonly Permission[] = ["people.manage", "network.public"];
+const LASTING: readonly Permission[] = ["people.manage", "network.public", "backups.code"];
 export const permissionsOf = ({ role, expiresAt }: { role: string; expiresAt: number | null }) =>
   (ROLES[role] ?? []).filter((permission) => expiresAt === null || !LASTING.includes(permission));
 
@@ -132,7 +132,8 @@ export type JoinStatus = { state: "waiting" | "paired" | "refused" };
 export type JoinInfo = { code: string; name: string };
 /**
  * One in `GET /api/devices`: one's own, or everyone's with `devices.manage`. `person`: the id. `added` and `used`: Unix
- * seconds; `used` is right to the day. `isLast`: without it, nobody is left who can let devices in.
+ * seconds; `used` is right to the day. `isLast`: without it, nobody is left who can let devices in. `canChange`: rename
+ * and remove; not an admin's device by someone with an end date.
  */
 export type DeviceInfo = {
   id: string;
@@ -143,6 +144,7 @@ export type DeviceInfo = {
   used: number;
   current: boolean;
   isLast: boolean;
+  canChange: boolean;
 };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;

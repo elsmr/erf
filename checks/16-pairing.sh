@@ -86,6 +86,23 @@ age 399; expect 200 "after 399 days" as first apps
 cp $work/first $work/late; age 401
 expect 401 "after 401 days" as late apps
 age -401
+
+# A copy that always comes first and throws the new cookie away, so that the one it has stays the older of the two.
+restart; claim=$(code)
+expect 200 "claim" as copied claim "{\"code\":\"$claim\",\"name\":\"Copied\",\"person\":\"Ann\"}"
+copy=$(token copied)
+for day in 1 2 3; do
+  age 1; expect 200 "a copy that comes first, day $day" ask -H "Cookie: erf-device=$copy" $url/api/apps
+done
+age 1; ask -H "Cookie: erf-device=$copy" $url/api/apps >/dev/null
+expect 401 "a copy that comes first, day 4" ask -H "Cookie: erf-device=$copy" $url/api/apps
+expect 401 "the device it was copied from, so that people notice" as copied apps
+expect 200 "other devices" as first apps
+copied=$(jq -r ".devices[] | select(.name == \"Copied\").id" $file)
+before=$(token first); age 1
+expect 404 "a refused request on a new day" as first devices/x/remove "{}"
+[ "$(token first)" != "$before" ] || fail "a refused request loses the new cookie"
+expect 200 "removing the copied device" as first devices/$copied/remove "{}"
 echo "ok: a claim code works once, for a while; cookies change daily and end when unused"
 
 restart
@@ -174,6 +191,9 @@ expect 200 "an end" sam "{\"expiresAt\":$(($(date +%s) + 3))}"
 expect 200 "before the end" as second apps
 sleep 4
 expect 401 "after the end" as second apps
+# As an app on another port can make a browser send.
+expect 200 "a planted cookie of someone whose time is over" ask -H "Cookie: erf-device=$(token second); erf-device=$(token first)" $url/api/apps
+[ "$(body .me.name)" = Ann ] || fail "a planted cookie changes who it is: $(body .me)"
 [ "$(state second)" = new ] || fail "after the end, the page still works"
 expect 200 "no end" sam "{\"expiresAt\":null}"
 expect 200 "without an end again" as second apps
@@ -181,6 +201,9 @@ expect 409 "a name twice" as first people/add "{\"name\":\" sam\"}"
 expect 400 "an unknown role" as first people/add "{\"name\":\"Eve\",\"role\":\"constructor\"}"
 expect 400 "a new person whose time is over" as first people/add "{\"name\":\"Eve\",\"expiresAt\":1}"
 expect 400 "an end that is no date" sam "{\"expiresAt\":\"soon\"}"
+expect 400 "an end beyond all dates" sam "{\"expiresAt\":9000000000000}"
+expect 400 "a new person until then" as first people/add "{\"name\":\"Eve\",\"expiresAt\":9000000000000}"
+[ "$(jq ".people | length" $file)" = 2 ] || fail "saved in spite of that: $(jq .people $file)"
 
 ann=$(jq -r ".people[0].id" $file)
 expect 200 "an admin for a while" sam "{\"role\":\"admin\",\"expiresAt\":$(($(date +%s) + 3600))}"
@@ -190,9 +213,21 @@ for path in people/add people/$sam/change people/$ann/change people/$ann/remove 
   expect 403 "an admin for a while, POST $path" as second $path "{\"name\":\"Eve\",\"expiresAt\":null}"
 done
 expect 404 "installing, an admin for a while" as second apps/nope/install "{}"
-expect 200 "renaming others, an admin for a while" as second devices/$anns/rename "{\"name\":\"First\"}"
+expect 403 "renaming a device of an admin, an admin for a while" as second devices/$anns/rename "{\"name\":\"x\"}"
+expect 403 "removing a device of an admin, an admin for a while" as second devices/$anns/remove "{}"
+restart; join member Members
+expect 200 "yes" as first joins/$shown/approve "{\"newPerson\":{\"name\":\"Kim\"}}"
+[ "$(joined member)" = paired ] || fail "not in after yes: $(cat $work/body)"
+as second devices >/dev/null
+[ "$(body "map(.name + (.canChange | tostring)) | join(\" \")")" = "Firstfalse Secondtrue Memberstrue" ] || fail "what an admin for a while can change: $(cat $work/body)"
+kims=$(body ".[2].id")
+expect 200 "renaming a device of a member, an admin for a while" as second devices/$kims/rename "{\"name\":\"Kims\"}"
+log | grep -q "^Sam (device .*) renamed device $kims from Members to Kims$" || fail "renaming is not in the log"
+expect 200 "removing a device of a member, an admin for a while" as second devices/$kims/remove "{}"
+expect 401 "the device of a member after that" as member apps
+kim=$(jq -r ".people[2].id" $file)
 as second session >/dev/null
-[ "$(body ".me.permissions | (index(\"people.manage\") == null) and (index(\"network.public\") == null) and (index(\"devices.manage\") != null)")" = true ] || fail "an admin for a while: $(cat $work/body)"
+[ "$(body ".me.permissions | (index(\"people.manage\") == null) and (index(\"network.public\") == null) and (index(\"backups.code\") == null) and (index(\"devices.manage\") != null)")" = true ] || fail "an admin for a while: $(cat $work/body)"
 join sixth Sixth
 expect 200 "no end" sam "{\"expiresAt\":null}"
 expect 200 "yes by the second admin" as second joins/$shown/approve "{\"person\":\"$sam\"}"
@@ -202,11 +237,16 @@ for change in "change {\"role\":\"member\"}" "change {\"expiresAt\":1999999999}"
   expect 409 "the last lasting admin: $change" as first people/$ann/${change%% *} "${change#* }"
 done
 expect 200 "back to member" sam "{\"role\":\"member\",\"expiresAt\":null}"
+expect 200 "an admin without a device" as first people/$kim/change "{\"role\":\"admin\"}"
+expect 409 "the last admin with a device" as first people/$ann/change "{\"role\":\"member\"}"
+expect 200 "removing the one without" as first people/$kim/remove "{}"
 
 restart; claim=$(code)
 expect 409 "claiming as a member" as other claim "{\"code\":\"$claim\",\"name\":\"Other\",\"person\":\"Sam\"}"
 expect 200 "claiming as someone new after that" as other claim "{\"code\":\"$claim\",\"name\":\"Other\",\"person\":\"Zoe\"}"
 expect 200 "a new admin by a code" as other people
+expect 200 "with the cookie of an older device planted" ask -H "Cookie: erf-device=$(token first); erf-device=$(token other)" $url/api/apps
+[ "$(body .me.name)" = Zoe ] || fail "a planted cookie wins from who just got in: $(body .me)"
 expect 200 "removing her" as first people/$(jq -r ".people[] | select(.name == \"Zoe\").id" $file)/remove "{}"
 expect 401 "the devices of who was removed" as other apps
 [ "$(jq "[.devices[] | select(.name == \"Other\")] | length" $file)" = 0 ] || fail "a removed person still has devices"

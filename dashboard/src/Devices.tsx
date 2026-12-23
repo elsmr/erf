@@ -25,7 +25,10 @@ function WhoIsThis({ onSay, onCancel }: { onSay: (who: Approval) => void; onCanc
   const [name, setName] = useState("")
   const [role, setRole] = useState("member")
   const [lastDay, setLastDay] = useState("")
-  useEffect(() => void get<PersonInfo[]>("people").then(setPeople, () => {}), [])
+  useEffect(() => {
+    const isActive = ({ expiresAt }: PersonInfo) => expiresAt === null || expiresAt * 1000 > Date.now()
+    get<PersonInfo[]>("people").then((all) => setPeople(all.filter(isActive)), () => {})
+  }, [])
   // The end of that day, here.
   const expiresAt = lastDay ? Math.floor(new Date(`${lastDay}T23:59:59`).getTime() / 1000) : null
   return (
@@ -42,7 +45,7 @@ function WhoIsThis({ onSay, onCancel }: { onSay: (who: Approval) => void; onCanc
           <option value="">Someone new</option>
           {people?.map((person) => (
             <option key={person.id} value={person.id}>
-              {person.name}
+              {person.name} ({person.role})
             </option>
           ))}
         </select>
@@ -187,12 +190,16 @@ function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: (
           {device.personName} · {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Connected {formatDay(device.added)}
         </p>
       </div>
-      <Button variant="ghost" size="icon-sm" aria-label={`Rename ${device.name}`} onClick={() => setName(device.name)}>
-        <Pencil />
-      </Button>
-      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${device.name}`} onClick={onRemove}>
-        <Trash2 />
-      </Button>
+      {device.canChange && (
+        <>
+          <Button variant="ghost" size="icon-sm" aria-label={`Rename ${device.name}`} onClick={() => setName(device.name)}>
+            <Pencil />
+          </Button>
+          <Button variant="ghost" size="icon-sm" aria-label={`Remove ${device.name}`} onClick={onRemove}>
+            <Trash2 />
+          </Button>
+        </>
+      )}
     </div>
   )
 }

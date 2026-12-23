@@ -4,7 +4,7 @@ import { PERMISSIONS, permissionsOf } from "../server/request.ts";
 
 const missing = (role: string, expiresAt: number | null) => PERMISSIONS.filter((one) => !permissionsOf({ role, expiresAt }).includes(one));
 assert.deepEqual(missing("admin", null), []);
-assert.deepEqual(missing("admin", 1), ["network.public", "people.manage"]);
+assert.deepEqual(missing("admin", 1), ["network.public", "backups.code", "people.manage"]);
 assert(!permissionsOf({ role: "member", expiresAt: null }).includes("network.public"));
 assert.deepEqual(permissionsOf({ role: "nobody", expiresAt: null }), []);
 console.log("ok");

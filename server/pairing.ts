@@ -33,6 +33,8 @@ type Device = {
   name: string;
   /** Hashes, newest first. The one before it still works, as the device may have missed the answer with the newest. */
   tokens: string[];
+  /** How many times in a row it got a new one, but came back with the one before it. */
+  missed: number;
   /** Unix seconds; `used` is the first time on the last day it was here. */
   added: number;
   used: number;
@@ -57,6 +59,7 @@ const COOKIE = "erf-device";
 // The longest browsers allow, since the last visit.
 const COOKIE_DAYS = 400;
 const DAY = 86_400;
+const MAX_MISSED = 2;
 const MINUTE = 60_000;
 const JOIN_TIME = 10 * MINUTE;
 const MAX_JOINS = 5;
@@ -144,22 +147,29 @@ const cookieFor = (token: string, secure: boolean) =>
 
 /**
  * On its first request of a day a device gets a new cookie, to send along. A copy of the old one stops working within two
- * such days, or if the copy got the new one, the device itself does: then people notice.
+ * such days; or if the copy came first, the device itself does within four, and people notice.
  */
 export function callerOf(request: Request, secure: boolean): { caller?: Visitor; cookie?: string } {
   const hashes = tokensOf(request).map(hashOf);
   if (hashes.length === 0) return {};
   const stored = read();
-  const device = stored.devices.find(({ tokens }) => tokens.some((hash) => hashes.includes(hash)));
   const now = seconds();
-  if (!device || now - device.used > COOKIE_DAYS * DAY) return {};
-  const person = activePerson(stored, device.person);
-  if (!person) return {};
-  if (Math.floor(now / DAY) <= Math.floor(device.used / DAY)) return { caller: { person, device } };
+  // An app can plant the cookie of another device: the newest one that still counts is most likely this one's own.
+  const found = stored.devices.flatMap((device) => {
+    const current = device.tokens.find((hash) => hashes.includes(hash));
+    const person = activePerson(stored, device.person);
+    if (!current || !person || isForgotten(device)) return [];
+    const isDue = Math.floor(now / DAY) > Math.floor(device.used / DAY);
+    const missed = current === device.tokens[0] ? 0 : device.missed + 1;
+    return isDue && missed > MAX_MISSED ? [] : [{ device, person, current, isDue, missed }];
+  });
+  const last = found.at(-1);
+  if (!last) return {};
+  const { device, person, current, isDue, missed } = last;
+  if (!isDue) return { caller: { person, device } };
 
   const token = newToken();
-  const current = device.tokens.find((hash) => hashes.includes(hash))!;
-  const renewed = { ...device, used: now, tokens: [hashOf(token), current] };
+  const renewed = { ...device, used: now, missed, tokens: [hashOf(token), current] };
   const devices = stored.devices.map((other) => (other === device ? renewed : other));
   write(FILE, { ...stored, devices } satisfies Stored);
   return { caller: { person, device: renewed }, cookie: cookieFor(token, secure) };
@@ -172,9 +182,11 @@ const activePerson = ({ people }: Stored, id: string) =>
 export const mayDo = (caller: Caller, permission: Permission) =>
   caller === "root" || permissionsOf(caller.person).includes(permission);
 
+const isForgotten = (device: Device) => seconds() - device.used > COOKIE_DAYS * DAY;
+
 function canLetIn(stored: Stored, device: Device) {
   const person = activePerson(stored, device.person);
-  return person !== undefined && permissionsOf(person).includes("people.manage");
+  return person !== undefined && !isForgotten(device) && permissionsOf(person).includes("people.manage");
 }
 
 export function sessionOf(caller: Caller | undefined, hostName: string): Session {
@@ -202,7 +214,7 @@ export function parseName(value: unknown) {
 /** Resolves to the device's cookie. */
 function add(name: string, person: Person, by: string, stored: Stored, secure: boolean) {
   const [id, token, now] = [randomBytes(4).toString("hex"), newToken(), seconds()];
-  const device = { id, person: person.id, name, tokens: [hashOf(token)], added: now, used: now };
+  const device = { id, person: person.id, name, tokens: [hashOf(token)], missed: 0, added: now, used: now };
   write(FILE, { ...stored, devices: [...stored.devices, device] } satisfies Stored);
   console.log(`paired ${id} (${name}) for ${person.name} (${person.role}), let in by ${by}`);
   return cookieFor(token, secure);
@@ -307,6 +319,7 @@ function parsePerson({ name, role, expiresAt }: Record<string, unknown>, before:
   if (others.some((other) => isSameName(other.name, parsed.name))) throw new Refused(409, `There is already someone called ${parsed.name}`);
   if (!Object.hasOwn(ROLES, parsed.role)) throw new Refused(400, `A role is one of ${Object.keys(ROLES).join(", ")}`);
   if (parsed.expiresAt !== null && !Number.isSafeInteger(parsed.expiresAt)) throw new Refused(400, "That is not a date");
+  if (parsed.expiresAt !== null && Number.isNaN(new Date(parsed.expiresAt * 1000).getTime())) throw new Refused(400, "That is not a date");
   return parsed;
 }
 
@@ -334,41 +347,54 @@ export function changePerson(id: string, body: Record<string, unknown> | null, b
   const others = stored.people.filter((other) => other !== person);
   const changed = body && { ...person, ...parsePerson({ name: person.name, ...body }, person, others) };
   const people = stored.people.flatMap((other) => (other !== person ? [other] : changed ? [changed] : []));
-  const canStay = (all: Person[]) => all.some((other) => permissionsOf(other).includes("people.manage"));
-  if (by !== "root" && canStay(stored.people) && !canStay(people)) {
-    throw new Refused(409, "Someone has to be an admin without an end date. Make someone else one first");
-  }
   const devices = changed ? stored.devices : stored.devices.filter((device) => device.person !== id);
-  write(FILE, { ...stored, people, devices } satisfies Stored);
+  const after: Stored = { ...stored, people, devices };
+  if (by !== "root" && !devices.some((device) => canLetIn(after, device))) {
+    throw new Refused(409, "Someone else has to be an admin first, without an end date and with a device that is connected");
+  }
+  write(FILE, after);
   console.log(`${nameOf(by)} ${changed ? "changed" : "removed"} ${describe(person)}${changed ? ` to ${describe(changed)}` : ""}`);
 }
 
 // --- devices that are in ---
 
-const mayManage = (caller: Caller, device: Device) =>
+const maySee = (caller: Caller, device: Device) =>
   mayDo(caller, "devices.manage") || (caller !== "root" && device.person === caller.person.id);
+
+/** Who has an end date can't shut out those who could end it sooner. */
+function mayChange(stored: Stored, caller: Caller, device: Device) {
+  if (mayDo(caller, "people.manage") || (caller !== "root" && device.person === caller.person.id)) return true;
+  const role = stored.people.find(({ id }) => id === device.person)?.role ?? "";
+  return mayDo(caller, "devices.manage") && !ROLES[role]?.includes("people.manage");
+}
 
 export function listDevices(caller: Caller): DeviceInfo[] {
   const stored = read();
   const lettingIn = stored.devices.filter((device) => canLetIn(stored, device));
   return stored.devices
-    .filter((device) => mayManage(caller, device))
+    .filter((device) => maySee(caller, device))
     .map((device) => {
       const { id, name, person, added, used } = device;
       const personName = stored.people.find((other) => other.id === person)?.name ?? "";
       const current = caller !== "root" && id === caller.device.id;
-      return { id, name, person, personName, added, used, current, isLast: lettingIn.length === 1 && lettingIn[0] === device };
+      const isLast = lettingIn.length === 1 && lettingIn[0] === device;
+      return { id, name, person, personName, added, used, current, isLast, canChange: mayChange(stored, caller, device) };
     });
 }
 
 function change(id: string, by: Caller, update: (device: Device) => Device[]) {
   const stored = read();
   const device = stored.devices.find((other) => other.id === id);
-  if (!device || !mayManage(by, device)) throw new Refused(404, "That device was already removed");
+  if (!device || !maySee(by, device)) throw new Refused(404, "That device was already removed");
+  if (!mayChange(stored, by, device)) throw new Refused(403, "Only an admin without an end date can change that device");
   write(FILE, { ...stored, devices: stored.devices.flatMap((other) => (other === device ? update(device) : [other])) });
 }
 
-export const rename = (id: string, name: string, by: Caller) => change(id, by, (device) => [{ ...device, name }]);
+export function rename(id: string, name: string, by: Caller) {
+  const before = read().devices.find((device) => device.id === id)?.name;
+  change(id, by, (device) => [{ ...device, name }]);
+  console.log(`${nameOf(by)} renamed device ${id} from ${before} to ${name}`);
+}
 
 export function remove(id: string, by: Caller) {
   change(id, by, () => []);

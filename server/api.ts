@@ -365,7 +365,12 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   const { caller, cookie } = client.isAdmin ? { caller: "root" as const } : callerOf(request, secure);
   const isPublic = ["/api/session", "/api/claim", "/api/join", "/api/join/status"].includes(url.pathname);
   if (!caller && !isPublic) return json({ error: "this device is not connected" }, 401);
-  return withCookie(await answerTo(request, url, body, client, caller, secure), cookie);
+  // A refusal has to bring the new cookie along as well.
+  const response = await answerTo(request, url, body, client, caller, secure).catch((error: unknown) => {
+    if (error instanceof Refused) return json({ error: error.message }, error.status);
+    throw error;
+  });
+  return withCookie(response, cookie);
 }
 
 async function answerTo(
@@ -415,12 +420,7 @@ async function handle(request: Request, client: Client): Promise<Response> {
   const url = new URL(request.url);
   const isApi = url.pathname.startsWith("/api/");
   if (!isAllowedHost(url.hostname)) return isApi ? json({ error: "not allowed" }, 403) : otherName();
-  if (isApi) {
-    return api(request, url, client).catch((error: unknown) => {
-      if (error instanceof Refused) return json({ error: error.message }, error.status);
-      throw error;
-    });
-  }
+  if (isApi) return api(request, url, client);
   if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method not allowed" }, 405);
   const file = site.get(url.pathname);
   return file ? new Response(file.body, { headers: file.headers }) : json({ error: "not found" }, 404);
