@@ -303,7 +303,8 @@ if [ "$no_reboot" = --no-reboot ]; then
   exit
 fi
 
-box <<<"gone; sync"
+# With what a power cut can do to Nix's cache; the applies below need Nix.
+box <<<'gone; for file in /root/.cache/nix/*.sqlite; do head -c 16384 /dev/urandom > $file; done; rm -f /root/.cache/nix/*-wal /root/.cache/nix/*-shm; sync'
 limactl stop erf >/dev/null 2>&1
 limactl start erf >/dev/null 2>&1
 box <<'EOF'

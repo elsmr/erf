@@ -37,6 +37,8 @@ in
     "d /run/erf/requests 0770 root erf"
     "d /var/lib/erf/apply 0750 root erf"
     "d /var/lib/erf/secrets 0700 root root"
+    # At boot only. A power cut can damage Nix's cache, and then no change can be built any more; Nix makes a new one.
+    "R! /root/.cache/nix"
   ];
 
   systemd.services.erf-apply = {
