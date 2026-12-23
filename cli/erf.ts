@@ -15,8 +15,8 @@ erf install <box> --target <host>       ERASE the machine running the installer 
                                         --wifi <name> the box works without a cable afterwards
 erf wifi <box> <name>                   teach the box a Wi-Fi network, next to those it knows
 erf check <box>                         is it reachable, are its apps up
-erf pull <box>                          copy the box's apps (state.json) into the fleet
-erf deploy <box>                        apply the fleet's configuration on the box
+erf pull <box>                          bring what changed on the box into the fleet
+erf deploy <box>                        the same, then apply the fleet's changes on the box
 erf claim <box>                         a claim code: whoever uses it within an hour becomes an Admin
 erf backup status|now <box>             is everything backed up; make a backup now
 erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here;
@@ -42,6 +42,8 @@ const NO_DISK = "/dev/disk/by-id/CHANGE-ME";
 const MIN_DISK = 80e9;
 // Longer than a deploy waits for the box to be well. checks/13 does not have the time.
 const UNDO_MINUTES = Number(process.env.ERF_UNDO_MINUTES ?? 10);
+/** In a box's directory: the box's commit that the fleet's copy goes on from. Not one of the box's files. */
+const PULLED = ".pulled";
 const PROFILE = "/nix/var/nix/profiles/system";
 
 type Target = { host: string; port: string };
@@ -208,7 +210,12 @@ function commitFleet(message: string, ...paths: string[]) {
 const filesOf = (dir: string) =>
   git(dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     .split("\0")
-    .filter((file) => file && fs.existsSync(join(dir, file)));
+    .filter((file) => file && file !== PULLED && fs.existsSync(join(dir, file)));
+
+const pulledOf = (dir: string) => {
+  const file = join(dir, PULLED);
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : null;
+};
 
 function replaceOnce(text: string, from: string, to: string) {
   if (text.split(from).length !== 2) stop(`expected exactly one \`${from}\` in host.nix`);
@@ -421,6 +428,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
     box,
   );
   for (const file of ["facter.json", "flake.lock", "host.nix"]) fs.copyFileSync(join(source, file), join(dir, file));
+  fs.writeFileSync(join(dir, PULLED), `${git(source, "rev-parse", "HEAD")}\n`);
   saveKey(`${box}.installing`, installer);
   // Of the box that was on this disk, if any.
   saveKey(`${box}.local,${box}.internal`, null);
@@ -546,20 +554,55 @@ async function check(box: string, target: Target, direct: boolean, patience: num
   console.log(`${box}: OK (SSH, dashboard, apps)${direct ? `  http://${target.host}` : ""}`);
 }
 
-function pull(box: string, target: Target) {
+/**
+ * The box is the truth, and changes by itself when someone uses the dashboard; the fleet has a copy. Brings the box's
+ * whole repo here, with what the admin changed since the last time on top, like git merges two branches. state.json is
+ * always the box's.
+ */
+function pull(box: string, target: Target, message = "from the box") {
   const dir = dirOf(box);
-  const { ok, out } = onBox(box, target, "git -C /etc/nixos show HEAD:state.json");
-  if (!ok) stop(`cannot read the state of ${box}`);
-  JSON.parse(out);
-  fs.writeFileSync(join(dir, "state.json"), `${out}\n`);
-  commitFleet(`${box}: apps from the box`, join(dir, "state.json"));
+  const path = `boxes/${box}`;
+  if (git(FLEET, "status", "--porcelain", "--", dir)) stop(`commit your changes to ${path} in the fleet repo first`);
+  must("git", ["-C", FLEET, "fetch", "-q", "--no-tags", "--upload-pack=sudo git-upload-pack", `admin@${target.host}:/etc/nixos`, `+HEAD:refs/erf/${box}`], {
+    env: { ...ENV, GIT_SSH_COMMAND: ["ssh", ...boxOptions(box, target)].map(quote).join(" "), GIT_SSH_VARIANT: "ssh" },
+  });
+  const theirs = git(FLEET, "rev-parse", `refs/erf/${box}`);
+  const known = pulledOf(dir);
+  if (known === theirs) return;
+  // From before this was written down: the install, which the fleet had as well.
+  const base = known ?? git(FLEET, "rev-list", "--max-parents=0", theirs).split("\n").at(-1)!;
+  if (!run("git", ["-C", FLEET, "merge-base", "--is-ancestor", base, theirs], { stdio: "ignore" }).ok) {
+    stop(`${box}'s repo does not go on from what was pulled last (${base.slice(0, 7)}). Was it installed again or changed by hand?`);
+  }
+
+  const index = join(git(FLEET, "rev-parse", "--absolute-git-dir"), "erf-index");
+  const inIndex = (...args: string[]) => must("git", ["-C", FLEET, ...args], { env: { ...ENV, GIT_INDEX_FILE: index } });
+  fs.rmSync(index, { force: true });
+  inIndex("read-tree", `HEAD:${path}`);
+  inIndex("update-index", "--force-remove", PULLED);
+  inIndex("update-index", "--add", "--cacheinfo", `100644,${git(FLEET, "rev-parse", `${theirs}:state.json`)},state.json`);
+  const ours = inIndex("write-tree");
+  fs.rmSync(index);
+  const merge = run("git", ["-C", FLEET, "merge-tree", "--write-tree", "--name-only", `--merge-base=${base}`, ours, theirs]);
+  const [tree, ...conflicts] = merge.out.split("\n\n")[0]!.split("\n");
+  if (!tree || (!merge.ok && conflicts.length === 0)) stop("cannot merge the box's changes");
+
+  if (known) console.log(git(FLEET, "log", "--reverse", "--format=on the box, %ar: %s", `${base}..${theirs}`));
+  for (const file of filesOf(dir)) fs.rmSync(join(dir, file));
+  const { stdout } = spawnSync("git", ["-C", FLEET, "archive", tree!], { env: ENV, maxBuffer: 2 ** 28 });
+  must("tar", ["-x", "-C", dir], { input: stdout, stdio: ["pipe", "pipe", "inherit"] });
+  fs.writeFileSync(join(dir, PULLED), `${theirs}\n`);
+  if (!merge.ok) stop(`you and ${box} both changed ${conflicts.join(", ")}. Both versions are in there now: choose, commit, then run this again`);
+  commitFleet(`${box}: ${message}`, dir);
 }
 
 async function deploy(box: string, target: Target, direct: boolean) {
   const dir = dirOf(box);
-  pull(box, target);
+  const undecided = filesOf(dir).filter((file) => /^<{7} /m.test(fs.readFileSync(join(dir, file), "utf8")));
+  if (undecided.length > 0) stop(`${undecided.join(", ")} still has both versions in it; choose first`);
   nix(["flake", "lock", `path:${dir}`]);
-  commitFleet(`${box}: deploy`, dir, ...(fs.existsSync(KNOWN_HOSTS) ? [KNOWN_HOSTS] : []));
+  commitFleet(`${box}: changes to deploy`, dir, ...(fs.existsSync(KNOWN_HOSTS) ? [KNOWN_HOSTS] : []));
+  pull(box, target);
   // The box cannot fetch the platform itself: its repo is private.
   nix(["flake", "archive", "--to", `ssh-ng://admin@${target.host}`, `path:${dir}`], {
     env: { ...nixEnv(), NIX_SSHOPTS: boxOptions(box, target).join(" ") },
@@ -571,6 +614,7 @@ async function deploy(box: string, target: Target, direct: boolean) {
     target,
     `cd /var/lib/erf
     [ ! -e inflight.json ] || { echo "the box is busy with an app" >&2; exit 1; }
+    [ "$(git -C /etc/nixos rev-parse HEAD)" = ${pulledOf(dir)} ] || { echo "the box changed just now; run this again" >&2; exit 1; }
     rm -rf deploy; git clone -q /etc/nixos deploy
     find deploy -mindepth 1 -maxdepth 1 ! -name .git ! -name state.json -exec rm -rf {} +
     tar -x --no-same-owner -C deploy; git -C deploy add -A
@@ -582,6 +626,7 @@ async function deploy(box: string, target: Target, direct: boolean) {
   if (!built.ok) stop("nothing was changed on the box");
   if (built.out === "nothing to deploy") return console.log(built.out);
   await tryOut(box, target, direct);
+  pull(box, target, "deployed");
 }
 
 /**

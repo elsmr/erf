@@ -1,8 +1,11 @@
 # Fleet
 
-One directory per box in `boxes/`, managed with the `erf` CLI. `known_hosts` holds the boxes' public host keys: push
-after an install, or losing this computer means losing them. `state.json` belongs to the box: change apps there and run
-`erf pull <box>`.
+One directory per box in `boxes/`, managed with the `erf` CLI: copies, as each box has its own repo in `/etc/nixos`, which
+also changes when someone uses its dashboard. `erf pull <box>` brings those changes here. `erf deploy <box>` does that
+first, then puts yours on the box; when both changed the same lines, it stops and lets you choose. `state.json` is always
+the box's, so change apps on its dashboard.
+
+`known_hosts` holds the boxes' public host keys: push after an install, or losing this computer means losing them.
 
 No secrets in here; `hooks/pre-commit` refuses the obvious ones. After cloning, turn it on with
 `git config core.hooksPath hooks`. Secrets live in `~/.config/erf/secrets/<name>`. To replace one on a box:

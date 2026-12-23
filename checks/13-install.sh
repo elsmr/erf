@@ -279,7 +279,46 @@ erf deploy $at 2>/dev/null
 [ "$(root cat /etc/check-13)" = raced ] || fail "deploying again after an app change did not work"
 ! root test -e /etc/nixos/media.nix -o -e /etc/check-13-media || fail "deploy left a deleted file on the box"
 settled
-ok "deploy; an app change during a deploy wins"
+
+# Both sides change things: what was changed on the box stays, the admin's changes come on top.
+from_box() { git -C "$ERF_FLEET" show "HEAD:boxes/testbox/$1"; }
+on_box() { root bash -s; }
+in_step() { [ "$(from_box .pulled)" = "$(root git -C /etc/nixos rev-parse HEAD)" ] && [ -z "$(git -C "$ERF_FLEET" status --short)" ] || fail "the fleet repo is not in step with the box"; }
+in_step
+succeeds jackett stop
+on_box <<<'cd /etc/nixos; echo from the box > note.txt; git add note.txt; git -c user.name=x -c user.email=x commit -qm "a file the box made"'
+edit 's|= "raced"|= "together"|'
+echo '{ "version": 1, "apps": {} }' > "$box/state.json"
+erf deploy $at > "$out" 2>/dev/null
+grep -q "on the box, .*: a file the box made" "$out" || fail "deploy does not say what had changed on the box: $(cat "$out")"
+[ "$(root cat /etc/check-13)" = together ] || fail "the admin's change is not on the box"
+[ "$(root cat /etc/nixos/note.txt)" = "from the box" ] && [ "$(from_box note.txt)" = "from the box" ] || fail "the box's file got lost"
+[ "$(from_box state.json | jq -c '[.apps.skoop.enabled, .apps.jackett.running]')" = '[true,false]' ] && [ "$(app jackett .running)" = false ] || fail "deploy went over the box's apps"
+settled; in_step
+# The same line: nothing happens to the box until the admin chose.
+on_box <<<'cd /etc/nixos; sed -i "s/= \"together\"/= \"box\"/" host.nix; git -c user.name=x -c user.email=x commit -qam "the same line"'
+edit 's|= "together"|= "fleet"|'
+! erf deploy $at > "$out" 2>&1 || fail "deployed over a change on the box"
+grep -q "both changed host.nix" "$out" && grep -q '^<<<<<<<' "$box/host.nix" || fail "does not let the admin choose: $(cat "$out")"
+[ "$(root cat /etc/check-13)" = together ] || fail "a conflict changed the box"
+! erf deploy $at > "$out" 2>&1 || fail "deployed conflict marks"
+grep -q "still has both versions" "$out" || fail "wrong refusal: $(cat "$out")"
+perl -0pi -e 's/<<<<<<<.*?\n(.*?)=======\n.*?>>>>>>>.*?\n/$1/s' "$box/host.nix"
+git -C "$ERF_FLEET" commit -qam "chose the fleet's"
+erf deploy $at > "$out" 2>/dev/null
+[ "$(root cat /etc/check-13)" = fleet ] || fail "the admin's choice is not on the box"
+settled; in_step
+on_box <<<'cd /etc/nixos; git rm -q note.txt; git -c user.name=x -c user.email=x commit -qm "file gone"'
+erf pull $at > /dev/null
+! [ -e "$box/note.txt" ] || fail "pull keeps a file the box removed"
+in_step
+# A box from before this was written down: from its install on, so changes next to earlier ones would count as a conflict.
+git -C "$ERF_FLEET" rm -q "$box/.pulled"; edit 's/^\{ erf/# mine\n$&/'; git -C "$ERF_FLEET" commit -qam "as it was before"
+erf pull $at > /dev/null
+in_step; grep -q "^# mine" "$box/host.nix" || fail "pull lost the admin's change"
+edit 's|= "fleet"|= "raced"|'; erf deploy $at > /dev/null 2>&1
+succeeds jackett start
+ok "deploy; an app change during a deploy wins; the box's changes come along"
 
 add 'services.openssh.enable = lib.mkForce false;'
 ! erf deploy $at > "$out" 2>&1 || fail "a deploy that cuts the box off counts as a success"
