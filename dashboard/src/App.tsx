@@ -178,7 +178,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const setting = (id: string, box: BoxInfo) => {
     switch (id) {
       case "account":
-        return box.me && <AccountPage me={box.me} />
+        return box.me && <AccountPage me={box.me} onChanged={refresh} />
       case "my-devices":
         return <Devices key="mine" isMine box={box} boxName={boxName} send={send} />
       case "mode":

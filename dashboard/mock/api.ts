@@ -602,6 +602,12 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   if (resource === "people" && action !== "remove" && !url.endsWith("/invite/withdraw") && !isProven) {
     return json({ error: "type your password again", code: "password-needed" }, 403)
   }
+  if (resource === "me" && id === "name") {
+    if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    if (isTaken(body.name, me.id)) return json({ error: "taken", code: "name-taken" }, 409)
+    save({ people: state.people.map((person) => (person.id === me.id ? { ...person, name: String(body.name) } : person)) })
+    return json({})
+  }
   if (resource === "people" && id === "add") {
     if (isTaken(body.name)) return json({ error: `There is already someone called ${String(body.name)}`, code: "name-taken" }, 409)
     return json({ id: addPerson(body as NewPerson), code: inviteCode(String(body.name)), until: ago(-24 * 7) })

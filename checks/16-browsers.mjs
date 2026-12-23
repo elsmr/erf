@@ -135,7 +135,26 @@ async function check(browser) {
   await other.getByText("Changed. You are signed out on your other devices.").waitFor();
   await mum.getByRole("heading", { name: /^Sign in to / }).waitFor();
 
+  // One's own name, which a cookie alone can't change, and signing in with it.
+  await phone.reload();
   await press(phone, "Menu of Sam");
+  await phone.getByRole("menuitem", { name: "My account" }).click();
+  const ownName = phone.getByLabel(/^Your name/);
+  await ownName.fill("ann");
+  await press(phone, "Change name");
+  await field(phone, "Your password").fill(PASSWORD);
+  await press(phone, "Continue");
+  await phone.getByRole("alert").getByText("There is already someone with that name.").waitFor();
+  await ownName.fill("Samuel");
+  await press(phone, "Change name");
+  await phone.getByText("From now on you sign in as Samuel.").waitFor();
+  await press(phone, "Menu of Samuel");
+  await phone.getByRole("menuitem", { name: "Sign out" }).click();
+  await field(phone, "Your name").fill("Samuel");
+  await field(phone, "Password").fill(PASSWORD);
+  await press(phone, "Sign in");
+  await inside(phone, "Samuel");
+  await press(phone, "Menu of Samuel");
   await phone.getByRole("menuitem", { name: "Sign out" }).click();
   await phone.getByRole("heading", { name: /^Sign in to / }).waitFor();
 }

@@ -15,7 +15,7 @@ import { roleName } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { deviceName, isOpenLine, useProblem } from "@/lib/session"
 import { boxNameOf, rich, t } from "@/lib/text"
-import { type CodeInfo, type ConfirmPassword, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { type CodeInfo, type ConfirmPassword, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type NewName, type Proof, type Session, type SignIn } from "../../server/request.ts"
 import { Back, Mark, Section, Title } from "./parts.tsx"
 
 function Frame({ box, children }: { box: string; children: ReactNode }) {
@@ -386,8 +386,43 @@ export function AskPassword({ name }: { name: string }) {
   )
 }
 
+function OwnName({ name, onChanged }: { name: string; onChanged: () => Promise<unknown> }) {
+  const [changed, setChanged] = useState(name)
+  const [isSending, setIsSending] = useState(false)
+  const [isDone, setIsDone] = useState(false)
+  const { problem, show, clear } = useProblem()
+  const isSame = changed.trim() === name
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setIsSending(true)
+    clear()
+    post("me/name", { name: changed.trim() } satisfies NewName)
+      .then(onChanged)
+      .then(() => setIsDone(true))
+      .catch(show)
+      .finally(() => setIsSending(false))
+  }
+  return (
+    <form className="max-w-sm space-y-4" onSubmit={submit}>
+      <Name
+        isNew
+        value={changed}
+        set={(value) => {
+          setChanged(value)
+          setIsDone(false)
+        }}
+      />
+      <Problem>{problem}</Problem>
+      <Button type="submit" disabled={isSending || isSame || !changed.trim()}>
+        {t("account.yes")}
+      </Button>
+      {isDone && isSame && <p role="status">{t("account.done", { name })}</p>}
+    </form>
+  )
+}
+
 /** Everyone has this one, also who can't change anything about the box. */
-export function AccountPage({ me }: { me: Me }) {
+export function AccountPage({ me, onChanged }: { me: Me; onChanged: () => Promise<unknown> }) {
   const [current, setCurrent] = useState("")
   const [password, setPassword] = useState("")
   const [isSending, setIsSending] = useState(false)
@@ -414,14 +449,8 @@ export function AccountPage({ me }: { me: Me }) {
         <div className="space-y-1">
           <Title>{t("account.title")}</Title>
           <p>{t("account.name", { name: me.name, role: roleName(me.role) })}</p>
-          {me.permissions.includes("people.manage") ? (
-            <a className="block w-fit rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.person(me.id)}>
-              {t("account.rename")}
-            </a>
-          ) : (
-            <p className="text-muted-foreground">{t("account.ask")}</p>
-          )}
         </div>
+        <OwnName name={me.name} onChanged={onChanged} />
         <Section title={t("password.title")}>
           <p className="text-muted-foreground">{t("password.text")}</p>
           <form className="max-w-sm space-y-4" onSubmit={submit}>
