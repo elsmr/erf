@@ -306,6 +306,14 @@ d checka restart -t 1 checka-hog-1 >/dev/null
 answers 9991 || fail "the app does not answer after a fork bomb"
 [ "$(systemctl show -p InvocationID --value user@$(id -u erf-checka))" = "$engine" ] || fail "the realm restarted"
 
+# Its share of the disk, images included; the count is what the dashboard shows.
+btrfs=$(nix build --no-link --print-out-paths nixpkgs#btrfs-progs.out)/bin/btrfs; u=$(id -u erf-checka)
+$btrfs qgroup limit 200M 1/$u /data
+out=$(d checka exec checka-web-1 dd if=/dev/zero of=/data/big bs=1M count=300 2>&1 || true); grep -q "quota exceeded" <<<"$out" || fail "writes past its disk limit: $out"
+systemctl start erf-disk-usage; awk -F, -v id="#$u" '$1 == id { print "disk used at a limit of 200 MiB: " int($4 / 1024) " MiB"; found = $4 > 190000 && $4 < 210000 } END { exit !found }' /run/erf/disk.csv || fail "the count is off: $(cat /run/erf/disk.csv)"
+answers 9991 || fail "an app with a full disk is gone"
+d checka exec checka-web-1 rm /data/big; $btrfs qgroup limit none 1/$u /data
+
 # The numbers people see come from the slice.
 d checka exec -d checka-web-1 timeout 12 sh -c 'while :; do :; done'
 before=$(awk '/^usage_usec/ { print $2 }' $(slice checka)/cpu.stat); sleep 5

@@ -207,48 +207,50 @@ in
   };
 
   config = lib.mkIf (realms != { }) {
-    systemd.services = lib.mapAttrs' (
-      id: app:
-      lib.nameValuePair "erf-names-${id}" {
-        # Comes and goes with the app's user@<uid>.service.
-        unitConfig.StopWhenUnneeded = true;
-        after = [ "erf-egress.service" ];
-        serviceConfig = {
-          ExecStart = "${lib.getExe pkgs.dnsmasq} --keep-in-foreground --user= --conf-file=${resolverConfig id app}";
-          DynamicUser = true;
-          # Binding to port 53, filling sets.
-          AmbientCapabilities = [
-            "CAP_NET_ADMIN"
-            "CAP_NET_BIND_SERVICE"
-          ];
-          CapabilityBoundingSet = [
-            "CAP_NET_ADMIN"
-            "CAP_NET_BIND_SERVICE"
-          ];
-          Restart = "always";
+    systemd.services =
+      lib.mapAttrs' (
+        id: app:
+        lib.nameValuePair "erf-names-${id}" {
+          # Comes and goes with the app's user@<uid>.service.
+          unitConfig.StopWhenUnneeded = true;
+          after = [ "erf-egress.service" ];
+          serviceConfig = {
+            ExecStart = "${lib.getExe pkgs.dnsmasq} --keep-in-foreground --user= --conf-file=${resolverConfig id app}";
+            DynamicUser = true;
+            # Binding to port 53, filling sets.
+            AmbientCapabilities = [
+              "CAP_NET_ADMIN"
+              "CAP_NET_BIND_SERVICE"
+            ];
+            CapabilityBoundingSet = [
+              "CAP_NET_ADMIN"
+              "CAP_NET_BIND_SERVICE"
+            ];
+            Restart = "always";
+          };
+        }
+      ) (lib.filterAttrs (_: hasNames) realms)
+      // {
+        # Realms require it: no rules, no apps. Reloaded in one transaction, so there is never a moment without.
+        erf-egress = {
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "network-pre.target" ];
+          before = [ "network-pre.target" ];
+          unitConfig.DefaultDependencies = false;
+          after = [ "sysinit.target" ];
+          reloadIfChanged = true;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = load;
+            ExecReload = load;
+          };
         };
-      }
-    ) (lib.filterAttrs (_: hasNames) realms) // {
-    # Realms require it: no rules, no apps. Reloaded in one transaction, so there is never a moment without.
-    erf-egress = {
-      wantedBy = [ "multi-user.target" ];
-      wants = [ "network-pre.target" ];
-      before = [ "network-pre.target" ];
-      unitConfig.DefaultDependencies = false;
-      after = [ "sysinit.target" ];
-      reloadIfChanged = true;
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = load;
-        ExecReload = load;
+        erf-egress-dns.serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${pkgs.systemd}/bin/systemctl reload erf-egress.service";
+        };
       };
-    };
-    erf-egress-dns.serviceConfig = {
-      Type = "oneshot";
-      ExecStart = "${pkgs.systemd}/bin/systemctl reload erf-egress.service";
-    };
-    };
     # The router's address, once DHCP has told it.
     systemd.paths.erf-egress-dns = {
       wantedBy = [ "multi-user.target" ];

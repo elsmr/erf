@@ -432,7 +432,11 @@ async function appFailure(app: string, entry: Entry, since: number, conf = CONF,
     const active = unitState(target) === "active" && (!realm || unitState(`erf-app-${app}.service`) === "active");
     return shouldRun(entry) ? active && (await answers(port, path)) : !active;
   };
-  if (!(await wait(async () => ((await healthy()) ? null : "unhealthy"), timeout))) return null;
+  // Its service has waited for the app to get healthy itself, and tried again.
+  const service = `erf-app-${app}.service`;
+  const hopeless = () => realm && shouldRun(entry) && unitState(service) !== "active" && Number(unitProperty(service, "NRestarts")) > 1;
+  await wait(async () => (hopeless() || (await healthy()) ? null : "unhealthy"), timeout);
+  if (await healthy()) return null;
   const reason = shouldRun(entry) ? await diagnose(app) : "the app didn't stop";
   const log = output("journalctl", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`);
   return new Failed(reason, log);

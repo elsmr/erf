@@ -301,9 +301,7 @@ in
             overrideStrategy = "asDropin";
             partOf = [ app.target ];
             requires = [ "erf-egress.service" ];
-            wants = lib.optional (
-              app.network.internet || app.network.domains != [ ]
-            ) "erf-names-${id}.service";
+            wants = lib.optional (app.network.internet || app.network.domains != [ ]) "erf-names-${id}.service";
             after = [
               "erf-egress.service"
               "erf-data.service"
