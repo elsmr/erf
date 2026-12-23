@@ -8,7 +8,7 @@
     rootSize = lib.mkOption {
       type = lib.types.str;
       default = "64G";
-      description = "Nix store, container images and logs; everything else goes to the data partition.";
+      description = "Nix store and logs; apps, with their images, are on the data partition.";
     };
   };
 
@@ -40,13 +40,12 @@
         data = {
           size = "100%";
           content = {
-            type = "filesystem";
-            format = "ext4";
+            type = "btrfs";
             mountpoint = config.erf.dataDir;
-            # Project quotas give per-app disk usage per directory without walking files.
-            extraArgs = [ "-L" "erf-data" "-O" "quota,project" ];
+            # A subvolume per app (realms.nix): snapshots for backups. Simple quotas count and limit what each one uses.
+            extraArgs = [ "-L" "erf-data" "-O" "squota" ];
             # nofail: a missing data disk stops apps (RequiresMountsFor) instead of stranding the box in emergency mode.
-            mountOptions = [ "prjquota" "noatime" "nofail" ];
+            mountOptions = [ "noatime" "nofail" ];
           };
         };
       };

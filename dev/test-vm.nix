@@ -9,6 +9,7 @@
 {
   imports = [
     erf.nixosModules.disk
+    "${erf}/dev/test-registry.nix"
     (modulesPath + "/profiles/qemu-guest.nix")
   ];
 

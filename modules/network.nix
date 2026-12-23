@@ -10,7 +10,6 @@
 let
   inherit (config.networking) hostName;
 
-  # The podman rule: only published ports. Anyone on the LAN could otherwise route to an app's database.
   lanOnly =
     ranges:
     pkgs.writeText "erf-lan" ''
@@ -18,7 +17,6 @@ let
       :erf-lan - [0:0]
       -A erf-lan -i lo -j RETURN
       -A erf-lan -m conntrack --ctstate ESTABLISHED,RELATED,UNTRACKED -j RETURN
-      -A erf-lan ! -i podman+ -o podman+ -m conntrack ! --ctstate DNAT -j DROP
       ${lib.concatMapStringsSep "\n" (range: "-A erf-lan -s ${range} -j RETURN") ranges}
       -A erf-lan -p tcp -j REJECT --reject-with tcp-reset
       -A erf-lan -j DROP
@@ -39,14 +37,8 @@ in
   };
 
   config = {
-    # dhcpcd falls back to a link-local address on its own. Not on containers' interfaces: that would add routes for it.
-    networking.dhcpcd.denyInterfaces = [
-      "podman*"
-      "veth*"
-    ];
-
-    # FORWARD too: podman publishes ports by DNAT, which never gets to INPUT. A refusal rather than silence, because a
-    # laptop may try the box's public IPv6 address first and should move on to the next one at once.
+    # A refusal rather than silence, because a laptop may try the box's public IPv6 address first and should move on to
+    # the next one at once.
     # Nothing takes the chain away again: a stopped or reloading firewall must not open the box.
     networking.firewall.extraCommands = ''
       iptables-restore -w --noflush ${
@@ -64,9 +56,7 @@ in
         ]
       }
       for iptables in iptables ip6tables; do
-        for chain in INPUT FORWARD; do
-          $iptables -w -C $chain -j erf-lan 2>/dev/null || $iptables -w -I $chain -j erf-lan
-        done
+        $iptables -w -C INPUT -j erf-lan 2>/dev/null || $iptables -w -I INPUT -j erf-lan
       done
     '';
 

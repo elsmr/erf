@@ -1,0 +1,352 @@
+# What runs the apps. Each has a realm: a user with its own rootless Docker, running the app's plain compose.yml. Only the
+# kernel and the network are shared between realms; the network is what egress.nix allows.
+#
+#   user@<uid>.service    the app's user manager with its Docker (erf-engine), started and stopped with the app
+#   erf-app-<id>.service  `docker compose up --wait`; failed means a part of the app is not healthy
+#   /data/realms/<id>     its home, with the images: can be downloaded again
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.erf;
+  inherit (lib) mkOption types;
+  # Every app of the catalog has its user and engine, installed or not: images are downloaded before the app is.
+  apps = cfg.apps;
+  installed = lib.filterAttrs (_: app: app.enable) apps;
+
+  # compose.yml checked and resolved, once, at build time; see server/compose.ts.
+  resolve =
+    id: app:
+    pkgs.runCommand "erf-compose-${id}"
+      {
+        nativeBuildInputs = [
+          pkgs.bun
+          pkgs.docker-compose
+        ];
+        policy = builtins.toJSON {
+          inherit id;
+          inherit (app) dataDir hostNetwork devices;
+        };
+      }
+      ''
+        export HOME=$TMPDIR
+        docker-compose --project-name ${id} --project-directory ${app.dataDir} -f ${app.source}/compose.yml \
+          config --no-interpolate --format json > compose.json
+        mkdir $out
+        bun ${../server/compose.ts} compose.json "$policy" $out
+      '';
+
+  # Container root is the app's user on the box; the other ids get a range of their own, computed from the uid so that
+  # files have the same owner on every box. Above systemd's and NixOS's own ranges for regular users.
+  subidBase = app: 524288 + (app.uid - 31000) * 65536;
+
+  # Its own group id, so that egress.nix can tell Docker's downloads from the traffic of containers. They share a user.
+  dockerd = pkgs.writeShellScript "erf-dockerd" ''
+    exec ${pkgs.util-linux}/bin/setpriv --regid 65535 --keep-groups ${pkgs.docker.moby}/bin/dockerd "$@"
+  '';
+
+  daemonConfig = pkgs.writeText "erf-daemon.json" (
+    builtins.toJSON {
+      # Not the btrfs one: it makes a subvolume per layer.
+      storage-driver = "overlayfs";
+      log-driver = "journald";
+      # Or it drowns out what the app says.
+      log-level = "warn";
+      # pasta's: Docker would look names up itself otherwise, outside of the rules for the app (egress.nix).
+      dns = [ "10.0.2.3" ];
+      # Visitors keep their address.
+      userland-proxy = false;
+    }
+  );
+
+  # As root, before the app's user manager starts, so while nothing of the app runs.
+  prepareRealm =
+    app:
+    pkgs.writeShellScript "erf-realm" ''
+      set -eu
+      PATH=${
+        lib.makeBinPath [
+          pkgs.btrfs-progs
+          pkgs.coreutils
+        ]
+      }
+      group=1/${toString app.uid}
+      btrfs qgroup create $group ${cfg.dataDir} 2>/dev/null || true
+      for dir in ${app.dataDir} ${app.realmDir}; do
+        [ "$(stat -c %i $dir 2>/dev/null)" = 256 ] || btrfs subvolume create -i $group $dir
+        chown ${toString app.uid}:${toString app.uid} $dir
+        chmod 0700 $dir
+        # When it was last used; see clearUnused in server/apply.ts.
+        touch $dir
+      done
+      btrfs qgroup limit ${if app.limits.disk == null then "none" else app.limits.disk} $group ${cfg.dataDir}
+    '';
+
+  # As root, before the containers start.
+  makeSecrets =
+    app:
+    pkgs.writeShellScript "erf-secrets" ''
+      set -euo pipefail
+      PATH=${pkgs.coreutils}/bin
+      umask 077
+      mkdir -p ${dirOf app.secretsFile}
+      touch ${app.secretsFile}
+      # A secret that changes locks the app out of its own data, so anything going wrong here must stop the start.
+      existing=$'\n'$(cat ${app.secretsFile})
+      ${lib.concatStrings (
+        lib.mapAttrsToList (name: format: ''
+          if [[ $existing != *$'\n'${name}=* ]]; then
+            value=$(head -c 32 /dev/urandom | basenc --${if format == "hex" then "base16" else "base64"} -w0)
+            printf '%s=%s\n' ${name} "$value" >> ${app.secretsFile}
+          fi
+        '') app.secrets
+      )}
+      sync ${app.secretsFile} ${dirOf app.secretsFile}
+    '';
+
+  # Directories must belong to who writes to them in the container. As the app and with only its own ids, never as root:
+  # the app can put links to anywhere in its data.
+  makeDirectories =
+    app:
+    pkgs.writeShellScript "erf-directories" ''
+      set -eu
+      exec ${pkgs.util-linux}/bin/unshare --user --map-root-user \
+        --map-users=1:${toString app.subidBase}:65535 --map-groups=1:${toString app.subidBase}:65535 \
+        ${pkgs.runtimeShell} -euc '
+          PATH=${pkgs.coreutils}/bin
+          while read -r owner path; do
+            mkdir -p "$path"
+            [ "$owner" = - ] || chown "$owner" "$path"
+          done < ${app.compose}/directories
+        '
+    '';
+
+  up =
+    app:
+    pkgs.writeShellScript "erf-up" ''
+      set -euo pipefail
+      # Compose makes the new version of a container under another name first. Interrupted there, by a power cut or a
+      # restart, it trips over that the next time.
+      docker=${pkgs.docker-client}/bin/docker
+      half=$($docker ps --all --quiet --filter 'name=^/?[0-9a-f]{12}_')
+      [ -z "$half" ] || $docker rm --force $half
+      files=(-f ${app.compose}/compose.json)
+      ${lib.optionalString (app.devices != [ ]) ''
+        # A box without the device still runs the app.
+        if ${lib.concatMapStringsSep " && " (device: "[ -e ${device} ]") app.devices}; then
+          files+=(-f ${app.compose}/devices.json)
+        fi
+      ''}
+      exec ${lib.getExe pkgs.docker-compose} --project-directory ${app.dataDir} "''${files[@]}" up -d \
+        --wait --wait-timeout ${toString app.startTimeout} --remove-orphans --no-build --pull never
+    '';
+in
+{
+  options.erf.apps = mkOption {
+    type = types.attrsOf (
+      types.submodule (
+        { name, config, ... }:
+        {
+          options = {
+            compose = mkOption {
+              type = types.package;
+              readOnly = true;
+              default = resolve name config;
+            };
+            realmDir = mkOption {
+              type = types.str;
+              readOnly = true;
+              default = "${cfg.dataDir}/realms/${name}";
+            };
+            subidBase = mkOption {
+              type = types.int;
+              readOnly = true;
+              default = subidBase config;
+            };
+            engineGid = mkOption {
+              type = types.int;
+              readOnly = true;
+              default = subidBase config + 65534;
+              description = "What only its Docker talks to the network as: 65535 in the realm.";
+            };
+            devices = mkOption {
+              type = types.listOf types.str;
+              default = [ ];
+              example = [ "/dev/dri" ];
+              description = "Devices that compose.yml may ask for; left out on a box that doesn't have them.";
+            };
+            secrets = mkOption {
+              type = types.attrsOf (
+                types.enum [
+                  "hex"
+                  "base64"
+                ]
+              );
+              default = { };
+              description = "Generated once per box, 32 bytes each; compose.yml uses them as \${NAME}.";
+            };
+            secretsFile = mkOption {
+              type = types.str;
+              readOnly = true;
+              default = "/var/lib/erf/secrets/apps/${name}.env";
+            };
+            startTimeout = mkOption {
+              type = types.int;
+              default = 180;
+              description = "Seconds until every part of the app must be healthy.";
+            };
+          };
+        }
+      )
+    );
+  };
+
+  config = {
+    # An engine at rest is mostly memory nobody touches.
+    zramSwap.enable = lib.mkDefault true;
+
+    # For compose networks: without it containers can't reach each other by published ports with userland-proxy off.
+    boot.kernelModules = [ "br_netfilter" ];
+
+    users.groups = {
+      erf-realms = { };
+    }
+    // lib.mapAttrs' (id: app: lib.nameValuePair "erf-${id}" { gid = app.uid; }) apps;
+    users.users = lib.mapAttrs' (
+      id: app:
+      lib.nameValuePair "erf-${id}" {
+        inherit (app) uid;
+        isSystemUser = true;
+        group = "erf-${id}";
+        extraGroups = [ "erf-realms" ];
+        home = app.realmDir;
+        subUidRanges = [
+          {
+            startUid = app.subidBase;
+            count = 65536;
+          }
+        ];
+        subGidRanges = [
+          {
+            startGid = app.subidBase;
+            count = 65536;
+          }
+        ];
+      }
+    ) apps;
+
+    # A switch wants to talk to the manager of every user logind knows, by default also for 10 seconds after an app stopped.
+    services.logind.settings.Login.UserStopDelaySec = 0;
+
+    # Of apps that this switch removed: their targets are stopped by now, which does not wait for the rest. This does.
+    system.activationScripts.erf-removed-apps = lib.concatStringsSep " " (
+      [ ''[ "''${NIXOS_ACTION:-dry-activate}" = dry-activate ] || ${pkgs.systemd}/bin/systemctl stop'' ]
+      ++ lib.mapAttrsToList (_: app: "user@${toString app.uid}.service") (lib.filterAttrs (_: app: !app.enable) apps)
+    );
+
+    # Docker makes container cgroups through the user manager; in a system unit its per-container limits don't work.
+    systemd.user.services.erf-engine = {
+      # user@<uid>.service counts as started once basic.target is reached, and then Docker must answer.
+      wantedBy = [ "basic.target" ];
+      before = [
+        "basic.target"
+        "shutdown.target"
+      ];
+      conflicts = [ "shutdown.target" ];
+      unitConfig = {
+        DefaultDependencies = false;
+        ConditionGroup = "erf-realms";
+      };
+      path = [
+        # newuidmap
+        "/run/wrappers"
+        pkgs.passt
+      ];
+      environment = {
+        DOCKERD = "${dockerd}";
+        DOCKERD_ROOTLESS_ROOTLESSKIT_NET = "pasta";
+        DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER = "implicit";
+      };
+      serviceConfig = {
+        Type = "notify";
+        NotifyAccess = "all";
+        # The second socket is inside its own mount namespace, for apps that want /var/run/docker.sock.
+        ExecStart = "${pkgs.docker.moby}/bin/dockerd-rootless --config-file ${daemonConfig} --data-root %h/docker -H unix://%t/docker.sock -H unix:///run/docker.sock";
+        Delegate = true;
+        KillMode = "mixed";
+        Restart = "always";
+        RestartSec = 2;
+        TasksMax = "infinity";
+        LimitNOFILE = 1048576;
+      };
+      # It would give up for good after a few quick crashes.
+      startLimitIntervalSec = 0;
+    };
+
+    systemd.services =
+      lib.mapAttrs' (
+        _: app:
+        lib.nameValuePair "user@${toString app.uid}" {
+          overrideStrategy = "asDropin";
+          partOf = [ app.target ];
+          requires = [ "erf-egress.service" ];
+          wants = [ "erf-data.service" ];
+          after = [
+            "erf-egress.service"
+            "erf-data.service"
+          ];
+          unitConfig.RequiresMountsFor = cfg.dataDir;
+          restartTriggers = [ config.systemd.user.units."erf-engine.service".unit ];
+          serviceConfig = {
+            ExecStartPre = "+${prepareRealm app}";
+            # NixOS leaves users alone. Not of a removed app, or the switch that stops it would start it again.
+            X-RestartIfChanged = app.enable;
+            # See UserStopDelaySec.
+            X-StopIfChanged = false;
+          };
+        }
+      ) apps
+      // lib.mapAttrs' (
+        id: app:
+        lib.nameValuePair "erf-app-${id}" {
+          wantedBy = [ app.target ];
+          partOf = [ app.target ];
+          requires = [ "user@${toString app.uid}.service" ];
+          after = [ "user@${toString app.uid}.service" ];
+          # Restarting it only recreates the containers that changed.
+          stopIfChanged = false;
+          # newuidmap
+          path = [ "/run/wrappers" ];
+          environment = {
+            DOCKER_HOST = "unix:///run/user/${toString app.uid}/docker.sock";
+            # Not from the app's home, where its containers may have put something.
+            DOCKER_CONFIG = "/var/empty";
+            APP_URL = "http://${config.networking.hostName}.local:${toString app.meta.port}";
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            User = "erf-${id}";
+            Slice = app.slice;
+            ExecStartPre = lib.optional (app.secrets != { }) "+${makeSecrets app}" ++ [ (makeDirectories app) ];
+            # Not there yet for what makes it.
+            EnvironmentFile = lib.optional (app.secrets != { }) "-${app.secretsFile}";
+            ExecStart = up app;
+            TimeoutStartSec = app.startTimeout + 60;
+            Restart = "on-failure";
+            RestartSec = 10;
+            RestartSteps = 5;
+            RestartMaxDelaySec = "5min";
+          };
+        }
+      ) installed;
+
+    systemd.targets = lib.mapAttrs' (
+      id: app:
+      lib.nameValuePair "erf-app-${id}" { wantedBy = lib.optional app.running "multi-user.target"; }
+    ) installed;
+  };
+}

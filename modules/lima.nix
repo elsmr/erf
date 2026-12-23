@@ -31,9 +31,8 @@
   };
   fileSystems.${config.erf.dataDir} = {
     device = "/dev/disk/by-label/erf-data";
-    fsType = "ext4";
+    fsType = "btrfs";
     options = [
-      "prjquota"
       "noatime"
       "nofail"
     ];

@@ -5,5 +5,6 @@
     icon = ./icon.png;
     port = 9117;
   };
-  compose = ./compose.nix;
+  # Torrent sites, whichever people pick.
+  egress.internet.mode = "open";
 }

@@ -690,8 +690,8 @@ async function handover(box: string, target: Target, direct: boolean) {
     box,
     target,
     `[ ! -e /var/lib/erf/inflight.json ]; mountpoint -q /data
-    # The slice as well: a target does not wait for its containers, which may still write.
-    systemctl stop 'erf-app-*.target' erf-app.slice || ! systemctl is-active -q erf-app.slice
+    # The apps' users as well: a target does not wait for its containers, which may still write.
+    systemctl stop 'erf-app-*.target' 'user@[345]????.service' || ! systemctl is-active -q 'user@[345]????.service'
     # Not there until the first backup.
     mkdir -p -m 700 /data/.backup
     wiped=0; find /data/apps /data/.backup -mindepth 1 -delete || wiped=1

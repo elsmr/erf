@@ -25,16 +25,16 @@ let
       ))
     ];
   };
-
-  appsToDashboard = "-o lo -p tcp --dport ${toString cfg.dashboardPort} -m owner --uid-owner 31000-59999 -j REJECT --reject-with tcp-reset";
 in
 {
   imports = [
     ./apps.nix
     ./apply.nix
     ./backup.nix
+    ./egress.nix
     ./network.nix
     ./people.nix
+    ./realms.nix
   ];
 
   options.erf = {
@@ -105,7 +105,10 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = "${pkgs.coreutils}/bin/install -d -m 0755 ${cfg.dataDir}/apps";
+        # Boxes from before realms have ext4, which would only show at the next boot. As part of the platform (apply.nix)
+        # it undoes the change instead.
+        ExecStartPre = "${pkgs.util-linux}/bin/findmnt --types btrfs ${cfg.dataDir}";
+        ExecStart = "${pkgs.coreutils}/bin/install -d -m 0755 ${cfg.dataDir}/apps ${cfg.dataDir}/realms";
       };
     };
 
@@ -192,7 +195,7 @@ in
       };
     };
 
-    # Reading project quotas takes CAP_SYS_ADMIN, which the dashboard must not have.
+    # Reading quotas takes CAP_SYS_ADMIN, which the dashboard must not have. Lines of "<uid>,<bytes>".
     systemd.services.erf-disk-usage = {
       unitConfig.RequiresMountsFor = cfg.dataDir;
       serviceConfig = {
@@ -201,7 +204,8 @@ in
         LogLevelMax = "warning";
       };
       script = ''
-        ${pkgs.quota}/bin/repquota -Pn -O csv ${cfg.dataDir} > /run/erf/disk.csv.tmp
+        ${pkgs.btrfs-progs}/bin/btrfs qgroup show --raw ${cfg.dataDir} |
+          ${pkgs.gnused}/bin/sed -nE 's|^1/([0-9]+) +([0-9]+) .*|\1,\2|p' > /run/erf/disk.csv.tmp
         mv /run/erf/disk.csv.tmp /run/erf/disk.csv
       '';
     };
@@ -214,17 +218,6 @@ in
     };
 
     networking.firewall.allowedTCPPorts = [ cfg.dashboardPort ];
-    # An app gets to see the cookie of a signed-in device that opens it (see server/people.ts), and must not control the
-    # others with that. Bridged containers come in through podman's interfaces; ones on the host's network share its
-    # loopback, but run as their app's uid (see apps.nix). This doesn't stop the way round through the router.
-    networking.firewall.extraCommands = ''
-      ip46tables -I nixos-fw -i podman+ -p tcp --dport ${toString cfg.dashboardPort} -j REJECT --reject-with tcp-reset
-      ip46tables -D OUTPUT ${appsToDashboard} 2>/dev/null || true
-      ip46tables -I OUTPUT ${appsToDashboard}
-    '';
-    networking.firewall.extraStopCommands = ''
-      ip46tables -D OUTPUT ${appsToDashboard} 2>/dev/null || true
-    '';
 
     # A box updates itself for years; old generations must not fill /boot or /.
     boot.loader.systemd-boot.configurationLimit = lib.mkDefault 10;

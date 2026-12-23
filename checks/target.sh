@@ -95,3 +95,32 @@ source_tar() (
 # unpack <directory>: replaces it, on the other side.
 unpack='set -e; rm -rf "$0.new"; mkdir -p "$0.new"; tar --no-same-owner -xf - -C "$0.new"; rm -rf "$0"; mv "$0.new" "$0"'
 sync_source() { source_tar | on_box bash -c "$unpack" /var/lib/erf-src; }
+
+# For scripts on the box. d <app> <docker arguments>: as whoever controls the app's Docker, so without what compose.ts
+# refuses.
+realm_lib='
+export NIX_CONFIG="experimental-features = nix-command flakes"
+PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#{jq.bin,nftables,docker-client,btrfs-progs.out} | sed "s|$|/bin|" | paste -sd:)
+d() {
+  local user=erf-$1 uid; uid=$(id -u $user); shift
+  runuser -u $user -- env DOCKER_HOST=unix:///run/user/$uid/docker.sock DOCKER_CONFIG=/var/empty docker "$@"
+}
+slice() { echo /sys/fs/cgroup/user.slice/user-$(id -u erf-$1).slice; }
+# image <busybox|older|jackett>: from dev/test-registry.nix, which gets it from the internet the first time.
+image() {
+  local digest=/var/lib/erf-check/$1 from copy="docker://localhost:5999/check/$1:1" skopeo
+  if [ ! -s $digest ]; then
+    case $1 in
+      busybox) from=docker.io/library/busybox:1.37 ;;
+      older) from=docker.io/library/busybox:1.36 ;;
+      jackett) from=$(sed -n "s/.*image: \(lscr.io[^:]*\):[^@]*\(@.*\)/\1\2/p" /var/lib/erf-src/apps/jackett/compose.yml) ;;
+    esac
+    skopeo=$(nix build --no-link --print-out-paths nixpkgs#skopeo.out)/bin/skopeo
+    $skopeo --insecure-policy copy -q --all --dest-tls-verify=false docker://$from $copy >&2
+    mkdir -p ${digest%/*}
+    # Of the list with every architecture, which is what an app refers to.
+    $skopeo inspect --raw --tls-verify=false $copy | sha256sum | sed "s/^/sha256:/; s/ .*//" > $digest.tmp; mv $digest.tmp $digest
+  fi
+  echo "localhost:5999/check/$1@$(cat $digest)"
+}
+'

@@ -128,17 +128,13 @@ export function forgetTries() {
 // --- where a request is from ---
 
 /**
- * Whether it comes from this box: a container, or something that uses the box's own address on the network. The firewall
- * refuses those already, but not in the moment it reloads. Root has a socket, and localhost.
+ * Whether it comes from this box: an app, or something else that uses the box's own address on the network. The firewall
+ * refuses those already, unless someone took its rules away. Root has a socket, and localhost.
  */
 export function isFromBox(address: string) {
   const own = new BlockList();
-  for (const [name, addresses] of Object.entries(networkInterfaces())) {
-    for (const { address, cidr, family, internal } of addresses ?? []) {
-      const type = family === "IPv4" ? "ipv4" : "ipv6";
-      if (name.startsWith("podman") && cidr) own.addSubnet(address, Number(cidr.split("/")[1]), type);
-      else if (!internal) own.addAddress(address, type);
-    }
+  for (const { address, family, internal } of Object.values(networkInterfaces()).flatMap((addresses) => addresses ?? [])) {
+    if (!internal) own.addAddress(address, family === "IPv4" ? "ipv4" : "ipv6");
   }
   const plain = address.replace(/^::ffff:(?=[\d.]+$)/i, "").replace(/%.*/, "");
   return own.check(plain, isIPv6(plain) ? "ipv6" : "ipv4");

@@ -1,0 +1,126 @@
+// What erf-apply does with the Docker of an app: download its images, look after its containers, throw it all away. How
+// the app starts and stops is up to its units; see modules/realms.nix.
+
+import * as fs from "node:fs";
+import { join } from "node:path";
+import { Failed, readJson, run, stepFailed } from "./lib.ts";
+
+/** An app, as in /etc/erf/apply.json. */
+export type App = {
+  target: string;
+  slice: string;
+  login: { registry: string; username: string; passwordFile: string } | null;
+  port: number;
+  path: string;
+  uid: number;
+  realmDir: string;
+  /** What its Docker, and nothing else of it, talks to the network as; see egress.nix. */
+  engineGid: number;
+  /** Output of compose.ts. */
+  compose: string;
+};
+/** One in images.json, which compose.ts makes. */
+export type Image = {
+  image: string;
+  /** Only when the app insists on one. */
+  platform?: string;
+};
+
+export const TROUBLE = "something went wrong on the box; try again, or ask the person who set it up";
+const NO_DOWNLOAD = "couldn't download the app";
+// Apart from the start of an app: a slow connection must not make an app impossible to install.
+const DOWNLOAD_TIMEOUT = 3600;
+
+const engineOf = ({ uid }: App) => `user@${uid}.service`;
+
+/** As the app's user. `config`: a directory with sign-ins. */
+const docker = ({ uid }: App, args: string[], config = "/var/empty") =>
+  run(
+    "setpriv",
+    ...[`--reuid=${uid}`, `--regid=${uid}`, "--clear-groups"],
+    ...["env", `DOCKER_HOST=unix:///run/user/${uid}/docker.sock`, `DOCKER_CONFIG=${config}`],
+    ...["timeout", String(DOWNLOAD_TIMEOUT), "docker", ...args],
+  );
+
+async function startEngine(app: App) {
+  const { ok, log } = await run("systemctl", "start", engineOf(app));
+  if (!ok) throw new Failed(TROUBLE, log);
+}
+
+export async function missingImages(app: App): Promise<Image[]> {
+  await startEngine(app);
+  const images = readJson<Image[]>(join(app.compose, "images.json"));
+  const present = await Promise.all(images.map(async ({ image }) => (await docker(app, ["image", "inspect", "-f", "{{.Id}}", image])).ok));
+  return images.filter((_, index) => !present[index]);
+}
+
+function signIn({ registry, username, passwordFile }: NonNullable<App["login"]>) {
+  if (!fs.existsSync(passwordFile)) {
+    throw new Failed("this app needs a sign-in to download; ask the person who set up the box", `${passwordFile} is missing`);
+  }
+  const server = registry === "docker.io" ? "https://index.docker.io/v1/" : registry;
+  const auth = Buffer.from(`${username}:${fs.readFileSync(passwordFile, "utf8").trim()}`).toString("base64");
+  return { auths: { [server]: { auth } } };
+}
+
+const downloadFailed = ({ login }: App, log: string) =>
+  login && /incorrect username or password|unauthorized|access to the resource is denied|forbidden|no basic auth/i.test(log)
+    ? new Failed("the sign-in to download this app no longer works; ask the person who set up the box", log)
+    : stepFailed(NO_DOWNLOAD, log);
+
+/** Resolves to why it did not work; throws `Failed` when it could not even start. */
+export async function download(app: App): Promise<Failed | null> {
+  const missing = await missingImages(app);
+  if (missing.length === 0) return null;
+  // Readable by the app's user, and only now: the sign-in never gets into its realm.
+  const config = `/run/erf/auth-${app.uid}`;
+  const online = ["element", "inet", "erf", "downloading"];
+  try {
+    fs.rmSync(config, { recursive: true, force: true });
+    fs.mkdirSync(config, { mode: 0o700 });
+    fs.writeFileSync(join(config, "config.json"), JSON.stringify(app.login ? signIn(app.login) : {}));
+    fs.chownSync(config, app.uid, app.uid);
+    fs.chownSync(join(config, "config.json"), app.uid, app.uid);
+    await run("nft", "add", ...online, `{ ${app.engineGid} timeout ${missing.length * DOWNLOAD_TIMEOUT}s }`);
+    for (const { image, platform } of missing) {
+      const { ok, log } = await docker(app, ["pull", "--quiet", ...(platform ? ["--platform", platform] : []), image], config);
+      if (!ok) return downloadFailed(app, log);
+    }
+    return null;
+  } finally {
+    await run("nft", "delete", ...online, `{ ${app.engineGid} }`);
+    fs.rmSync(config, { recursive: true, force: true });
+  }
+}
+
+/** Frees what only the previous version used. Never before the new one is healthy: an undo should not need a download. */
+export const prune = (app: App) => docker(app, ["image", "prune", "--all", "--force"]);
+
+/** A removed app keeps its data, not its images. */
+export async function clear(app: App) {
+  await run("systemctl", "stop", engineOf(app));
+  // Recursive: an app can make subvolumes itself.
+  if (fs.existsSync(app.realmDir)) await run("btrfs", "subvolume", "delete", "--recursive", app.realmDir);
+}
+
+/**
+ * After an install that failed, or a download for an app that is stopped. The images stay, as a second try may be all it
+ * takes; `withContainers`: Docker would start those again with the next one.
+ */
+export async function leave(app: App, withContainers: boolean) {
+  if (withContainers) {
+    await startEngine(app);
+    const { log } = await docker(app, ["ps", "--all", "--quiet", "--no-trunc"]);
+    const containers = log.split("\n").filter((line) => /^[0-9a-f]{64}$/.test(line));
+    if (containers.length > 0) await docker(app, ["rm", "--force", ...containers]);
+  }
+  await run("systemctl", "stop", engineOf(app));
+}
+
+/** How often its containers were started again, of the one that needed it most. */
+export async function restarts(app: App) {
+  const { ok, log } = await docker(app, ["ps", "--all", "--quiet"]);
+  if (!ok || log === "") return 0;
+  const counts = await docker(app, ["inspect", "--format", "{{.RestartCount}}", ...log.split("\n")]);
+  return counts.ok ? Math.max(...counts.log.split("\n").map(Number)) : 0;
+}

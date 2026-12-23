@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -80,3 +80,34 @@ export async function answers(port: number, path: string, timeout = 5000, unix?:
     return false;
   }
 }
+
+/** Echoes output to the journal; resolves to success and the last lines. */
+export function run(command: string, ...args: string[]): Promise<{ ok: boolean; log: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const chunks: string[] = [];
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8").on("data", (chunk: string) => {
+        process.stdout.write(chunk);
+        chunks.push(chunk);
+      });
+    }
+    child.on("error", reject);
+    child.on("close", (code) => {
+      resolve({ ok: code === 0, log: chunks.join("").trimEnd().split("\n").slice(-40).join("\n") });
+    });
+  });
+}
+
+/** `message` is for the user, `log` for the admin. */
+export class Failed extends Error {
+  readonly log: string;
+  constructor(reason: string, log = "") {
+    super(reason);
+    this.log = log.slice(-16_384);
+  }
+}
+
+/** For logs of the box's own steps. An app that reports a full disk means its data, which removing apps doesn't free. */
+export const stepFailed = (reason: string, log: string) =>
+  new Failed(/no space left on device/i.test(log) ? "the box is full; remove an app you don't use" : reason, log);

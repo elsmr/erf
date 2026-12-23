@@ -12,20 +12,29 @@ let
     builtins.toJSON {
       inherit (cfg) dashboardPort;
       # Unit that must be active -> what its absence means to a user.
-      platformUnits."${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
+      platformUnits = {
+        "${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
+        "erf-data.service" = "the data disk has to be set up again for this version, by reinstalling the box";
+      };
       apps = lib.mapAttrs (_: app: {
         inherit (app)
           target
           slice
-          images
           login
+          uid
+          realmDir
+          engineGid
           ;
         inherit (app.meta) port path;
+        compose = "${app.compose}";
       }) cfg.apps;
     }
   );
 in
 {
+  # For erf-apply of the previous version: what an update brings, before switching to it.
+  environment.etc."erf/apply.json".source = conf;
+
   # What the dashboard's API runs as. Not a DynamicUser: polkit needs to resolve its groups.
   users.users.erf = {
     isSystemUser = true;
@@ -53,7 +62,10 @@ in
     path = [
       config.nix.package
       pkgs.gitMinimal
-      config.virtualisation.podman.package
+      pkgs.btrfs-progs
+      pkgs.docker-client
+      pkgs.nftables
+      pkgs.util-linux
     ];
     environment.HOME = "/root";
     serviceConfig = {
@@ -72,7 +84,10 @@ in
     wantedBy = [ "multi-user.target" ];
     pathConfig = {
       PathExistsGlob = "/run/erf/requests/*.json";
-      PathExists = "/var/lib/erf/inflight.json";
+      PathExists = [
+        "/var/lib/erf/inflight.json"
+        "/var/lib/erf/update"
+      ];
     };
   };
 

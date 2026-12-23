@@ -5,7 +5,6 @@
     icon = ./icon.svg;
     port = 5700;
   };
-  compose = ./compose.nix;
   backup.media = {
     name = "Movies and shows";
     # Big, and can be downloaded again.
@@ -17,20 +16,16 @@
     username = "elsmr";
     secret = "skoop";
   };
-  module =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    {
-      # Intel VAAPI. Unverified: no x86 hardware yet, and podman fails to start it without /dev/dri.
-      virtualisation.oci-containers.containers.skoop.extraOptions =
-        lib.optionals pkgs.stdenv.hostPlatform.isx86_64
-          [
-            "--device=/dev/dri"
-            "--group-add=${toString config.users.groups.render.gid}"
-          ];
-    };
+  # mDNS: the TV app finding Skoop, Skoop finding Chromecasts.
+  hostNetwork = true;
+  egress = {
+    # Torrents.
+    internet.mode = "open";
+    # Casting.
+    lan.mode = "all";
+    apps = [ "jackett" ];
+  };
+  # Intel VAAPI.
+  devices = [ "/dev/dri" ];
+  limits.memory = "50%";
 }

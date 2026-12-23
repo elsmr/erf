@@ -11,7 +11,12 @@ mount=$([[ $target != lima:* ]] || dirname "$(git -C "$repo" rev-parse --path-fo
 on_box bash -euo pipefail -c "
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost \"\$@\"; }
 
-[ -e /dev/disk/by-label/erf-data ] || [ -n \"\$(blkid -o value -s TYPE /dev/vdb)\" ] || { mkfs.ext4 -q -L erf-data -O quota,project /dev/vdb; udevadm settle; }
+# Only Lima has a disk of its own for the data, perhaps still from before realms.
+if [ -e /dev/vdb ] && ! blkid -t TYPE=btrfs /dev/vdb >/dev/null; then
+  systemctl stop 'erf-app-*.target' erf-app.slice || true
+  ! mountpoint -q /data || umount /data
+  \$(nix build --no-link --print-out-paths nixpkgs#btrfs-progs.out)/bin/mkfs.btrfs -qf -L erf-data -O squota /dev/vdb; udevadm settle
+fi
 
 if [ ! -d /etc/nixos/.git ]; then
   mkdir -p /etc/nixos; cp /var/lib/erf-src/templates/box/{flake.nix,state.json} /etc/nixos/
@@ -28,7 +33,7 @@ install=\$([ -d /boot/loader/entries ] || echo --install-bootloader)
 nixos-rebuild switch \$install --flake /etc/nixos#box 2>&1 | tail -n 5
 [ -z \"\$install\" ] || rm -rf /boot/grub /boot/kernels
 
-findmnt -no FSTYPE,OPTIONS /data | grep -q '^ext4 .*prjquota' || { echo 'FAIL: /data is not ext4 with prjquota'; exit 1; }
+findmnt -no FSTYPE /data | grep -qx btrfs || { echo 'FAIL: /data is not btrfs'; exit 1; }
 [ -z \"$mount\" ] || findmnt -T $mount -t virtiofs >/dev/null || { echo 'FAIL: repo mount lost on switch'; exit 1; }
 test -d /data/apps || { echo 'FAIL: /data/apps missing'; exit 1; }
 curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -q '\"version\": *1' || { echo 'FAIL: dashboard did not serve /api/apps'; exit 1; }

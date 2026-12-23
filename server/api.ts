@@ -111,7 +111,7 @@ function observe() {
 function diskUsage() {
   if (!fs.existsSync(DISK_USAGE)) return new Map<number, number>();
   const rows = fs.readFileSync(DISK_USAGE, "utf8").split("\n").map((line) => line.split(","));
-  return new Map(rows.map(([project, , , kib]) => [Number(project?.slice(1)), Number(kib) * 1024]));
+  return new Map(rows.map(([uid, bytes]) => [Number(uid), Number(bytes)]));
 }
 
 function isFull() {
@@ -316,9 +316,8 @@ const isAllowedHost = (hostname: string) =>
 /** For people who got here by a name we can't trust, like the one their router made up. */
 function otherName() {
   const { hostName, names } = readBox();
-  const addresses = Object.entries(networkInterfaces())
-    .filter(([name]) => !name.startsWith("podman"))
-    .flatMap(([, addresses]) => addresses ?? [])
+  const addresses = Object.values(networkInterfaces())
+    .flatMap((addresses) => addresses ?? [])
     .filter(({ family, internal }) => family === "IPv4" && !internal)
     .map(({ address }) => address);
   // No redirect: a device that can't find .local names would end up on an error, without the address.
