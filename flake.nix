@@ -45,6 +45,7 @@
           ];
           system.extraDependencies = [ disko.outPath ];
         };
+        installer = ./modules/installer.nix;
         lima = {
           imports = [
             nixos-lima.nixosModules.lima
