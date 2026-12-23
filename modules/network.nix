@@ -99,6 +99,7 @@ in
       helpLine = lib.mkForce ''
         Dashboard: http://${hostName}.local
         Addresses: \a
+        To connect a phone or computer without the help of one that already is: type code and press Enter.
       '';
     };
   };

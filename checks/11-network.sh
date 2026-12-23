@@ -158,7 +158,7 @@ for _ in $(seq 40); do v4=$(ask A) v6=$(ask AAAA); [ -z "$v4" ] || [ -z "$v6" ] 
 [[ $v6 == fd77:* ]] || fail "the router does not learn the box's name over DHCPv6: $(cat /tmp/check-11-leases)"
 for address in $v4 [$v6]; do
   # The router knows the address before the box uses it: it first makes sure that nobody else has it.
-  ip netns exec erf-router curl -sf --connect-timeout 2 --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null --resolve "$name.internal:80:$address" http://$name.internal/api/apps || fail "the dashboard does not answer as $name.internal on $address"
+  ip netns exec erf-router curl -sf --connect-timeout 2 --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null --resolve "$name.internal:80:$address" http://$name.internal/api/session || fail "the dashboard does not answer as $name.internal on $address"
 done
 echo "ok: a router's DNS has $name.internal as $v4 and $v6"
 EOF

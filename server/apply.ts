@@ -9,7 +9,7 @@ import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { answers, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
+import { ADMIN_SOCKET, answers, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, syncDir, wait, write } from "./lib.ts";
 import { ACTIONS, type AppPatch, type ApplyStatus, parseRequest, REQUEST_ID } from "./request.ts";
 
 type Conf = {
@@ -96,19 +96,6 @@ const output = (command: string, ...args: string[]) =>
 const git = (...args: string[]) =>
   // Git does not fsync loose objects by default; a power cut could leave HEAD pointing at an empty file.
   output("git", "-C", REPO, "-c", "core.fsync=all", "-c", "user.name=erf", "-c", "user.email=erf@localhost", ...args);
-
-function syncDir(path: string) {
-  const dir = fs.openSync(path, "r");
-  fs.fsyncSync(dir);
-  fs.closeSync(dir);
-}
-
-function write(path: string, value: unknown) {
-  const tmp = join(dirname(path), `.${basename(path)}.tmp`);
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { flush: true });
-  fs.renameSync(tmp, path);
-  syncDir(dirname(path));
-}
 
 const unitProperty = (unit: string, name: string) => output("systemctl", "show", "-p", name, "--value", unit);
 const unitState = (unit: string) => unitProperty(unit, "ActiveState");
@@ -226,7 +213,10 @@ async function build() {
 async function platformProblem() {
   const down = Object.entries(CONF.platformUnits).find(([unit]) => unitState(unit) !== "active");
   if (down) return down[1];
-  return (await answers(CONF.dashboardPort, "/api/apps")) ? null : "the dashboard stopped answering";
+  // Over the network everything but this needs a paired device.
+  const reachable = await answers(CONF.dashboardPort, "/api/session");
+  const works = reachable && (await answers(CONF.dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
+  return works ? null : "the dashboard stopped answering";
 }
 
 async function switchTo(system: string) {

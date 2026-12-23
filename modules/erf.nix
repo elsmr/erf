@@ -30,6 +30,7 @@ in
     ./apps.nix
     ./apply.nix
     ./network.nix
+    ./pairing.nix
   ];
 
   options.erf = {
@@ -134,6 +135,12 @@ in
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
         ProtectSystem = "strict";
         ReadWritePaths = [ "/run/erf/requests" ];
+        # The paired devices.
+        StateDirectory = "erf/pairing";
+        StateDirectoryMode = "0700";
+        # The socket for root; see ADMIN_SOCKET in server/lib.ts.
+        RuntimeDirectory = "erf-dashboard";
+        RuntimeDirectoryMode = "0700";
         NoNewPrivileges = true;
         PrivateDevices = true;
         PrivateTmp = true;
@@ -185,8 +192,9 @@ in
     };
 
     networking.firewall.allowedTCPPorts = [ cfg.dashboardPort ];
-    # The dashboard has no login, and an app must not control the others through it. Bridged containers come in through
-    # podman's interfaces; ones on the host's network share its loopback, but run as their app's uid (see apps.nix).
+    # An app gets to see the cookie of a paired device that opens it (see server/pairing.ts), and must not control the
+    # others with that. Bridged containers come in through podman's interfaces; ones on the host's network share its
+    # loopback, but run as their app's uid (see apps.nix).
     networking.firewall.extraCommands = ''
       ip46tables -I nixos-fw -i podman+ -p tcp --dport ${toString cfg.dashboardPort} -j REJECT --reject-with tcp-reset
       ip46tables -D OUTPUT ${appsToDashboard} 2>/dev/null || true

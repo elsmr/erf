@@ -1,5 +1,5 @@
 # dashboard
 
-The erf box's landing page: the installed apps with their controls, and the ones that can be added. It talks to `server/api.ts`, which also serves this build and the app icons.
+The erf box's landing page: the installed apps with their controls, the ones that can be added, and the devices that may do this. It talks to `server/api.ts`, which also serves this build and the app icons.
 
-`pnpm dev` runs it against `mock/` (a stand-in `/api/apps` and icons; the controls do nothing). The box builds it with Nix (`default.nix`); after changing dependencies, update `hash` there.
+`pnpm dev` runs it against `mock/` (stand-ins for the API and icons; the controls do nothing; `state` in `mock/api/session` can also be `new` or `waiting`). `KEEP=1 checks/16-pairing.sh` serves the last `pnpm build` with a real API, for pairing. The box builds it with Nix (`default.nix`); after changing dependencies, update `hash` there.

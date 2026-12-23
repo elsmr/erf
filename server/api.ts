@@ -1,6 +1,6 @@
 // The dashboard's web server: the built UI, app icons and the API. Runs as `erf`, which can do two things to the box:
-// queue a request for erf-apply and try-restart an app. No login: everyone on the LAN may use it, but other websites
-// open in their browsers may not (see `isAllowedHost` and `isFromDashboard`).
+// queue a request for erf-apply and try-restart an app. Only paired devices may use the API (see pairing.ts), and other
+// websites open in their browsers may not (see `isAllowedHost` and `isFromDashboard`). Root gets in through a socket.
 
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -8,6 +8,20 @@ import { isIP } from "node:net";
 import { availableParallelism, networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
 import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
+import {
+  answer,
+  ask,
+  claim,
+  deviceOf,
+  joinRequests,
+  listDevices,
+  newClaimCode,
+  parseName,
+  Refused,
+  remove,
+  rename,
+  sessionOf,
+} from "./pairing.ts";
 import {
   type Action,
   ACTIONS,
@@ -186,6 +200,7 @@ async function boxInfo(): Promise<BoxInfo> {
     hostName,
     full: isFull(),
     stuck: isStuck(),
+    joins: joinRequests(),
     apps: Object.fromEntries(Object.entries(apps).map(info)),
   };
 }
@@ -289,27 +304,106 @@ const isFromDashboard = (request: Request, url: URL) =>
   request.headers.get("x-erf") === "1" &&
   request.headers.get("content-type") === "application/json";
 
-async function handle(request: Request): Promise<Response> {
-  const url = new URL(request.url);
-  if (!isAllowedHost(url.hostname)) {
-    return url.pathname.startsWith("/api/") ? json({ error: "not allowed" }, 403) : otherName();
+type Client = { isAdmin: true } | { isAdmin: false; address: string };
+
+const withCookie = (response: Response, cookie: string | undefined) => {
+  if (cookie) response.headers.set("set-cookie", cookie);
+  return response;
+};
+
+async function api(request: Request, url: URL, client: Client): Promise<Response> {
+  const { method } = request;
+  // Before looking at who is asking: a device could otherwise send its last bytes after it was removed.
+  const sent: unknown = method === "POST" ? await request.json().catch(() => null) : null;
+  const body = (typeof sent === "object" && sent !== null ? sent : {}) as Record<string, unknown>;
+
+  const device = deviceOf(request);
+  const isAllowed = client.isAdmin || device !== undefined;
+  const isPairing = ["/api/session", "/api/claim", "/api/join"].includes(url.pathname);
+  if (!isAllowed && !isPairing) return json({ error: "this device is not connected" }, 401);
+
+  const secure = url.protocol === "https:";
+  const [resource, id, action, ...rest] = url.pathname.split("/").slice(2);
+  if (method === "GET" || method === "HEAD") {
+    switch (url.pathname) {
+      case "/api/session": {
+        const { session, cookie } = sessionOf(request, readBox().hostName, secure);
+        return withCookie(json(session), cookie);
+      }
+      case "/api/apps":
+        return json(await boxInfo());
+      case "/api/devices":
+        return json(listDevices(device));
+      default:
+        return json({ error: "not found" }, 404);
+    }
   }
-  const [, api, resource, id, action, ...rest] = url.pathname.split("/");
-  if (request.method === "POST" && api === "api" && resource === "apps" && id && action && rest.length === 0) {
-    return isFromDashboard(request, url) ? change(id, action) : json({ error: "not allowed" }, 403);
+  if (method !== "POST") return json({ error: "method not allowed" }, 405);
+  if (!client.isAdmin && !isFromDashboard(request, url)) return json({ error: "not allowed" }, 403);
+
+  if (id === undefined) {
+    if (client.isAdmin) {
+      const hours = Number(body.hours);
+      return resource === "claim-code" && hours > 0 ? json({ code: newClaimCode(hours) }) : json({ error: "not found" }, 404);
+    }
+    if (resource === "claim") return withCookie(json({}), claim(client.address, body.code, parseName(body.name), secure));
+    if (resource === "join") return withCookie(json({}), ask(client.address, parseName(body.name), secure));
+  }
+  if (!id || !action || rest.length > 0) return json({ error: "not found" }, 404);
+  switch (`${resource}/${action}`) {
+    case "joins/approve":
+    case "joins/deny":
+      answer(id, action === "approve");
+      return json({});
+    case "devices/rename":
+      rename(id, parseName(body.name));
+      return json({});
+    case "devices/remove":
+      remove(id);
+      return json({});
+    default:
+      return resource === "apps" ? change(id, action) : json({ error: "not found" }, 404);
+  }
+}
+
+async function handle(request: Request, client: Client): Promise<Response> {
+  const url = new URL(request.url);
+  const isApi = url.pathname.startsWith("/api/");
+  if (!isAllowedHost(url.hostname)) return isApi ? json({ error: "not allowed" }, 403) : otherName();
+  if (isApi) {
+    return api(request, url, client).catch((error: unknown) => {
+      if (error instanceof Refused) return json({ error: error.message }, error.status);
+      throw error;
+    });
   }
   if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method not allowed" }, 405);
-  if (url.pathname === "/api/apps") return json(await boxInfo());
   const file = site.get(url.pathname);
   return file ? new Response(file.body, { headers: file.headers }) : json({ error: "not found" }, 404);
 }
 
-export default {
-  port: PORT,
+type Server = { requestIP(request: Request): { address: string } | null };
+declare const Bun: {
+  serve(
+    options: ({ port: number } | { unix: string }) & {
+      development: false;
+      maxRequestBodySize: number;
+      fetch(request: Request, server: Server): Promise<Response>;
+      error(error: Error): Response;
+    },
+  ): Server;
+};
+
+const options = {
   development: false,
-  fetch: handle,
+  maxRequestBodySize: 4096,
   error(error: Error) {
     console.error(error);
     return json({ error: "internal error" }, 500);
   },
-};
+} as const;
+Bun.serve({ ...options, unix: join(process.env.RUNTIME_DIRECTORY!, "admin.sock"), fetch: (request) => handle(request, { isAdmin: true }) });
+Bun.serve({
+  ...options,
+  port: PORT,
+  fetch: (request, server) => handle(request, { isAdmin: false, address: server.requestIP(request)?.address ?? "unknown" }),
+});

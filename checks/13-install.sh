@@ -149,16 +149,19 @@ ok "first boot, jackett and skoop are up"
 
 # What the family's browser does, from outside the box.
 dashboard=http://127.0.0.1:2280
-app() { curl -sf $dashboard/api/apps | jq -r ".apps.$1 | $2"; }
+app() { curl -sf -b "$work/cookies" $dashboard/api/apps | jq -r ".apps.$1 | $2"; }
+post() { curl -sf -o /dev/null -b "$work/cookies" -c "$work/cookies" -d "$2" -H "Origin: $dashboard" -H "X-Erf: 1" -H "Content-Type: application/json" $dashboard/api/$1; }
 # act <app> <action>: prints why it failed, if it did.
 act() {
-  curl -sf -o /dev/null -d '{}' -H "Origin: $dashboard" -H "X-Erf: 1" -H "Content-Type: application/json" $dashboard/api/apps/$1/$2 || fail "the dashboard refused to $2 $1"
+  post apps/$1/$2 '{}' || fail "the dashboard refused to $2 $1"
   for _ in $(seq 300); do [ "$(app $1 '.busy == null')" != true ] || break; sleep 1; done
   app $1 '.failure // empty'
 }
 succeeds() { result=$(act $1 $2); [ -z "$result" ] || fail "$2 $1: $result"; }
 opens() { curl -sf -m 10 --retry 10 --retry-all-errors --retry-delay 2 -o /dev/null http://127.0.0.1:$1; }
 curl -sf $dashboard/ | grep -q "<html" || fail "no dashboard"
+pair() { post claim "{\"code\":\"$(grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}' "$1")\",\"name\":\"check\"}"; }
+erf claim $at > "$out"; pair "$out" || fail "the code from erf claim does not work"
 opens 2217 || fail "jackett does not open"
 opens 2257 || fail "skoop does not open"
 succeeds jackett remove
@@ -238,10 +241,12 @@ LATE
 printf '[Service]\nExecStopPost=/run/current-system/sw/bin/bash /run/late\n' > /run/systemd/system/podman-jackett.service.d/check.conf
 systemctl daemon-reload
 BOX
-echo testbox | erf handover $at
+echo testbox | erf handover $at > "$out"
 ! root test -e /data/apps/jackett/late || fail "handover did not wait for the app to stop"
 ! root test -e /data/apps/jackett/config/check-13 || fail "handover kept data"
 root test -e /data/apps/jackett/config/Jackett || fail "jackett did not start over"
 root test -e /data/apps/skoop/config/config.toml || fail "skoop did not start over"
+! app jackett .enabled 2>/dev/null || fail "a device from before the handover is still connected"
+pair "$out" || fail "the code for the family does not work"
 ok "handover"
 echo PASS

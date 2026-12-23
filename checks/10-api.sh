@@ -11,13 +11,13 @@ PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin
 fail() { echo "FAIL: $1"; journalctl -u erf-dashboard -n 20 --no-pager -o cat; exit 1; }
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "$@"; }
 # app <id> <jq filter>
-app() { curl -sf localhost/api/apps | jq -r ".apps.$1 | $2"; }
-# post <path> [headers]: by default the ones the dashboard sends; prints the status code
+app() { curl -sf --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq -r ".apps.$1 | $2"; }
+# post <path> [headers]: by default the ones the dashboard sends; as a paired device; prints the status code
 post() {
   path=$1; shift
   [ $# -gt 0 ] || set -- "Origin: http://localhost" "X-Erf: 1" "Content-Type: application/json"
   for header; do set -- "$@" -H "$header"; shift; done
-  curl -s -o /tmp/body -w "%{http_code}" -d "{}" "$@" "localhost/api/apps/$path"
+  curl -s -o /tmp/body -w "%{http_code}" -b /tmp/check-10 -d "{}" "$@" "localhost/api/apps/$path"
 }
 # act <id> <action>
 act() {
@@ -36,7 +36,8 @@ reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
 jq '.apps = { jackett: { enabled: false } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
-rm -f /var/lib/erf/apply/*.json
+rm -f /var/lib/erf/apply/*.json /tmp/check-10
+! command -v erf-devices >/dev/null || erf-devices remove --all
 git diff --quiet || git commit -qam "box: reset for checks/10"
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
@@ -45,6 +46,8 @@ reset
 trap reset EXIT
 
 box <<'EOF'
+code=$(erf-devices code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
+curl -sf -o /dev/null -c /tmp/check-10 -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"name\":\"checks/10\"}" localhost/api/claim || fail "cannot pair"
 server=$(systemctl show -p InvocationID --value erf-dashboard)
 [ "$(app jackett .enabled)" = false ] || fail "jackett is installed before the check"
 act jackett install
@@ -101,14 +104,14 @@ expect 404 "prototype as an app" constructor/install
 expect 404 "unknown action" jackett/explode
 expect 409 "stopping a removed app" jackett/stop
 code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.example" localhost/api/apps); [ $code = 403 ] || fail "a rebound name can read ($code)"
-code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: Erf.local" localhost/api/apps); [ $code = 200 ] || fail "Erf.local returned $code"
+code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: Erf.local" localhost/api/session); [ $code = 200 ] || fail "Erf.local returned $code"
 page=$(curl -s -H "Host: erf.fritz.box" localhost/)
 for name in erf.local $(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2); do
   grep -qF "href=\"http://$name/\"" <<<"$page" || fail "another name does not lead to $name"
 done
 ! grep -qi refresh <<<"$page" || fail "the page for other names leaves by itself"
 ! curl -s localhost/ | grep -q "<title>" || fail "the page has a title before it knows the box's name"
-code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: http://evil.example" -H "Access-Control-Request-Headers: x-erf" localhost/api/apps/jackett/install); [ $code = 405 ] || fail "preflight returned $code"
+code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: http://evil.example" -H "Access-Control-Request-Headers: x-erf" localhost/api/apps/jackett/install); [ $code = 401 ] || fail "preflight returned $code"
 code=$(curl -s -o /dev/null -w "%{http_code}" --path-as-is localhost/../../etc/passwd); [ $code = 404 ] || fail "path traversal returned $code"
 ! curl -sI localhost/ | grep -qi "^access-control" || fail "CORS headers"
 curl -sI localhost/ | grep -qi "^content-security-policy: default-src 'none'" || fail "no CSP on the page"

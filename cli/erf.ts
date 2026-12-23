@@ -15,10 +15,12 @@ erf install <box> --target <host>       ERASE the machine running the installer 
 erf check <box>                         is it reachable, are its apps up
 erf pull <box>                          copy the box's apps (state.json) into the fleet
 erf deploy <box>                        apply the fleet's configuration on the box
-erf handover <box>                      ERASE what the apps stored while testing; the family starts fresh
+erf claim <box>                         a code that connects one phone or computer to the dashboard, within an hour
+erf handover <box>                      ERASE what the apps stored while testing and disconnect all devices; the family
+                                        starts fresh, with a code that works for 30 days
 
-A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy and handover
-take --target too, for when neither works. A target is <host[:port]>.`;
+A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy, claim
+and handover take --target too, for when neither works. A target is <host[:port]>.`;
 
 const HOME = homedir();
 const ERF = resolve(import.meta.dirname, "..");
@@ -384,10 +386,11 @@ function problemNow(box: string, target: Target, direct: boolean): string | null
   const quiet: SpawnSyncOptions = { stdio: ["ignore", "pipe", "ignore"] };
   if (!onBox(box, target, "true", quiet).ok) return `no SSH on ${target.host}:${target.port}`;
   // From here when possible: that is how the family gets to it.
-  const get = "-sf -m 10";
-  const { ok, out } = direct
-    ? run("/usr/bin/curl", [...get.split(" "), `http://${target.host}/api/apps`], quiet)
-    : onBox(box, target, `curl ${get} http://localhost/api/apps`, quiet);
+  if (direct && !run("/usr/bin/curl", ["-sf", "-m", "10", `http://${target.host}/api/session`], quiet).ok) {
+    return `http://${target.host} does not answer`;
+  }
+  // The rest needs a paired device, or root.
+  const { ok, out } = onBox(box, target, "curl -sf -m 10 --unix-socket /run/erf-dashboard/admin.sock http://localhost/api/apps", quiet);
   if (!ok) return "the dashboard does not answer";
   const { apps, stuck, full } = JSON.parse(out) as Api;
   if (stuck) return "a change that could not be undone is stuck, see journalctl -u erf-apply";
@@ -495,8 +498,7 @@ async function handover(box: string, target: Target, direct: boolean) {
   dirOf(box);
   const { ok, out } = onBox(box, target, "cd /data/apps; du -sh -- * 2>/dev/null || true");
   if (!ok) stop(`cannot reach ${box}`);
-  if (!out) return console.log("the apps have not stored anything");
-  confirm(`This ERASES everything these apps stored on ${box}:\n${out}`, box);
+  confirm(`This disconnects every device from ${box} and ERASES everything its apps stored:\n${out || "(nothing)"}`, box);
   const wiped = onBox(
     box,
     target,
@@ -509,6 +511,16 @@ async function handover(box: string, target: Target, direct: boolean) {
   );
   if (!wiped.ok) stop("could not erase everything; run it again");
   await check(box, target, direct, 300);
+  const code = onBox(box, target, "erf-devices remove --all; erf-devices code 720");
+  if (!code.ok) stop("could not disconnect the devices; run it again");
+  console.log(`\nFor the family:\n\n${code.out}`);
+}
+
+function claim(box: string, target: Target) {
+  dirOf(box);
+  const { ok, out } = onBox(box, target, "erf-devices code");
+  if (!ok) stop(`could not get a code from ${box}`);
+  console.log(out);
 }
 
 // --- command line ---
@@ -539,7 +551,7 @@ async function main() {
     case "install":
       if (!values.target) stop("which machine? --target erf-installer.local, or its address");
       install(box, target);
-      return console.log(`Installed. Once it has started: erf check ${box}`);
+      return console.log(`Installed. Once it has started: erf check ${box}, then erf claim ${box} to open its dashboard`);
     case "check":
       dirOf(box);
       return check(box, target, direct, 60);
@@ -547,6 +559,8 @@ async function main() {
       return pull(box, target);
     case "deploy":
       return deploy(box, target, direct);
+    case "claim":
+      return claim(box, target);
     case "handover":
       return handover(box, target, direct);
     default:

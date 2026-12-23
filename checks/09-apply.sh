@@ -182,7 +182,7 @@ request platform '{"app":"checkplatform","enabled":true}'
 await platform reverted
 [ "$(status platform reason)" = "the dashboard stopped answering" ] || fail "wrong reason: $(status platform reason)"
 [ "$(readlink -f /run/current-system)" = "$system" ] || fail "not back on the previous system"
-curl -sf -o /dev/null --retry 5 --retry-connrefused localhost/api/apps || fail "dashboard still down after rollback"
+curl -sf -o /dev/null --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps || fail "dashboard still down after rollback"
 agree
 
 # While a deploy is being tried out, a failed change goes back to what boots, not to the trial.
@@ -204,8 +204,8 @@ await stuck failed
 grep -q "switch the box off and on again" <<<"$(status stuck reason)" || fail "wrong reason: $(status stuck reason)"
 # This change broke the dashboard itself, so ask a second one from the previous system.
 read -r bun api _ site < <(sed -n "s/^ExecStart=//p" $system/etc/systemd/system/erf-dashboard.service)
-systemd-run -q --collect --unit erf-check-dashboard --uid erf $bun $api 8099 $site
-stuck() { curl -s --retry 5 --retry-connrefused localhost:8099/api/apps | jq .stuck; }
+systemd-run -q --collect --unit erf-check-dashboard --uid erf -p RuntimeDirectory=erf-check -p StateDirectory=erf/check $bun $api 8099 $site
+stuck() { curl -s --retry 5 --retry-all-errors --unix-socket /run/erf-check/admin.sock localhost/api/apps | jq .stuck; }
 [ "$(stuck)" = true ] || fail "the dashboard does not say that the box is stuck"
 [ -e /var/lib/erf/inflight.json ] || fail "gave up on the rollback"
 exec 9>&-
@@ -213,7 +213,7 @@ for _ in $(seq 240); do [ "$(status stuck state)" = reverted ] && break; sleep 1
 await stuck reverted
 [ "$(readlink -f /run/current-system)" = "$system" ] || fail "not back on the previous system after all"
 [ "$(stuck)" = false ] || fail "the dashboard still says that the box is stuck"
-systemctl stop erf-check-dashboard
+systemctl stop erf-check-dashboard; rm -r /var/lib/erf/check
 agree
 
 # An image that does not exist: noticed before anything changes.

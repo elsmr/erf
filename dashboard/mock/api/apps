@@ -3,6 +3,12 @@
   "hostName": "erf",
   "full": false,
   "stuck": false,
+  "joins": [
+    {
+      "code": "421708",
+      "name": "iPhone"
+    }
+  ],
   "apps": {
     "jackett": {
       "name": "Jackett",

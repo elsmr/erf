@@ -27,7 +27,7 @@ systemctl is-active -q erf-app-skoop.target || { echo 'FAIL: erf-app-skoop.targe
 test -f /data/apps/skoop/config/config.toml || { echo 'FAIL: skoop config not under /data/apps/skoop/config'; exit 1; }
 test -d /data/apps/skoop/media/downloads || { echo 'FAIL: skoop downloads not under /data/apps/skoop/media'; exit 1; }
 [ \"\$(stat -c %u:%g /data/apps/skoop/config /data/apps/skoop/media | sort -u)\" = 35700:35700 ] || { echo 'FAIL: skoop dirs not owned by 35700'; exit 1; }
-curl -sf --retry 5 --retry-connrefused localhost/api/apps | grep -Eq '\"skoop\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: /api/apps does not list skoop as enabled+running'; exit 1; }
+curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -Eq '\"skoop\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: /api/apps does not list skoop as enabled+running'; exit 1; }
 pid=\$(podman inspect -f '{{.State.Pid}}' skoop)
 grep -q '/erf-app-skoop.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container pid \$pid in \$(cat /proc/\$pid/cgroup)\"; exit 1; }
 [ \"\$(stat -c %u /proc/\$pid)\" = 35700 ] || { echo 'FAIL: skoop runs as uid' \$(stat -c %u /proc/\$pid); exit 1; }
@@ -41,9 +41,9 @@ box "$set_app
 set_app jackett '{ enabled = false; }'; set_app skoop '{ enabled = false; }'
 systemctl start podman-prune.service
 ! podman images --format '{{.Repository}}' | grep -q elsmr/skoop || { echo 'FAIL: disabled skoop image survived prune'; exit 1; }
-[ \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: http://localhost' -H 'X-Erf: 1' -H 'Content-Type: application/json' -d '{}' localhost/api/apps/skoop/install)\" = 202 ] || { echo 'FAIL: the dashboard refused to install skoop'; exit 1; }
+[ \"\$(curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/erf-dashboard/admin.sock -d '{}' localhost/api/apps/skoop/install)\" = 202 ] || { echo 'FAIL: the dashboard refused to install skoop'; exit 1; }
 for _ in \$(seq 3600); do
-  skoop=\$(curl -s localhost/api/apps | grep -o '\"skoop\":{.*'); grep -q '\"busy\":null' <<<\"\$skoop\" && break; sleep 1
+  skoop=\$(curl -s --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -o '\"skoop\":{.*'); grep -q '\"busy\":null' <<<\"\$skoop\" && break; sleep 1
 done
 grep -q '\"failure\":null' <<<\"\$skoop\" || { echo \"FAIL: skoop was not installed: \$skoop\"; exit 1; }
 echo 'ok: installed from the dashboard'"

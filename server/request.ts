@@ -55,8 +55,22 @@ export type BoxInfo = {
   full: boolean;
   /** Undoing a change keeps failing; until it works, no other change is made. */
   stuck: boolean;
+  /** Devices asking to be let in. */
+  joins: JoinInfo[];
   apps: Record<string, AppInfo>;
 };
+
+/** `GET /api/session`, the one thing a device that is not paired can see. */
+export type Session = { hostName: string } & (
+  | { state: "paired" }
+  | { state: "waiting"; code: string }
+  /** `canAsk`: there is another device that could say yes. */
+  | { state: "new"; canAsk: boolean }
+);
+/** The device shows the same code. */
+export type JoinInfo = { code: string; name: string };
+/** One in `GET /api/devices`. `added`: Unix seconds. */
+export type DeviceInfo = { id: string; name: string; added: number; current: boolean };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 

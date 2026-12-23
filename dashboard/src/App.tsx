@@ -1,4 +1,4 @@
-import { EllipsisVertical, LoaderCircle, Play, RotateCw, Square, Trash2, X } from "lucide-react"
+import { EllipsisVertical, LoaderCircle, Play, RotateCw, Settings, Square, Trash2, X } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   AlertDialog,
@@ -20,8 +20,11 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { ApiError, get, post } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import type { Action, AppInfo, BoxInfo } from "../../server/request.ts"
+import type { Action, AppInfo, BoxInfo, Session } from "../../server/request.ts"
+import { Devices, JoinRequests } from "./Devices.tsx"
+import Pairing from "./Pairing.tsx"
 
 type Failure = NonNullable<AppInfo["failure"]>
 type AnyAction = Action | "restart"
@@ -33,18 +36,6 @@ const doing: Record<AnyAction, string> = {
   start: "Starting…",
   stop: "Stopping…",
   restart: "Restarting…",
-}
-
-const loadBox = (): Promise<BoxInfo> =>
-  fetch("/api/apps").then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.statusText))))
-
-const requestAction = async (id: string, action: AnyAction) => {
-  const res = await fetch(`/api/apps/${id}/${action}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-erf": "1" },
-    body: "{}",
-  })
-  if (!res.ok) throw new Error((await res.json()).error)
 }
 
 const appUrl = (app: AppInfo) => `http://${location.hostname}:${app.port}${app.path}`
@@ -272,7 +263,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-export default function App() {
+function Dashboard({ onDisconnected }: { onDisconnected: () => void }) {
+  const [inSettings, setInSettings] = useState(false)
   const [query, setQuery] = useState("")
   const [box, setBox] = useState<BoxInfo>()
   const [offline, setOffline] = useState(false)
@@ -282,14 +274,14 @@ export default function App() {
 
   const refresh = useCallback(
     () =>
-      loadBox().then(
+      get<BoxInfo>("apps").then(
         (loaded) => {
           setBox(loaded)
           setOffline(false)
         },
-        () => setOffline(true),
+        (cause) => (cause instanceof ApiError && cause.status === 401 ? onDisconnected() : setOffline(true)),
       ),
-    [],
+    [onDisconnected],
   )
 
   const anyBusy = Object.values(box?.apps ?? {}).some((app) => app.busy)
@@ -299,12 +291,13 @@ export default function App() {
     return () => clearInterval(timer)
   }, [refresh, anyBusy])
 
-  const act: Act = (id, action) => {
+  const send = (path: string, body?: Record<string, string>, failed = "That didn’t work") => {
     setError(undefined)
-    requestAction(id, action)
-      .catch((cause: Error) => setError(`Couldn’t ${action} ${box?.apps[id]?.name}: ${cause.message}.`))
+    post(path, body)
+      .catch((cause: Error) => setError(`${failed}: ${cause.message}.`))
       .finally(refresh)
   }
+  const act: Act = (id, action) => send(`apps/${id}/${action}`, {}, `Couldn’t ${action} ${box?.apps[id]?.name}`)
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -340,18 +333,30 @@ export default function App() {
             <Mark />
             <span className="font-medium">{box?.hostName}</span>
           </div>
-          <div className="relative w-full min-w-0 max-w-64">
-            <Input
-              ref={searchRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
-              placeholder="Search apps…"
-              className="pr-8"
-            />
-            <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border px-1.5 font-mono text-[10px] text-muted-foreground">
-              /
-            </kbd>
+          <div className="flex w-full min-w-0 max-w-72 items-center justify-end gap-2">
+            {!inSettings && (
+              <div className="relative w-full min-w-0">
+                <Input
+                  ref={searchRef}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+                  placeholder="Search apps…"
+                  className="pr-8"
+                />
+                <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border px-1.5 font-mono text-[10px] text-muted-foreground">
+                  /
+                </kbd>
+              </div>
+            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={inSettings ? "Close settings" : "Settings"}
+              onClick={() => setInSettings(!inSettings)}
+            >
+              {inSettings ? <X /> : <Settings />}
+            </Button>
           </div>
         </div>
       </header>
@@ -362,6 +367,7 @@ export default function App() {
             {offline ? `Can’t reach ${box?.hostName ?? "the box"}. Trying again…` : error}
           </p>
         )}
+        {box && <JoinRequests joins={box.joins} send={send} />}
         {box?.stuck && (
           <p className="rounded-lg border border-amber-500/40 px-5 py-3 text-sm text-amber-500" role="alert">
             Undoing a change on {box.hostName} hasn’t worked yet, so other changes have to wait. It keeps trying; switching
@@ -373,16 +379,24 @@ export default function App() {
             {box.hostName} is almost full, so changes may fail. Remove an app you don’t use to make space.
           </p>
         )}
-        <Section title="Apps">
-          {installed.length > 0 ? (
-            cards(installed)
-          ) : (
-            <p className="rounded-lg border border-dashed px-5 py-10 text-center text-sm text-muted-foreground">
-              {!box ? "Loading…" : q ? `No installed apps match “${query}”` : "No apps installed yet"}
-            </p>
-          )}
-        </Section>
-        {available.length > 0 && <Section title="Add an app">{cards(available)}</Section>}
+        {inSettings && box ? (
+          <Section title="Devices">
+            <Devices hostName={box.hostName} version={box} send={send} />
+          </Section>
+        ) : (
+          <>
+            <Section title="Apps">
+              {installed.length > 0 ? (
+                cards(installed)
+              ) : (
+                <p className="rounded-lg border border-dashed px-5 py-10 text-center text-sm text-muted-foreground">
+                  {!box ? "Loading…" : q ? `No installed apps match “${query}”` : "No apps installed yet"}
+                </p>
+              )}
+            </Section>
+            {available.length > 0 && <Section title="Add an app">{cards(available)}</Section>}
+          </>
+        )}
       </main>
 
       <RemoveDialog
@@ -391,5 +405,41 @@ export default function App() {
         onConfirm={() => removing !== undefined && act(removing, "remove")}
       />
     </div>
+  )
+}
+
+export default function App() {
+  const [session, setSession] = useState<Session>()
+  const [offline, setOffline] = useState(false)
+  const refresh = useCallback(
+    () =>
+      get<Session>("session").then(
+        (loaded) => {
+          setSession(loaded)
+          setOffline(false)
+        },
+        () => setOffline(true),
+      ),
+    [],
+  )
+
+  const isPaired = session?.state === "paired"
+  useEffect(() => {
+    void refresh()
+    if (isPaired) return
+    const timer = setInterval(() => document.hidden || void refresh(), 2000)
+    return () => clearInterval(timer)
+  }, [refresh, isPaired])
+
+  if (session?.state === "paired") return <Dashboard onDisconnected={refresh} />
+  return (
+    <>
+      {offline && (
+        <p className="px-6 pt-6 text-center text-sm text-red-400" role="alert">
+          Can’t reach {session?.hostName ?? "the box"}. Trying again…
+        </p>
+      )}
+      {session && <Pairing session={session} refresh={refresh} />}
+    </>
   )
 }

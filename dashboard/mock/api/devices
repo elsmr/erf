@@ -1,0 +1,14 @@
+[
+  {
+    "id": "a1",
+    "name": "Mum’s phone",
+    "added": 1797939819,
+    "current": true
+  },
+  {
+    "id": "b2",
+    "name": "Windows computer",
+    "added": 1797839819,
+    "current": false
+  }
+]
