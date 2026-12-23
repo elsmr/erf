@@ -157,17 +157,20 @@ export function Charts({ metrics, range, icons }: ChartsProps) {
     <div className="grid gap-3 sm:grid-cols-2">
       <Chart {...same} icon={icons.cpu} title={t("use.processor")} unit="share" format={formatShare} series={[{ label: t("use.processor"), values: metrics.cpu }]} />
       <Chart {...same} icon={icons.memory} title={t("use.memory")} unit="bytes" format={formatBytes} series={[{ label: t("use.memory"), values: metrics.memory }]} />
-      <Chart
-        {...same}
-        icon={icons.network}
-        title={t("chart.network")}
-        unit="bytes"
-        format={formatRate}
-        series={[
-          { label: t("chart.received"), values: metrics.received },
-          { label: t("chart.sent"), values: metrics.sent },
-        ]}
-      />
+      {/* Not every box can tell it per app. */}
+      {[...metrics.received, ...metrics.sent].some((value) => value !== null) && (
+        <Chart
+          {...same}
+          icon={icons.network}
+          title={t("chart.network")}
+          unit="bytes"
+          format={formatRate}
+          series={[
+            { label: t("chart.received"), values: metrics.received },
+            { label: t("chart.sent"), values: metrics.sent },
+          ]}
+        />
+      )}
       <Chart
         {...same}
         icon={icons.disk}

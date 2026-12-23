@@ -45,7 +45,12 @@ export function useLog(id: string, { part, search }: LogFilter, isFollowing: boo
             last.current = first.lines.at(-1)?.id
             if (isFollowing) wait()
           },
-          (cause) => !isStopped && cause instanceof ApiError && cause.status === 404 && setPage(null),
+          (cause) => {
+            if (isStopped) return
+            if (cause instanceof ApiError && cause.status === 404) setPage(null)
+            // Busy, or away for a moment.
+            else wait()
+          },
         ),
       search ? 300 : 0,
     )

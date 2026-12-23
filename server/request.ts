@@ -206,7 +206,7 @@ export type AppDetail = {
 export const RANGES = ["hour", "day", "week"] as const;
 export type MetricsRange = (typeof RANGES)[number];
 /**
- * `GET /api/metrics?range=day` for the box, `GET /api/apps/<id>/metrics?range=day` for one app; not built yet. Every list
+ * `GET /api/metrics?range=day` for the box, `GET /api/apps/<id>/metrics?range=day` for one app. Every list
  * has one value per `step` seconds, the first of them for `from` (Unix seconds), the last for now. A value is the average
  * over its step, and null where there is none: the box or the app was off.
  */
@@ -226,7 +226,7 @@ export type Metrics = {
 
 export type LogLine = { id: string; time: number; part: string; text: string };
 /**
- * `GET /api/apps/<id>/log`, not built yet: at most 200 lines, oldest first. Without more it is the newest ones; `?before=`
+ * `GET /api/apps/<id>/log`: at most 200 lines, oldest first. Without more it is the newest ones; `?before=`
  * and `?after=` an id give the lines around it, so following it is asking for what came after the last. `&part=` and
  * `&search=` leave out the rest. The lines can hold secrets.
  */
@@ -380,6 +380,8 @@ export const PERMISSIONS = [
   "apps.run",
   "apps.install",
   "apps.remove",
+  /** What an app writes and where it connects to: that can hold secrets, and says what others do with it. */
+  "apps.logs",
   /** Who can open an app, and what it can reach. */
   "apps.network",
   /** To open an app to anyone with the link. Closing it again only takes `apps.network`. */

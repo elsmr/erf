@@ -5,12 +5,14 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { isIP } from "node:net";
-import { availableParallelism, networkInterfaces } from "node:os";
+import { networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
 import { type Answer, backupInfo, backUpNow, chooseBackup, listDisks, removePlaceRequest, savePlaceRequest } from "./backup-api.ts";
+import { logOf } from "./journal.ts";
 import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait, WIFI_SOCKET } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
+import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
 import {
   addPerson,
   type Caller,
@@ -51,6 +53,7 @@ import {
   isSetting,
   parseRequest,
   type Permission,
+  RANGES,
 } from "./request.ts";
 
 type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "enabled" | "running"> & {
@@ -58,7 +61,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   slice: string;
   uid: number;
 };
-type Box = { version: number; hostName: string; names: string[]; apps: Record<string, App> };
+/** `dataDir`: missing in checks on a Mac. */
+type Box = { version: number; hostName: string; names: string[]; dataDir?: string; apps: Record<string, App> };
 
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
 const DISK_USAGE = "/run/erf/disk.csv";
@@ -71,24 +75,13 @@ const readBox = () => readJson<Box>("/etc/erf/apps.json");
 
 // --- observed state ---
 
-type Sample = { time: number; units: Map<string, Record<string, string>>; healthy: Map<string, boolean> };
+type Sample = { time: number; readings: Map<string, Reading>; healthy: Map<string, boolean> };
 
 async function takeSample(): Promise<Sample> {
   const apps = Object.entries(readBox().apps).filter(([, app]) => app.enabled);
-  const [show, health] = await Promise.all([
-    apps.length > 0
-      ? exec("systemctl", ["show", "-p", "Id,MemoryCurrent,CPUUsageNSec", ...apps.map(([, app]) => app.slice)])
-      : { stdout: "" },
-    Promise.all(apps.map(async ([id, app]) => [id, app.running && (await answers(app.port, app.path, 2000))] as const)),
-  ]);
-  const units = show.stdout.split("\n\n").map((block): Record<string, string> =>
-    Object.fromEntries(block.trim().split("\n").map((line) => line.split("=", 2))),
-  );
-  return {
-    time: performance.now(),
-    units: new Map(units.map((unit) => [unit.Id ?? "", unit])),
-    healthy: new Map(health),
-  };
+  const [time, readings] = [performance.now(), new Map(apps.map(([id, app]) => [id, readSlice(app.slice)]))];
+  const health = await Promise.all(apps.map(async ([id, app]) => [id, app.running && (await answers(app.port, app.path, 2000))] as const));
+  return { time, readings, healthy: new Map(health) };
 }
 
 // The newest two samples: CPU use is the difference between them. Shared by all clients, however often they ask.
@@ -178,22 +171,19 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
   const observed = await observe();
   const now = observed.at(-1)!;
   const before = observed.length > 1 ? observed[0] : undefined;
-  const { version, hostName, apps } = readBox();
+  const { version, hostName, dataDir, apps } = readBox();
   const disk = diskUsage();
   // In this order: a request moves from the queue to a status, so it is never in neither.
   const queued = new Map(pending(apps).filter(([, patch]) => !isSetting(patch)));
   const last = new Map(statuses().filter(({ patch }) => !isSetting(patch ?? {})).map((status) => [status.app, status]));
 
-  // "[not set]" while nothing runs in the slice.
-  const read = (sample: Sample | undefined, app: App, name: string) => {
-    const value = Number(sample?.units.get(app.slice)?.[name]);
-    return app.enabled && app.running && Number.isFinite(value) ? value : null;
-  };
-  const cpu = (app: App) => {
-    const [from, to] = [read(before, app, "CPUUsageNSec"), read(now, app, "CPUUsageNSec")];
-    // A smaller counter is a restarted slice; an old sample says nothing about now.
-    if (!before || from === null || to === null || to < from || now.time - before.time > 60_000) return null;
-    return (to - from) / 1e6 / (now.time - before.time) / availableParallelism();
+  const using = (id: string, app: App) => {
+    const reading = now.readings.get(id);
+    if (!app.enabled || !app.running || !reading) return { cpu: null, memory: null };
+    // An old sample says nothing about now.
+    const seconds = before ? (now.time - before.time) / 1000 : Infinity;
+    const { cpu, memory } = numbersOf(seconds > 60 ? undefined : before?.readings.get(id), reading, seconds);
+    return { cpu, memory };
   };
 
   const info = ([id, app]: [string, App]): [string, AppInfo] => [
@@ -208,8 +198,7 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
       enabled: app.enabled,
       running: app.running,
       healthy: app.enabled && app.running ? (now.healthy.get(id) ?? false) : null,
-      cpu: cpu(app),
-      memory: read(now, app, "MemoryCurrent"),
+      ...using(id, app),
       disk: disk.get(app.uid) ?? null,
       busy: busy(id, queued.get(id), last.get(id)),
       failure: failure(last.get(id)),
@@ -218,12 +207,35 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
   return {
     version,
     hostName,
+    capacity: capacityOf(dataDir),
+    health: healthOfBox(),
     full: isFull(),
     stuck: isStuck(),
     ...(caller !== "root" && { me: meOf(caller) }),
     ...(provider() && { canConnect: true }),
     apps: Object.fromEntries(Object.entries(apps).map(info)),
   };
+}
+
+const metrics = startMetrics(
+  process.env.CACHE_DIRECTORY!,
+  () => new Map(Object.entries(readBox().apps).flatMap(([id, app]) => (app.enabled ? [[id, app.slice]] : []))),
+);
+// systemd asks like this; what was measured since the last time would be lost.
+process.on("SIGTERM", () => {
+  metrics.save();
+  process.exit(0);
+});
+
+function metricsFor(id: string | null, query: URLSearchParams) {
+  if (id !== null && !Object.hasOwn(readBox().apps, id)) return json({ error: "unknown app" }, 404);
+  const range = RANGES.find((one) => one === (query.get("range") ?? "day"));
+  return range ? metrics.of(id, range) : json({ error: "unknown range" }, 400);
+}
+
+function logFor(id: string, query: URLSearchParams) {
+  const { apps } = readBox();
+  return Object.hasOwn(apps, id) ? logOf(id, apps[id]!.slice, query) : json({ error: "unknown app" }, 404);
 }
 
 // --- changes ---
@@ -347,7 +359,7 @@ const withCookies = (response: Response, cookies: string[]) => {
 
 const refusal = ({ message, status, code, seconds }: Refused) => json({ error: message, code, seconds }, status);
 
-type Call = { caller: Caller; id: string; body: Record<string, unknown> };
+type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<string, unknown> };
 /** `asksPassword`: for what would let whoever has a copy of the cookie stay. */
 /** Its own service does that, as root: see wifi-service.ts. */
 async function wifi(path: string, body?: Record<string, unknown>) {
@@ -363,6 +375,9 @@ const answered = ({ status, body }: Answer) => json(body, status);
 /** Anything here answers with JSON: a Response, or what goes in one. */
 const ROUTES: Record<string, Route> = {
   "GET apps": { needs: "status.read", run: ({ caller }) => boxInfo(caller) },
+  "GET metrics": { needs: "status.read", run: ({ query }) => metricsFor(null, query) },
+  "GET apps/:id/metrics": { needs: "status.read", run: ({ id, query }) => metricsFor(id, query) },
+  "GET apps/:id/log": { needs: "apps.logs", run: ({ id, query }) => logFor(id, query) },
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
   "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },
   "POST apps/:id/stop": { needs: "apps.run", run: ({ id }) => change(id, "stop") },
@@ -495,7 +510,7 @@ async function answerTo(
   if (!found) return json({ error: "not found" }, 404);
   if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an Admin" }, 403);
   if (found.route.asksPassword) refuseUnconfirmed(caller, request);
-  const result = await found.route.run({ caller, id: found.id, body });
+  const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body });
   return result instanceof Response ? result : json(result ?? {});
 }
 

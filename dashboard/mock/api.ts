@@ -385,6 +385,7 @@ const drawnIcon = (id: string) =>
 function needs(method: string, resource?: string, id?: string, action?: string): Permission | null {
   if (resource === "apps" && !id) return "status.read"
   if (resource?.startsWith("metrics") || (resource === "apps" && action?.startsWith("metrics"))) return "status.read"
+  if (resource === "apps" && action && /^(log|destinations|connections)/.test(action)) return "apps.logs"
   if (resource === "apps" && method === "GET") return "apps.install"
   if (resource === "apps" && action === "keep-version") return "settings.manage"
   if (resource === "apps") {

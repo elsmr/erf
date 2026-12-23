@@ -115,6 +115,7 @@ in
       inherit (cfg.state) version;
       inherit (config.networking) hostName;
       ${if cfg.oauth.enable then "oauth" else null} = { inherit (cfg.oauth) address; };
+      inherit (cfg) dataDir;
       # Lowercase, as browsers send them.
       names = map lib.toLower (
         [
@@ -149,6 +150,8 @@ in
       serviceConfig = {
         User = "erf";
         Group = "erf";
+        # What apps write; see server/journal.ts. It is the whole journal, so nothing secret may be logged there.
+        SupplementaryGroups = [ "systemd-journal" ];
         # Bun would otherwise download a package it can't find, while it runs.
         ExecStart = "${lib.getExe pkgs.bun} --no-install ${built ../server}/api.js ${toString cfg.dashboardPort} ${site}";
         Restart = "always";
@@ -160,6 +163,9 @@ in
         # People, their passwords and where they are signed in.
         StateDirectory = "erf/people";
         StateDirectoryMode = "0700";
+        # The history of the graphs: nothing to back up.
+        CacheDirectory = "erf/metrics";
+        CacheDirectoryMode = "0700";
         # The socket for root; see ADMIN_SOCKET in server/lib.ts.
         RuntimeDirectory = "erf-dashboard";
         RuntimeDirectoryMode = "0700";

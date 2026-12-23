@@ -179,7 +179,7 @@ function AppOverview({ id, box, boxName, folders, range, setRange }: OverviewPro
           </div>
         </Section>
       )}
-      {may(box, "apps.install") && (
+      {may(box, "apps.logs") && (
         <div className="grid gap-3 lg:grid-cols-2">
           <NewestLines id={id} />
           <LastDestinations id={id} box={box} />

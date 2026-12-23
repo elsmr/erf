@@ -36,6 +36,11 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
   const scroller = useRef<HTMLDivElement>(null)
   // Stays at the end while following, unless someone scrolled up to read.
   const isAtEnd = useRef(true)
+  // From the lines when the box doesn't list them; those of before stay to choose from while only one is shown.
+  const [seen, setSeen] = useState<string[]>([])
+  const fresh = [...new Set(page?.lines.map(({ part }) => part))].filter((part) => part && !seen.includes(part) && !parts.includes(part))
+  if (fresh.length > 0) setSeen([...seen, ...fresh])
+  const choices = [...parts, ...seen]
   const lastId = page?.lines.at(-1)?.id
   useEffect(() => {
     const element = scroller.current
@@ -53,7 +58,7 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
           value={filter.search}
           onChange={(e) => setFilter({ ...filter, search: e.target.value })}
         />
-        {parts.length > 1 && (
+        {choices.length > 1 && (
           <select
             aria-label={t("log.part")}
             className="h-(--control-height) rounded-md border border-input bg-card px-2.5 text-sm"
@@ -61,7 +66,7 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
             onChange={(e) => setFilter({ ...filter, part: e.target.value })}
           >
             <option value="">{t("log.allParts")}</option>
-            {parts.map((part) => (
+            {choices.map((part) => (
               <option key={part}>{part}</option>
             ))}
           </select>
