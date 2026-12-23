@@ -103,8 +103,9 @@ let
             description = "Ceiling for all of the app together, not a reservation.";
           };
           disk = mkOption {
-            type = types.nullOr (types.strMatching "[0-9]+[KMGT]");
-            default = null;
+            type = types.strMatching "[0-9]+[KMGT%]";
+            # So that one app alone can't take the last space from the others' databases.
+            default = "90%";
             example = "50G";
             description = "Its data and its images together.";
           };

@@ -14,6 +14,7 @@ let
       # Unit that must be active -> what its absence means to a user.
       platformUnits = {
         "${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
+        "erf-egress.service" = "the rules for what apps can reach do not load";
         "erf-data.service" = "the data disk has to be set up again for this version, by reinstalling the box";
       };
       apps = lib.mapAttrs (_: app: {

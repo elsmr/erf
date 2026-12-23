@@ -67,12 +67,14 @@ const UPDATE = "/var/lib/erf/update";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
 const PROFILES = "/nix/var/nix/profiles";
+const EGRESS = "erf-egress.service";
 
 const PLATFORM_TIMEOUT = 90;
 const APP_TIMEOUT = 180;
 // Docker waits longer and longer before it starts a container again: this many take half a minute. Fewer are normal for an
 // app that comes up before its database.
 const HOPELESS_RESTARTS = 8;
+const NO_RULES = "the rules for what apps can reach do not load";
 const ATTEMPTS = 2;
 const KEEP_STATUS = 100;
 
@@ -223,6 +225,8 @@ async function build() {
 async function platformProblem() {
   const down = Object.entries(CONF.platformUnits).find(([unit]) => unitState(unit) !== "active");
   if (down) return down[1];
+  // systemd keeps it active, with the old rules. Tried again, or undoing a change could not work either.
+  if (unitProperty(EGRESS, "ReloadResult") !== "success" && !(await run("systemctl", "reload", EGRESS)).ok) return NO_RULES;
   // Over the network everything but this needs someone who is signed in.
   const reachable = await answers(CONF.dashboardPort, "/api/session");
   const works = reachable && (await answers(CONF.dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
@@ -401,6 +405,12 @@ async function processUpdate(job: Job, { id, healthy }: NonNullable<Job["update"
   syncDir(dirname(INFLIGHT));
 }
 
+async function tidy(app: App, entry: Entry, hasBeenUndone: boolean) {
+  if (!entry?.enabled) await (hasBeenUndone ? leave(app, true) : clear(app));
+  else if (!shouldRun(entry)) await leave(app, false);
+  else if (!hasBeenUndone) await prune(app);
+}
+
 async function processJob(claimed: Job) {
   const job = { ...claimed, attempt: claimed.attempt + 1 };
   write(INFLIGHT, job);
@@ -428,11 +438,10 @@ async function processJob(claimed: Job) {
 
   for (const { app, before, wanted, settingOnly } of changes) {
     if (settingOnly) continue;
-    const spec = specOf(app);
-    const [entry, hasBeenUndone] = failures.has(app) ? [before, true] : [wanted, false];
-    if (!entry?.enabled) await (hasBeenUndone ? leave(spec, true) : clear(spec));
-    else if (!shouldRun(entry)) await leave(spec, false);
-    else if (!hasBeenUndone) await prune(spec);
+    await tidy(specOf(app), failures.has(app) ? before : wanted, failures.has(app)).catch((error: unknown) => {
+      // Not worth holding up every other change; clearUnused tries again.
+      console.log(`tidying up ${app}: ${asFailed(error).message}`);
+    });
   }
   for (const request of job.requests) {
     const failure = failures.get(request.app);

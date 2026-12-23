@@ -30,16 +30,18 @@ export const TROUBLE = "something went wrong on the box; try again, or ask the p
 const NO_DOWNLOAD = "couldn't download the app";
 // Apart from the start of an app: a slow connection must not make an app impossible to install.
 const DOWNLOAD_TIMEOUT = 3600;
+// An engine that hangs must not hold up every other change.
+const TIMEOUT = 120;
 
 const engineOf = ({ uid }: App) => `user@${uid}.service`;
 
 /** As the app's user. `config`: a directory with sign-ins. */
-const docker = ({ uid }: App, args: string[], config = "/var/empty") =>
+const docker = ({ uid }: App, args: string[], config = "/var/empty", timeout = TIMEOUT) =>
   run(
     "setpriv",
     ...[`--reuid=${uid}`, `--regid=${uid}`, "--clear-groups"],
     ...["env", `DOCKER_HOST=unix:///run/user/${uid}/docker.sock`, `DOCKER_CONFIG=${config}`],
-    ...["timeout", String(DOWNLOAD_TIMEOUT), "docker", ...args],
+    ...["timeout", String(timeout), "docker", ...args],
   );
 
 async function startEngine(app: App) {
@@ -72,18 +74,20 @@ const downloadFailed = ({ login }: App, log: string) =>
 export async function download(app: App): Promise<Failed | null> {
   const missing = await missingImages(app);
   if (missing.length === 0) return null;
-  // Readable by the app's user, and only now: the sign-in never gets into its realm.
+  // Readable by the app, and only now: the sign-in never gets into its realm.
   const config = `/run/erf/auth-${app.uid}`;
   const online = ["element", "inet", "erf", "downloading"];
   try {
     fs.rmSync(config, { recursive: true, force: true });
-    fs.mkdirSync(config, { mode: 0o700 });
-    fs.writeFileSync(join(config, "config.json"), JSON.stringify(app.login ? signIn(app.login) : {}));
-    fs.chownSync(config, app.uid, app.uid);
-    fs.chownSync(join(config, "config.json"), app.uid, app.uid);
+    fs.mkdirSync(config, { mode: 0o750 });
+    fs.writeFileSync(join(config, "config.json"), JSON.stringify(app.login ? signIn(app.login) : {}), { mode: 0o640 });
+    // Never its own: in a directory of its own it could put a link where root goes next.
+    fs.chownSync(join(config, "config.json"), 0, app.uid);
+    fs.chownSync(config, 0, app.uid);
     await run("nft", "add", ...online, `{ ${app.engineGid} timeout ${missing.length * DOWNLOAD_TIMEOUT}s }`);
     for (const { image, platform } of missing) {
-      const { ok, log } = await docker(app, ["pull", "--quiet", ...(platform ? ["--platform", platform] : []), image], config);
+      const pull = ["pull", "--quiet", ...(platform ? ["--platform", platform] : []), image];
+      const { ok, log } = await docker(app, pull, config, DOWNLOAD_TIMEOUT);
       if (!ok) return downloadFailed(app, log);
     }
     return null;
@@ -98,7 +102,7 @@ export const prune = (app: App) => docker(app, ["image", "prune", "--all", "--fo
 
 /** A removed app keeps its data, not its images. */
 export async function clear(app: App) {
-  await run("systemctl", "stop", engineOf(app));
+  if (!(await run("systemctl", "stop", engineOf(app))).ok) return;
   // Recursive: an app can make subvolumes itself.
   if (fs.existsSync(app.realmDir)) await run("btrfs", "subvolume", "delete", "--recursive", app.realmDir);
 }

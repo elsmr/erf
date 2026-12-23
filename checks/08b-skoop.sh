@@ -39,7 +39,7 @@ echo \"ok: skoop up as uid 35700, container in \$(cut -d: -f3 /proc/\$pid/cgroup
 box "$set_app
 [ \"\$(stat -c %U:%a /var/lib/erf/secrets/skoop)\" = root:600 ] || { echo 'FAIL: no token in /var/lib/erf/secrets/skoop, or others can read it'; exit 1; }
 set_app jackett '{ enabled = false; }'; set_app skoop '{ enabled = false; }'
-touch -d '2 days ago' /data/realms/skoop; systemctl start erf-apply
+systemctl start user@35700; systemctl stop user@35700; touch -d '2 days ago' /data/realms/skoop; systemctl start erf-apply
 [ ! -e /data/realms/skoop ] || { echo 'FAIL: the images of an app that was removed by hand stay forever'; exit 1; }
 [ \"\$(curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/erf-dashboard/admin.sock -d '{}' localhost/api/apps/skoop/install)\" = 202 ] || { echo 'FAIL: the dashboard refused to install skoop'; exit 1; }
 for _ in \$(seq 3600); do

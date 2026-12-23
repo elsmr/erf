@@ -37,6 +37,9 @@ in
   };
 
   config = {
+    # Its extra connections come from the kernel, not from a program, so what apps can reach (egress.nix) would not count.
+    boot.kernel.sysctl."net.mptcp.enabled" = 0;
+
     # A refusal rather than silence, because a laptop may try the box's public IPv6 address first and should move on to
     # the next one at once.
     # Nothing takes the chain away again: a stopped or reloading firewall must not open the box.

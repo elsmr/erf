@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import type { Image } from "./realm.ts";
 
-type Policy = { id: string; dataDir: string; hostNetwork: boolean; devices: string[] };
+type Policy = { id: string; dataDir: string; hostNetwork: boolean; dockerSocket: boolean; devices: string[]; ports: number[] };
 type Volume = { type: string; source?: string; target: string };
 type Service = Record<string, unknown> & {
   image?: string;
@@ -17,7 +17,20 @@ type Service = Record<string, unknown> & {
   devices?: (string | { source: string })[];
   security_opt?: string[];
 };
-type Compose = { services: Record<string, Service> };
+type Network = { external?: boolean; driver?: string } | null;
+type Compose = { services: Record<string, Service>; networks?: Record<string, Network> };
+
+/** What was thought about; anything else in the format, now or in a later version of it, is refused. */
+const KNOWN = new Set(
+  `cap_add cap_drop cgroup cgroup_parent command container_name cpus depends_on devices dns entrypoint env_file environment
+  expose extra_hosts gpus group_add healthcheck hostname image init ipc labels links mem_limit mem_reservation memswap_limit
+  network_mode networks oom_score_adj pid pids_limit platform ports privileged profiles pull_policy read_only restart
+  security_opt shm_size stdin_open stop_grace_period stop_signal tmpfs tty ulimits user userns_mode uts volumes working_dir
+  build`.split(/\s+/),
+);
+const KNOWN_TOP = new Set(["name", "services", "networks"]);
+/** Docker's own default, so asking for these changes nothing. */
+const HARMLESS_CAPS = new Set("AUDIT_WRITE CHOWN DAC_OVERRIDE FOWNER FSETID KILL MKNOD NET_BIND_SERVICE NET_RAW SETFCAP SETGID SETPCAP SETUID SYS_CHROOT".split(" "));
 
 const DOCKER_SOCKET = ["/var/run/docker.sock", "/run/docker.sock"];
 /** The group that the firewall knows the realm's Docker by; see engineGid in realms.nix. */
@@ -35,7 +48,16 @@ function refusals(service: Service, policy: Policy): string[] {
   const devices = (service.devices ?? []).map((device) => (typeof device === "string" ? device.split(":")[0]! : device.source));
   const within = (source: string) => source.startsWith(`${policy.dataDir}/`) && !source.includes("$") && !source.split("/").includes("..");
   const group = Number(/^\d+:(\d+)$/.exec(service.user ?? "")?.[1] ?? ENGINE_GID);
+  const binds = (service.volumes ?? []).filter(({ type }) => type === "bind").map(({ source }) => source!);
+  const list = (key: string) => (service[key] ?? []) as string[];
   return [
+    ...Object.keys(service).map((key) => !KNOWN.has(key) && !key.startsWith("x-") && `something erf does not know (${key})`),
+    ...list("cap_add").map((cap) => !HARMLESS_CAPS.has(cap.replace(/^CAP_/, "")) && `extra rights (cap_add: ${cap})`),
+    ...list("security_opt").map((option) => !/^no-new-privileges([:=]true)?$/.test(option) && `less protection (security_opt: ${option})`),
+    ...((service.ports ?? []) as { published?: string }[]).map(
+      ({ published }) => !policy.ports.includes(Number(published)) && `port ${published ?? "of Docker's choice"}; add it to \`ports\``,
+    ),
+    !policy.dockerSocket && binds.some((source) => DOCKER_SOCKET.includes(source)) && "control over its own Docker (docker.sock)",
     on("privileged") && "full control over the box (privileged)",
     shares("pid") && "to see all programs on the box (pid: host)",
     shares("ipc") && "to share memory with all programs on the box (ipc: host)",
@@ -76,7 +98,17 @@ const policy: Policy = JSON.parse(policyJson);
 const compose: Compose = JSON.parse(fs.readFileSync(input, "utf8"));
 const services = Object.entries(compose.services);
 
-const refused = services.flatMap(([name, service]) => refusals(service, policy).map((reason) => `its part "${name}" wants ${reason}`));
+// A directory that another part can write in could be a link to elsewhere by the time Docker opens it.
+const sources = services.flatMap(([, { volumes = [] }]) => volumes.filter(({ type }) => type === "bind").map(({ source }) => source!));
+const nested = [...new Set(sources)].filter((source) => sources.some((other) => source.startsWith(`${other}/`)));
+const whole = [
+  ...Object.keys(compose).filter((key) => !KNOWN_TOP.has(key) && !key.startsWith("x-")).map((key) => `something erf does not know (${key})`),
+  ...Object.entries(compose.networks ?? {})
+    .filter(([, network]) => network?.external || !["bridge", undefined].includes(network?.driver))
+    .map(([name]) => `a network that is not its own (${name})`),
+  ...nested.map((source) => `a directory inside another one of its volumes (${source})`),
+].map((reason) => `it wants ${reason}`);
+const refused = whole.concat(services.flatMap(([name, service]) => refusals(service, policy).map((reason) => `its part "${name}" wants ${reason}`)));
 if (refused.length > 0) {
   console.error(`erf: ${policy.id} can't be installed: ${refused.join("; ")}`);
   process.exit(1);

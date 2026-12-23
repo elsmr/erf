@@ -28,7 +28,13 @@ let
         ];
         policy = builtins.toJSON {
           inherit id;
-          inherit (app) dataDir hostNetwork devices;
+          inherit (app)
+            dataDir
+            hostNetwork
+            dockerSocket
+            devices
+            ;
+          ports = [ app.meta.port ] ++ app.ports;
         };
       }
       ''
@@ -82,7 +88,9 @@ let
         # When it was last used; see clearUnused in server/apply.ts.
         touch $dir
       done
-      btrfs qgroup limit ${if app.limits.disk == null then "none" else app.limits.disk} $group ${cfg.dataDir}
+      limit=${app.limits.disk}
+      case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * ''${limit%\%})) ;; esac
+      btrfs qgroup limit $limit $group ${cfg.dataDir}
     '';
 
   # As root, before the containers start.
@@ -177,6 +185,11 @@ in
               default = [ ];
               example = [ "/dev/dri" ];
               description = "Devices that compose.yml may ask for; left out on a box that doesn't have them.";
+            };
+            dockerSocket = mkOption {
+              type = types.bool;
+              default = false;
+              description = "May use its own Docker (/var/run/docker.sock), and so do anything its user on the box may.";
             };
             secrets = mkOption {
               type = types.attrsOf (

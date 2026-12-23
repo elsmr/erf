@@ -234,6 +234,11 @@ in
     hardware.enableRedistributableFirmware = lib.mkDefault true;
 
     nix.settings = {
+      # Not for apps: a build may use the network, outside of their rules and limits.
+      allowed-users = [
+        "root"
+        "@wheel"
+      ];
       experimental-features = [
         "nix-command"
         "flakes"

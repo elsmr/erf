@@ -22,6 +22,10 @@ let
   withNames = lib.filterAttrs (_: app: app.egress.internet.mode != "none") apps;
   resolver =
     app: "127.53.${toString ((app.uid - 31000) / 256)}.${toString (lib.mod (app.uid - 31000) 256)}";
+  # Another list is another set: what was opened for a site that people took off the list closes at once.
+  setOf =
+    id: app:
+    "names_${id}_${lib.substring 0 8 (builtins.hashString "sha256" (toString app.egress.internet.names))}";
   resolverConfig =
     id: app:
     pkgs.writeText "erf-names-${id}.conf" (
@@ -35,15 +39,27 @@ let
         filter-AAAA
         filter-rr=HTTPS,SVCB
       ''
+      # Names at home, and which devices there are.
+      + lib.optionalString (app.egress.lan.mode == "none") ''
+        domain-needed
+        bogus-priv
+        stop-dns-rebind
+        local=/lan/local/internal/home.arpa/
+      ''
       + lib.optionalString (app.egress.internet.mode == "listed") (
         # Every other name does not exist.
         "address=/#/\n"
         + lib.concatMapStrings (name: ''
           server=/${name}/#
-          nftset=/${name}/4#inet#erf#names_${id}
+          nftset=/${name}/4#inet#erf#${setOf id app}
         '') app.egress.internet.names
       )
     );
+
+  # Filling sets takes the right to change every rule, and it reads what apps and the internet send it.
+  capabilities =
+    app:
+    [ "CAP_NET_BIND_SERVICE" ] ++ lib.optional (app.egress.internet.mode == "listed") "CAP_NET_ADMIN";
 
   chain =
     id: app:
@@ -51,9 +67,10 @@ let
       inherit (app.egress) internet lan;
     in
     ''
-      set names_${id} { type ipv4_addr; flags timeout; timeout 24h; }
+      set ${setOf id app} { type ipv4_addr; flags timeout; timeout 24h; }
       chain app_${id} {
-        ct state established,related accept
+        # Answers to visitors. What the app itself opens is judged on every packet, or it would outlive a grant.
+        ct direction reply ct state established,related accept
         fib daddr type local tcp dport { ${
           lib.concatMapStringsSep ", " toString (
             [ app.meta.port ] ++ app.ports ++ map (other: apps.${other}.meta.port) app.egress.apps
@@ -62,6 +79,8 @@ let
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
         ${lib.optionalString (internet.mode != "none") "ip daddr ${resolver app} meta l4proto { tcp, udp } th dport 53 accept"}
         fib daddr type local counter goto refuse
+        # Link-local addresses of the box itself.
+        oifname "lo" counter goto refuse
         ${lib.optionalString (lan.mode == "all") ''
           ip daddr @home accept
           ip daddr 224.0.0.0/4 accept
@@ -70,7 +89,7 @@ let
         ${lib.optionalString (lan.mode == "listed" && lan.devices != [ ])
           "ip daddr { ${lib.concatMapStringsSep ", " (device: device.id) lan.devices} } accept"
         }
-        ${lib.optionalString (internet.mode == "listed") "ip daddr @names_${id} ip daddr != @home accept"}
+        ${lib.optionalString (internet.mode == "listed") "ip daddr @${setOf id app} jump internet"}
         ${lib.optionalString (internet.mode == "open") "jump internet"}
         counter goto refuse
       }
@@ -124,6 +143,8 @@ let
             )
           )
         } }
+        # An app that these rules don't know, because newer ones did not load.
+        meta skuid { 31000-59999, 524288-1901068287 } counter goto refuse
       }
     }
     flush set inet erf dns
@@ -144,7 +165,11 @@ let
     }
     servers=$(sed -nE 's/^nameserver ([0-9.]+)$/add element inet erf dns { \1 }/p' /etc/resolv.conf || true)
     networks=$(ip -4 -o route show scope link | sed -nE 's|^([0-9.]+(/[0-9]+)?) .*|add element inet erf home { \1 }|p')
-    { cat ${rules}; echo "$servers"; echo "$networks"; } | nft -f -
+    new=$(cat ${rules}; echo "$servers"; echo "$networks")
+    # A set of an older version that can't become one of this version: then without what resolvers opened.
+    nft -f - <<<"$new" || nft -f - <<<"table inet erf
+    delete table inet erf
+    $new"
   '';
 
   name = types.strMatching "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]";
@@ -239,6 +264,17 @@ in
   };
 
   config = {
+    assertions =
+      let
+        ports = lib.concatMap (app: [ app.meta.port ] ++ app.ports) (lib.attrValues apps);
+      in
+      [
+        {
+          assertion = lib.allUnique (ports ++ [ cfg.dashboardPort ] ++ config.services.openssh.ports);
+          message = "erf: two apps, or an app and the box itself, use the same port";
+        }
+      ];
+
     # Each part that people chose replaces the catalog's as a whole.
     erf.apps = lib.mapAttrs (
       _: chosen: lib.mapAttrs (_: lib.mapAttrs (_: lib.mkForce)) (lib.intersectAttrs { ingress = null; egress = null; } chosen)
@@ -261,15 +297,16 @@ in
           serviceConfig = {
             ExecStart = "${lib.getExe pkgs.dnsmasq} --keep-in-foreground --user= --conf-file=${resolverConfig id app}";
             DynamicUser = true;
-            # Binding to port 53, filling sets.
-            AmbientCapabilities = [
-              "CAP_NET_ADMIN"
-              "CAP_NET_BIND_SERVICE"
+            AmbientCapabilities = capabilities app;
+            CapabilityBoundingSet = capabilities app;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_NETLINK"
+              "AF_UNIX"
             ];
-            CapabilityBoundingSet = [
-              "CAP_NET_ADMIN"
-              "CAP_NET_BIND_SERVICE"
-            ];
+            SystemCallFilter = "@system-service";
+            MemoryDenyWriteExecute = true;
             Restart = "always";
             # What the app talks to: `journalctl --namespace=erf-names`.
             LogNamespace = "erf-names";

@@ -25,6 +25,9 @@ expect "ignoring unknown app 'gone'" '{"gone":{"enabled":false}}'
 expect " ok" '{"gone":{"enabled":false}}'
 expect "enables unknown app 'gone'" '{"gone":{"enabled":true}}'
 expect "share a uid" "$on" "s/port = 9117/port = 5700/"
+expect "use the same port" "$on" "s/^  meta = /  ports = [ 5700 ]; meta = /"
+expect "use the same port" "$on" "s/^  meta = /  ports = [ 80 ]; meta = /"
+expect "use the same port" "$on" "s/^  meta = /  ports = [ 22 ]; meta = /"
 expect "has uid 62400, outside 31000-59999" "$on" "s/port = 9117/port = 32400/"
 expect "has uid 30080, outside 31000-59999" "$on" "s/port = 9117/port = 80/"
 expect " ok" "$on" "s/port = 9117/port = 32400/; s/^  meta = /  uid = 40000; meta = /"
@@ -47,12 +50,12 @@ box <<'EOF'
 out=$(mktemp -d); trap "rm -rf $out" EXIT
 bun=$(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun
 image=busybox@sha256:$(printf '%064d' 0) none='{}'
-# resolve <service as JSON> [policy]
+# resolve <service as JSON> [policy] [rest of compose.yml]
 resolve() {
-  jq -n --argjson service "$1" --arg image $image '{ services: { part: ({ image: $image } + $service) } }' > $out/in.json
-  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", hostNetwork: false, devices: [] } + $more')" $out 2>&1
+  jq -n --argjson service "$1" --argjson rest "${3:-$none}" --arg image $image '{ name: "x", services: { part: ({ image: $image } + $service) } } + $rest' > $out/in.json
+  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", hostNetwork: false, dockerSocket: false, devices: [], ports: [9000] } + $more')" $out 2>&1
 }
-# refused <words> <service> [policy]
+# refused <words> <service> [policy] [rest]
 refused() {
   ! text=$(resolve "${@:2}") || { echo "FAIL: accepted $2"; exit 1; }
   grep -qF "$1" <<<"$text" || { echo "FAIL: refused $2 with: $text"; exit 1; }
@@ -62,7 +65,19 @@ accepted() { text=$(resolve "$@") || { echo "FAIL: refused $1 with: $text"; exit
 volume() { echo '{"volumes":[{"type":"bind","source":"'$1'","target":"/x"}]}'; }
 
 accepted "$(volume /data/apps/x/db)"
-accepted "$(volume /var/run/docker.sock)"
+accepted "$(volume /var/run/docker.sock)" '{"dockerSocket":true}'
+refused "(docker.sock)" "$(volume /var/run/docker.sock)"
+accepted '{"ports":[{"target":80,"published":"9000"}],"cap_add":["CHOWN"],"security_opt":["no-new-privileges:true"],"x-note":1,"networks":{"default":null}}' "$none" '{"networks":{"default":{"name":"x_default"}},"x-note":1}'
+refused "port 9117" '{"ports":[{"target":80,"published":"9117"}]}'
+refused "port of Docker's choice" '{"ports":[{"target":80}]}'
+# Not thought about, so not allowed.
+for key in post_start provider use_api_socket secrets configs logging runtime sysctls device_cgroup_rules deploy credential_spec something_new; do refused "does not know ($key)" '{"'$key'":[]}'; done
+for key in volumes secrets configs models something_new; do refused "does not know ($key)" "$none" "$none" '{"'$key'":{}}'; done
+for cap in SYS_ADMIN NET_ADMIN CAP_SYS_PTRACE ALL '${X}'; do refused "(cap_add: $cap)" '{"cap_add":["'$cap'"]}'; done
+for option in seccomp=unconfined systempaths=unconfined apparmor=unconfined no-new-privileges=false; do refused "(security_opt: $option)" '{"security_opt":["'$option'"]}'; done
+refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"external":true,"name":"host"}}}'
+refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"driver":"macvlan"}}}'
+refused "inside another one" '{"volumes":[{"type":"bind","source":"/data/apps/x/media","target":"/a"},{"type":"bind","source":"/data/apps/x/media/downloads","target":"/b"}]}'
 accepted '{"devices":[{"source":"/dev/dri","target":"/dev/dri"}]}' '{"devices":["/dev/dri"]}'
 refused "the device /dev/dri" '{"devices":[{"source":"/dev/dri","target":"/dev/dri"}]}'
 refused "(privileged)" '{"privileged":true}'

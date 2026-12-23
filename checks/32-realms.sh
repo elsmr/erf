@@ -29,7 +29,11 @@ settled() { while [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/reque
 # change <app> <json>: and wait until it is applied
 change() { settled; local id=c$(date +%s%N); request $id "{\"app\":\"$1\",$2}"; await $id applied; }
 install() { change $1 "\"enabled\":true,\"running\":true"; }
+# choose <jq filter>: what people choose, in state.json
+choose() { settled; jq "$1" /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; platform "$1"; }
 answers() { curl -s -m 5 -o /dev/null localhost:$1; }
+# names <app>: its set of opened addresses in use
+names() { nft list chain inet erf app_$1 | grep -o "names_$1_[0-9a-f]*"; }
 own() { ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2; }
 platform() {
   settled; nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: $1" || true
@@ -127,7 +131,7 @@ services:
     restart: unless-stopped
     command: ["httpd", "-f", "-p", "9995", "-h", "/etc"]
     ports: ["9995:9995"]
-    volumes: ["./media:/media", "./media/downloads:/downloads"]
+    volumes: ["./media:/media"]
 YML
 platform "check apps"
 for app in checka checkb checkn; do install $app; done
@@ -197,7 +201,41 @@ connects checkn 10.66.0.2:80 || fail "an app does not reach a device it may use"
 ! d jackett exec jackett-jackett-1 curl -s -m 5 -o /dev/null http://203.0.113.2/ || fail "the internet includes a home network with unusual addresses"
 ! d jackett exec jackett-jackett-1 curl -s -m 5 -o /dev/null http://$me/ || fail "the internet includes the box"
 d jackett exec jackett-jackett-1 curl -s -m 10 -o /dev/null http://example.org/ || fail "jackett does not reach the internet"
+# The home network is not the box itself, which is on it. As skoop, which may use all of it.
+as() { setpriv --reuid $(id -u erf-$1) --regid $(id -g erf-$1) --clear-groups bash -c "$2" 2>/dev/null; }
+opens() { as $1 "timeout 3 bash -c '</dev/tcp/$2/$3'"; }
+opens skoop 10.66.0.2 80 && opens skoop fd66::2 81 || fail "skoop does not reach the home network"
+opens skoop $me 9117 || fail "skoop does not reach jackett"
+linklocal=$(ip -6 -br addr show dev checklan scope link | grep -om1 'fe80[^/ ]*' | head -n 1)%checklan
+for host in $me 127.0.0.1 10.66.0.1 203.0.113.1 ::1 fd66::1 $linklocal; do
+  for port in 80 22 9991 5999; do ! opens skoop $host $port || fail "an app with the home network reaches the box on $host, port $port"; done
+done
+# Nor do others get to shout there.
+for group in 224.0.0.251/5353 239.255.255.250/1900; do
+  as skoop "echo x > /dev/udp/$group" || fail "control: skoop can't send to $group"
+  ! as checkb "echo x > /dev/udp/$group" || fail "an app without the home network sends to $group"
+done
+nft add element inet erf $(names checkn) '{ 239.255.255.250 }'
+! as checkn "echo x > /dev/udp/239.255.255.250/1900" || fail "a site's address opens the home network"
+nft delete element inet erf $(names checkn) '{ 239.255.255.250 }'
+# Builds run outside of all rules and limits.
+! runuser -u erf-checka -- nix store info --store daemon >/dev/null 2>&1 || fail "an app may use the box's Nix"
+runuser -u admin -- nix store info --store daemon >/dev/null 2>&1 || fail "control: nobody may use the box's Nix"
+! setpriv --reuid 45000 --regid 45000 --clear-groups curl -s -m 3 -o /dev/null http://10.66.0.2/ || fail "an app that the rules don't know reaches the home network"
 ok "what is granted, and no more"
+
+# What people take away ends at once, also in the middle of it.
+ip netns exec check-lan $bb nc -l -p 82 > /tmp/got & listener=$!
+d checkn exec -d checkn-web-1 sh -c 'while :; do echo x; sleep 0.1; done | nc 10.66.0.2 82'
+size() { stat -c %s /tmp/got; }
+sleep 2; [ $(size) -gt 0 ] || fail "the connection was not set up"
+started=$(d checkn inspect -f '{{.State.StartedAt}}' checkn-web-1)
+choose '.apps.checkn.egress = { lan: { mode: "none" } }'
+[ "$(d checkn inspect -f '{{.State.StartedAt}}' checkn-web-1)" = "$started" ] || fail "the app was restarted, so this proves nothing"
+before=$(size); sleep 2; [ $(size) = $before ] || fail "an open connection outlives its grant"
+kill $listener 2>/dev/null || true
+choose 'del(.apps.checkn.egress)'
+ok "what is taken away ends at once"
 
 # Visitors, by their own address.
 for port in 9117 9991 9992; do ip netns exec check-lan curl -s -m 5 -o /dev/null http://10.66.0.1:$port/ || fail "the home network does not reach :$port"; done
@@ -210,6 +248,11 @@ for target in $me:9117 $me:80 $me:22 10.66.0.2:80; do connects checka $target ||
 for target in 127.0.0.1:9117 127.0.0.1:80; do connects checkb $target || fail "control: checkb does not reach $target without the rules"; done
 systemctl reload erf-egress
 ! connects checka $me:9117 || fail "a reload does not bring the rules back"
+
+# A set that can't become what it is now: the rules replace all there is.
+nft delete table inet erf; nft add table inet erf; nft 'add set inet erf home { type inet_service; }'
+systemctl reload erf-egress || fail "rules of an older version keep the new ones out"
+! connects checka $me:9117 && connects checkn 10.66.0.2:80 || fail "not the right rules after replacing older ones"
 
 # No rules, no apps.
 systemctl stop erf-apply.timer erf-apply.path; while systemctl is-active -q erf-apply; do sleep 1; done
@@ -226,13 +269,14 @@ EOF
 ! wants tricks || box <<'EOF'
 # A link in the app's data, where the box makes a directory of the app belong to it.
 install checklink
-[ "$(stat -c %u /data/apps/checklink/media/downloads)" = $(($(sed -n 's/^erf-checklink:\(.*\):.*/\1/p' /etc/subuid) + 999)) ] || fail "the app's directory belongs to $(stat -c %u /data/apps/checklink/media/downloads)"
+media=/data/apps/checklink/media
+[ "$(stat -c %u $media)" = $(($(sed -n 's/^erf-checklink:\(.*\):.*/\1/p' /etc/subuid) + 999)) ] || fail "the app's directory belongs to $(stat -c %u $media)"
 rm -rf /var/lib/check-victim; mkdir /var/lib/check-victim
-d checklink exec checklink-web-1 sh -c 'rmdir /media/downloads && ln -s /var/lib/check-victim /media/downloads'
-[ -L /data/apps/checklink/media/downloads ] || fail "the trick was not set up"
+runuser -u erf-checklink -- sh -c "mv $media $media.old && ln -s /var/lib/check-victim $media"
+[ -L $media ] || fail "the trick was not set up"
 systemctl restart erf-app-checklink.service 2>/dev/null || true
 [ "$(stat -c %U /var/lib/check-victim)" = root ] || fail "an app got a directory of the box: it belongs to $(stat -c %U /var/lib/check-victim) now"
-rm /data/apps/checklink/media/downloads
+rm $media
 change checklink '"enabled":false'
 # It keeps its generated secrets; nobody else can read them.
 token() { d checka exec checka-web-1 printenv TOKEN; }
@@ -261,7 +305,7 @@ get http://www.example.com/ || fail "a name below a listed one is not reachable"
 ! get http://example.org/ || fail "an unlisted name is reachable"
 ! d checkn exec checkn-web-1 nslookup example.org 1.1.1.1 >/dev/null 2>&1 || fail "asking another server helps"
 ! get http://1.1.1.1/ || fail "an address without a name is reachable"
-open() { nft list set inet erf names_checkn | grep -q expires; }
+open() { nft list set inet erf $(names checkn) | grep -q expires; }
 open || fail "the resolver did not open the firewall"
 systemctl reload erf-egress
 open || fail "a reload forgets open names"
@@ -271,8 +315,17 @@ for name in example.com example.org; do grep -q "query\[A\] $name" < <(log) || f
 [ "$(systemd-analyze cat-config systemd/journald@erf-names.conf | grep -c '^MaxRetentionSec=30day')" = 1 ] || fail "the log of names has no end"
 ok "names: the listed ones, and a log of all"
 
+# A site that goes from the list closes at once, whatever the app still knows.
+choose '.apps.checkn.egress = { internet: { mode: "listed", names: ["example.com", "example.org"] } }'
+get http://example.org/ || fail "a site that was added is not reachable"
+address=$(d checkn exec checkn-web-1 nslookup example.org 2>/dev/null | sed -n 's/^Address: \([0-9.]*\)$/\1/p' | tail -n 1)
+at() { d checkn exec checkn-web-1 nc -w 3 $address 80 </dev/null >/dev/null 2>&1; }
+at || fail "$address of a listed site is not reachable"
+choose 'del(.apps.checkn.egress)'
+! at || fail "$address stays open after its site went from the list"
+get http://example.com/ || fail "the site that stayed is not reachable"
+
 # What people choose wins from the catalog, part by part.
-choose() { settled; jq "$1" /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; platform "$1"; }
 choose '.apps.checkn.egress = { internet: { mode: "none" } }'
 systemctl start erf-app-checkn.service
 ! get http://example.com/ || fail "an app reaches what people took away"
@@ -328,7 +381,10 @@ for dir in data more; do
 done
 now=$(used); [ $now -gt $((limit - 10)) ] && [ $now -le $limit ] || fail "the count is off: $now MiB at a limit of $limit"
 answers 9991 || fail "an app with a full disk is gone"
-btrfs qgroup limit none 1/$u /data; rm -f /data/apps/checka/{data,more}/big
+systemctl restart erf-app-checka.target; systemctl start erf-app-checka.service
+size=$(df --output=size -BM /data | tail -n 1 | tr -dc 0-9); limit=$(btrfs qgroup show -r --mbytes /data | awk -v id=1/$u '$1 == id { print int($4) }')
+[ $limit -gt $((size * 85 / 100)) ] && [ $limit -lt $((size * 95 / 100)) ] || fail "the limit is $limit MiB of $size"
+rm -f /data/apps/checka/{data,more}/big
 btrfs subvolume delete /data/apps/checka/more >/dev/null
 
 # The numbers people see come from the slice.
@@ -388,6 +444,19 @@ seconds=$(($(status $id time) - unhealthy))
 echo "a version that never gets healthy: undone, and the old one healthy again, after $seconds s"
 [ $seconds -le 15 ] || fail "undoing it takes too long"
 ok "a version that never gets healthy: undone at once"
+
+# Rules that do not load: systemd goes on with the old ones and calls that active.
+cp /tmp/yml $yml; cp $src/apps/checka/default.nix /tmp/default.nix
+sed -i 's/startTimeout/egress.internet.mode = "open"; &/' $src/apps/checka/default.nix
+mkdir -p /run/systemd/system/erf-egress.service.d
+printf '[Service]\nExecReload=\nExecReload=/run/current-system/sw/bin/false\n' > /run/systemd/system/erf-egress.service.d/x.conf; systemctl daemon-reload
+touch /var/lib/erf/update
+until grep -q '"undoing"' /var/lib/erf/inflight.json 2>/dev/null; do sleep 0.5; done
+rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
+settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted
+reason "the rules for what apps can reach do not load"
+same; cp /tmp/default.nix $src/apps/checka/default.nix
+ok "rules that don't load: undone"
 
 cp /tmp/yml $yml; update applied
 grep -q "^1.37" <<<"$(version)" || fail "version $(version) at the end"

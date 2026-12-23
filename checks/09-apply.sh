@@ -255,7 +255,10 @@ grep -q "^the sign-in to download this app no longer works" <<<"$(status wrongse
 [ "$(git rev-parse HEAD)" = "$before" ] || fail "committed an app that could not be downloaded"
 echo right > /var/lib/erf/secrets/check
 request secret '{"app":"checkprivate","enabled":true}'
+until owners=$(stat -c %U:%G:%a /run/erf/auth-39996{,/config.json} 2>/dev/null); do :; done
 await secret applied
+# In a directory of its own the app could put a link where root goes next.
+[ "$(paste -sd" " <<<"$owners")" = "root:erf-checkprivate:750 root:erf-checkprivate:640" ] || fail "the sign-in belongs to: $owners"
 ! as_erf cat /var/lib/erf/secrets/check 2>/dev/null || fail "erf may read secrets"
 ! ls /run/erf/auth-* 2>/dev/null || fail "left a sign-in behind"
 agree
