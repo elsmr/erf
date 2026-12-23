@@ -228,6 +228,8 @@ in
 
     # A box updates itself for years; old generations must not fill /boot or /.
     boot.loader.systemd-boot.configurationLimit = lib.mkDefault 10;
+    # No menu that looks like a question. Holding the space bar still shows it, with the older generations.
+    boot.loader.timeout = lib.mkDefault 0;
     nix.gc = {
       automatic = lib.mkDefault true;
       options = lib.mkDefault "--delete-older-than 30d";

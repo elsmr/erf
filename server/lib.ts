@@ -10,6 +10,8 @@ export const INFLIGHT = "/var/lib/erf/inflight.json";
 
 /** The API without signing in, for root: the directory is closed to everyone else. */
 export const ADMIN_SOCKET = "/run/erf-dashboard/admin.sock";
+/** Of wifi-service.ts, for the dashboard and root. */
+export const WIFI_SOCKET = "/run/erf-wifi/socket";
 
 export const readJson = <T>(path: string): T => JSON.parse(fs.readFileSync(path, "utf8"));
 

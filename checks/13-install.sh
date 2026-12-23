@@ -14,6 +14,16 @@ fail() { echo "FAIL: $1"; exit 1; }
 ok() { echo "ok: $1 ($((($(date +%s) - start) / 60)) min)"; }
 [ -s "$token" ] || fail "no token in $token"
 
+# Other installs on this Mac may have left some.
+leftovers() { ls -d "$tmp"/erf-install-* 2>/dev/null || true; }
+before=$(leftovers)
+
+# Its ports are fixed. Before the clean-up below, which would end that one.
+! nc -z 127.0.0.1 2213 2>/dev/null || fail "another checks/13 is running on this Mac"
+
+# QEMU passes on what its machines announce, so this Mac can still know the one from an earlier run, for two minutes.
+for _ in $(seq 30); do dscacheutil -q host -a name testbox.local | grep -q address || break; sleep 5; done
+
 monitor() { echo "$1" | nc -U "$work/monitor" >/dev/null; }
 cleanup() {
   monitor quit 2>/dev/null || true
@@ -33,15 +43,18 @@ fi
 cp "$share/edk2-aarch64-vars.fd" "$work/vars.fd"
 qemu-img create -q -f qcow2 "$work/disk.qcow2" 100G
 qemu-img create -q -f qcow2 "$work/usb.qcow2" 100G
+# The machine, starting from the stick or from its disk.
 forward=$(for ports in 2213-:22 2280-:80 2217-:9117 2257-:5700; do printf ',hostfwd=tcp:127.0.0.1:%s' $ports; done)
-qemu-system-aarch64 -M virt -accel hvf -cpu host -smp 4 -m 4096 -display none -daemonize \
-  -serial "file:$work/console" -monitor "unix:$work/monitor,server,nowait" \
-  -drive "if=pflash,unit=0,format=raw,readonly=on,file=$share/edk2-aarch64-code.fd" \
-  -drive "if=pflash,unit=1,format=raw,file=$work/vars.fd" \
-  -drive "if=none,id=disk,format=qcow2,discard=unmap,file=$work/disk.qcow2" -device nvme,drive=disk,serial=erf-13 \
-  -device qemu-xhci -drive "if=none,id=usb,format=qcow2,file=$work/usb.qcow2" -device usb-storage,drive=usb,serial=backup \
-  -device virtio-scsi-pci -drive "if=none,id=stick,format=raw,readonly=on,file=$iso" -device scsi-cd,drive=stick \
-  -netdev "user,id=net$forward" -device virtio-net-pci,netdev=net
+machine() {
+  qemu-system-aarch64 -M virt -accel hvf -cpu host -smp 4 -m 4096 -display none -daemonize \
+    -serial "file:$work/console" -monitor "unix:$work/monitor,server,nowait" \
+    -drive "if=pflash,unit=0,format=raw,readonly=on,file=$share/edk2-aarch64-code.fd" \
+    -drive "if=pflash,unit=1,format=raw,file=$work/vars.fd" \
+    -drive "if=none,id=disk,format=qcow2,discard=unmap,file=$work/disk.qcow2" -device nvme,drive=disk,serial=erf-13 \
+    -device qemu-xhci -drive "if=none,id=usb,format=qcow2,file=$work/usb.qcow2" -device usb-storage,drive=usb,serial=backup \
+    -netdev "user,id=net$forward" -device virtio-net-pci,netdev=net "$@"
+}
+machine -device virtio-scsi-pci -drive "if=none,id=stick,format=raw,readonly=on,file=$iso" -device scsi-cd,drive=stick
 
 # Away from the real fleet and the admin's key and git settings.
 printf '[user]\nname = erf\nemail = erf@localhost\n' > "$work/gitconfig"
@@ -76,6 +89,7 @@ mv "$work/lock" "$box/flake.lock"
 mkdir "$work/secrets"; echo not-a-real-token > "$work/secrets/x"; echo 'x = "not-a-real-token"' > "$box/note"; git -C "$ERF_FLEET" add -A
 ! ERF_SECRETS=$work/secrets git -C "$ERF_FLEET" commit -qm secret 2>/dev/null || fail "the fleet repo took a secret"
 git -C "$ERF_FLEET" rm -qf --cached "$box/note"; rm "$box/note"
+git -C "$ERF_FLEET" commit -qm "lock file"
 ok "new"
 
 for _ in $(seq 60); do ! installer true 2>/dev/null || break; sleep 3; done
@@ -88,10 +102,11 @@ asks() {
   [ "$(grep -A1 ERASES "$out" | grep -o '/dev/disk/.*' | sort)" = "$(printf '%s\n' "$@" | sort)" ] || fail "does not say what gets erased: $(cat "$out")"
 }
 asks $nvme
+[ -z "$(git -C "$ERF_FLEET" status --short)" ] || fail "something from a machine that was not confirmed is in the fleet repo: $(git -C "$ERF_FLEET" status --short)"
 grep -q "ERASES QEMU NVMe Ctrl, 107 GB, looks empty" "$out" || fail "does not describe the disk: $(cat "$out")"
 fingerprint=$(installer ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | cut -d' ' -f2)
 grep -qF "$fingerprint" "$out" || fail "does not show the installer's key"
-grep -qF "$fingerprint" "$work/console" || fail "the installer does not show its key on the screen"
+grep -qF "$fingerprint" <<<"$(installer cat /dev/vcs1)" || fail "the installer does not show its key on the screen"
 
 # However host.nix says it, and whatever else it has disko do.
 cp "$box/host.nix" "$work/host.nix"
@@ -102,7 +117,7 @@ cp "$work/host.nix" "$box/host.nix"
 add "disko.devices.disk.media = { type = \"disk\"; device = \"$usb\"; content = { type = \"gpt\"; partitions = { }; }; };"
 asks $nvme "$usb"
 cp "$work/host.nix" "$box/host.nix"
-edit "s|$nvme|/dev/disk/by-id/nvme-gone|"
+edit 's|erf.disk.device = .*|erf.disk.device = "/dev/disk/by-id/nvme-gone";|'
 ! echo testbox | erf install $at > "$out" 2>&1 || fail "installed on a disk that is not there"
 grep -q "nvme-gone from the configuration is not a disk in this machine" "$out" || fail "wrong refusal: $(cat "$out")"
 cp "$work/host.nix" "$box/host.nix"
@@ -122,19 +137,67 @@ try:
 except OSError: pass
 sys.exit(os.waitpid(pid, 0)[1] == 0)
 PY
-! ls -d "$tmp"/erf-install-* 2>/dev/null || fail "Ctrl-C leaves files behind"
+[ "$(leftovers)" = "$before" ] || fail "Ctrl-C leaves files behind"
 ok "nothing happens without confirmation"
 
 (while [ -e "$work" ] && [ ! -e "$work/done" ]; do
   ! { grep -rqsF -f "$token" "$tmp"/erf-install-* || grep -rqs "OPENSSH PRIVATE" "$tmp"/erf-install-*; } || touch "$work/leaked"; sleep 2
 done) &
-echo testbox | erf install $at > "$work/install.log" 2>&1 || { touch "$work/done"; tail -n 20 "$work/install.log"; fail "the install failed"; }
+mkdir "$work/wifi"; echo "wifi password 13" > "$work/wifi/wifi-Home 13"; cp "$token" "$work/wifi/skoop"; chmod 600 "$work/wifi/"*
+# This computer goes away once it runs: with Ctrl-C, from a terminal. Then it comes back, and finds it still going.
+ERF_SECRETS=$work/wifi python3 - "$repo/cli/erf.ts" > "$work/install.log" 2>&1 <<'PY' || { touch "$work/done"; tail -n 20 "$work/install.log"; fail "Ctrl-C does not end the watching"; }
+import os, pty, sys, time
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], [sys.argv[1], "install", "testbox", "--target", "127.0.0.1:2213", "--wifi", "Home 13"])
+seen = b""
+while b"to continue:" not in seen: seen += os.read(terminal, 4096)
+os.write(terminal, b"testbox\n")
+while b"now installs itself" not in seen: seen += os.read(terminal, 4096)
+end = time.time() + 20
+while time.time() < end: seen += os.read(terminal, 4096)
+os.write(terminal, b"\x03")
+end = time.time() + 15
+try:
+    while time.time() < end: seen += os.read(terminal, 4096)
+except OSError: pass
+print(seen.decode(errors="replace"))
+sys.exit(os.waitpid(pid, os.WNOHANG)[0] != pid)
+PY
+[ "$(installer systemctl is-active erf-install)" = active ] || fail "the install stopped with this computer"
+# Any machine can say that it is installing this box. Only the one that was confirmed gets its keys into the fleet.
+cp "$ERF_FLEET/known_hosts" "$work/known_hosts"
+other=$(ssh-keygen -q -t ed25519 -N '' -f "$work/other" && cut -d' ' -f1,2 "$work/other.pub")
+unchanged() { cmp -s "$work/tried" "$ERF_FLEET/known_hosts" || fail "$1 changed the fleet's keys"; }
+grep -v '^testbox.installing' "$work/known_hosts" > "$work/tried"; echo "testbox.installing $other" >> "$work/tried"; cp "$work/tried" "$ERF_FLEET/known_hosts"
+! echo testbox | erf install $at > "$out" 2>&1 && grep -q "is not the one you confirmed" "$out" || fail "watches a machine with another key: $(cat "$out")"
+unchanged "a machine with another key"
+grep -v '^testbox.installing' "$work/known_hosts" > "$work/tried"; cp "$work/tried" "$ERF_FLEET/known_hosts"
+! echo wrong | erf install $at > "$out" 2>&1 && grep -qF "$fingerprint" "$out" || fail "watches a machine nobody confirmed: $(cat "$out")"
+unchanged "a machine nobody confirmed"
+sed "s|^testbox.local,.*|testbox.local,testbox.internal $other|" "$work/known_hosts" > "$work/tried"; cp "$work/tried" "$ERF_FLEET/known_hosts"
+! erf install $at < /dev/null > "$out" 2>&1 && grep -q "gives another key for testbox" "$out" || fail "takes a new key for the box: $(cat "$out")"
+unchanged "a new key for the box"
+cp "$work/known_hosts" "$ERF_FLEET/known_hosts"
+erf install $at < /dev/null > "$work/again.log" 2>&1 || { touch "$work/done"; tail -n 20 "$work/again.log"; fail "the install failed"; }
+! grep -q installing "$ERF_FLEET/known_hosts" || fail "the installer's key is still in the fleet repo"
+grep -q "is installing testbox already" "$work/again.log" || fail "started over instead of looking at what was going on"
+grep -q "connect a phone to testbox-setup, password [0-9A-Z]*-[0-9A-Z]*$" "$work/again.log" || fail "no text for a sticker"
 touch "$work/done"
 [ ! -e "$work/leaked" ] || fail "secrets were copied to a temporary directory"
-! ls -d "$tmp"/erf-install-* 2>/dev/null || fail "temporary files left behind"
+[ "$(leftovers)" = "$before" ] || fail "temporary files left behind"
+rm -r "$work/wifi"
+! grep -q "wifi password" "$work/install.log" "$work/again.log" || fail "the install shows the Wi-Fi password"
+for _ in $(seq 100); do ! monitor info || sleep 1; done
+! monitor info || fail "the machine does not turn itself off"
+machine
 ok "installed"
 
 healthy 20
+# Waits for a Wi-Fi card, which this machine does not have.
+[ "$(root cat /var/lib/erf/first-wifi.json | jq -r .name)" = "Home 13" ] || fail "the box did not get the Wi-Fi network"
+[ "$(root stat -c %a /etc/wpa_supplicant)$(root stat -c %a /var/lib/erf/first-wifi.json)" = 700600 ] || fail "everyone on the box can read the Wi-Fi password"
+! grep -rq "wifi password" "$ERF_FLEET" || fail "the Wi-Fi password ended up in the fleet repo"
 [ "$(root hostname)" = testbox ] || fail "wrong machine"
 root findmnt -no OPTIONS /data | grep -q prjquota || fail "/data is not set up"
 [ "$(root stat -c %U:%a /var/lib/erf/secrets /var/lib/erf/secrets/skoop /etc/ssh/ssh_host_ed25519_key | paste -sd' ' -)" = "root:700 root:600 root:600" ] || fail "secrets are readable"

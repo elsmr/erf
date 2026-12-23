@@ -8,7 +8,7 @@ import { isIP } from "node:net";
 import { availableParallelism, networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
 import { type Answer, backupInfo, backUpNow, chooseBackup, listDisks, removePlaceRequest, savePlaceRequest } from "./backup-api.ts";
-import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait } from "./lib.ts";
+import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait, WIFI_SOCKET } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import {
   addPerson,
@@ -347,6 +347,13 @@ const refusal = ({ message, status, code, seconds }: Refused) => json({ error: m
 
 type Call = { caller: Caller; id: string; body: Record<string, unknown> };
 /** `asksPassword`: for what would let whoever has a copy of the cookie stay. */
+/** Its own service does that, as root: see wifi-service.ts. */
+async function wifi(path: string, body?: Record<string, unknown>) {
+  const init = { unix: WIFI_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
+  const response = await fetch(`http://localhost/${path}`, init as RequestInit).catch(() => null);
+  return response ? json(await response.json(), response.status) : json({ error: "the Wi-Fi does not answer" }, 503);
+}
+
 type Route = { needs: Permission; asksPassword?: true; run: (call: Call) => unknown };
 
 const answered = ({ status, body }: Answer) => json(body, status);
@@ -371,6 +378,9 @@ const ROUTES: Record<string, Route> = {
     run: ({ id, body }) => answered(savePlaceRequest(id, body)),
   },
   "POST backups/places/:id/remove": { needs: "backups.manage", run: ({ id, body }) => answered(removePlaceRequest(id, body)) },
+  "GET wifi": { needs: "network.manage", run: () => wifi("info") },
+  "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
+  "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },
   "GET people": { needs: "people.manage", run: ({ caller }) => listPeople(caller) },
   "POST people/add": { needs: "people.manage", asksPassword: true, run: ({ body, caller }) => addPerson(body, caller) },
   "POST people/:id/invite": { needs: "people.manage", asksPassword: true, run: ({ id, caller }) => invite(id, caller) },

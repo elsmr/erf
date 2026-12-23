@@ -26,12 +26,16 @@ let
     '';
 in
 {
-  imports = [ ./mdns.nix ];
+  imports = [
+    ./console.nix
+    ./mdns.nix
+    ./wifi.nix
+  ];
 
   options.erf.admin.authorizedKeys = lib.mkOption {
     type = lib.types.listOf lib.types.str;
     default = [ ];
-    description = "SSH public keys of whoever looks after the box; they log in as `admin`.";
+    description = "SSH public keys of the person who set up the box, or of a helper; they log in as `admin`.";
   };
 
   config = {
@@ -93,6 +97,7 @@ in
       };
     };
 
+    # For the other screens (Alt+F2) and a serial console.
     services.getty = {
       greetingLine = hostName;
       # agetty fills in \a, the addresses, and redraws when they change.
@@ -102,5 +107,37 @@ in
         New here, or can't sign in? Type code and press Enter.
       '';
     };
+    erf.screen = ''
+      # avahi picks another name when a device on the network already has this one.
+      name=$(busctl call org.freedesktop.Avahi / org.freedesktop.Avahi.Server GetHostName 2>/dev/null | cut -d '"' -f 2)
+      name=''${name:-${hostName}}
+      echo "${hostName}"
+      echo
+      if [ "$name" != ${lib.escapeShellArg hostName} ]; then
+        echo "Another device on this network is already called ${hostName}. Give one of them another name."
+        echo
+      fi
+      found=$(addresses)
+      if [ -s /run/erf-wifi/open ]; then
+        { read -r network; read -r code; } < /run/erf-wifi/open
+        echo "Not connected. Plug in a network cable, or connect it with a phone:"
+        echo
+        echo "1. On the phone, connect to the Wi-Fi $network"
+        echo "   Its password is $code"
+        echo "2. Pick your own network on the page that opens. No page? Go to http://10.42.0.1"
+      elif [ -n "$found" ]; then
+        echo "Open this on a phone or computer in your home:"
+        echo
+        echo "    http://$name.local"
+        echo
+        echo "If that does not work:"
+        while read -r address; do echo "    http://$address"; done <<<"$found"
+      else
+        echo "Not connected. Plug in a network cable, or wait: in a few minutes this shows how to use Wi-Fi."
+      fi
+      failed=$(systemctl --failed --plain --no-legend | cut -d ' ' -f 1 | paste -sd ' ')
+      [ -z "$failed" ] || printf '\nNot working: %s\n' "$failed"
+      printf "\nNew here, or can't sign in? Press Enter.\n"
+    '';
   };
 }

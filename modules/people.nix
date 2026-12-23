@@ -29,6 +29,7 @@ in
 {
   # Only on request: the console may be on a screen that is always on.
   services.getty.loginProgram = "${login}";
+  erf.screenEnter = "${login} code";
   environment.systemPackages = [ erf ];
 
   # NixOS leaves consoles alone on a switch, as someone may be logged in; until a reboot they would keep the old login and

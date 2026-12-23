@@ -23,5 +23,6 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 
 - A VM on lab can reach what listens on lab's own loopback, its dashboard included: only run code you trust.
 - A power cut loses what the box had not written out, not what the machine under it still had in memory.
+- `checks/14` takes the box off its network for minutes; it runs on by itself.
 - `checks/08b` and `11` need skoop, so its token in the box's `/var/lib/erf/secrets/skoop`.
 - `checks/13` starts its own machine on the Mac and ignores `ERF_TARGET`.

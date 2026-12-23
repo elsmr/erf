@@ -553,9 +553,15 @@ dir=$(mktemp -d); printf 'preload = ["./evil.ts"]\n' > $dir/bunfig.toml; echo 'c
 [[ $(cd $dir && erf people 2>&1) != *EVIL* ]] || fail "erf runs code from the folder it is started in"
 rm -r $dir
 
-login=$(systemctl cat getty@tty1 | grep -o '/nix/store/[^ ]*-erf-login') || fail "the console has no login of ours"
-running=$(systemctl show -p MainPID --value getty@tty1)
-tr '\0' ' ' < /proc/$running/cmdline | grep -qF "$login" || fail "the console on the screen still has the login from before the switch"
+login=$(systemctl cat getty@tty2 | grep -o '/nix/store/[^ ]*-erf-login') || fail "the console has no login of ours"
+# The first screen shows a page instead; Enter there does the same as "code" here.
+screen=$(systemctl cat erf-screen | sed -n 's/^ExecStart=//p')
+grep -qF "$login code" "$screen" || fail "the first screen has another login than the console"
+[ "$(systemctl show -p MainPID --value erf-screen)" != 0 ] || fail "the first screen shows nothing"
+shown=$({ sleep 4; printf "\n"; sleep 6; printf "\n"; sleep 4; } | timeout 16 script -qc "$screen" /dev/null || true)
+[[ $shown == *"Press Enter"* ]] || fail "the first screen does not say how to get a code: $shown"
+[ "$(grep -cE '[0-9A-Z]{4}-[0-9A-Z]{4}' <<<"$shown")" = 1 ] || fail "not one code on the first screen, after Enter: $shown"
+[[ ${shown%%[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]-*} == *"Press Enter"* ]] || fail "the first screen shows a code before anyone asked"
 # console <typed>...: what the terminal shows
 console() { { sleep 2; for typed; do printf "$typed"; sleep 5; done; } | script -qc "agetty --login-program $login --issue-file /etc/issue - linux" /dev/null; }
 pattern='[0-9A-Z]{4}-[0-9A-Z]{4}'

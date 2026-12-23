@@ -34,8 +34,12 @@ resolved=$(getent ahostsv4 $name.local | awk 'NR == 1 { print $1 }')
 [ -n "$resolved" ] && ip -br addr | grep -qF " $resolved/" || fail "the box does not resolve $name.local to itself: $resolved"
 # With a conflict avahi would call itself <name>-2.
 [ "$(busctl call org.freedesktop.Avahi / org.freedesktop.Avahi.Server GetHostName)" = "s \"$name\"" ] || fail "avahi took another name"
-console=$(script -qc "agetty --show-issue --issue-file /etc/issue" /dev/null < /dev/null)
-[[ $console == *"http://$name.local"* && $console == *"$own"* ]] || fail "the console does not show the dashboard and the address: $console"
+# What is on the first screen, as text.
+screen() { fold -w "$(stty -F /dev/tty1 size | cut -d' ' -f2)" /dev/vcs1; }
+shows() { for _ in $(seq 10); do ! grep -qF "$1" <<<"$(screen)" || return 0; sleep 1; done; fail "the screen does not show $1: $(screen)"; }
+shows "http://$name.local"; shows "http://$own"
+[ "$(grep -c "http://$name.local" <<<"$(screen)")" = 1 ] || fail "the screen repeats itself: $(screen)"
+! grep -qE "podman|10\.88\.|login:" <<<"$(screen)" || fail "the screen shows what nobody needs: $(screen)"
 echo "ok: $name.local, console"
 # As at boot, when a DNS update meets it while it starts; and after dying without cleaning up.
 back() { for _ in $(seq 10); do sleep 1; [ "$(getent ahostsv4 $name.local | awk 'NR == 1 { print $1 }')" = "" ] || return 0; done; fail "$name.local does not come back after $1"; }
