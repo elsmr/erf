@@ -34,10 +34,11 @@ server=$suite@sha256:d138e9c6001468a676446ae817573203f824788b85cda968b7a998428f8
 nginx=$suite/nginx@sha256:71628b8fe29dabad0cb27ca73ba0a20689d9d0ffd56bf02b050fbff802e9cbe1
 name=localhost.emobix.co.uk
 if ! podman pod exists erf-33; then
-  podman pod create -q --name erf-33 -p 127.0.0.1:8443:8443 --add-host server:127.0.0.1 --add-host mongodb:127.0.0.1 --add-host $name:127.0.0.1 --add-host box.test:host-gateway >/dev/null
+  podman pod create --name erf-33 -p 127.0.0.1:8443:8443 --add-host server:127.0.0.1 --add-host mongodb:127.0.0.1 --add-host $name:127.0.0.1 --add-host box.test:host-gateway >/dev/null
   podman run -q -d --pod erf-33 --name erf-33-db docker.io/library/mongo:6.0.13 >/dev/null
   podman run -q -d --pod erf-33 --name erf-33-suite -e BASE_URL=https://$name:8443 -e BASE_MTLS_URL=https://$name:8444 -e MONGODB_HOST=mongodb \
-    -e SPRING_PROFILES_ACTIVE=dev -e JAVA_EXTRA_ARGS=-Xmx900m $server >/dev/null
+    -e SPRING_PROFILES_ACTIVE=dev -e JAVA_EXTRA_ARGS=-Xmx900m \
+    -e OIDC_GOOGLE_CLIENTID=none -e OIDC_GOOGLE_SECRET=none -e OIDC_GITLAB_CLIENTID=none -e OIDC_GITLAB_SECRET=none $server >/dev/null
   podman run -q -d --pod erf-33 --name erf-33-nginx $nginx >/dev/null
 fi
 rule=(nixos-fw -i podman+ -p tcp --dport 9443 -j nixos-fw-accept)
@@ -55,11 +56,13 @@ cat > $dir/clients.ts <<'TS'
 import { Database } from "bun:sqlite";
 const db = new Database(`${import.meta.dir}/state/people.sqlite`);
 const suite = "https://localhost.emobix.co.uk:8443/test/a/erf";
-const secret = new Bun.CryptoHasher("sha256").update("the secret of the suite").digest("base64url");
-for (const [id, method] of [["one", "client_secret_basic"], ["two", "client_secret_basic"], ["post", "client_secret_post"]]) {
+const secret = new Bun.CryptoHasher("sha256").update("the secret of the suite, a long one").digest("base64url");
+for (const [id, method] of [["one", "client_secret_basic"], ["two", "client_secret_basic"], ["told", "client_secret_basic"], ["post", "client_secret_post"]]) {
   const row = { id, clientId: id, clientSecret: secret, name: id, redirectUris: [`${suite}/callback`, `${suite}/callback?dummy1=lorem&dummy2=ipsum`], postLogoutRedirectUris: [`${suite}/post_logout_redirect`],
     tokenEndpointAuthMethod: method, applicationType: "web", grantTypes: ["authorization_code", "refresh_token"], responseTypes: ["code"], requirePKCE: 0, skipConsent: 1, enableEndSession: 1,
-    backchannelLogoutUri: `${suite}/backchannel_logout`, createdAt: new Date().toISOString() };
+    createdAt: new Date().toISOString(),
+    // The tests of other plans fail when they are told.
+    ...(id === "told" && { backchannelLogoutUri: `${suite}/backchannel_logout` }) };
   db.query(`insert into oauthClient (${Object.keys(row).join(", ")}) values (${Object.keys(row).map(() => "?").join(", ")})`).run(...Object.values(row).map((value) => (typeof value === "object" ? JSON.stringify(value) : value)));
 }
 TS

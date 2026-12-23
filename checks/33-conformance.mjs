@@ -15,7 +15,7 @@ const PLANS = {
   "oidcc-rp-initiated-logout-certification-test-plan": { client_registration: "static_client", response_type: "code" },
   "oidcc-backchannel-rp-initiated-logout-certification-test-plan": { client_registration: "static_client", response_type: "code" },
 };
-const client = (id) => ({ client_id: id, client_secret: "the secret of the suite" });
+const client = (id) => ({ client_id: id, client_secret: "the secret of the suite, a long one" });
 const CONFIG = {
   alias: "erf",
   description: "erf",
@@ -34,16 +34,21 @@ async function api(method, path, query = {}, body) {
   return text ? JSON.parse(text) : undefined;
 }
 
-/** Signs in and confirms, as asked, until the browser is back at the suite or stays where it is. */
+/** Signs in and confirms, as asked, until the browser is back at the suite or stays where it is. Returns the last form it saw. */
 async function visit(page, url) {
   await page.goto(url, { waitUntil: "load" }).catch(() => {});
+  let form;
   for (let quiet = 0; quiet < 6; ) {
     await sleep(500);
-    if (page.url().startsWith(SUITE)) return void (await page.waitForLoadState("networkidle").catch(() => {}));
+    if (page.url().startsWith(SUITE)) {
+      await page.waitForLoadState("networkidle").catch(() => {});
+      return form;
+    }
     const password = page.getByLabel("Password", { exact: true });
     const confirm = page.getByRole("button", { name: "Confirm logout" });
     if (await password.isVisible().catch(() => false)) {
-      await page.getByLabel("Name", { exact: true }).fill("Ann Smith");
+      form = await page.screenshot({ type: "png" });
+      await page.getByLabel("Your name", { exact: true }).fill("Ann Smith");
       await password.fill("correct horse battery");
       await page.getByRole("button", { name: "Sign in" }).click();
       quiet = 0;
@@ -53,12 +58,13 @@ async function visit(page, url) {
       quiet = 0;
     } else quiet++;
   }
+  return form;
 }
 
 async function runTest(browser, plan, { testModule, variant }) {
   const { id } = await api("POST", "runner", { test: testModule, plan, variant: variant && JSON.stringify(variant) });
   const page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
-  const seen = new Set();
+  let form;
   const end = Date.now() + 120_000;
   let info = await api("GET", `info/${id}`);
   while (!["FINISHED", "INTERRUPTED"].includes(info.status) && Date.now() < end) {
@@ -67,13 +73,12 @@ async function runTest(browser, plan, { testModule, variant }) {
     const next = urls[0];
     if (next) {
       await api("POST", `runner/browser/${id}/visit`, { url: next });
-      await visit(page, next);
-      seen.add(next);
+      form = await visit(page, next);
     } else if (info.status === "WAITING") {
       // It wants to see what the person saw.
       const wanted = (await api("GET", `log/${id}`)).filter((entry) => entry.upload && !entry.img);
       for (const { upload } of wanted) {
-        const image = await page.screenshot({ type: "png" });
+        const image = (page.url().startsWith(SUITE) && form) || (await page.screenshot({ type: "png" }));
         fs.writeFileSync(join(OUT, `${testModule}-${upload}.png`), image);
         await api("POST", `log/${id}/images/${upload}`, {}, `data:image/png;base64,${image.toString("base64")}`);
       }
@@ -93,7 +98,8 @@ const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP box.te
 const all = [];
 for (const [planName, variant] of Object.entries(PLANS)) {
   if (process.argv[2] && !planName.includes(process.argv[2])) continue;
-  const plan = await api("POST", "plan", { planName, variant: variant && JSON.stringify(variant) }, JSON.stringify(CONFIG));
+  const config = planName.includes("backchannel") ? { ...CONFIG, client: client("told") } : CONFIG;
+  const plan = await api("POST", "plan", { planName, variant: variant && JSON.stringify(variant) }, JSON.stringify(config));
   console.log(`\n${planName}: ${plan.modules.length} tests`);
   for (const module of plan.modules) {
     const done = await runTest(browser, plan.id, module).catch((error) => ({ test: module.testModule, result: "BROKEN", notes: [error.message] }));
