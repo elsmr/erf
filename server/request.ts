@@ -75,6 +75,8 @@ export const PERMISSIONS = [
   "apps.remove",
   "settings.manage",
   "network.manage",
+  /** To open an app to everyone on the internet. Closing it again only takes `network.manage`. */
+  "network.public",
   "backups.manage",
   /** To see or replace the recovery code. */
   "backups.code",
@@ -92,9 +94,13 @@ export const ROLES: Record<string, readonly Permission[]> = {
   admin: PERMISSIONS,
   member: ["status.read", "apps.open", "apps.restart", "devices.own"],
 };
-/** Who has an end date doesn't get to manage people: they could move the date, or let themselves in as someone else. */
+/**
+ * Not for who has an end date. With `people.manage` they could move the date, or let themselves in as someone else; and
+ * what they open to everyone would stay open after they are gone.
+ */
+const LASTING: readonly Permission[] = ["people.manage", "network.public"];
 export const permissionsOf = ({ role, expiresAt }: { role: string; expiresAt: number | null }) =>
-  (ROLES[role] ?? []).filter((permission) => permission !== "people.manage" || expiresAt === null);
+  (ROLES[role] ?? []).filter((permission) => expiresAt === null || !LASTING.includes(permission));
 
 export type Me = { id: string; name: string; role: string; permissions: readonly Permission[] };
 /** One in `GET /api/people`. `expiresAt`: Unix seconds; from then on none of their devices can do anything. */

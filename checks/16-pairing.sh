@@ -149,7 +149,7 @@ as second apps >/dev/null
 cp $work/body $work/apps; as second session >/dev/null
 [ "$(body "[.state, (.me | tojson)] | join(\" \")")" = "paired $(jq -r ".me | tojson" $work/apps)" ] || fail "the session says something else: $(cat $work/body)"
 as first apps >/dev/null
-[ "$(body "[.me.role, (.joins | length)] | join(\" \")")" = "admin 1" ] || fail "what an admin sees: $(body .me)"
+[ "$(body "[.me.role, (.joins | length), (.me.permissions | index(\"network.public\") != null)] | join(\" \")")" = "admin 1 true" ] || fail "what an admin sees: $(body .me)"
 
 own=$(jq -r ".devices[] | select(.person == \"$sam\").id" $file)
 anns=$(jq -r ".devices[0].id" $file)
@@ -192,7 +192,7 @@ done
 expect 404 "installing, an admin for a while" as second apps/nope/install "{}"
 expect 200 "renaming others, an admin for a while" as second devices/$anns/rename "{\"name\":\"First\"}"
 as second session >/dev/null
-[ "$(body ".me.permissions | (index(\"people.manage\") == null) and (index(\"devices.manage\") != null)")" = true ] || fail "an admin for a while: $(cat $work/body)"
+[ "$(body ".me.permissions | (index(\"people.manage\") == null) and (index(\"network.public\") == null) and (index(\"devices.manage\") != null)")" = true ] || fail "an admin for a while: $(cat $work/body)"
 join sixth Sixth
 expect 200 "no end" sam "{\"expiresAt\":null}"
 expect 200 "yes by the second admin" as second joins/$shown/approve "{\"person\":\"$sam\"}"

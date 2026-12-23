@@ -72,7 +72,7 @@ async function check(browser) {
   await mum.getByText(code, { exact: true }).waitFor();
   expect(await yes.isDisabled(), "a tap meant for the one before answers this one");
   await yes.click();
-  await mum.getByLabel("Who is this?").waitFor();
+  await mum.getByLabel("Who is this?").getByText("Ann").waitFor({ state: "attached" });
   expect((await mum.getByLabel("Who is this?").locator("option").allInnerTexts()).join() === "Someone new,Ann", "not who is known");
   await mum.getByLabel("Their name").fill("Sam");
   await mum.getByRole("button", { name: "Let in" }).click();
