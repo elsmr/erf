@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A box's whole life, with the CLI on this Mac: new, install with jackett and skoop, the family using the dashboard, pull,
+# A box's whole life, with the CLI on this Mac: new, install with jackett and skoop, an admin using the dashboard, pull,
 # deploy, deploys that meet an app change or cut the box off, a power cut, handover.
 # The box is a QEMU machine (ARM, so at full speed). Not covered: x86 hardware, /dev/dri, <box>.local on a real network.
 # Needs Nix, ~/.config/erf/secrets/skoop and, to build the installer, the Lima box.
@@ -147,7 +147,7 @@ ssh-keygen -F testbox.local -f "$ERF_FLEET/known_hosts" >/dev/null || fail "the 
 ! erf install $at < /dev/null 2>/dev/null || fail "would reinstall a running box"
 ok "first boot, jackett and skoop are up"
 
-# What the family's browser does, from outside the box.
+# What a user's browser does, from outside the box.
 dashboard=http://127.0.0.1:2280
 app() { curl -sf -b "$work/cookies" $dashboard/api/apps | jq -r ".apps.$1 | $2"; }
 post() { curl -sf -o /dev/null -b "$work/cookies" -c "$work/cookies" -d "$2" -H "Origin: $dashboard" -H "X-Erf: 1" -H "Content-Type: application/json" $dashboard/api/$1; }
@@ -181,7 +181,7 @@ succeeds jackett stop
 erf pull $at
 [ "$(jq .apps.jackett.running "$box/state.json")" = false ] || fail "pull did not bring the box's state"
 succeeds jackett start
-ok "the family removes, installs, stops and starts an app; a failed install is undone; pull"
+ok "the dashboard removes, installs, stops and starts an app; a failed install is undone; pull"
 
 add 'environment.etc.check-13.text = "deployed";'
 edit 's|^  imports = \[|$& ./media.nix|'
@@ -247,6 +247,6 @@ echo testbox | erf handover $at > "$out"
 root test -e /data/apps/jackett/config/Jackett || fail "jackett did not start over"
 root test -e /data/apps/skoop/config/config.toml || fail "skoop did not start over"
 ! app jackett .enabled 2>/dev/null || fail "a device from before the handover is still connected"
-pair "$out" || fail "the code for the family does not work"
+pair "$out" || fail "the code from the handover does not work"
 ok "handover"
 echo PASS

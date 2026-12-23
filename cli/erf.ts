@@ -16,8 +16,8 @@ erf check <box>                         is it reachable, are its apps up
 erf pull <box>                          copy the box's apps (state.json) into the fleet
 erf deploy <box>                        apply the fleet's configuration on the box
 erf claim <box>                         a code that connects one phone or computer to the dashboard, within an hour
-erf handover <box>                      ERASE what the apps stored while testing and disconnect all devices; the family
-                                        starts fresh, with a code that works for 30 days
+erf handover <box>                      ERASE what the apps stored while testing and disconnect everyone, to give the
+                                        box to someone else; they start with a code that works for 30 days
 
 A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy, claim
 and handover take --target too, for when neither works. A target is <host[:port]>.`;
@@ -385,7 +385,7 @@ async function problem(box: string, target: Target, direct: boolean, patience: n
 function problemNow(box: string, target: Target, direct: boolean): string | null {
   const quiet: SpawnSyncOptions = { stdio: ["ignore", "pipe", "ignore"] };
   if (!onBox(box, target, "true", quiet).ok) return `no SSH on ${target.host}:${target.port}`;
-  // From here when possible: that is how the family gets to it.
+  // From here when possible: that is how its users get to it.
   if (direct && !run("/usr/bin/curl", ["-sf", "-m", "10", `http://${target.host}/api/session`], quiet).ok) {
     return `http://${target.host} does not answer`;
   }
@@ -513,7 +513,7 @@ async function handover(box: string, target: Target, direct: boolean) {
   await check(box, target, direct, 300);
   const code = onBox(box, target, "erf-devices remove --all; erf-devices code 720");
   if (!code.ok) stop("could not disconnect the devices; run it again");
-  console.log(`\nFor the family:\n\n${code.out}`);
+  console.log(`\nFor whoever gets the box:\n\n${code.out}`);
 }
 
 function claim(box: string, target: Target) {
