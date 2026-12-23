@@ -242,10 +242,9 @@ in
     services.logind.settings.Login.UserStopDelaySec = 0;
 
     # Of apps that this switch removed: their targets are stopped by now, which does not wait for the rest. This does.
-    system.activationScripts.erf-removed-apps = lib.concatStringsSep " " (
-      [ ''[ "''${NIXOS_ACTION:-dry-activate}" = dry-activate ] || ${pkgs.systemd}/bin/systemctl stop'' ]
-      ++ lib.mapAttrsToList (_: app: "user@${toString app.uid}.service") (lib.filterAttrs (_: app: !app.enable) apps)
-    );
+    system.activationScripts.erf-removed-apps = lib.concatMapStrings (app: ''
+      [ "''${NIXOS_ACTION:-dry-activate}" = dry-activate ] || ${pkgs.systemd}/bin/systemctl stop user@${toString app.uid}.service
+    '') (lib.attrValues (lib.filterAttrs (_: app: !app.enable) apps));
 
     # Docker makes container cgroups through the user manager; in a system unit its per-container limits don't work.
     systemd.user.services.erf-engine = {
