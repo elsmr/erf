@@ -213,6 +213,9 @@ in
       message = "erf: app '${id}' has a uid without room for its range";
     }) realms;
 
+    # An engine at rest is mostly memory nobody touches.
+    zramSwap.enable = lib.mkDefault true;
+
     # For compose networks: without it containers can't reach each other by published ports with userland-proxy off.
     boot.kernelModules = [ "br_netfilter" ];
 
@@ -287,6 +290,8 @@ in
       lib.nameValuePair "user-${toString app.uid}" {
         sliceConfig = {
           MemoryMax = app.limits.memory;
+          # Compressed memory; without a limit one app would fill it.
+          MemorySwapMax = app.limits.memory;
           CPUWeight = 100;
           TasksMax = 4096;
         };

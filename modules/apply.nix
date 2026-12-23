@@ -13,7 +13,7 @@ let
       inherit (cfg) dashboardPort;
       # Unit that must be active -> what its absence means to a user.
       platformUnits."${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
-      apps = lib.mapAttrs (id: app: {
+      apps = lib.mapAttrs (_: app: {
         inherit (app)
           target
           slice
@@ -25,7 +25,6 @@ let
           if app.driver == "realm" then
             {
               inherit (app) uid dataDir;
-              user = "erf-${id}";
               # What its Docker, and nothing else, talks to the network as; see egress.nix.
               engineGid = app.subidBase + 65534;
               compose = "${app.compose}";

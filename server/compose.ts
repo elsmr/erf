@@ -68,6 +68,8 @@ function resolved(name: string, { devices: _, ...service }: Service, { id, dataD
     ...(context && { build: { ...service.build, context }, image: `erf-build/${id}-${name}:${contentHash(context)}` }),
     // The engine must be the last to go when the app runs out of memory.
     oom_score_adj: service.oom_score_adj ?? 500,
+    // Below what the app may have in all, or a fork bomb takes the engine down as well.
+    pids_limit: service.pids_limit ?? 2048,
     // The firewall knows Docker by its group id. Nothing on the box's network may take that.
     ...(onHost && { cap_drop: ["ALL"], security_opt: [...(service.security_opt ?? []), "no-new-privileges=true"] }),
   };

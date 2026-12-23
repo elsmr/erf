@@ -30,7 +30,6 @@ type App = {
 /** An app with its own Docker; see realms.nix. */
 type Realm = {
   uid: number;
-  user: string;
   dataDir: string;
   engineGid: number;
   /** Output of compose.ts. */
@@ -296,9 +295,10 @@ const signedInFailure = (log: string) =>
     : stepFailed(NO_DOWNLOAD, log);
 
 /** A command inside an app's realm, as its user. */
-const inRealm = ({ uid, user }: Realm, env: Record<string, string>, ...command: string[]) => {
+const inRealm = ({ uid }: Realm, env: Record<string, string>, ...command: string[]) => {
   const all = { DOCKER_HOST: `unix:///run/user/${uid}/docker.sock`, DOCKER_CONFIG: `/run/user/${uid}/cli`, ...env };
-  return run("runuser", "-u", user, "--", "env", ...Object.entries(all).map(([name, value]) => `${name}=${value}`), ...command);
+  const user = [`--reuid=${uid}`, `--regid=${uid}`, "--clear-groups"];
+  return run("setpriv", ...user, "env", ...Object.entries(all).map(([name, value]) => `${name}=${value}`), ...command);
 };
 
 async function startEngine({ uid }: Realm) {
