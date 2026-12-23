@@ -1,0 +1,66 @@
+name: norish
+services:
+  norish:
+    image: norishapp/norish:latest@sha256:ad4fe4dce32c028353563adcdf1933814bada0596d5cbde7c01bae1466497d8c
+    # Real boxes are x86; the dev box runs these through Rosetta.
+    platform: linux/amd64
+    restart: always # Admin UI "restart server" relies on it
+    user: "1000:1000"
+    ports: ["3000:3000"]
+    volumes: ["./uploads:/app/uploads"]
+    environment:
+      AUTH_URL: ${APP_URL}
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/norish
+      MASTER_KEY: ${MASTER_KEY}
+      OBSCURA_ENDPOINT: ws://obscura:9222
+      OBSCURA_CDP_TOKEN: ${OBSCURA_CDP_TOKEN}
+      VALKEY_URL: valkey://valkey:6379
+      UPLOADS_DIR: /app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3000/api/v1/health/live', r => process.exit(r.statusCode===200?0:1))\""]
+      interval: 1m
+      timeout: 15s
+      retries: 3
+      start_period: 2m
+      start_interval: 3s
+    depends_on:
+      db: {condition: service_healthy}
+      valkey: {condition: service_started}
+
+  db:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: norish
+      # Lets checks and backups notice damage.
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes: ["./db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d norish"]
+      interval: 10s
+      start_period: 1m
+      start_interval: 1s
+
+  # No published ports: whoever reaches these can drive the browser.
+  obscura:
+    image: norishapp/obscura:0.2.7-norish.1@sha256:0d4af74d4984688d071a4a2ccb12bf0292790707da1c10bdb51e85754e15b702
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      OBSCURA_CDP_TOKEN: ${OBSCURA_CDP_TOKEN}
+  chromium:
+    image: norishapp/chromium:150.0.7871.186-norish.1@sha256:5a3afa07d18692bb8b10e62bf20fd46d5c106ef6dca5706901d8d850983e07fd
+    platform: linux/amd64
+    restart: unless-stopped
+    shm_size: 1gb # Docker's default 64 MB crashes it
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+    platform: linux/amd64
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+    restart: unless-stopped
+    volumes: ["./valkey:/data"]
