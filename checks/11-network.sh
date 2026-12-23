@@ -51,6 +51,14 @@ done
 kill -KILL $(cat /run/avahi-daemon/pid); back "avahi died"
 echo "ok: avahi comes back"
 
+# An app on a network of its own, and one on the box's.
+for app in jackett skoop; do
+  status=/var/lib/erf/apply/check-11-$app.json; rm -f $status
+  echo '{ "app": "'$app'", "enabled": true, "running": true }' > /run/erf/requests/check-11-$app.json
+  until grep -qE '"state": "(applied|failed|reverted|rejected)"' $status 2>/dev/null; do sleep 1; done
+  grep -q '"state": "applied"' $status || fail "$app: $(cat $status)"
+done
+
 cleanup() {
   ip netns del erf-peer 2>/dev/null || true
   ip netns del erf-cable 2>/dev/null || true
@@ -59,7 +67,6 @@ cleanup() {
   ip link del erfrouter 2>/dev/null || true
   ip link del erfpeer 2>/dev/null || true
   ip link del erfcable 2>/dev/null || true
-  podman rm -f -t 0 check-11 >/dev/null 2>&1 || true
   systemctl reload firewall
 }
 trap cleanup EXIT
@@ -72,22 +79,19 @@ for net in 10.66.0.%/24 100.64.0.%/24 fd66::%/64 2001:db8::%/64; do
   nodad=$([[ $net != *::* ]] || echo nodad)
   ip addr add ${net/\%/1} dev erfpeer $nodad; ip -n erf-peer addr add ${net/\%/2} dev eth0 $nodad
 done
-# The image is whatever app is on the box; what counts is a port that podman publishes.
-image=$(podman images --format '{{.ID}}' | head -n 1)
-server=$(nix build --no-link --print-out-paths nixpkgs#busybox)/bin/busybox
-podman run -d --name check-11 -p 9999:80 -v /nix/store:/nix/store:ro --user 0 --entrypoint $server $image httpd -f -p 80 -h / >/dev/null
-sleep 2
 reach() { ip netns exec erf-peer timeout 3 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
 
-for port in 22 80 5700 9999; do reach 10.66.0.1 $port || fail "a private IPv4 address cannot reach :$port"; done
+# Until the link-local addresses are ready.
+for _ in $(seq 20); do ! ip -6 -br addr show dev erfpeer tentative | grep -q fe80 || sleep 0.5; done; sleep 1
+for port in 22 80 5700 9117; do reach 10.66.0.1 $port || fail "a private IPv4 address cannot reach :$port"; done
 for port in 22 80; do reach fd66::1 $port || fail "a private IPv6 address cannot reach :$port"; done
 reach "$(ip -6 -br addr show dev erfpeer scope link | grep -om1 'fe80[^/ ]*' | head -n 1)%eth0" 80 || fail "a link-local IPv6 address cannot reach :80"
-# Skoop announces itself with every address it finds, the bridge's too; clients would try that for the box's name.
+# Skoop announces itself with every address it finds; clients would try that for the box's name.
 tcpdump=$(nix build --no-link --print-out-paths nixpkgs#tcpdump.out)/bin/tcpdump
 uplink=$(ip route show default | awk '{ print $5; exit }')
-systemctl stop podman-skoop
+systemctl stop erf-app-skoop.target
 timeout 60 $tcpdump -i $uplink -nn -v -l udp port 5353 > /tmp/check-11-mdns 2>/dev/null &
-systemctl start podman-skoop
+systemctl start --no-block erf-app-skoop.target
 for _ in $(seq 50); do ! grep -q "_skoop._tcp.local.*:5700" /tmp/check-11-mdns || break; sleep 1; done
 kill %1
 grep -q "_skoop._tcp.local.*:5700" /tmp/check-11-mdns || fail "skoop does not announce itself"
@@ -96,25 +100,16 @@ echo "ok: private addresses reach ssh, the dashboard and apps"
 
 start=$(date +%s)
 for address in 100.64.0.1 2001:db8::1; do
-  for port in 22 80 5700 9999; do ! reach $address $port || fail "a public address reaches :$port on $address"; done
+  for port in 22 80 5700 9117; do ! reach $address $port || fail "a public address reaches :$port on $address"; done
 done
 [ $(($(date +%s) - start)) -lt 3 ] || fail "public addresses wait for a timeout instead of being refused"
 systemctl reload firewall
-! reach 100.64.0.1 9999 || fail "a public address reaches a published port after a firewall reload"
+! reach 100.64.0.1 9117 || fail "a public address reaches a published port after a firewall reload"
 # Control: it is this rule that refuses them, not the test's network.
-iptables -D INPUT -j erf-lan; iptables -D FORWARD -j erf-lan
-for port in 22 80 5700 9999; do reach 100.64.0.1 $port || fail "control: :$port is unreachable without the rule too"; done
+iptables -D INPUT -j erf-lan
+for port in 22 80 5700 9117; do reach 100.64.0.1 $port || fail "control: :$port is unreachable without the rule too"; done
 systemctl reload firewall
 ! reach 100.64.0.1 22 || fail "reloading the firewall does not bring the rule back"
-# Private addresses do not get at ports a container does not publish. Control as above.
-inside=$(podman inspect -f '{{.NetworkSettings.IPAddress}}' check-11)
-ip -n erf-peer route add ${inside%.*.*}.0.0/16 via 10.66.0.1
-rule="erf-lan ! -i podman+ -o podman+ -m conntrack ! --ctstate DNAT -j DROP"
-iptables -C $rule || fail "no rule for unpublished ports"
-! reach $inside 80 || fail "a LAN device reaches a container past its published ports"
-iptables -D $rule
-reach $inside 80 || fail "control: the container is unreachable without the rule too"
-systemctl reload firewall
 echo "ok: other addresses are refused"
 
 # A laptop cabled straight to the box: nobody hands out addresses. One cable only: two would both be 169.254.0.0/16.

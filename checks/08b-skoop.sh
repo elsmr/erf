@@ -8,7 +8,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 
 "$repo/checks/01-skeleton.sh" | tail -n 1
 
-box() { on_box bash -c "set -euo pipefail; $1"; }
+box() { on_box bash -c "set -euo pipefail; $realm_lib $1"; }
 
 # set_app <id> <nix attrset>: writes state.json, commits, switches.
 set_app="
@@ -28,8 +28,8 @@ test -f /data/apps/skoop/config/config.toml || { echo 'FAIL: skoop config not un
 test -d /data/apps/skoop/media/downloads || { echo 'FAIL: skoop downloads not under /data/apps/skoop/media'; exit 1; }
 [ \"\$(stat -c %u:%g /data/apps/skoop/config /data/apps/skoop/media | sort -u)\" = 35700:35700 ] || { echo 'FAIL: skoop dirs not owned by 35700'; exit 1; }
 curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -Eq '\"skoop\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: /api/apps does not list skoop as enabled+running'; exit 1; }
-pid=\$(podman inspect -f '{{.State.Pid}}' skoop)
-grep -q '/erf-app-skoop.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container pid \$pid in \$(cat /proc/\$pid/cgroup)\"; exit 1; }
+pid=\$(d skoop inspect -f '{{.State.Pid}}' skoop-skoop-1)
+grep -q '/user-35700.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container pid \$pid in \$(cat /proc/\$pid/cgroup)\"; exit 1; }
 [ \"\$(stat -c %u /proc/\$pid)\" = 35700 ] || { echo 'FAIL: skoop runs as uid' \$(stat -c %u /proc/\$pid); exit 1; }
 grep -q '^NoNewPrivs:.*1' /proc/\$pid/status || { echo 'FAIL: skoop may gain privileges'; exit 1; }
 echo \"ok: skoop up as uid 35700, container in \$(cut -d: -f3 /proc/\$pid/cgroup)\"
@@ -39,8 +39,8 @@ echo \"ok: skoop up as uid 35700, container in \$(cut -d: -f3 /proc/\$pid/cgroup
 box "$set_app
 [ \"\$(stat -c %U:%a /var/lib/erf/secrets/skoop)\" = root:600 ] || { echo 'FAIL: no token in /var/lib/erf/secrets/skoop, or others can read it'; exit 1; }
 set_app jackett '{ enabled = false; }'; set_app skoop '{ enabled = false; }'
-systemctl start podman-prune.service
-! podman images --format '{{.Repository}}' | grep -q elsmr/skoop || { echo 'FAIL: disabled skoop image survived prune'; exit 1; }
+touch -d '2 days ago' /data/realms/skoop; systemctl start erf-apply
+[ ! -e /data/realms/skoop ] || { echo 'FAIL: the images of an app that was removed by hand stay forever'; exit 1; }
 [ \"\$(curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/erf-dashboard/admin.sock -d '{}' localhost/api/apps/skoop/install)\" = 202 ] || { echo 'FAIL: the dashboard refused to install skoop'; exit 1; }
 for _ in \$(seq 3600); do
   skoop=\$(curl -s --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -o '\"skoop\":{.*'); grep -q '\"busy\":null' <<<\"\$skoop\" && break; sleep 1
@@ -58,10 +58,10 @@ iptables -I OUTPUT -o \$uplink -m conntrack --ctstate NEW -j DROP
 trap 'iptables -D OUTPUT -o \$uplink -m conntrack --ctstate NEW -j DROP' EXIT
 ! curl -sfm 5 -o /dev/null https://github.com || { echo 'FAIL: egress not blocked'; exit 1; }
 set_app jackett '{ enabled = true; running = false; }'
-systemctl cat podman-jackett.service >/dev/null || { echo 'FAIL: offline rebuild did not install jackett'; exit 1; }
-! systemctl is-active -q podman-jackett.service || { echo 'FAIL: stopped jackett was started'; exit 1; }
+systemctl cat erf-app-jackett.service >/dev/null || { echo 'FAIL: offline rebuild did not install jackett'; exit 1; }
+! systemctl is-active -q erf-app-jackett.service || { echo 'FAIL: stopped jackett was started'; exit 1; }
 set_app jackett '{ enabled = false; }'
-! systemctl cat podman-jackett.service >/dev/null 2>&1 || { echo 'FAIL: offline rebuild did not remove jackett'; exit 1; }
+! systemctl cat erf-app-jackett.service >/dev/null 2>&1 || { echo 'FAIL: offline rebuild did not remove jackett'; exit 1; }
 echo 'ok: offline rebuilds after GC'
 systemctl restart erf-app-skoop.target
 $up_checks

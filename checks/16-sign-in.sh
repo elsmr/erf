@@ -517,29 +517,27 @@ box <<<"$steps"
 box <<'EOF'
 set -euo pipefail
 fail() { echo "FAIL: $1"; exit 1; }
-trap 'podman rm -f -t 0 check-16 >/dev/null 2>&1 || true; podman rmi check-16 >/dev/null 2>&1 || true; erf people remove --all; restart' EXIT
+app() { runuser -u erf-jackett -- env DOCKER_HOST=unix:///run/user/39117/docker.sock DOCKER_CONFIG=/var/empty $docker "$@"; }
+drop() { app rm -f check-16; app rmi check-16; } >/dev/null 2>&1
+trap 'drop || true; systemctl is-active -q erf-app-jackett.target || systemctl stop user@39117; systemctl reload erf-egress; erf people remove --all; restart' EXIT
 
-# As in checks/10: a bridged app, and one on the host's network.
+# As in checks/10: an app on a network of its own, and one on the box's.
+docker=$(nix build --no-link --print-out-paths nixpkgs#docker-client)/bin/docker nft=$(nix build --no-link --print-out-paths nixpkgs#nftables)/bin/nft
 busybox=$(nix build --no-link --print-out-paths nixpkgs#busybox)/bin/busybox
-podman rm -f -t 0 check-16 >/dev/null 2>&1 || true
+systemctl start user@39117; drop || true
 # An empty image: all it runs is in the store.
-tar -cT /dev/null | podman import -q - check-16 >/dev/null
-podman run -d --name check-16 -v /nix/store:/nix/store:ro --user 0 --entrypoint $busybox check-16 sleep 600 >/dev/null
-gateway=$(podman exec check-16 $busybox ip route | $busybox awk '/^default/ { print $3 }')
+tar -cT /dev/null | app import -q - check-16 >/dev/null
+app run -d --name check-16 -v /nix/store:/nix/store:ro --user 0 --entrypoint $busybox check-16 sleep 600 >/dev/null
 own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
-podman exec check-16 $busybox nc -z -w 3 $gateway 22 || fail "control: a container cannot reach the box at all"
 as_app() { setpriv --reuid 35700 --regid 35700 --clear-groups "$@"; }
-for address in $gateway $own; do
-  # Which also shows that it can be reached there.
-  [ "$(curl -s -m 5 -o /dev/null -w "%{http_code}" http://$address/api/session)" = 403 ] || fail "the API answers the box's own address, $address"
-  ! podman exec check-16 $busybox wget -q -T 5 -O - http://$address/api/session 2>/dev/null || fail "a container reaches the API on $address"
-  ! as_app curl -s -m 5 -o /dev/null http://$address/api/session || fail "an app on the host's network reaches the API on $address"
-done
-rule=(nixos-fw -i podman+ -p tcp --dport 80 -j REJECT --reject-with tcp-reset)
-iptables -w -D "${rule[@]}"
-refused=$(podman exec check-16 $busybox wget -T 5 -O - http://$gateway/api/session 2>&1 || true)
-iptables -w -I "${rule[@]}"
-grep -q 403 <<<"$refused" || fail "without the firewall, a container gets: $refused"
+# Which also shows that it can be reached there.
+[ "$(curl -s -m 5 -o /dev/null -w "%{http_code}" http://$own/api/session)" = 403 ] || fail "the API answers the box's own address, $own"
+! app exec check-16 $busybox wget -q -T 5 -O - http://$own/api/session 2>/dev/null || fail "an app reaches the API"
+! as_app curl -s -m 5 -o /dev/null http://$own/api/session || fail "an app on the box's network reaches the API"
+$nft flush chain inet erf output
+refused=$(app exec check-16 $busybox wget -T 5 -O - http://$own/api/session 2>&1 || true)
+systemctl reload erf-egress
+grep -q 403 <<<"$refused" || fail "without the firewall, an app gets: $refused"
 socket=/run/erf-dashboard/admin.sock
 curl -sf -o /dev/null --unix-socket $socket $url/api/apps || fail "control: root cannot use the socket"
 ! as_app curl -s -m 5 -o /dev/null --unix-socket $socket $url/api/apps || fail "an app uses root's socket"

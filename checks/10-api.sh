@@ -5,9 +5,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
-lib='
-set -euo pipefail
-PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin
+lib="set -euo pipefail; $realm_lib"'
 fail() { echo "FAIL: $1"; journalctl -u erf-dashboard -n 20 --no-pager -o cat; exit 1; }
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "$@"; }
 # app <id> <jq filter>
@@ -62,13 +60,10 @@ act jackett stop
 code=$(post jackett/restart); [ $code = 409 ] || fail "restarting a stopped app returned $code"
 act jackett start
 eventually jackett .healthy
-# Apps must not get at the dashboard: bridged, here jackett, or on the host's network, here as skoop's uid.
+# Apps must not get at the dashboard: on a network of their own, here jackett, or on the box's, here as skoop's uid.
 own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
-gateway=$(podman exec jackett ip route show default | awk 'NR == 1 { print $3 }')
-podman exec jackett curl -s -m 10 -o /dev/null http://$gateway:9117 || fail "jackett cannot reach the box at all"
-for address in $gateway $own; do
-  ! podman exec jackett curl -s -m 10 -o /dev/null http://$address/ || fail "jackett reaches the dashboard on $address"
-done
+d jackett exec jackett-jackett-1 curl -s -m 10 -o /dev/null http://$own:9117 || fail "jackett cannot reach the box at all"
+! d jackett exec jackett-jackett-1 curl -s -m 10 -o /dev/null http://$own/ || fail "jackett reaches the dashboard"
 as_skoop() { setpriv --reuid 35700 --regid 35700 --clear-groups "$@"; }
 as_skoop curl -s -m 10 -o /dev/null http://127.0.0.1:9117 || fail "an app on the host's network cannot reach another app"
 for address in 127.0.0.1 "[::1]" $own; do
@@ -77,11 +72,11 @@ for address in 127.0.0.1 "[::1]" $own; do
 done
 echo "ok: apps cannot reach the dashboard"
 
-before=$(systemctl show -p InvocationID --value podman-jackett)
+before=$(systemctl show -p InvocationID --value erf-app-jackett)
 code=$(post jackett/restart); [ $code = 202 ] || fail "restart returned $code"
 [ "$(app jackett .busy.action)" = restart ] || fail "restart does not show: $(app jackett .)"
 eventually jackett '.busy == null and .healthy'
-[ "$(systemctl show -p InvocationID --value podman-jackett)" != "$before" ] || fail "restart did not restart jackett"
+[ "$(systemctl show -p InvocationID --value erf-app-jackett)" != "$before" ] || fail "restart did not restart jackett"
 act jackett remove
 [ "$(app jackett '(.enabled | not) and .disk > 20000000')" = true ] || fail "after remove: $(app jackett .)"
 [ -f /data/apps/jackett/config/check-10 ] || fail "remove deleted data"

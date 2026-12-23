@@ -7,9 +7,7 @@ no_reboot=${1:-}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
-lib='
-set -euo pipefail
-PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin
+lib="set -euo pipefail; $realm_lib"'
 fail() { echo "FAIL: $1"; journalctl -u erf-apply -n 40 --no-pager -o cat; exit 1; }
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "$@"; }
 as_erf() { runuser -u erf -- "$@"; }
@@ -36,9 +34,8 @@ agree() {
 }
 active() { systemctl is-active -q erf-app-$1.target; }
 answers() { curl -so /dev/null -f localhost:9117; }
-image=$(sed -n "s/.* image = \"\(.*\)\";/\1/p" /var/lib/erf-src/apps/jackett/compose.nix)
-pruned() { for _ in $(seq 300); do podman image exists $image || return 0; sleep 0.2; done; fail "removing jackett kept its image"; }
-gone() { systemctl stop podman-jackett; podman rmi -f $image >/dev/null; }
+cleared() { [ ! -e /data/realms/jackett ] || fail "removing jackett kept its image"; }
+gone() { d jackett rm -f jackett-jackett-1 >/dev/null; d jackett image prune -af >/dev/null; }
 healed() {
   for _ in $(seq 300); do answers && return; sleep 1; done
   fail "jackett did not get its image back: $(status download-jackett reason)"
@@ -56,7 +53,7 @@ jq "del(.apps.checkcrash, .apps.checkdeaf, .apps.checkplatform, .apps.checkpriva
 cp /tmp/state.json state.json
 git diff --quiet || git commit -qam "box: reset for checks/09"
 systemctl stop erf-check-registry erf-check-dashboard 2>/dev/null || true
-rm -rf /var/lib/erf/apply/*.json /tmp/erf-registry /etc/containers/registries.conf.d/erf-check.conf /var/lib/erf/secrets/check
+rm -rf /var/lib/erf/apply/*.json /tmp/erf-registry /var/lib/erf/secrets/check /etc/nixos/check-platform.nix
 EOF
   # It replaces the box's copy of the platform, which drops the throwaway apps.
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
@@ -67,7 +64,7 @@ cleanup() {
 nix-env -p /nix/var/nix/profiles/system --delete-generations +3
 # Or the boot menu keeps entries of systems that are gone.
 /run/current-system/bin/switch-to-configuration boot
-systemctl start podman-prune
+for dir in /data/{apps,realms}/check*; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
 nix-collect-garbage 2>&1 | tail -n 1
 journalctl -q --vacuum-size=100M
 fstrim -av
@@ -100,9 +97,9 @@ await start applied
 answers || fail "jackett does not answer after start"
 agree
 
-before=$(systemctl show -p InvocationID --value podman-jackett)
+before=$(systemctl show -p InvocationID --value erf-app-jackett.service)
 as_erf systemctl --no-ask-password try-restart erf-app-jackett.target || fail "erf may not restart an app"
-[ "$(systemctl show -p InvocationID --value podman-jackett)" != "$before" ] || fail "try-restart did not restart jackett"
+[ "$(systemctl show -p InvocationID --value erf-app-jackett.service)" != "$before" ] || fail "try-restart did not restart jackett"
 for denied in "restart erf-app-jackett.target" "stop erf-app-jackett.target" "try-restart erf-dashboard.service" "start erf-apply.service"; do
   ! as_erf systemctl --no-ask-password $denied 2>/dev/null || fail "erf may $denied"
 done
@@ -127,20 +124,19 @@ agree
 EOF
 
 box <<'EOF'
-# app <id> <port> <command> [extra attributes]
+# app <id> <port> <command>
 app() {
   dir=/var/lib/erf-src/apps/$1; mkdir -p $dir
   cp /var/lib/erf-src/apps/jackett/icon.png $dir/
-  echo "{ lib, ... }: {
-    virtualisation.oci-containers.containers.$1 = { image = \"unused\"; user = \"$((30000 + $2)):$((30000 + $2))\"; cmd = [ $3 ]; };
-    systemd.services.podman-$1.serviceConfig.Restart = lib.mkOverride 90 \"always\";
-  }" > $dir/compose.nix
-  echo "{ meta = { name = \"$1\"; description = \"\"; icon = ./icon.png; port = $2; }; compose = ./compose.nix;
-    images = { pkgs, ... }: { $1 = pkgs.dockerTools.buildLayeredImage { name = \"erf-check\"; contents = [ pkgs.busybox ]; }; }; ${4:-} }" > $dir/default.nix
+  printf 'name: %s\nservices: { web: { image: "%s", restart: unless-stopped, stop_grace_period: 1s, command: [%s] } }\n' $1 $(image busybox) "$3" > $dir/compose.yml
+  echo "{ meta = { name = \"$1\"; description = \"\"; icon = ./icon.png; port = $2; }; }" > $dir/default.nix
 }
 app checkcrash 9993 '"false"'
-app checkdeaf 9995 '"sleep" "infinity"'
-app checkplatform 9994 '"false"' "module = { lib, ... }: { systemd.services.erf-dashboard.serviceConfig.ExecStart = lib.mkForce \"/run/current-system/sw/bin/false\"; };"
+app checkdeaf 9995 '"sleep", "infinity"'
+app checkplatform 9994 '"sleep", "infinity"'
+echo '{ config, lib, ... }: { systemd.services.erf-dashboard = lib.mkIf config.erf.apps.checkplatform.enable {
+  serviceConfig.ExecStart = lib.mkForce "/run/current-system/sw/bin/false"; }; }' > /etc/nixos/check-platform.nix
+sed -i 's|imports = \[|& ./check-platform.nix|' /etc/nixos/host.nix; git add check-platform.nix
 
 # An app that is already broken blocks neither a stop nor an install of another one.
 jq '.apps.checkcrash = { enabled: true }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
@@ -149,7 +145,7 @@ request remove '{"app":"jackett","enabled":false}'
 await remove applied
 ! systemctl cat erf-app-jackett.target >/dev/null 2>&1 || fail "removed jackett still has units"
 [ -d /data/apps/jackett/config ] || fail "removing jackett deleted its data"
-pruned
+agree; cleared
 request reinstall '{"app":"jackett","enabled":true}'
 await reinstall applied
 agree
@@ -219,14 +215,14 @@ agree
 # An image that does not exist: noticed before anything changes.
 request drop '{"app":"jackett","enabled":false}'
 await drop applied
-sed -i -E 's/sha256:[0-9a-f]{64}/sha256:'"$(printf '0%.0s' $(seq 64))"'/' /var/lib/erf-src/apps/jackett/compose.nix
+sed -i -E 's/sha256:[0-9a-f]{64}/sha256:'"$(printf '0%.0s' $(seq 64))"'/' /var/lib/erf-src/apps/jackett/compose.yml
 platform "jackett with a digest that does not exist"
 before=$(git rev-parse HEAD)
 request noimage '{"app":"jackett","enabled":true}'
 await noimage reverted
 [ "$(git rev-parse HEAD)" = "$before" ] || fail "committed an app that could not be downloaded"
 [ "$(status noimage reason)" = "couldn't download the app" ] || fail "wrong reason: $(status noimage reason)"
-grep -qi "manifest\|initializing source" <<<"$(status noimage log)" || fail "log does not show the pull error: $(status noimage log)"
+grep -qi "not found\|manifest" <<<"$(status noimage log)" || fail "log does not show the pull error: $(status noimage log)"
 agree
 
 # An image behind a sign-in, on a registry that wants one.
@@ -235,23 +231,18 @@ $(nix build --no-link --print-out-paths nixpkgs#apacheHttpd^out)/bin/htpasswd -n
 cat > /tmp/erf-registry/config.yml <<YML
 version: 0.1
 storage: { filesystem: { rootdirectory: /tmp/erf-registry/data } }
-http: { addr: "127.0.0.1:5999" }
+http: { addr: "127.0.0.1:5998" }
 auth: { htpasswd: { realm: erf, path: /tmp/erf-registry/htpasswd } }
 YML
 systemd-run -q --collect --unit erf-check-registry $(nix build --no-link --print-out-paths nixpkgs#distribution)/bin/registry serve /tmp/erf-registry/config.yml
-printf '[[registry]]\nlocation = "localhost:5999"\ninsecure = true\n' > /etc/containers/registries.conf.d/erf-check.conf
-image=localhost:5999/erf/private:1
-podman load -q -i $(nix build --no-link --print-out-paths --impure --expr '
-  let pkgs = (builtins.getFlake "path:/var/lib/erf-src").inputs.nixpkgs.legacyPackages.${builtins.currentSystem}; in
-  pkgs.dockerTools.buildLayeredImage {
-    name = "localhost:5999/erf/private"; tag = "1"; contents = [ pkgs.busybox ];
-    config.Cmd = [ "httpd" "-f" "-p" "9996" "-h" "/bin" ];
-  }')
-podman push -q --creds erf:right $image; podman rmi $image >/dev/null
+digest=$(image busybox); digest=${digest#*@}
+skopeo=$(nix build --no-link --print-out-paths nixpkgs#skopeo.out)/bin/skopeo
+for _ in $(seq 20); do ! curl -so /dev/null localhost:5998 || break; sleep 0.5; done
+$skopeo --insecure-policy copy -q --all --src-tls-verify=false --dest-tls-verify=false --dest-creds erf:right docker://$(image busybox) docker://localhost:5998/erf/private:1
 dir=/var/lib/erf-src/apps/checkprivate; mkdir -p $dir; cp /var/lib/erf-src/apps/jackett/icon.png $dir/
-echo "_: { virtualisation.oci-containers.containers.checkprivate = { image = \"$image\"; user = \"39996:39996\"; ports = [ \"9996:9996\" ]; }; }" > $dir/compose.nix
-echo '{ meta = { name = "checkprivate"; description = ""; icon = ./icon.png; port = 9996; }; compose = ./compose.nix;
-  login = { registry = "localhost:5999"; username = "erf"; secret = "check"; }; }' > $dir/default.nix
+printf 'name: checkprivate\nservices: { web: { image: "localhost:5998/erf/private@%s", ports: ["9996:9996"], command: [httpd, -f, -p, "9996", -h, /bin] } }\n' $digest > $dir/compose.yml
+echo '{ meta = { name = "checkprivate"; description = ""; icon = ./icon.png; port = 9996; };
+  login = { registry = "localhost:5998"; username = "erf"; secret = "check"; }; }' > $dir/default.nix
 platform "add an app behind a sign-in"
 before=$(git rev-parse HEAD)
 request nosecret '{"app":"checkprivate","enabled":true}'
@@ -281,18 +272,7 @@ grep -q "resuming an interrupted apply" < <(journalctl -u erf-apply -o cat) || f
 answers || fail "jackett does not answer after a killed apply"
 agree
 
-# A prune that comes up during an apply waits for it: it would remove the download of an app that is not declared yet.
-request noprune '{"app":"jackett","enabled":false}'
-await noprune applied
-pruned
-request prune '{"app":"jackett","enabled":true}'
-until podman image exists $image; do sleep 0.05; done
-systemctl start --no-block podman-prune
-await prune applied
-agree
-
 # An image that is gone, as after booting an older system: downloaded again without anyone asking.
-while systemctl list-jobs | grep -q podman-prune; do sleep 0.2; done
 gone
 systemctl start erf-apply
 healed
@@ -310,28 +290,6 @@ box <<'EOF'
 healed
 echo "ok: downloads a missing image at boot"
 EOF
-
-# Power cuts right after a download, which must not leave a damaged image that counts as there.
-for moment in "sleep 0" "sleep 1" "sleep 3"; do
-  id=pull-$(date +%s)
-  { echo "id=$id moment='$moment'"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
-request $id-off '{"app":"jackett","enabled":false}'
-await $id-off applied
-pruned
-request $id '{"app":"jackett","enabled":true}'
-until podman image exists $image; do sleep 0.05; done
-$moment
-echo cue
-EOF
-  { echo "id=$id moment='$moment'"; cat <<'EOF'; } | box
-await $id applied
-answers || fail "jackett does not answer"
-# Only this image: skoop's always counts as damaged, for the time of a directory that its layers do not list.
-! grep -q "^Damaged image $(podman image inspect -f '{{.Id}}' $image)" <<<"$(podman system check 2>&1)" || fail "a power cut damaged the image"
-agree
-echo "ok: power cut after a download ($moment)"
-EOF
-done
 
 # Power cuts at different moments of an apply. A cut drops whatever the guest had not written out yet.
 running=true

@@ -200,7 +200,7 @@ healthy 20
 [ "$(root stat -c %a /etc/wpa_supplicant)$(root stat -c %a /var/lib/erf/first-wifi.json)" = 700600 ] || fail "everyone on the box can read the Wi-Fi password"
 ! grep -rq "wifi password" "$ERF_FLEET" || fail "the Wi-Fi password ended up in the fleet repo"
 [ "$(root hostname)" = testbox ] || fail "wrong machine"
-root findmnt -no OPTIONS /data | grep -q prjquota || fail "/data is not set up"
+root findmnt -no FSTYPE /data | grep -qx btrfs || fail "/data is not set up"
 [ "$(root stat -c %U:%a /var/lib/erf/secrets /var/lib/erf/secrets/skoop /etc/ssh/ssh_host_ed25519_key | paste -sd' ' -)" = "root:700 root:600 root:600" ] || fail "secrets are readable"
 root cat /var/lib/erf/secrets/skoop | cmp -s - "$token" || fail "the token did not arrive"
 [ "$(root stat -c %a / /etc /var/lib /var/lib/erf | sort -u)" = 755 ] || fail "wrong modes on the root filesystem"
@@ -336,12 +336,12 @@ root touch /data/apps/jackett/config/check-13
 root test -e /data/apps/jackett/config/check-13 || fail "wiped without confirmation"
 # An app that takes its time to stop and saves something at the end.
 root bash -s <<'BOX'
-mkdir -p /run/systemd/system/podman-jackett.service.d
+mkdir -p /run/systemd/system/user@39117.service.d
 cat > /run/late <<'LATE'
 PATH=/run/current-system/sw/bin
 sleep 10; mkdir -p /data/apps/jackett; touch /data/apps/jackett/late
 LATE
-printf '[Service]\nExecStopPost=/run/current-system/sw/bin/bash /run/late\n' > /run/systemd/system/podman-jackett.service.d/check.conf
+printf '[Service]\nExecStopPost=+/run/current-system/sw/bin/bash /run/late\n' > /run/systemd/system/user@39117.service.d/check.conf
 systemctl daemon-reload
 BOX
 echo testbox | erf handover $at > "$out"
