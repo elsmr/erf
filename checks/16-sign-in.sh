@@ -522,11 +522,11 @@ drop() { app rm -f check-16; app rmi check-16; } >/dev/null 2>&1
 trap 'drop || true; systemctl is-active -q erf-app-jackett.target || systemctl stop user@39117; systemctl reload erf-egress; erf people remove --all; restart' EXIT
 
 # As in checks/10: an app on a network of its own, and one on the box's.
-docker=$(nix build --no-link --print-out-paths nixpkgs#docker-client)/bin/docker nft=$(nix build --no-link --print-out-paths nixpkgs#nftables)/bin/nft
+docker=$(nix build --no-link --print-out-paths nixpkgs#docker-client.out)/bin/docker nft=$(nix build --no-link --print-out-paths nixpkgs#nftables)/bin/nft
 busybox=$(nix build --no-link --print-out-paths nixpkgs#busybox)/bin/busybox
 systemctl start user@39117; drop || true
 # An empty image: all it runs is in the store.
-tar -cT /dev/null | app import -q - check-16 >/dev/null
+tar -cT /dev/null | app import - check-16 >/dev/null
 app run -d --name check-16 -v /nix/store:/nix/store:ro --user 0 --entrypoint $busybox check-16 sleep 600 >/dev/null
 own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
 as_app() { setpriv --reuid 35700 --regid 35700 --clear-groups "$@"; }
