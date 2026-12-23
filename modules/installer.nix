@@ -8,16 +8,12 @@
   ...
 }:
 {
-  imports = [ (modulesPath + "/installer/cd-dvd/installation-cd-minimal.nix") ];
+  imports = [
+    (modulesPath + "/installer/cd-dvd/installation-cd-minimal.nix")
+    ./mdns.nix
+  ];
 
   networking.hostName = "erf-installer";
-  services.avahi = {
-    enable = true;
-    settings.publish = {
-      disable-publishing = false;
-      publish-addresses = true;
-    };
-  };
   services.openssh.settings = {
     PasswordAuthentication = false;
     KbdInteractiveAuthentication = false;

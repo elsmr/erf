@@ -26,6 +26,8 @@ let
     '';
 in
 {
+  imports = [ ./mdns.nix ];
+
   options.erf.admin.authorizedKeys = lib.mkOption {
     type = lib.types.listOf lib.types.str;
     default = [ ];
@@ -33,16 +35,6 @@ in
   };
 
   config = {
-    services.avahi = {
-      enable = true;
-      # Not nssmdns6: it returns link-local addresses without the interface they need.
-      nssmdns4 = true;
-      settings.publish = {
-        disable-publishing = false;
-        publish-addresses = true;
-      };
-    };
-
     # dhcpcd falls back to a link-local address on its own. Not on containers' interfaces: that would add routes for it.
     networking.dhcpcd.denyInterfaces = [
       "podman*"

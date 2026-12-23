@@ -327,7 +327,8 @@ EOF
   { echo "id=$id moment='$moment'"; cat <<'EOF'; } | box
 await $id applied
 answers || fail "jackett does not answer"
-podman system check || fail "a power cut damaged the image"
+# Only this image: skoop's always counts as damaged, for the time of a directory that its layers do not list.
+! grep -q "^Damaged image $(podman image inspect -f '{{.Id}}' $image)" <<<"$(podman system check 2>&1)" || fail "a power cut damaged the image"
 agree
 echo "ok: power cut after a download ($moment)"
 EOF

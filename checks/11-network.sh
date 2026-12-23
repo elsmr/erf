@@ -37,6 +37,15 @@ resolved=$(getent ahostsv4 $name.local | awk 'NR == 1 { print $1 }')
 console=$(script -qc "agetty --show-issue --issue-file /etc/issue" /dev/null < /dev/null)
 [[ $console == *"http://$name.local"* && $console == *"$own"* ]] || fail "the console does not show the dashboard and the address: $console"
 echo "ok: $name.local, console"
+# As at boot, when a DNS update meets it while it starts; and after dying without cleaning up.
+back() { for _ in $(seq 10); do sleep 1; [ "$(getent ahostsv4 $name.local | awk 'NR == 1 { print $1 }')" = "" ] || return 0; done; fail "$name.local does not come back after $1"; }
+for _ in 1 2 3; do
+  systemctl stop avahi-daemon 2>/dev/null; systemctl start --no-block avahi-daemon
+  until read -r pid < /run/avahi-daemon/pid; do :; done 2>/dev/null
+  kill -HUP $pid; sleep 0.5; back "a DNS update"
+done
+kill -KILL $(cat /run/avahi-daemon/pid); back "avahi died"
+echo "ok: avahi comes back"
 
 cleanup() {
   ip netns del erf-peer 2>/dev/null || true
