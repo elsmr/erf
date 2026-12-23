@@ -185,6 +185,16 @@ await platform reverted
 curl -sf -o /dev/null --retry 5 --retry-connrefused localhost/api/apps || fail "dashboard still down after rollback"
 agree
 
+# While a deploy is being tried out, a failed change goes back to what boots, not to the trial.
+trial=$(nix build --impure --no-link --print-out-paths --expr '((builtins.getFlake "git+file:///etc/nixos").nixosConfigurations.box.extendModules {
+  modules = [ { environment.etc.check-trial.text = "x"; } ]; }).config.system.build.toplevel' 2>/dev/null)
+$trial/bin/switch-to-configuration test 2>/dev/null
+[ -e /etc/check-trial ] || fail "the trial does not run"
+request trial '{"app":"checkplatform","enabled":true}'
+await trial reverted
+[ ! -e /etc/check-trial ] || fail "the trial still runs"
+agree
+
 # A rollback that fails is said to have failed, and tried again until it works.
 request stuck '{"app":"checkplatform","enabled":true}'
 in_switch

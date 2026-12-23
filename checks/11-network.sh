@@ -41,6 +41,9 @@ echo "ok: $name.local, console"
 cleanup() {
   ip netns del erf-peer 2>/dev/null || true
   ip netns del erf-cable 2>/dev/null || true
+  ip netns pids erf-router 2>/dev/null | xargs -r kill || true
+  ip netns del erf-router 2>/dev/null || true
+  ip link del erfrouter 2>/dev/null || true
   ip link del erfpeer 2>/dev/null || true
   ip link del erfcable 2>/dev/null || true
   podman rm -f -t 0 check-11 >/dev/null 2>&1 || true
@@ -90,6 +93,15 @@ iptables -D INPUT -j erf-lan; iptables -D FORWARD -j erf-lan
 for port in 22 80 5700 9999; do reach 100.64.0.1 $port || fail "control: :$port is unreachable without the rule too"; done
 systemctl reload firewall
 ! reach 100.64.0.1 22 || fail "reloading the firewall does not bring the rule back"
+# Private addresses do not get at ports a container does not publish. Control as above.
+inside=$(podman inspect -f '{{.NetworkSettings.IPAddress}}' check-11)
+ip -n erf-peer route add ${inside%.*.*}.0.0/16 via 10.66.0.1
+rule="erf-lan ! -i podman+ -o podman+ -m conntrack ! --ctstate DNAT -j DROP"
+iptables -C $rule || fail "no rule for unpublished ports"
+! reach $inside 80 || fail "a LAN device reaches a container past its published ports"
+iptables -D $rule
+reach $inside 80 || fail "control: the container is unreachable without the rule too"
+systemctl reload firewall
 echo "ok: other addresses are refused"
 
 # A laptop cabled straight to the box: nobody hands out addresses. One cable only: two would both be 169.254.0.0/16.
@@ -116,7 +128,32 @@ done
 [[ $found == 169.254.* ]] || fail "$name.local does not resolve over a direct cable: $(ip -br addr show dev erfcable)"
 ip netns exec erf-cable curl -sf -m 5 -o /dev/null --resolve $name.local:80:$found http://$name.local/ || fail "the dashboard does not answer on $found"
 echo "ok: direct cable, $name.local is $found"
+ip link del erfcable
+
+# A router whose DNS knows devices by the name they give for their address, as dnsmasq (OpenWrt, Pi-hole) does. It offers
+# no way out, or the box would start using it.
+ip netns add erf-router
+ip link add erfrouter address 02:00:00:00:00:12 type veth peer name eth0 netns erf-router
+ip -n erf-router addr add 10.77.0.1/24 dev eth0; ip -n erf-router addr add fd77::1/64 dev eth0 nodad
+ip -n erf-router link set lo up; ip link set erfrouter up; ip -n erf-router link set eth0 up
+dnsmasq=$(nix build --no-link --print-out-paths nixpkgs#dnsmasq)/bin/dnsmasq
+# Without what an earlier run was given: confirming that does not tell a new router the name.
+rm -f /tmp/check-11-leases /var/lib/dhcpcd/erfrouter.lease*
+ip netns exec erf-router $dnsmasq --keep-in-foreground --conf-file=/dev/null --user=root --no-resolv --no-hosts --domain=internal \
+  --dhcp-range=10.77.0.10,10.77.0.50,1h --dhcp-range=fd77::10,fd77::50,64,1h --dhcp-option=3 --dhcp-option=6 --dhcp-option=option6:dns-server \
+  --enable-ra --ra-param=eth0,0,0 --dhcp-leasefile=/tmp/check-11-leases --log-facility=- 2>/tmp/check-11-dnsmasq &
+dig=$(nix build --no-link --print-out-paths nixpkgs#dnsutils)/bin/dig
+ask() { ip netns exec erf-router $dig +short +time=1 +tries=1 @10.77.0.1 $name.internal $1 2>/dev/null || true; }
+for _ in $(seq 40); do v4=$(ask A) v6=$(ask AAAA); [ -z "$v4" ] || [ -z "$v6" ] || break; sleep 1; done
+[[ $v4 == 10.77.0.* ]] || fail "the router does not learn the box's name over DHCP: $(tail -n 5 /tmp/check-11-dnsmasq)"
+[[ $v6 == fd77:* ]] || fail "the router does not learn the box's name over DHCPv6: $(cat /tmp/check-11-leases)"
+for address in $v4 [$v6]; do
+  # The router knows the address before the box uses it: it first makes sure that nobody else has it.
+  ip netns exec erf-router curl -sf --connect-timeout 2 --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null --resolve "$name.internal:80:$address" http://$name.internal/api/apps || fail "the dashboard does not answer as $name.internal on $address"
+done
+echo "ok: a router's DNS has $name.internal as $v4 and $v6"
 EOF
 
+[ "$(box <<<'nix eval --json /var/lib/erf-src#nixosConfigurations.example.config.services.openssh.authorizedKeysFiles')" = '["/etc/ssh/authorized_keys.d/%u"]' ] || fail "sshd takes keys that are not from host.nix"
 box >/dev/null <<<'nix eval --raw /var/lib/erf-src#nixosConfigurations.example.config.system.build.toplevel.drvPath' || fail "the x86 example does not evaluate"
 echo PASS

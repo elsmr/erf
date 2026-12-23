@@ -4,6 +4,7 @@
 
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import * as fs from "node:fs";
+import { lookup } from "node:dns/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -13,10 +14,11 @@ erf iso [--system aarch64-linux]        build the installer for a USB stick
 erf install <box> --target <host>       ERASE the machine running the installer and install the box on it
 erf check <box>                         is it reachable, are its apps up
 erf pull <box>                          copy the box's apps (state.json) into the fleet
-erf deploy <box>                        apply the fleet's host.nix and flake.lock on the box
+erf deploy <box>                        apply the fleet's configuration on the box
 erf handover <box>                      ERASE what the apps stored while testing; the family starts fresh
 
-check, pull, deploy and handover take --target too, for when <box>.local does not resolve. A target is <host[:port]>.`;
+A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy and handover
+take --target too, for when neither works. A target is <host[:port]>.`;
 
 const HOME = homedir();
 const ERF = resolve(import.meta.dirname, "..");
@@ -27,10 +29,25 @@ const KNOWN_HOSTS = join(FLEET, "known_hosts");
 const NO_DISK = "/dev/disk/by-id/CHANGE-ME";
 // What modules/disk.nix takes for the system, and some room for data.
 const MIN_DISK = 80e9;
-const BOX_FILES = ["flake.nix", "flake.lock", "host.nix", "facter.json"];
+// Longer than a deploy waits for the box to be well. checks/13 does not have the time.
+const UNDO_MINUTES = Number(process.env.ERF_UNDO_MINUTES ?? 10);
+const PROFILE = "/nix/var/nix/profiles/system";
 
 type Target = { host: string; port: string };
-type Disk = { name: string; size: number; model: string | null; type: string };
+type Block = {
+  name: string;
+  size: number;
+  model: string | null;
+  type: string;
+  tran: string | null;
+  fstype: string | null;
+  label: string | null;
+  children?: Block[];
+};
+type Plan = {
+  disks: { device: string; destroy: boolean }[];
+  secrets: Record<string, { enable: boolean; secret: string | null }>;
+};
 type Api = {
   stuck: boolean;
   full: boolean;
@@ -45,7 +62,8 @@ const stop = (message: string): never => {
 // --- running things ---
 
 // Apple's ssh first: macOS keeps other programs off the local network when a background process started them.
-const ENV = { ...process.env, PATH: `/usr/bin:${process.env.PATH}` };
+// Nix last: only login shells have it.
+const ENV = { ...process.env, PATH: `/usr/bin:${process.env.PATH}:/nix/var/nix/profiles/default/bin` };
 
 function run(command: string, args: string[], options: SpawnSyncOptions = {}) {
   const { status, stdout, error } = spawnSync(command, args, {
@@ -55,7 +73,7 @@ function run(command: string, args: string[], options: SpawnSyncOptions = {}) {
     ...options,
   });
   if (error) throw new Stop(`${command}: ${error.message}`);
-  return { ok: status === 0, out: String(stdout ?? "").trim() };
+  return { ok: status === 0, status, out: String(stdout ?? "").trim() };
 }
 
 function must(command: string, args: string[], options: SpawnSyncOptions = {}) {
@@ -86,7 +104,7 @@ const nixEnv = () => {
 };
 const nix = (args: string[], options: SpawnSyncOptions = {}) => must("nix", args, { env: nixEnv(), ...options });
 
-const sshOptions = (box: string | null, { port }: Target) => [
+const sshOptions = ({ port }: Target, hostKey: string[]) => [
   "-F",
   "none",
   "-i",
@@ -94,23 +112,26 @@ const sshOptions = (box: string | null, { port }: Target) => [
   "-p",
   port,
   ...["IdentitiesOnly=yes", "IdentityAgent=none", "ConnectTimeout=10", "LogLevel=ERROR", "ServerAliveInterval=15"].flatMap((o) => ["-o", o]),
-  // The installer makes up a new key on every boot, so there is nothing to compare; a box has the one from its install.
-  ...(box
-    ? [`UserKnownHostsFile=${KNOWN_HOSTS}`, "StrictHostKeyChecking=yes", `HostKeyAlias=${box}.local`]
-    : ["UserKnownHostsFile=/dev/null", "StrictHostKeyChecking=no"]
-  ).flatMap((o) => ["-o", o]),
+  ...hostKey.flatMap((o) => ["-o", o]),
 ];
+const boxOptions = (box: string, target: Target) =>
+  sshOptions(target, [`UserKnownHostsFile=${KNOWN_HOSTS}`, "StrictHostKeyChecking=yes", `HostKeyAlias=${box}.local`]);
 
 /** Runs a script as root on the box. */
 const onBox = (box: string, target: Target, script: string, options: SpawnSyncOptions = {}) =>
-  run("ssh", [...sshOptions(box, target), `admin@${target.host}`, `sudo bash -euo pipefail -c ${quote(script)}`], options);
-const onInstaller = (target: Target, script: string) =>
-  must("ssh", [...sshOptions(null, target), `root@${target.host}`, script]);
+  run("ssh", [...boxOptions(box, target), `admin@${target.host}`, `sudo bash -euo pipefail -c ${quote(script)}`], options);
 
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
+// Ctrl-C ends the step that is running, and that failing ends this command, after cleaning up. For that it must not end
+// this process at once, so questions are a step as well.
+for (const signal of ["SIGINT", "SIGHUP"] as const) process.on(signal, () => process.exit(130));
+const ask = (question: string) =>
+  run("bash", ["-c", 'read -rp "$1 " answer; printf %s "$answer"', "-", question], { stdio: ["inherit", "pipe", "inherit"] }).out;
+
 function confirm(question: string, answer: string) {
-  if (prompt(`${question}\nType ${answer} to continue:`) !== answer) stop("nothing was changed");
+  console.log(question);
+  if (ask(`Type ${answer} to continue:`) !== answer) stop("nothing was changed");
 }
 
 // --- the fleet ---
@@ -127,6 +148,12 @@ function commitFleet(message: string, ...paths: string[]) {
   git(FLEET, "commit", "-q", "-m", message, "--", ...paths);
   console.log(`fleet: ${message}`);
 }
+
+/** What makes up a box, without files git ignores. */
+const filesOf = (dir: string) =>
+  git(dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    .split("\0")
+    .filter((file) => file && fs.existsSync(join(dir, file)));
 
 function replaceOnce(text: string, from: string, to: string) {
   if (text.split(from).length !== 2) stop(`expected exactly one \`${from}\` in host.nix`);
@@ -189,107 +216,154 @@ function iso(system: string) {
   } finally {
     vm(`rm -rf ${source}`);
   }
-  console.log(`${file}
+  console.log(`${file} (${git(ERF, "describe", "--always", "--dirty")})
 Write it to a USB stick with balenaEtcher, or find the stick with \`diskutil list external\` and then (this erases it):
   diskutil unmountDisk /dev/diskN && sudo dd if=${file} of=/dev/rdiskN bs=4m && diskutil eject /dev/diskN`);
 }
 
 // --- install ---
 
-function chooseDisk(target: Target, configured: string | undefined) {
-  const { blockdevices } = JSON.parse(onInstaller(target, "lsblk -dbJ -o NAME,SIZE,MODEL,TYPE")) as { blockdevices: Disk[] };
-  const stick = onInstaller(target, "stick=$(findmnt -no SOURCE /iso) && lsblk -no PKNAME,NAME $stick | head -n 1").split(/\s+/);
-  const links = onInstaller(target, "find /dev/disk/by-id -type l -printf '%f %l\\n'")
-    .split("\n")
-    .map((line) => line.split(" ") as [string, string])
-    // These also exist, but say nothing to whoever reads host.nix.
-    .filter(([id]) => !/^(wwn-|nvme-eui\.|nvme-nvme\.|dm-|md-)|-part\d+$/.test(id))
-    // An NVMe disk has one with and one without its namespace.
-    .toSorted(([a], [b]) => a.length - b.length);
-  const disks = blockdevices
-    .filter(({ name, size, type }) => type === "disk" && size >= MIN_DISK && !/^(loop|zram|fd|sr)/.test(name) && !stick.includes(name))
-    .flatMap(({ name, size, model }) => {
-      const link = links.find(([, to]) => to.endsWith(`/${name}`));
-      return link ? [{ device: `/dev/disk/by-id/${link[0]}`, label: `${model?.trim() ?? "unknown"}, ${Math.round(size / 1e9)} GB` }] : [];
-    });
-  if (configured && configured !== NO_DISK) {
-    return disks.find(({ device }) => device === configured) ?? stop(`${configured} from host.nix is not in this machine`);
-  }
-  if (disks.length === 0) stop(`found no disk of at least ${MIN_DISK / 1e9} GB`);
-  if (disks.length === 1) return disks[0]!;
-  console.log(disks.map(({ device, label }, i) => `${i + 1}. ${label}  ${device}`).join("\n"));
-  return disks[Number(prompt("Which disk?")) - 1] ?? stop("nothing was changed");
+const allOf = (block: Block): Block[] => [block, ...(block.children ?? []).flatMap(allOf)];
+
+function describe(disk: Block) {
+  const holds = allOf(disk).flatMap(({ fstype, label }) => (fstype ? [label ? `${fstype} "${label}"` : fstype] : []));
+  const contents = holds.length > 0 ? `holds ${holds.join(", ")}` : disk.children ? "has partitions" : "looks empty";
+  return `${disk.model?.trim() || "unknown model"}, ${Math.round(disk.size / 1e9)} GB${disk.tran === "usb" ? ", USB" : ""}, ${contents}`;
 }
 
-/** Copies the token of every app that needs one: the family can install the app later, without the admin. */
-function placeSecrets(dir: string, to: string) {
-  const apps = JSON.parse(
-    nix(["eval", "--json", `path:${dir}#nixosConfigurations.box.config.erf.apps`, "--apply",
-      "builtins.mapAttrs (_: app: { inherit (app) enable; secret = app.login.secret or null; })"]),
-  ) as Record<string, { enable: boolean; secret: string | null }>;
-  fs.mkdirSync(to, { recursive: true });
-  fs.chmodSync(to, 0o700);
-  for (const [app, { enable, secret }] of Object.entries(apps)) {
-    if (!secret) continue;
+/** What disko and the box will really use, whichever way host.nix says it. Fails when the configuration does not evaluate. */
+const planOf = (dir: string): Plan & { system: string } =>
+  JSON.parse(
+    nix(["eval", "--json", `path:${dir}#nixosConfigurations.box.config`, "--apply", `config: {
+      disks = map (disk: { inherit (disk) device destroy; }) (builtins.attrValues config.disko.devices.disk);
+      secrets = builtins.mapAttrs (_: app: { inherit (app) enable; secret = app.login.secret or null; }) config.erf.apps;
+      system = config.system.build.toplevel.drvPath;
+    }`]),
+  );
+
+/** The tokens of every app that needs one: the family can install the app later, without the admin. */
+const tokensFor = ({ secrets }: Plan) =>
+  Object.entries(secrets).flatMap(([app, { enable, secret }]) => {
+    if (!secret) return [];
     const file = join(SECRETS, secret);
-    if (fs.existsSync(file)) {
-      fs.copyFileSync(file, join(to, secret));
-      fs.chmodSync(join(to, secret), 0o600);
-    } else if (enable) stop(`${app} needs a token in ${file}`);
-    else console.log(`note: no token in ${file}, so ${app} cannot be installed on this box`);
+    if (fs.existsSync(file)) return [{ name: secret, value: fs.readFileSync(file) }];
+    if (enable) stop(`${app} needs a token in ${file}`);
+    console.log(`note: no token in ${file}, so ${app} cannot be installed on this box`);
+    return [];
+  });
+
+function install(box: string, target: Target) {
+  const dir = dirOf(box);
+  // Not through a symlink, which Nix refuses. Nothing secret ends up here.
+  const work = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), "erf-install-"));
+  try {
+    installFrom(work, box, dir, target);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
   }
+  commitFleet(`${box}: installed`, dir, KNOWN_HOSTS);
 }
 
-async function install(box: string, target: Target) {
-  const dir = dirOf(box);
-  if (!/^VARIANT_ID="?installer"?$/m.test(onInstaller(target, "cat /etc/os-release"))) {
+function installFrom(work: string, box: string, dir: string, target: Target) {
+  // The installer has a new key on every boot: whatever answers first is what we stay with, and the admin can compare it.
+  const installerKey = join(work, "known_hosts");
+  const options = sshOptions(target, [`UserKnownHostsFile=${installerKey}`, "StrictHostKeyChecking=accept-new"]);
+  const onInstaller = (script: string, input?: Buffer) =>
+    must("ssh", [...options, `root@${target.host}`, script], input ? { input, stdio: ["pipe", "pipe", "inherit"] } : {});
+
+  if (!/^VARIANT_ID="?installer"?$/m.test(onInstaller("cat /etc/os-release"))) {
     stop(`${target.host} does not run the installer; not touching it`);
   }
-  const host = fs.readFileSync(join(dir, "host.nix"), "utf8");
-  const configured = host.match(/erf\.disk\.device = "(.*)"/)?.[1];
-  const disk = chooseDisk(target, configured);
-  if (configured === NO_DISK) fs.writeFileSync(join(dir, "host.nix"), replaceOnce(host, NO_DISK, disk.device));
-  fs.writeFileSync(join(dir, "facter.json"), `${onInstaller(target, "nixos-facter")}\n`);
+  const fingerprint = must("ssh-keygen", ["-lf", installerKey]).split(" ")[1];
+  fs.writeFileSync(join(dir, "facter.json"), `${onInstaller("nixos-facter")}\n`);
   console.log("Checking the configuration");
   nix(["flake", "lock", `path:${dir}`]);
 
-  const stage = fs.mkdtempSync(join(tmpdir(), "erf-install-"));
-  try {
-    // Its modes end up on the box's own directories.
-    fs.chmodSync(stage, 0o755);
-    for (const path of ["etc", "etc/ssh", "etc/nixos", "var", "var/lib", "var/lib/erf"]) {
-      fs.mkdirSync(join(stage, path));
-      fs.chmodSync(join(stage, path), 0o755);
+  const { blockdevices } = JSON.parse(onInstaller("lsblk -bJ -o NAME,SIZE,MODEL,TYPE,TRAN,FSTYPE,LABEL")) as { blockdevices: Block[] };
+  const stick = onInstaller("stick=$(findmnt -no SOURCE /iso) && lsblk -no PKNAME,NAME $stick | head -n 1").split(/\s+/);
+  const disks = blockdevices.filter(({ name, type }) => type === "disk" && !/^(loop|zram|fd|sr)/.test(name) && !stick.includes(name));
+
+  const chooseDisk = () => {
+    const links = onInstaller("find /dev/disk/by-id -type l -printf '%f %l\\n'")
+      .split("\n")
+      .map((line) => line.split(" ") as [string, string])
+      // These also exist, but say nothing to whoever reads host.nix.
+      .filter(([id]) => !/^(wwn-|nvme-eui\.|nvme-nvme\.|dm-|md-)|-part\d+$/.test(id))
+      // An NVMe disk has one with and one without its namespace.
+      .toSorted(([a], [b]) => a.length - b.length);
+    // Someone's backup drive must not be the obvious choice.
+    const candidates = disks
+      .filter(({ size, tran }) => size >= MIN_DISK && tran !== "usb")
+      .flatMap((disk) => {
+        const link = links.find(([, to]) => to.endsWith(`/${disk.name}`));
+        return link ? [{ device: `/dev/disk/by-id/${link[0]}`, label: describe(disk) }] : [];
+      });
+    if (candidates.length === 0) {
+      stop(`found no disk of at least ${MIN_DISK / 1e9} GB inside the machine; to use another one, set erf.disk.device in host.nix`);
     }
-    placeSecrets(dir, join(stage, "var/lib/erf/secrets"));
-    nix(["eval", "--raw", `path:${dir}#nixosConfigurations.box.config.system.build.toplevel.drvPath`]);
+    if (candidates.length === 1) return candidates[0]!.device;
+    console.log(candidates.map(({ device, label }, i) => `${i + 1}. ${label}  ${device}`).join("\n"));
+    return candidates[Number(ask("Which disk?")) - 1]?.device ?? stop("nothing was changed");
+  };
 
-    const hostKey = join(stage, "etc/ssh/ssh_host_ed25519_key");
-    must("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", box, "-f", hostKey]);
-    const nixos = join(stage, "etc/nixos");
-    fs.cpSync(dir, nixos, { recursive: true });
-    git(nixos, "init", "-q", "-b", "master");
-    git(nixos, "add", "-A");
-    git(nixos, "-c", "user.name=erf", "-c", "user.email=erf@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "box: install");
-
-    confirm(`\nThis ERASES ${disk.label} (${disk.device}) in ${target.host} and installs ${box} on it.`, box);
-
-    const known = fs.existsSync(KNOWN_HOSTS) ? fs.readFileSync(KNOWN_HOSTS, "utf8").split("\n").filter(Boolean) : [];
-    const [type, publicKey] = fs.readFileSync(`${hostKey}.pub`, "utf8").split(" ");
-    const others = known.filter((line) => !line.startsWith(`${box}.local `));
-    fs.writeFileSync(KNOWN_HOSTS, `${[...others, `${box}.local ${type} ${publicKey}`].join("\n")}\n`);
-
-    // Without the kexec phase it can only install where the installer runs.
-    nix(
-      ["run", "--inputs-from", `path:${dir}`, "nixpkgs#nixos-anywhere", "--", "--flake", `path:${dir}#box`,
-        "--target-host", `root@${target.host}`, "-p", target.port, "-i", KEY, "--build-on", "remote",
-        "--extra-files", stage, "--phases", "disko,install,reboot"],
-      { stdio: "inherit" },
-    );
-  } finally {
-    fs.rmSync(stage, { recursive: true, force: true });
+  // A copy: what is shown below is what gets installed, whatever happens to the fleet meanwhile.
+  const source = join(work, "box");
+  const evaluate = () => {
+    fs.rmSync(source, { recursive: true, force: true });
+    fs.mkdirSync(source);
+    must("tar", ["-x", "-C", source], { input: tar(dir, filesOf(dir)), stdio: ["pipe", "pipe", "inherit"] });
+    return planOf(source);
+  };
+  const first = evaluate();
+  const undecided = first.disks.some(({ device }) => device === NO_DISK);
+  if (undecided) {
+    const host = join(dir, "host.nix");
+    fs.writeFileSync(host, replaceOnce(fs.readFileSync(host, "utf8"), NO_DISK, chooseDisk()));
   }
-  commitFleet(`${box}: installed`, dir, KNOWN_HOSTS);
+  const plan = undecided ? evaluate() : first;
+  const tokens = tokensFor(plan);
+
+  const lines = plan.disks.map(({ device, destroy }) => {
+    const name = onInstaller(`readlink -f -- ${quote(device)}`).split("/").at(-1);
+    const disk = disks.find((candidate) => candidate.name === name) ?? stop(`${device} from the configuration is not a disk in this machine`);
+    return `  ${destroy ? "ERASES" : "Partitions, without erasing first,"} ${describe(disk)}\n    ${device}`;
+  });
+  if (lines.length === 0) stop("the configuration names no disk to install on");
+
+  const stage = join(work, "stage");
+  const nixos = join(stage, "etc/nixos");
+  fs.cpSync(source, nixos, { recursive: true });
+  // Their modes end up on the box's own directories.
+  for (const path of ["", "etc", "etc/nixos"]) fs.chmodSync(join(stage, path), 0o755);
+  // Not with this computer's git settings (signing, hooks), and nothing that keeps running in a directory about to go.
+  const env = { ...ENV, GIT_CONFIG_GLOBAL: "/dev/null" };
+  const identity = ["-c", "user.name=erf", "-c", "user.email=erf@localhost", "-c", "maintenance.auto=false"];
+  for (const args of [["init", "-q", "-b", "master"], ["add", "-A"], ["commit", "-q", "-m", "box: install"]]) {
+    must("git", ["-C", nixos, ...identity, ...args], { env });
+  }
+
+  confirm(
+    `\nInstalling ${box} on ${target.host} (key ${fingerprint}, also on its screen):\n${lines.join("\n")}`,
+    box,
+  );
+
+  // Without the kexec phase it can only install where the installer runs.
+  nix(
+    ["run", "--inputs-from", `path:${source}`, "nixpkgs#nixos-anywhere", "--", "--flake", `path:${source}#box`,
+      "--target-host", `root@${target.host}`, "-p", target.port, "-i", KEY, "--build-on", "remote",
+      "--extra-files", stage, "--phases", "disko,install"],
+    { stdio: "inherit" },
+  );
+
+  // Straight to the new disk: the box's own key never leaves it, and tokens are not copied around on this computer.
+  const publicKey = onInstaller(`set -e; mountpoint -q /mnt; cd /mnt; install -d -m 755 etc/ssh var/lib/erf; install -d -m 700 var/lib/erf/secrets
+    rm -f etc/ssh/ssh_host_*; ssh-keygen -q -t ed25519 -N '' -C ${box} -f etc/ssh/ssh_host_ed25519_key; cat etc/ssh/ssh_host_ed25519_key.pub`);
+  for (const { name, value } of tokens) onInstaller(`umask 077; cat > /mnt/var/lib/erf/secrets/${name}`, value);
+
+  const known = fs.existsSync(KNOWN_HOSTS) ? fs.readFileSync(KNOWN_HOSTS, "utf8").split("\n").filter(Boolean) : [];
+  const others = known.filter((line) => !line.startsWith(`${box}.local,`));
+  fs.writeFileSync(KNOWN_HOSTS, `${[...others, `${box}.local,${box}.internal ${publicKey.split(" ").slice(0, 2).join(" ")}`].join("\n")}\n`);
+  onInstaller("sync; systemctl --no-block reboot");
 }
 
 // --- a running box ---
@@ -339,47 +413,82 @@ function pull(box: string, target: Target) {
   commitFleet(`${box}: apps from the box`, join(dir, "state.json"));
 }
 
-/** Runs the new system before making it the one that boots: if it cuts the box off, a power cycle brings the old one back. */
+/**
+ * Runs the new system before making it the one that boots. Until then a timer on the box undoes it, so a configuration
+ * that cuts the box off goes away without anyone near it.
+ */
 async function deploy(box: string, target: Target, direct: boolean) {
   const dir = dirOf(box);
   pull(box, target);
   nix(["flake", "lock", `path:${dir}`]);
-  commitFleet(`${box}: deploy`, dir);
+  commitFleet(`${box}: deploy`, dir, ...(fs.existsSync(KNOWN_HOSTS) ? [KNOWN_HOSTS] : []));
   // The box cannot fetch the platform itself: its repo is private.
   nix(["flake", "archive", "--to", `ssh-ng://admin@${target.host}`, `path:${dir}`], {
-    env: { ...nixEnv(), NIX_SSHOPTS: sshOptions(box, target).join(" ") },
+    env: { ...nixEnv(), NIX_SSHOPTS: boxOptions(box, target).join(" ") },
     stdio: "inherit",
   });
-  const files = BOX_FILES.filter((file) => fs.existsSync(join(dir, file)));
-  const tried = onBox(
+  const files = filesOf(dir).filter((file) => file !== "state.json");
+  const built = onBox(
     box,
     target,
-    `cd /var/lib/erf; rm -rf deploy; git clone -q /etc/nixos deploy
+    `cd /var/lib/erf
+    [ ! -e inflight.json ] || { echo "the box is busy with an app" >&2; exit 1; }
+    rm -rf deploy; git clone -q /etc/nixos deploy
+    find deploy -mindepth 1 -maxdepth 1 ! -name .git ! -name state.json -exec rm -rf {} +
     tar -x --no-same-owner -C deploy; git -C deploy add -A
     ! git -C deploy diff --cached --quiet || { echo "nothing to deploy"; exit 0; }
     git -C deploy -c user.name=erf -c user.email=erf@localhost commit -qm "box: deploy"
-    nix build --out-link deploy-system "git+file:///var/lib/erf/deploy#nixosConfigurations.box.config.system.build.toplevel"
-    systemd-run --unit=erf-deploy --collect --quiet --wait deploy-system/bin/switch-to-configuration test || true
-    [ "$(realpath /run/current-system)" = "$(realpath deploy-system)" ]`,
+    nix build --out-link deploy-system "git+file:///var/lib/erf/deploy#nixosConfigurations.box.config.system.build.toplevel"`,
     { input: tar(dir, files), stdio: ["pipe", "pipe", "inherit"] },
   );
-  if (tried.out === "nothing to deploy") return console.log(tried.out);
-  const found = tried.ok ? await problem(box, target, direct, 180) : "the new configuration does not start";
-  if (found) {
-    const undone = onBox(box, target, "/nix/var/nix/profiles/system/bin/switch-to-configuration test");
-    stop(`${found}. ${undone.ok ? "Back to the previous configuration" : "Switch the box off and on to get the previous configuration back"}`);
-  }
+  if (!built.ok) stop("nothing was changed on the box");
+  if (built.out === "nothing to deploy") return console.log(built.out);
+
+  // Tries again when an app change is switching at that moment. Not the exit code: that is about units that failed.
+  const back = `PATH=/run/current-system/sw/bin; system=$(realpath ${PROFILE})
+    "$system/bin/switch-to-configuration" test; [ "$(realpath /run/current-system)" = "$system" ]`;
+  const switched = onBox(
+    box,
+    target,
+    `cd /var/lib/erf
+    systemctl stop erf-deploy-undo.timer erf-deploy-undo.service 2>/dev/null || true
+    systemd-run --quiet --collect --unit=erf-deploy-undo --on-active=${UNDO_MINUTES}min --service-type=oneshot \
+      --property=Restart=on-failure --property=RestartSec=30 --expand-environment=no /run/current-system/sw/bin/bash -c ${quote(back)}
+    systemd-run --quiet --collect --unit=erf-deploy --wait deploy-system/bin/switch-to-configuration test || true
+    [ "$(realpath /run/current-system)" = "$(realpath deploy-system)" ]`,
+  );
+  const found = switched.ok ? await problem(box, target, direct, 180) : "the new configuration does not start";
+  if (found) return undo(box, target, direct, found);
+
   const kept = onBox(
     box,
     target,
-    // Fails when an app changed in the meantime: that went live without this deploy.
-    `[ ! -e /var/lib/erf/inflight.json ]; git -C /etc/nixos pull -q --ff-only /var/lib/erf/deploy HEAD
-    nix-env -p /nix/var/nix/profiles/system --set "$(realpath /var/lib/erf/deploy-system)"
-    /nix/var/nix/profiles/system/bin/switch-to-configuration boot
-    rm -rf /var/lib/erf/deploy /var/lib/erf/deploy-system; sync`,
+    `cd /var/lib/erf; new=$(realpath deploy-system); old=$(realpath ${PROFILE}); head=$(git -C /etc/nixos rev-parse HEAD)
+    { [ "$(realpath /run/current-system)" = "$new" ] && [ ! -e inflight.json ] &&
+      git -C /etc/nixos -c core.fsync=all pull -q --ff-only /var/lib/erf/deploy HEAD; } || exit 3
+    { nix-env -p ${PROFILE} --set "$new" && "$new/bin/switch-to-configuration" boot; } || {
+      nix-env -p ${PROFILE} --set "$old"; git -C /etc/nixos reset -q --hard "$head"
+      "$old/bin/switch-to-configuration" boot; exit 1
+    }
+    sync; systemctl stop erf-deploy-undo.timer; rm -rf deploy deploy-system`,
   );
-  if (!kept.ok) stop("an app was changed on the box at the same time; run erf deploy again");
+  if (kept.status === 3) return undo(box, target, direct, "an app was changed on the box at the same time, or this took too long; run erf deploy again");
+  if (!kept.ok) return undo(box, target, direct, "the new configuration could not be kept");
   await check(box, target, direct, 60);
+}
+
+async function undo(box: string, target: Target, direct: boolean, reason: string) {
+  const quiet: SpawnSyncOptions = { stdio: "ignore" };
+  console.log(`${reason}. Going back to the previous configuration; if the box is cut off it does so itself, within ${UNDO_MINUTES} minutes`);
+  onBox(box, target, "systemctl start erf-deploy-undo.service", quiet);
+  const end = Date.now() + (UNDO_MINUTES + 5) * 60_000;
+  while (!onBox(box, target, `[ "$(realpath /run/current-system)" = "$(realpath ${PROFILE})" ]`, quiet).ok) {
+    if (Date.now() > end) stop(`${reason}. The box did not come back; switch it off and on`);
+    await sleep(10);
+  }
+  onBox(box, target, "systemctl stop erf-deploy-undo.timer", quiet);
+  const left = await problem(box, target, direct, 120);
+  stop(`${reason}. Back on the previous configuration${left ? `, but: ${left}` : ""}`);
 }
 
 async function handover(box: string, target: Target, direct: boolean) {
@@ -392,9 +501,11 @@ async function handover(box: string, target: Target, direct: boolean) {
     box,
     target,
     `[ ! -e /var/lib/erf/inflight.json ]; mountpoint -q /data
-    systemctl stop 'erf-app-*.target'
-    find /data/apps -mindepth 1 -delete
-    systemctl show -p Wants --value multi-user.target | tr ' ' '\\n' | sed -n '/^erf-app-.*\\.target$/p' | xargs -r systemctl start`,
+    # The slice as well: a target does not wait for its containers, which may still write.
+    systemctl stop 'erf-app-*.target' erf-app.slice || ! systemctl is-active -q erf-app.slice
+    wiped=0; find /data/apps -mindepth 1 -delete || wiped=1
+    systemctl show -p Wants --value multi-user.target | tr ' ' '\\n' | sed -n '/^erf-app-.*\\.target$/p' | xargs -r systemctl start
+    exit $wiped`,
   );
   if (!wiped.ok) stop("could not erase everything; run it again");
   await check(box, target, direct, 300);
@@ -407,6 +518,12 @@ const parseTarget = (text: string): Target => {
   return { host: host!, port: port ?? "22" };
 };
 
+const nameOf = (box: string) =>
+  lookup(`${box}.internal`).then(
+    () => `${box}.internal`,
+    () => `${box}.local`,
+  );
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -416,12 +533,12 @@ async function main() {
   if (rest.length > 0 || (command !== "iso" && !box)) stop(USAGE);
   if (command === "new") return create(box, values.apps?.split(",").filter(Boolean) ?? []);
   if (command === "iso") return iso(values.system ?? "x86_64-linux");
-  const target = parseTarget(values.target ?? `${box}.local`);
+  const target = parseTarget(values.target ?? (await nameOf(box)));
   const direct = values.target === undefined;
   switch (command) {
     case "install":
       if (!values.target) stop("which machine? --target erf-installer.local, or its address");
-      await install(box, target);
+      install(box, target);
       return console.log(`Installed. Once it has started: erf check ${box}`);
     case "check":
       dirOf(box);

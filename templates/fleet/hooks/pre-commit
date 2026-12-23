@@ -1,8 +1,15 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Secrets live in ~/.config/erf/secrets and on the boxes, never in this repo. The CLI turns this hook on.
-names=$(git diff --cached --name-only --diff-filter=d | grep -iE '(^|/)secrets?/|(^|/)(ssh_host_.*_key|id_[a-z0-9]+)$|\.(pem|key|p12|pfx)$|(^|/)\.env')
+staged() { git -c core.quotePath=false diff --cached "$@"; }
+
+names=$(staged --name-only --diff-filter=d | grep -iE '(^|/)secrets?/|(^|/)(ssh_host_.*_key|id_[a-z0-9]+|erf_admin|auth\.json)$|\.(pem|key|p12|pfx)$|(^|/)\.env')
 # The brackets keep this file from matching itself.
-lines=$(git diff --cached --text -U0 | grep -E '^\+' | grep -cE 'PRIVATE[ ]KEY|dckr_[po]at_|gh[pousr]_[A-Za-z0-9]{20}|github_[p]at_|tskey-[a-z]|glpat[-]|AKIA[0-9A-Z]{16}')
-[ -z "$names" ] && [ "$lines" = 0 ] && exit 0
-echo "Refusing to commit what looks like a secret: ${names:-$lines line(s), see git diff --cached}" >&2
+lines=$(staged --text -U0 | grep -E '^\+' | grep -cE 'PRIVATE[ ]KEY|AGE-SECRET[-]KEY|[pP]rivateKey *= *"?[A-Za-z0-9+/]{42}|dckr_[po]at_|gh[pousr]_[A-Za-z0-9]{20}|github_[p]at_|tskey-[a-z]|glpat[-]|AKIA[0-9A-Z]{16}')
+known=$(for file in "${ERF_SECRETS:-$HOME/.config/erf/secrets}"/*; do
+  [ -f "$file" ] || continue
+  ! staged --text -U0 | grep -qF -f <(grep -v '^[[:space:]]*$' "$file") || basename "$file"
+done)
+
+[ -z "$names$known" ] && [ "$lines" = 0 ] && exit 0
+echo "Refusing to commit what looks like a secret:" $names ${known:+"the value of $known"} "($lines suspicious lines, see git diff --cached)" >&2
 exit 1

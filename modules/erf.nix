@@ -56,7 +56,7 @@ in
       default = [ ];
       example = [ "erf.fritz.box" ];
       description = ''
-        Names to accept for the dashboard besides <hostName>, <hostName>.local and IP addresses. Only names nobody on the
+        Names to accept for the dashboard besides <hostName>, <hostName>.local, <hostName>.internal and IP addresses. Only names nobody on the
         internet can point somewhere: whoever controls one controls the apps from any browser on this network.
       '';
     };
@@ -97,6 +97,8 @@ in
         [
           config.networking.hostName
           "${config.networking.hostName}.local"
+          # Given by some home networks' DNS; reserved, so nobody on the internet can have it.
+          "${config.networking.hostName}.internal"
         ]
         ++ cfg.extraNames
       );

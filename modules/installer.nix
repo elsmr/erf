@@ -23,6 +23,24 @@
     KbdInteractiveAuthentication = false;
     PermitRootLogin = "prohibit-password";
   };
+  services.openssh.hostKeys = [
+    {
+      type = "ed25519";
+      path = "/etc/ssh/ssh_host_ed25519_key";
+    }
+  ];
+  # To compare with what `erf install` shows.
+  systemd.services.show-host-key = {
+    wantedBy = [ "multi-user.target" ];
+    after = [ "sshd-keygen.service" ];
+    serviceConfig.Type = "oneshot";
+    path = [ config.services.openssh.package ];
+    script = ''
+      mkdir -p /run/issue.d
+      echo "Key:       $(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | cut -d ' ' -f 2)" > /run/issue.d/key.issue
+      ${pkgs.util-linux}/bin/agetty --reload
+    '';
+  };
   environment.systemPackages = [ pkgs.nixos-facter ];
 
   services.getty = {

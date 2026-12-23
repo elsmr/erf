@@ -1,4 +1,6 @@
-# Who can reach the box: devices on the home network by <hostName>.local, and the admin over SSH.
+# Who can reach the box: devices on the home network by <hostName>.local (or <hostName>.internal, where the router makes
+# that from the name dhcpcd tells it), and the admin over SSH. "On the home network"
+# means a private address: a VPN router that hides where its traffic comes from lets its users in as well.
 {
   config,
   lib,
@@ -8,6 +10,7 @@
 let
   inherit (config.networking) hostName;
 
+  # The podman rule: only published ports. Anyone on the LAN could otherwise route to an app's database.
   lanOnly =
     ranges:
     pkgs.writeText "erf-lan" ''
@@ -15,6 +18,7 @@ let
       :erf-lan - [0:0]
       -A erf-lan -i lo -j RETURN
       -A erf-lan -m conntrack --ctstate ESTABLISHED,RELATED,UNTRACKED -j RETURN
+      -A erf-lan ! -i podman+ -o podman+ -m conntrack ! --ctstate DNAT -j DROP
       ${lib.concatMapStringsSep "\n" (range: "-A erf-lan -s ${range} -j RETURN") ranges}
       -A erf-lan -p tcp -j REJECT --reject-with tcp-reset
       -A erf-lan -j DROP
@@ -88,6 +92,8 @@ in
           path = "/etc/ssh/ssh_host_ed25519_key";
         }
       ];
+      # Only keys from host.nix, so that taking one out there is enough.
+      authorizedKeysInHomedir = false;
       settings = {
         PasswordAuthentication = false;
         KbdInteractiveAuthentication = false;

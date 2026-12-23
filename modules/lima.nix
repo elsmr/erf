@@ -12,6 +12,8 @@
   # lima-init adds the login user imperatively at boot.
   users.mutableUsers = true;
   nix.settings.trusted-users = [ "@wheel" ];
+  # Where lima-init puts its login user's key so that the user can read it.
+  services.openssh.authorizedKeysInHomedir = lib.mkForce true;
   # lima-init makes it root-only for its own user's key; sshd reads the admin's as the admin.
   systemd.tmpfiles.rules = [ "z /etc/ssh/authorized_keys.d 0755 root root" ];
 

@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
-# Rehearses a box's life with the CLI: installer, new, install, first boot, pull, deploy, a deploy that cuts the box off,
-# handover. The machine is a QEMU VM on the Mac (ARM, so at full speed); the CLI runs in the Lima box, which has Nix.
-# Real x86 hardware, <box>.local on a real network and the private repo's sign-in are not covered.
+# A box's whole life, with the CLI on this Mac: new, install with jackett and skoop, the family using the dashboard, pull,
+# deploy, deploys that meet an app change or cut the box off, a power cut, handover.
+# The box is a QEMU machine (ARM, so at full speed). Not covered: x86 hardware, /dev/dri, <box>.local on a real network.
+# Needs Nix, ~/.config/erf/secrets/skoop and, to build the installer, the Lima box.
 # KEEP=1 leaves the machine running. ISO=<file> keeps the installer and its throwaway key there for the next run.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-work=${TMPDIR:-/tmp}/erf-check-13
-port=2213
+tmp=$(cd "${TMPDIR:-/tmp}" && pwd -P)
+work=$tmp/erf-check-13
+token=~/.config/erf/secrets/skoop
+start=$(date +%s)
 fail() { echo "FAIL: $1"; exit 1; }
-vm() { limactl shell --workdir / erf -- bash -c "$(cat)"; }
-
-"$repo/checks/01-skeleton.sh" | tail -n 1
+ok() { echo "ok: $1 ($((($(date +%s) - start) / 60)) min)"; }
+[ -s "$token" ] || fail "no token in $token"
 
 monitor() { echo "$1" | nc -U "$work/monitor" >/dev/null; }
 cleanup() {
   monitor quit 2>/dev/null || true
   rm -rf "$work"
-  vm <<<'rm -rf /var/tmp/erf-13'
 }
 [ -n "${KEEP:-}" ] || trap cleanup EXIT
 cleanup
@@ -27,111 +28,220 @@ if [ ! -e "$iso" ]; then
   rm -f "$iso.key" "$iso.key.pub"; ssh-keygen -q -t ed25519 -N '' -f "$iso.key"
   ERF_KEY=$iso.key "$repo/cli/erf.ts" iso --system aarch64-linux
   mv ~/Downloads/erf-installer-aarch64.iso "$iso"
+  start=$(date +%s)
 fi
 cp "$share/edk2-aarch64-vars.fd" "$work/vars.fd"
 qemu-img create -q -f qcow2 "$work/disk.qcow2" 100G
+qemu-img create -q -f qcow2 "$work/usb.qcow2" 100G
+forward=$(for ports in 2213-:22 2280-:80 2217-:9117 2257-:5700; do printf ',hostfwd=tcp:127.0.0.1:%s' $ports; done)
 qemu-system-aarch64 -M virt -accel hvf -cpu host -smp 4 -m 4096 -display none -daemonize \
   -serial "file:$work/console" -monitor "unix:$work/monitor,server,nowait" \
   -drive "if=pflash,unit=0,format=raw,readonly=on,file=$share/edk2-aarch64-code.fd" \
   -drive "if=pflash,unit=1,format=raw,file=$work/vars.fd" \
   -drive "if=none,id=disk,format=qcow2,discard=unmap,file=$work/disk.qcow2" -device nvme,drive=disk,serial=erf-13 \
+  -device qemu-xhci -drive "if=none,id=usb,format=qcow2,file=$work/usb.qcow2" -device usb-storage,drive=usb,serial=backup \
   -device virtio-scsi-pci -drive "if=none,id=stick,format=raw,readonly=on,file=$iso" -device scsi-cd,drive=stick \
-  -netdev "user,id=net,hostfwd=tcp:127.0.0.1:$port-:22" -device virtio-net-pci,netdev=net
+  -netdev "user,id=net$forward" -device virtio-net-pci,netdev=net
 
-# What the CLI needs, away from the real fleet and keys. The box gets the platform as it does for real, from a private
-# repo it cannot read: only what the install copied can satisfy the lock file.
-tools=$(vm <<<'nix build --no-link --print-out-paths nixpkgs#bun nixpkgs#jq.bin' | sed 's|$|/bin|' | paste -sd: -)
-vm <<EOF
-set -euo pipefail
-mkdir -p /var/tmp/erf-13/secrets; cd /var/tmp/erf-13
-umask 077; echo '$(cat "$iso.key")' > key; echo '$(cat "$iso.key.pub")' > key.pub
-echo not-a-real-token > secrets/skoop
-printf '[user]\nname = erf\nemail = erf@localhost\n' > gitconfig
-cat > env <<'ENV'
-PATH=\$PATH:$tools
-export GIT_CONFIG_GLOBAL=/var/tmp/erf-13/gitconfig ERF_FLEET=/var/tmp/erf-13/fleet ERF_KEY=/var/tmp/erf-13/key ERF_SECRETS=/var/tmp/erf-13/secrets
-box=\$ERF_FLEET/boxes/testbox
-erf() { command=\$1; shift; bun $repo/cli/erf.ts \$command testbox "\$@"; }
-at="--target 192.168.5.2:$port"
-root() { ssh -F none -i key -p $port -o UserKnownHostsFile=fleet/known_hosts -o HostKeyAlias=testbox.local -o LogLevel=ERROR admin@192.168.5.2 sudo "\$@"; }
-fail() { echo "FAIL: \$1"; exit 1; }
-# Up to \$1 minutes for the box to be up with its apps.
-healthy() { for _ in \$(seq \$1); do result=\$(erf check \$at 2>&1) && return; done; fail "\$result"; }
-cd /var/tmp/erf-13
-ENV
-EOF
-cli() { vm <<<"set -euo pipefail; source /var/tmp/erf-13/env; $(cat)"; }
+# Away from the real fleet and the admin's key and git settings.
+printf '[user]\nname = erf\nemail = erf@localhost\n' > "$work/gitconfig"
+export GIT_CONFIG_GLOBAL=$work/gitconfig ERF_FLEET=$work/fleet ERF_KEY=$iso.key ERF_UNDO_MINUTES=5
+box=$ERF_FLEET/boxes/testbox
+at="--target 127.0.0.1:2213"
+out=$work/out
+nix() { PATH=$PATH:/nix/var/nix/profiles/default/bin command nix "$@"; }
+erf() { local command=$1; shift; "$repo/cli/erf.ts" $command testbox "$@"; }
+ssh_to() { /usr/bin/ssh -F none -i "$iso.key" -p 2213 -o IdentityAgent=none -o IdentitiesOnly=yes -o LogLevel=ERROR "$@"; }
+installer() { ssh_to -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@127.0.0.1 "$@"; }
+root() { ssh_to -o UserKnownHostsFile="$ERF_FLEET/known_hosts" -o HostKeyAlias=testbox.internal admin@127.0.0.1 sudo "$@"; }
+# Up to $1 minutes for the box to be up with its apps.
+healthy() { for _ in $(seq "$1"); do ! result=$(erf check $at 2>&1) || return 0; done; fail "$result"; }
+edit() { perl -pi -e "$1" "$box/host.nix"; }
+add() { edit "s|^  system.stateVersion|  $1\n\$&|"; }
 
-cli <<'EOF'
-erf new --apps jackett
-sed -i 's/x86_64-linux/aarch64-linux/; /intel/d' $box/host.nix
-sed -i 's|github:elsmr/erf|path:/var/lib/erf-src|' $box/flake.nix
-nix flake lock path:$box
-sed -i 's|path:/var/lib/erf-src|github:elsmr/erf|' $box/flake.nix
+# The platform comes from a private repo that the box cannot read: only what the install copied can satisfy this lock file,
+# which names a commit that does not exist.
+erf new --apps jackett,skoop
+edit 's/x86_64-linux/aarch64-linux/; $_ = "" if /intel/'
+mkdir "$work/erf"
+git -C "$repo" ls-files -z | (cd "$repo" && while IFS= read -r -d '' file; do [ ! -e "$file" ] || printf '%s\0' "$file"; done) |
+  rsync -a --from0 --files-from=- "$repo/" "$work/erf/"
+perl -pi -e "s|github:elsmr/erf|path:$work/erf|" "$box/flake.nix"
+nix flake lock "path:$box" 2>/dev/null
+perl -pi -e "s|path:$work/erf|github:elsmr/erf|" "$box/flake.nix"
 jq '.nodes.erf |= (.original = { type: "github", owner: "elsmr", repo: "erf" }
   | .locked = { type: "github", owner: "elsmr", repo: "erf", rev: "0000000000000000000000000000000000000000",
-      lastModified: .locked.lastModified, narHash: .locked.narHash })' $box/flake.lock > lock
-mv lock $box/flake.lock
-mkdir -p fleet/secrets; echo x > fleet/secrets/token; git -C fleet add -f secrets
-! git -C fleet commit -qm secret 2>/dev/null || fail "the fleet repo took a secret"
-git -C fleet rm -rqf secrets
-echo "ok: new"
+      lastModified: .locked.lastModified, narHash: .locked.narHash })' "$box/flake.lock" > "$work/lock"
+mv "$work/lock" "$box/flake.lock"
+mkdir "$work/secrets"; echo not-a-real-token > "$work/secrets/x"; echo 'x = "not-a-real-token"' > "$box/note"; git -C "$ERF_FLEET" add -A
+! ERF_SECRETS=$work/secrets git -C "$ERF_FLEET" commit -qm secret 2>/dev/null || fail "the fleet repo took a secret"
+git -C "$ERF_FLEET" rm -qf --cached "$box/note"; rm "$box/note"
+ok "new"
 
-for _ in $(seq 60); do ssh-keyscan -p ${at##*:} 192.168.5.2 2>/dev/null | grep -q ed25519 && break; sleep 3; done
-! echo wrong | erf install $at > out || fail "installed without confirmation"
-grep "This ERASES QEMU NVMe Ctrl, 107 GB (/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_erf-13)" out || fail "did not ask for confirmation: $(cat out)"
-EOF
+for _ in $(seq 60); do ! installer true 2>/dev/null || break; sleep 3; done
+installer 'mkfs.ext4 -qL Backup /dev/disk/by-id/usb-*backup*:0'
+usb=$(installer 'echo /dev/disk/by-id/usb-*backup*:0')
+nvme=/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_erf-13
+# asks <disk>...: the confirmation names these disks as erased and no others.
+asks() {
+  ! echo wrong | erf install $at > "$out" || fail "installed without confirmation"
+  [ "$(grep -A1 ERASES "$out" | grep -o '/dev/disk/.*' | sort)" = "$(printf '%s\n' "$@" | sort)" ] || fail "does not say what gets erased: $(cat "$out")"
+}
+asks $nvme
+grep -q "ERASES QEMU NVMe Ctrl, 107 GB, looks empty" "$out" || fail "does not describe the disk: $(cat "$out")"
+fingerprint=$(installer ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | cut -d' ' -f2)
+grep -qF "$fingerprint" "$out" || fail "does not show the installer's key"
+grep -qF "$fingerprint" "$work/console" || fail "the installer does not show its key on the screen"
+
+# However host.nix says it, and whatever else it has disko do.
+cp "$box/host.nix" "$work/host.nix"
+edit "s|erf.disk.device = .*|erf.disk = { device = lib.mkForce \"$usb\"; };|"
+asks "$usb"
+grep -q 'USB, holds ext4 "Backup"' "$out" || fail "does not say what is on the disk: $(cat "$out")"
+cp "$work/host.nix" "$box/host.nix"
+add "disko.devices.disk.media = { type = \"disk\"; device = \"$usb\"; content = { type = \"gpt\"; partitions = { }; }; };"
+asks $nvme "$usb"
+cp "$work/host.nix" "$box/host.nix"
+edit "s|$nvme|/dev/disk/by-id/nvme-gone|"
+! echo testbox | erf install $at > "$out" 2>&1 || fail "installed on a disk that is not there"
+grep -q "nvme-gone from the configuration is not a disk in this machine" "$out" || fail "wrong refusal: $(cat "$out")"
+cp "$work/host.nix" "$box/host.nix"
 [ "$(du -k "$work/disk.qcow2" | cut -f1)" -lt 10000 ] || fail "wrote to the disk before confirmation"
-echo "ok: nothing happens without confirmation"
+# Ctrl-C at the question, from a terminal.
+python3 - "$repo/cli/erf.ts" <<'PY' || fail "Ctrl-C does not end the install"
+import os, pty, sys
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], [sys.argv[1], "install", "testbox", "--target", "127.0.0.1:2213"])
+seen = b""
+while b"to continue:" not in seen:
+    seen += os.read(terminal, 4096)
+os.write(terminal, b"\x03")
+try:
+    while os.read(terminal, 4096): pass
+except OSError: pass
+sys.exit(os.waitpid(pid, 0)[1] == 0)
+PY
+! ls -d "$tmp"/erf-install-* 2>/dev/null || fail "Ctrl-C leaves files behind"
+ok "nothing happens without confirmation"
 
-start=$(date +%s)
-cli <<<'echo testbox | erf install $at'
-echo "ok: installed in $((($(date +%s) - start) / 60)) min"
+(while [ -e "$work" ] && [ ! -e "$work/done" ]; do
+  ! { grep -rqsF -f "$token" "$tmp"/erf-install-* || grep -rqs "OPENSSH PRIVATE" "$tmp"/erf-install-*; } || touch "$work/leaked"; sleep 2
+done) &
+echo testbox | erf install $at > "$work/install.log" 2>&1 || { touch "$work/done"; tail -n 20 "$work/install.log"; fail "the install failed"; }
+touch "$work/done"
+[ ! -e "$work/leaked" ] || fail "secrets were copied to a temporary directory"
+! ls -d "$tmp"/erf-install-* 2>/dev/null || fail "temporary files left behind"
+ok "installed"
 
-cli <<'EOF'
 healthy 20
 [ "$(root hostname)" = testbox ] || fail "wrong machine"
 root findmnt -no OPTIONS /data | grep -q prjquota || fail "/data is not set up"
 [ "$(root stat -c %U:%a /var/lib/erf/secrets /var/lib/erf/secrets/skoop /etc/ssh/ssh_host_ed25519_key | paste -sd' ' -)" = "root:700 root:600 root:600" ] || fail "secrets are readable"
-[ "$(root stat -c %a / /etc /var/lib | sort -u)" = 755 ] || fail "wrong modes on the root filesystem"
-! grep -rq "PRIVATE KEY\|not-a-real" fleet || fail "a secret ended up in the fleet repo"
-[ -z "$(git -C fleet status --short)" ] || fail "the install left the fleet repo dirty"
-echo "ok: first boot"
+root cat /var/lib/erf/secrets/skoop | cmp -s - "$token" || fail "the token did not arrive"
+[ "$(root stat -c %a / /etc /var/lib /var/lib/erf | sort -u)" = 755 ] || fail "wrong modes on the root filesystem"
+! grep -rqF -f "$token" "$ERF_FLEET" || fail "the token ended up in the fleet repo"
+! grep -rq "PRIVATE KEY-----" "$ERF_FLEET/boxes" "$ERF_FLEET/known_hosts" || fail "a key ended up in the fleet repo"
+[ -z "$(git -C "$ERF_FLEET" status --short)" ] || fail "the install left the fleet repo dirty"
+ssh-keygen -F testbox.local -f "$ERF_FLEET/known_hosts" >/dev/null || fail "the host key is not known as testbox.local"
 ! erf install $at < /dev/null 2>/dev/null || fail "would reinstall a running box"
+ok "first boot, jackett and skoop are up"
 
+# What the family's browser does, from outside the box.
+dashboard=http://127.0.0.1:2280
+app() { curl -sf $dashboard/api/apps | jq -r ".apps.$1 | $2"; }
+# act <app> <action>: prints why it failed, if it did.
 act() {
-  root curl -sf -o /dev/null -d '{}' -H "'Origin: http://localhost'" -H "'X-Erf: 1'" -H "'Content-Type: application/json'" localhost/api/apps/jackett/$1
-  for _ in $(seq 150); do
-    [ "$(root curl -sf localhost/api/apps | jq '.apps.jackett.busy == null')" != true ] || break; sleep 2
-  done
-  [ "$(root curl -sf localhost/api/apps | jq -c .apps.jackett.failure)" = null ] || fail "$1: $(root curl -sf localhost/api/apps | jq -c .apps.jackett.failure)"
+  curl -sf -o /dev/null -d '{}' -H "Origin: $dashboard" -H "X-Erf: 1" -H "Content-Type: application/json" $dashboard/api/apps/$1/$2 || fail "the dashboard refused to $2 $1"
+  for _ in $(seq 300); do [ "$(app $1 '.busy == null')" != true ] || break; sleep 1; done
+  app $1 '.failure // empty'
 }
-act stop
+succeeds() { result=$(act $1 $2); [ -z "$result" ] || fail "$2 $1: $result"; }
+opens() { curl -sf -m 10 --retry 10 --retry-all-errors --retry-delay 2 -o /dev/null http://127.0.0.1:$1; }
+curl -sf $dashboard/ | grep -q "<html" || fail "no dashboard"
+opens 2217 || fail "jackett does not open"
+opens 2257 || fail "skoop does not open"
+succeeds jackett remove
+[ "$(app jackett .enabled)" = false ] || fail "jackett is still installed"
+! curl -sf -m 5 -o /dev/null http://127.0.0.1:2217 || fail "jackett still opens after it was removed"
+root iptables -I OUTPUT -p tcp --dport 443 -j REJECT
+result=$(act jackett install)
+root iptables -D OUTPUT -p tcp --dport 443 -j REJECT
+[[ $result == *"couldn't download the app"* ]] || fail "installing without internet says: $result"
+[ "$(app jackett .enabled)" = false ] || fail "the failed install was not undone"
+[ "$(root git -C /etc/nixos show HEAD:state.json | jq .apps.jackett.enabled)" = false ] || fail "the box still wants the app that failed"
+[ "$(app skoop .healthy)" = true ] || fail "the failed install took skoop down"
+succeeds jackett install
+[ "$(app jackett '.enabled and .running and .healthy')" = true ] || fail "jackett is installed but not healthy"
+opens 2217 || fail "jackett does not open after installing it"
+succeeds jackett stop
 erf pull $at
-[ "$(jq .apps.jackett.running $box/state.json)" = false ] || fail "pull did not bring the box's state"
-act start
-echo "ok: the box rebuilds itself without access to the platform's repo; pull"
+[ "$(jq .apps.jackett.running "$box/state.json")" = false ] || fail "pull did not bring the box's state"
+succeeds jackett start
+ok "the family removes, installs, stops and starts an app; a failed install is undone; pull"
 
-sed -i 's|^  system.stateVersion|  environment.etc.check-13.text = "deployed";\n&|' $box/host.nix
-erf deploy $at
-[ "$(root cat /etc/check-13)" = deployed ] || fail "deploy did not change the box"
-[ "$(jq .apps.jackett.running $box/state.json)" = true ] || fail "deploy went by an old state"
+add 'environment.etc.check-13.text = "deployed";'
+edit 's|^  imports = \[|$& ./media.nix|'
+echo '{ environment.etc.check-13-media.text = "one"; }' > "$box/media.nix"
+erf deploy $at 2>/dev/null
+[ "$(root cat /etc/check-13 /etc/check-13-media)" = deployedone ] || fail "deploy did not change the box"
+[ "$(jq .apps.jackett.running "$box/state.json")" = true ] || fail "deploy went by an old state"
 root git -C /etc/nixos log -1 --format=%s | grep -qx "box: deploy" || fail "the box did not record the deploy"
-sed -i 's|^  system.stateVersion|  services.openssh.enable = lib.mkForce false;\n&|' $box/host.nix
-! erf deploy $at || fail "a deploy that cuts the box off counts as a success"
-EOF
+
+# settled: what runs is what boots.
+settled() {
+  root bash -s <<<'[ $(realpath /run/current-system) = $(realpath /nix/var/nix/profiles/system) ]' || fail "the box runs something else than it boots"
+  ! root systemctl is-active -q erf-deploy-undo.timer || fail "the undo is still pending"
+}
+settled
+# The same deploy takes a file away again and meets an app change: that one wins.
+edit 's| ./media.nix||; s|= "deployed"|= "raced"|'; rm "$box/media.nix"
+root bash -s <<'BOX'
+cat > /run/race <<'RACE'
+PATH=/run/current-system/sw/bin
+until systemctl is-active -q erf-deploy-undo.timer; do sleep 0.1; done
+git -C /etc/nixos -c user.name=x -c user.email=x commit -q --allow-empty -m race
+RACE
+systemd-run -q --collect /run/current-system/sw/bin/bash /run/race
+BOX
+! erf deploy $at > "$out" 2>&1 || fail "kept a deploy over an app change"
+grep -q "an app was changed on the box" "$out" || fail "wrong reason: $(cat "$out")"
+[ "$(root cat /etc/check-13)" = deployed ] || fail "the deploy that was not kept still runs"
+settled
+erf deploy $at 2>/dev/null
+[ "$(root cat /etc/check-13)" = raced ] || fail "deploying again after an app change did not work"
+! root test -e /etc/nixos/media.nix -o -e /etc/check-13-media || fail "deploy left a deleted file on the box"
+settled
+ok "deploy; an app change during a deploy wins"
+
+add 'services.openssh.enable = lib.mkForce false;'
+! erf deploy $at > "$out" 2>&1 || fail "a deploy that cuts the box off counts as a success"
+grep -q "no SSH.*Back on the previous configuration" "$out" || fail "wrong outcome: $(cat "$out")"
+settled
+ok "a deploy that cuts the box off undoes itself"
+
 monitor system_reset
-cli <<'EOF'
 sleep 20; healthy 5
-[ "$(root cat /etc/check-13)" = deployed ] || fail "the box lost the previous deploy"
-echo "ok: deploy; a bad one is gone after a power cut"
+[ "$(root cat /etc/check-13)" = raced ] || fail "the box lost the previous deploy"
+ok "power cut"
 
 root touch /data/apps/jackett/config/check-13
 ! echo wrong | erf handover $at || fail "wiped without confirmation"
 root test -e /data/apps/jackett/config/check-13 || fail "wiped without confirmation"
+# An app that takes its time to stop and saves something at the end.
+root bash -s <<'BOX'
+mkdir -p /run/systemd/system/podman-jackett.service.d
+cat > /run/late <<'LATE'
+PATH=/run/current-system/sw/bin
+sleep 10; mkdir -p /data/apps/jackett; touch /data/apps/jackett/late
+LATE
+printf '[Service]\nExecStopPost=/run/current-system/sw/bin/bash /run/late\n' > /run/systemd/system/podman-jackett.service.d/check.conf
+systemctl daemon-reload
+BOX
 echo testbox | erf handover $at
+! root test -e /data/apps/jackett/late || fail "handover did not wait for the app to stop"
 ! root test -e /data/apps/jackett/config/check-13 || fail "handover kept data"
 root test -e /data/apps/jackett/config/Jackett || fail "jackett did not start over"
-echo "ok: handover"
-EOF
+root test -e /data/apps/skoop/config/config.toml || fail "skoop did not start over"
+ok "handover"
 echo PASS

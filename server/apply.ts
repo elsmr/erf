@@ -43,6 +43,7 @@ const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
+const PROFILES = "/nix/var/nix/profiles";
 
 const PLATFORM_TIMEOUT = 90;
 const APP_TIMEOUT = 180;
@@ -142,6 +143,16 @@ function readRequest(path: string): Omit<Claimed, "id"> {
 const setStatus = (status: Omit<ApplyStatus, "time">) =>
   write(join(STATUS, `${status.id}.json`), { ...status, time: now() } satisfies ApplyStatus);
 
+/** What runs now, unless that is a deploy still being tried out: going back to it would make it permanent. */
+function keptSystem() {
+  const links = fs.readdirSync(PROFILES).filter((name) => /^system-\d+-link$/.test(name));
+  const generations = links.map((name) => fs.readlinkSync(join(PROFILES, name)));
+  const current = fs.realpathSync(CURRENT);
+  return generations.includes(current)
+    ? current
+    : fs.realpathSync(join(PROFILES, "system"));
+}
+
 /** Moves everything queued into INFLIGHT; null if there is nothing valid to do. */
 function claim(): Job | null {
   const files = jsonFiles(REQUESTS);
@@ -164,7 +175,7 @@ function claim(): Job | null {
     attempt: 0,
     started: now(),
     commit: git("rev-parse", "HEAD"),
-    system: fs.realpathSync(CURRENT),
+    system: keptSystem(),
     requests,
   };
   if (requests.length > 0) {
