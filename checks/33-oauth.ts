@@ -212,6 +212,7 @@ step("who isn't signed in does that first, and gets back to the app", async () =
   const stranger = new Browser();
   const answer = await stranger.send(authorize());
   isTrue(answer.headers.get("location")!.startsWith("/?"), `sent to ${answer.headers.get("location")}`);
+  same((await stranger.page(answer.headers.get("location")!)).status, 401, "going on without signing in");
   same(paramsOf(await stranger.send(authorize({ prompt: "none" }))).get("error"), "login_required", "without asking");
   const back = await stranger.page(answer.headers.get("location")!, "Ann");
   same(back.status, 200, "back to the app");
