@@ -51,16 +51,16 @@ platform() {
   nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "switch: $1"; }
 }
 '
-box() { limactl shell --workdir / "$vm" -- sudo bash -c "$lib$(cat)"; }
+box() { limactl shell --workdir /var/tmp "$vm" -- sudo bash -c "$lib$(cat)"; }
 wants() { [[ " $sections " == *" $1 "* ]]; }
 power_cut() { limactl stop -f "$vm" >/dev/null 2>&1; limactl start --tty=false "$vm" >/dev/null 2>&1; }
 
 setup() {
-  limactl shell --workdir / "$vm" -- sudo sh -c 'while [ -e /var/lib/erf/inflight.json ]; do sleep 1; done; rm -rf /tmp/src; mkdir /tmp/src'
+  limactl shell --workdir /var/tmp "$vm" -- sudo sh -c 'while [ -e /var/lib/erf/inflight.json ]; do sleep 1; done; rm -rf /tmp/src; mkdir /tmp/src'
   (cd "$repo" && git ls-files -co --exclude-standard | while read -r f; do [ ! -e "$f" ] || echo "$f"; done | tar --no-xattrs --no-mac-metadata -cz -T -) |
-    limactl shell --workdir / "$vm" -- sudo tar xz --no-same-owner -C /tmp/src
+    limactl shell --workdir /var/tmp "$vm" -- sudo tar xz --no-same-owner -C /tmp/src
   if [ -n "${NORISH_MCP:-}" ]; then
-    tar --no-xattrs --no-mac-metadata -cz -C "$NORISH_MCP" . | limactl shell --workdir / "$vm" -- sudo sh -c 'rm -r /tmp/src/apps/norish/mcp; mkdir /tmp/src/apps/norish/mcp; tar xz --no-same-owner -C /tmp/src/apps/norish/mcp'
+    tar --no-xattrs --no-mac-metadata -cz -C "$NORISH_MCP" . | limactl shell --workdir /var/tmp "$vm" -- sudo sh -c 'rm -r /tmp/src/apps/norish/mcp; mkdir /tmp/src/apps/norish/mcp; tar xz --no-same-owner -C /tmp/src/apps/norish/mcp'
   fi
   box <<'EOF'
 rsync -rlpc --delete /tmp/src/ $src/
@@ -386,10 +386,11 @@ EOF
     { echo "id=$id when=$when seconds=$seconds"; cat <<'EOF'; } | box
 change checkcut '"enabled":false'
 request $id '{"app":"checkcut","enabled":true,"running":true}'
-until [ -e /data/apps/checkcut/docker.before ]; do sleep 0.02; done
-[ $when = during ] || while [ -e /data/apps/checkcut/docker.before ]; do sleep 0.02; done
+downloading() { grep -q elements <<<"$(nft list set inet erf downloading)"; }
+until downloading; do sleep 0.02; done
+[ $when = during ] || while downloading; do sleep 0.02; done
 sleep $seconds
-echo "state at the cut: $(status $id state), $([ -e /data/apps/checkcut/docker.before ] && echo downloading || echo downloaded)"
+echo "state at the cut: $(status $id state), $(downloading && echo downloading || echo downloaded)"
 EOF
     power_cut
     { echo "id=$id moment='$moment'"; cat <<'EOF'; } | box
@@ -421,6 +422,9 @@ install norish
 pg() { d norish exec -u postgres norish-db-1 "$@"; }
 pg dropdb --if-exists -f bench; pg createdb bench; pg pgbench -i -q -s 10 bench 2>&1 | tail -n 1
 pg sh -c 'pkill pgbench' || true
+# Often moves on in its log, as a database with more to do would; that is what a slow copy cannot follow.
+settings() { pg psql -qc "alter system $1 checkpoint_timeout $2" -c "alter system $1 max_wal_size $3" -c "select pg_reload_conf()" >/dev/null; }
+settings set "= '30s'" "= '64MB'"
 (pg pgbench -n -c 4 -T 3000 bench >/dev/null 2>&1 &)
 image=$(sed -n 's/.*image: \(postgres.*\)/\1/p' $src/apps/norish/compose.yml)
 sums="select (select sum(abalance) from pgbench_accounts) = (select sum(bbalance) from pgbench_branches) and (select sum(abalance) from pgbench_accounts) = (select sum(tbalance) from pgbench_tellers)"
@@ -438,12 +442,12 @@ verify() {
 }
 export RESTIC_REPOSITORY=/var/lib/erf/backup RESTIC_PASSWORD_FILE=/var/lib/erf/secrets/backup RESTIC_CACHE_DIR=/var/cache/erf-backup
 drop() { rm -rf $v; }
-trap 'drop; pg pkill pgbench || true' EXIT
+trap 'drop; pg pkill pgbench || true; settings reset "" "" || true' EXIT
 for i in 1 2 3 4 5; do
   drop; start=$(date +%s); systemctl start erf-backup@norish || { journalctl -u erf-backup@norish -n 20 --no-pager -o cat; fail "backup $i"; }
   journalctl -u erf-backup@norish -o cat --no-pager | grep "stood still" | tail -n 1
   took=$(($(date +%s) - start))
-  restic restore -q latest --tag norish --include /db --target $v
+  restic restore -q latest --tag norish --include /db --target $v >/dev/null; chmod 755 $v
   out=$(verify $v/db) || fail "restore $i: $out"
   echo "backup $i, $took s: $(tr '\n' ' ' <<<"$out")"
 done
@@ -453,12 +457,11 @@ done
 # Control: reading the same database while it is written to, at the speed of an upload.
 bad=0
 for i in 1 2 3 4 5; do
-  drop; restic backup -q --read-concurrency 1 --limit-upload 20000 --tag live /data/apps/norish/db || true
-  restic restore -q latest --tag live --target $v; mv $v/data/apps/norish/db $v/db; chmod 755 $v
+  drop; mkdir -p $v; chmod 755 $v; rsync -aHq --bwlimit=20000 /data/apps/norish/db $v/ || true
   out=$(verify $v/db) || { bad=$((bad + 1)); echo "live $i: $(head -n 2 <<<"$out" | tr '\n' ' ')"; }
 done
 echo "control, without snapshots: $bad of 5 damaged"
-restic forget -q --tag live --keep-last 1 --prune >/dev/null 2>&1 || true
+[ $bad -gt 0 ] || fail "the control is fine as well, so this proves nothing"
 
 # A backup that dies halfway must not leave the app frozen.
 systemctl start --no-block erf-backup@norish; until [ "$(cat $(slice norish)/cgroup.freeze)" = 1 ] || [ -e /data/.backup/norish ]; do sleep 0.002; done

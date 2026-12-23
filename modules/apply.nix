@@ -50,6 +50,8 @@ in
     "d /run/erf/requests 0770 root erf"
     "d /var/lib/erf/apply 0750 root erf"
     "d /var/lib/erf/secrets 0700 root root"
+    # At boot. Nix's caches are SQLite without syncing; after a power cut one was damaged, and every build failed from then on.
+    "R! /root/.cache/nix"
   ];
 
   systemd.services.erf-apply = {

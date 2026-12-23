@@ -78,11 +78,6 @@ let
       is_subvolume() { [ "$(stat -c %i "$1" 2>/dev/null)" = 256 ]; }
       btrfs qgroup create 1/$uid $data 2>/dev/null || true
       is_subvolume $home || btrfs subvolume create -i 1/$uid $home
-      # A download was interrupted, maybe by a power cut: back to how the images were before it.
-      if is_subvolume $home/docker.before; then
-        ! is_subvolume $home/docker || btrfs subvolume delete $home/docker
-        mv $home/docker.before $home/docker
-      fi
       # On its own: backups leave it out, removing the app throws it away.
       is_subvolume $home/docker || btrfs subvolume create -i 1/$uid $home/docker
       chown $uid:$uid $home $home/docker

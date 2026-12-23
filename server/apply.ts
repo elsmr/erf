@@ -321,11 +321,7 @@ async function online<T>(set: "downloading" | "building", id: number, work: () =
   }
 }
 
-/** Docker's image store does not survive a power cut during a download, so keep a snapshot; realms.nix goes back to it. */
 async function downloadToRealm(realm: Realm, login: App["login"], missing: string[]): Promise<Failed | null> {
-  const [store, before] = [join(realm.dataDir, "docker"), join(realm.dataDir, "docker.before")];
-  const snapshot = fs.existsSync(before) ? { ok: true, log: "" } : await run("btrfs", "subvolume", "snapshot", store, before);
-  if (!snapshot.ok) throw stepFailed(TROUBLE, snapshot.log);
   // Readable by the app's user only, and only now: the sign-in never gets into its realm's files.
   const auth = `/run/erf/auth-${realm.uid}`;
   try {
@@ -355,12 +351,9 @@ async function downloadToRealm(realm: Realm, login: App["login"], missing: strin
           ));
       if (!ok) return login ? signedInFailure(log) : stepFailed(NO_DOWNLOAD, log);
     }
-    // Docker does not wait for all of it to be on disk; the snapshot may only go once it is.
-    await run("btrfs", "filesystem", "sync", realm.dataDir);
     return null;
   } finally {
     fs.rmSync(auth, { recursive: true, force: true });
-    await run("btrfs", "subvolume", "delete", before);
   }
 }
 
