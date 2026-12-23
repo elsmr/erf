@@ -1,9 +1,9 @@
 import { LoaderCircle } from "lucide-react"
-import { useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { formatCode, post } from "@/lib/api"
-import type { Session } from "../../server/request.ts"
+import type { JoinAnswer, JoinStatus, Session } from "../../server/request.ts"
 
 type Unpaired = Exclude<Session, { state: "paired" }>
 
@@ -36,19 +36,18 @@ function Waiting({ code, onUseCode }: { code: string; onUseCode: () => void }) {
   )
 }
 
-type ConnectProps = { session: Unpaired; refresh: () => Promise<void>; onAsked: () => void; wasRefused: boolean }
+type ConnectProps = { session: Unpaired; onConnected: () => Promise<void>; onAsked: (join: JoinAnswer) => void; wasRefused: boolean }
 
-function Connect({ session, refresh, onAsked, wasRefused }: ConnectProps) {
+function Connect({ session, onConnected, onAsked, wasRefused }: ConnectProps) {
   const [name, setName] = useState(guessName)
   const [code, setCode] = useState("")
   const [error, setError] = useState<string>()
   const [sending, setSending] = useState(false)
 
-  const send = (path: string, body: Record<string, string>, onDone = () => {}) => {
+  const send = <T,>(path: string, body: Record<string, string>, onDone: (answer: T) => unknown) => {
     setSending(true)
     setError(undefined)
-    post(path, body)
-      .then(refresh)
+    post<T>(path, body)
       .then(onDone)
       .catch((cause: Error) => setError(cause.message))
       .finally(() => setSending(false))
@@ -65,7 +64,7 @@ function Connect({ session, refresh, onAsked, wasRefused }: ConnectProps) {
         className="space-y-2 text-sm"
         onSubmit={(e) => {
           e.preventDefault()
-          send("claim", { code, name })
+          send("claim", { code, name }, onConnected)
         }}
       >
         <label htmlFor="code" className="block">The code you were given</label>
@@ -85,7 +84,7 @@ function Connect({ session, refresh, onAsked, wasRefused }: ConnectProps) {
           </Button>
         </div>
       </form>
-      {session.state === "new" && session.canAsk && (
+      {session.canAsk && (
         <div className="space-y-2 text-sm">
           <p>No code? Someone who is already connected can let you in.</p>
           <Button
@@ -120,24 +119,59 @@ function Connect({ session, refresh, onAsked, wasRefused }: ConnectProps) {
   )
 }
 
+// For a reload while waiting. Not in a cookie: apps on other ports can set those, and so make this page show the code of
+// another device.
+const KEY = "join"
+const storedJoin = (): JoinAnswer | undefined => JSON.parse(sessionStorage.getItem(KEY) ?? "null") ?? undefined
+
 /** What a device that is not connected gets to see. */
 export default function Pairing({ session, refresh }: { session: Unpaired; refresh: () => Promise<void> }) {
+  const [join, setJoin] = useState(storedJoin)
   const [useCode, setUseCode] = useState(false)
-  const [asked, setAsked] = useState(false)
+  const [wasRefused, setWasRefused] = useState(false)
+  const onConnected = useCallback(() => {
+    sessionStorage.removeItem(KEY)
+    return refresh()
+  }, [refresh])
+
+  useEffect(() => {
+    if (!join) return sessionStorage.removeItem(KEY)
+    sessionStorage.setItem(KEY, JSON.stringify(join))
+    let isStopped = false
+    let timer: number
+    // One after the other: the yes is only told once.
+    const poll = async () => {
+      // `App` shows it when the box can't be reached.
+      const { state } = await post<JoinStatus>("join/status", { secret: join.secret }).catch(() => ({ state: "waiting" }))
+      if (isStopped) return
+      if (state === "paired") await onConnected()
+      else if (state === "refused") {
+        setJoin(undefined)
+        setWasRefused(true)
+      } else timer = window.setTimeout(poll, 2000)
+    }
+    timer = window.setTimeout(poll, 0)
+    return () => {
+      isStopped = true
+      clearTimeout(timer)
+    }
+  }, [join, onConnected])
+
   return (
     <main className="mx-auto flex min-h-svh max-w-sm flex-col justify-center gap-6 px-6 py-12">
       <title>{session.hostName}</title>
-      {session.state === "waiting" && !useCode ? (
-        <Waiting code={session.code} onUseCode={() => setUseCode(true)} />
+      {join && !useCode ? (
+        <Waiting code={join.code} onUseCode={() => setUseCode(true)} />
       ) : (
         <Connect
           session={session}
-          refresh={refresh}
-          onAsked={() => {
-            setAsked(true)
+          onConnected={onConnected}
+          onAsked={(asked) => {
+            setJoin(asked)
             setUseCode(false)
+            setWasRefused(false)
           }}
-          wasRefused={asked && session.state === "new"}
+          wasRefused={wasRefused}
         />
       )}
     </main>

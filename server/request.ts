@@ -63,14 +63,30 @@ export type BoxInfo = {
 /** `GET /api/session`, the one thing a device that is not paired can see. */
 export type Session = { hostName: string } & (
   | { state: "paired" }
-  | { state: "waiting"; code: string }
   /** `canAsk`: there is another device that could say yes. */
   | { state: "new"; canAsk: boolean }
 );
+/**
+ * `POST /api/join` with a `name`. The page must show this code and keep the secret, both out of cookies: apps on other
+ * ports can set those, and so make it show the code of someone else.
+ */
+export type JoinAnswer = { code: string; secret: string };
+/** `POST /api/join/status` with the `secret`. `paired` comes with the cookie, once. `refused`: or it took too long. */
+export type JoinStatus = { state: "waiting" | "paired" | "refused" };
 /** The device shows the same code. */
 export type JoinInfo = { code: string; name: string };
-/** One in `GET /api/devices`. `added`: Unix seconds. */
-export type DeviceInfo = { id: string; name: string; added: number; current: boolean };
+/**
+ * One in `GET /api/devices`. `added` and `used`: Unix seconds; `used` is right to the day. `canApprove`: it may agree to
+ * what the asking device must not do alone. If none can, only the box's console is left.
+ */
+export type DeviceInfo = {
+  id: string;
+  name: string;
+  added: number;
+  used: number;
+  current: boolean;
+  canApprove: boolean;
+};
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 

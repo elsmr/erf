@@ -17,10 +17,15 @@ import type { DeviceInfo, JoinInfo } from "../../server/request.ts"
 
 type Send = (path: string, body?: Record<string, string>) => void
 
-/** Shown wherever someone is: the person at the other device is waiting. */
-export function JoinRequests({ joins, send }: { joins: JoinInfo[]; send: Send }) {
-  return joins.map(({ code, name }) => (
-    <section key={code} className="space-y-4 rounded-lg border border-amber-500/40 px-5 py-5" role="alert">
+function JoinRequest({ code, name, others, send }: JoinInfo & { others: number; send: Send }) {
+  // It can take the place of another one just as someone answers that.
+  const [isReady, setIsReady] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setIsReady(true), 1000)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <section className="space-y-4 rounded-lg border border-amber-500/40 px-5 py-5" role="alert">
       <div className="space-y-1">
         <h2 className="text-sm font-medium">A device wants to connect. It calls itself “{name}”.</h2>
         <p className="text-sm text-muted-foreground">
@@ -29,13 +34,27 @@ export function JoinRequests({ joins, send }: { joins: JoinInfo[]; send: Send })
       </div>
       <p className="font-mono text-3xl tracking-wider">{formatCode(code)}</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={() => send(`joins/${code}/deny`)}>
+        <Button variant="outline" disabled={!isReady} onClick={() => send(`joins/${code}/deny`)}>
           No, keep it out
         </Button>
-        <Button onClick={() => send(`joins/${code}/approve`)}>Yes, same code</Button>
+        <Button disabled={!isReady} onClick={() => send(`joins/${code}/approve`)}>
+          Yes, same code
+        </Button>
       </div>
+      {others > 0 && (
+        <p className="text-sm text-amber-500">
+          {others === 1 ? "Another device is" : `${others} other devices are`} asking too, and will show up here after this
+          one. Not expecting that? Then someone may be trying to get in: check the code well.
+        </p>
+      )}
     </section>
-  ))
+  )
+}
+
+/** Shown wherever someone is: the person at the other device is waiting. One at a time, so that none moves under a finger. */
+export function JoinRequests({ joins, send }: { joins: JoinInfo[]; send: Send }) {
+  const [first] = joins
+  return first && <JoinRequest key={first.code} {...first} others={joins.length - 1} send={send} />
 }
 
 function RemoveDevice({ device, isLast, onClose, send }: { device?: DeviceInfo; isLast: boolean; onClose: () => void; send: Send }) {
@@ -62,6 +81,11 @@ function RemoveDevice({ device, isLast, onClose, send }: { device?: DeviceInfo; 
       </AlertDialogContent>
     </AlertDialog>
   )
+}
+
+const formatDay = (seconds: number) => {
+  const [day, today] = [seconds * 1000, Date.now()].map((time) => new Date(time).toLocaleDateString([], { dateStyle: "medium" }))
+  return day === today ? "today" : `on ${day}`
 }
 
 function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: () => void; send: Send }) {
@@ -91,8 +115,7 @@ function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: (
       <div className="min-w-0 grow">
         <p className="truncate text-sm">{device.name}</p>
         <p className="text-xs text-muted-foreground">
-          {device.current && "This device · "}Connected on{" "}
-          {new Date(device.added * 1000).toLocaleDateString([], { dateStyle: "medium" })}
+          {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Connected {formatDay(device.added)}
         </p>
       </div>
       <Button variant="ghost" size="icon-sm" aria-label={`Rename ${device.name}`} onClick={() => setName(device.name)}>
@@ -116,7 +139,8 @@ export function Devices({ hostName, version, send }: { hostName: string; version
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         These phones and computers can open this page and manage the apps. To connect another one, open{" "}
-        <span className="text-foreground">http://{hostName}.local</span> on it and ask to be let in.
+        <span className="text-foreground">http://{hostName}.local</span> on it and ask to be let in. Remove those
+        nobody knows or uses.
       </p>
       <div className="divide-y rounded-lg border">
         {devices?.map((device) => (

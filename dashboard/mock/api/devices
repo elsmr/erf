@@ -3,12 +3,16 @@
     "id": "a1",
     "name": "Mum’s phone",
     "added": 1797939819,
-    "current": true
+    "current": true,
+    "used": 1797939819,
+    "canApprove": false
   },
   {
     "id": "b2",
     "name": "Windows computer",
     "added": 1797839819,
-    "current": false
+    "current": false,
+    "used": 1797839819,
+    "canApprove": true
   }
 ]

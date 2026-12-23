@@ -194,7 +194,7 @@ in
     networking.firewall.allowedTCPPorts = [ cfg.dashboardPort ];
     # An app gets to see the cookie of a paired device that opens it (see server/pairing.ts), and must not control the
     # others with that. Bridged containers come in through podman's interfaces; ones on the host's network share its
-    # loopback, but run as their app's uid (see apps.nix).
+    # loopback, but run as their app's uid (see apps.nix). This doesn't stop the way round through the router.
     networking.firewall.extraCommands = ''
       ip46tables -I nixos-fw -i podman+ -p tcp --dport ${toString cfg.dashboardPort} -j REJECT --reject-with tcp-reset
       ip46tables -D OUTPUT ${appsToDashboard} 2>/dev/null || true

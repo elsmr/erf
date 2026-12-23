@@ -100,6 +100,7 @@ in
         Dashboard: http://${hostName}.local
         Addresses: \a
         To connect a phone or computer without the help of one that already is: type code and press Enter.
+        To say yes to one that is asking: type approve and press Enter.
       '';
     };
   };

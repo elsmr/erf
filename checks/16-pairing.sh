@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Who may use the dashboard: nobody without pairing, by claim code or by another device saying yes. Runs the server on
 # this Mac first, then the same steps plus what needs a real box (apps, the console, file modes) in the Lima VM.
-# LOCAL=1 stops after the Mac; KEEP=1 with it leaves the server running at http://localhost:8016.
+# LOCAL=1 stops after the Mac; KEEP=1 with it leaves the server running at http://localhost:8016. PLAYWRIGHT=<node_modules
+# that have playwright-core> also goes through the UI in three browsers (16-browsers.mjs).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-# Needs $url, erf-devices and `restart`, which makes the server forget how often someone tried.
+# Needs $url, $file with the devices, erf-devices, `log` and `restart`, which makes the server forget how often someone tried.
 steps='
 set -euo pipefail
 fail() { echo "FAIL: $1"; exit 1; }
@@ -21,16 +22,29 @@ body() { jq -r "$1" $work/body; }
 expect() { want=$1 what=$2; shift 2; got=$("$@"); [ "$got" = "$want" ] || fail "$what: $got instead of $want: $(cat $work/body)"; }
 state() { as $1 session >/dev/null; body .state; }
 code() { erf-devices code "$@" | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}"; }
+# join <device> <name>: sets $shown, the code on its screen
+join() { expect 200 "asking" as $1 join "{\"name\":\"$2\"}"; body .secret > $work/$1.secret; shown=$(body .code); }
+joined() { as $1 join/status "{\"secret\":\"$(cat $work/$1.secret)\"}" >/dev/null; body .state; }
+# As if all devices were last here that many days ago.
+age() { jq ".devices[].used -= $1 * 86400" $file > $work/aged; cat $work/aged > $file; }
+token() { awk "/erf-device/ { print \$NF }" $work/$1; }
 
+# Also the way out when the file is damaged.
+echo "{" > $file
+expect 500 "a damaged file" ask -H "Cookie: erf-device=x" $url/api/apps
 erf-devices remove --all; restart
+[ "$(erf-devices)" = "no devices" ] || fail "not empty: $(erf-devices)"
 for path in apps devices joins claim-code nope apps/jackett; do expect 401 "unpaired GET $path" as stranger $path; done
-for path in apps/jackett/install apps/jackett/restart joins/123456/approve joins/123456/deny devices/x/remove devices/x/rename claim-code nope; do
+for path in apps/jackett/install apps/jackett/restart joins/123456/approve joins/123456/deny devices/x/remove devices/x/rename claim-code reset-devices nope; do
   expect 401 "unpaired POST $path" as stranger $path "{\"hours\":1,\"name\":\"x\"}"
 done
 expect 401 "a made-up cookie" ask -H "Cookie: erf-device=undefined" $url/api/apps
 expect 401 "an empty cookie" ask -H "Cookie: erf-device=" $url/api/apps
 expect 200 "session" as stranger session
 [ "$(body "keys | join(\" \")")" = "canAsk hostName state" ] || fail "a stranger learns more: $(cat $work/body)"
+lines=$(log | wc -l)
+expect 400 "a host that is no host" ask -H "Host: a b" $url/api/session
+[ "$(log | wc -l)" = "$lines" ] || fail "anyone can fill the log: $(log | tail -n 3)"
 echo "ok: unpaired devices see nothing"
 
 claim=$(code)
@@ -47,20 +61,40 @@ restart
 expect 200 "apps after a restart" as first apps
 soon=$(code 0.0005); sleep 2.5
 expect 403 "claim with an expired code" as other claim "{\"code\":\"$soon\",\"name\":\"Other\"}"
-curl -s -D - -o /dev/null -b $work/first $url/api/session | tr -d "\r" | grep -i "^set-cookie: " > $work/cookie || fail "a visit does not renew the cookie"
+before=$(token first)
+expect 200 "a second visit the same day" as first session
+[ "$(token first)" = "$before" ] || fail "a new cookie more than once a day"
+age 1
+curl -s -D - -o /dev/null -b $work/first $url/api/apps | tr -d "\r" | grep -i "^set-cookie: " > $work/cookie || fail "no new cookie on a new day"
 for part in HttpOnly SameSite=Strict "Path=/api" Max-Age=34560000; do grep -qF "; $part" $work/cookie || fail "cookie without $part: $(cat $work/cookie)"; done
 token=$(sed "s/.*erf-device=\([^;]*\);.*/\1/" $work/cookie)
 expect 403 "a change without the headers" ask -b $work/first -d "{}" $url/api/apps/jackett/install
 expect 404 "a claim code for a device" as first claim-code "{\"hours\":1}"
+expect 404 "removing all by a device" as first reset-devices "{}"
 # As apps on other ports can add a cookie of their own.
 expect 200 "a second cookie with that name" ask -H "Cookie: erf-device=x; erf-device=$token" $url/api/apps
-echo "ok: a claim code works once, for a while"
+# That answer never reached it: the cookie it has still works.
+[ "$token" != "$before" ] || fail "the same cookie on a new day"
+expect 200 "the cookie from before the new one" as first apps
+cp $work/first $work/thief
+age 1; expect 200 "a day later" as first apps
+age 1; expect 200 "two days later" as first apps
+expect 401 "a copy of a cookie from two visits ago" as thief apps
+[ "$(jq ".devices[0].used > now - 60" $file)" = true ] || fail "no last use"
+age 399; expect 200 "after 399 days" as first apps
+cp $work/first $work/late; age 401
+expect 401 "after 401 days" as late apps
+age -401
+echo "ok: a claim code works once, for a while; cookies change daily and end when unused"
 
 restart
-expect 200 "asking" as second join "{\"name\":\"Sec\\u202eond\\n\"}"
-expect 200 "asking, session" as second session
-shown=$(body .code)
-[[ "$(body .state) $shown" =~ ^waiting\ [0-9]{6}$ ]] || fail "no code to compare: $(cat $work/body)"
+join second "Sec\\u202eond\\n"
+[[ "$(joined second) $shown" =~ ^waiting\ [0-9]{6}$ ]] || fail "no code to compare: $shown $(cat $work/body)"
+! grep -q erf-device $work/second || fail "a cookie before anyone said yes"
+# An app on another port can plant a cookie: it must not change what the page shows or who gets in.
+expect 200 "a planted secret" ask -H "Cookie: erf-device=$(cat $work/second.secret)" $url/api/session
+[ "$(body "[.state, .code] | join(\" \")")" = "new " ] || fail "a planted cookie shows a code: $(cat $work/body)"
+expect 401 "the secret as a cookie" ask -H "Cookie: erf-device=$(cat $work/second.secret)" $url/api/apps
 expect 401 "apps while waiting" as second apps
 expect 401 "saying yes to oneself" as second joins/$shown/approve "{}"
 expect 200 "requests" as first apps
@@ -69,14 +103,48 @@ wrong=$(printf %06d $(((10#$shown + 1) % 1000000)))
 expect 404 "yes to another code" as first joins/$wrong/approve "{}"
 expect 401 "apps after yes to another code" as second apps
 expect 200 "yes" as first joins/$shown/approve "{}"
-expect 200 "apps after yes" as second apps
 expect 404 "yes twice" as first joins/$shown/approve "{}"
-expect 200 "asking again" as third join "{\"name\":\"Third\"}"
-as third session >/dev/null; shown=$(body .code)
+expect 401 "the secret as a cookie after yes" ask -H "Cookie: erf-device=$(cat $work/second.secret)" $url/api/apps
+[ "$(joined second)" = paired ] || fail "not in after yes: $(cat $work/body)"
+expect 200 "apps after yes" as second apps
+[ "$(joined second)" = refused ] || fail "the secret works twice"
+join third Third
 expect 200 "no" as first joins/$shown/deny "{}"
-[ "$(state third)" = new ] || fail "still waiting after a no"
+[ "$(joined third)" = refused ] || fail "still waiting after a no"
 expect 403 "asking after a no" as third join "{\"name\":\"Third\"}"
+restart; join third Third
+claim=$(code)
+expect 200 "claiming while asking" as third claim "{\"code\":\"$claim\",\"name\":\"Third\"}"
+as first joins >/dev/null; [ "$(body length)" = 0 ] || fail "still asking after claiming"
+join fourth Fourth
+expect 200 "yes by the third" as third joins/$shown/approve "{}"
+as third devices >/dev/null; third=$(body ".[] | select(.current).id")
+expect 200 "removing who said yes" as first devices/$third/remove "{}"
+[ "$(joined fourth)" = refused ] || fail "let in by a device that is gone"
 echo "ok: others get in when a device says yes to their code"
+
+# first let in second. By code: fifth, which let in sixth. By root: seventh.
+restart; claim=$(code)
+expect 200 "claim" as fifth claim "{\"code\":\"$claim\",\"name\":\"Fifth\"}"
+join sixth Sixth; expect 200 "yes" as fifth joins/$shown/approve "{}"; joined sixth >/dev/null
+join seventh Seventh
+erf-devices | grep -q "^${shown:0:3} ${shown:3}  Seventh$" || fail "erf-devices does not show who asks: $(erf-devices)"
+erf-devices approve "${shown:0:3}" "${shown:3}"; joined seventh >/dev/null
+independent() { as $1 devices >/dev/null; body "map(select(.canApprove).name) | sort | join(\" \")"; }
+[ "$(independent first)" = "Fifth Seventh Sixth" ] || fail "for first: $(independent first)"
+[ "$(independent second)" = "Fifth Seventh Sixth" ] || fail "for second: $(independent second)"
+[ "$(independent sixth)" = "First Second Seventh" ] || fail "for sixth: $(independent sixth)"
+[ "$(independent seventh)" = "Fifth First Second Sixth" ] || fail "for seventh: $(independent seventh)"
+restart; join eighth Eighth; echo no | erf-devices approve >/dev/null
+[ "$(joined eighth)" = refused ] || fail "a no by root"
+restart; join eighth Eighth; echo | erf-devices approve >/dev/null
+[ "$(joined eighth)" = waiting ] || fail "just Enter is an answer"
+echo yes | erf-devices approve >/dev/null
+[ "$(joined eighth)" = paired ] || fail "a yes by root"
+for name in Third Fifth Sixth Seventh Eighth; do
+  for id in $(erf-devices | grep " $name$" | cut -d " " -f 1); do erf-devices remove $id; done
+done
+echo "ok: root can say yes; devices that let each other in do not count as two"
 
 as first devices >/dev/null
 [ "$(body "map(.name + (.current | tostring)) | join(\" \")")" = "Firsttrue Secondfalse" ] || fail "devices: $(cat $work/body)"
@@ -91,8 +159,11 @@ expect 401 "apps right after removal" as second apps
 wait $!
 [ "$(cat $work/slow)" = 401 ] || fail "a request from before the removal returned $(cat $work/slow)"
 expect 404 "remove twice" as first devices/$second/remove "{}"
+claim=$(code); join second Second
 erf-devices remove --all
 expect 401 "apps after root removed all" as first apps
+expect 403 "a code from before root removed all" as first claim "{\"code\":\"$claim\",\"name\":\"First\"}"
+[ "$(joined second)" = refused ] || fail "still asking after root removed all"
 echo "ok: removed devices are out at once"
 
 restart
@@ -101,6 +172,8 @@ for _ in 1 2 3 4 5; do expect 403 "guessing" as guesser claim "{\"code\":\"1111-
 expect 429 "guessing too often" as guesser claim "{\"code\":\"1111-1111\",\"name\":\"Guess\"}"
 expect 429 "the right code after guessing" as guesser claim "{\"code\":\"$claim\",\"name\":\"Guess\"}"
 expect 429 "asking after guessing" as guesser join "{\"name\":\"Guess\"}"
+[ "$(log | grep -c "too many tries")" -ge 1 ] || fail "guessing is not in the log"
+! log | grep -F -e "$claim" -e "$(cat $work/second.secret)" -e "$token" || fail "a secret in the log"
 restart
 echo "ok: guessing is limited"
 rm -rf $work
@@ -125,8 +198,13 @@ local_box() {
   restart() { stop; rm -f "$dir/run/erf-dashboard/admin.sock"; start; }
   erf-devices() { bun "$dir/server/devices.ts" "$@"; }
   start
-  url=http://localhost:8016
+  url=http://localhost:8016 file=$dir/state/devices.json
+  log() { cat "$dir/log"; }
   (eval "$steps") || { tail -n 20 "$dir/log"; exit 1; }
+  address=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')")
+  [ "$(curl -s -o /dev/null -w "%{http_code}" "http://$address:8016/api/session")" = 403 ] || { echo "FAIL: the API answers the box's own address"; exit 1; }
+  [ -n "${PLAYWRIGHT:-}" ] || return 0
+  for browser in chromium webkit firefox; do restart; SERVER=$dir node "$repo/checks/16-browsers.mjs" $browser; done
 }
 
 # KEEP leaves it running, with a code to get in, to look at the UI.
@@ -143,7 +221,8 @@ echo "PASS on this Mac"
 box() { limactl shell --workdir / erf -- sudo bash -c "$prelude$(cat)"; }
 prelude='
 PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin
-url=http://localhost
+url=http://localhost file=/var/lib/erf/pairing/devices.json
+log() { journalctl -q -o cat -u erf-dashboard; }
 restart() { systemctl restart erf-dashboard; curl -s --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null $url/api/session; }
 '
 box <<<"$steps"
@@ -163,29 +242,44 @@ own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
 podman exec check-16 $busybox nc -z -w 3 $gateway 22 || fail "control: a container cannot reach the box at all"
 as_app() { setpriv --reuid 35700 --regid 35700 --clear-groups "$@"; }
 for address in $gateway $own; do
-  curl -sf -m 5 -o /dev/null http://$address/api/session || fail "control: root cannot reach the dashboard on $address"
+  # Which also shows that it can be reached there.
+  [ "$(curl -s -m 5 -o /dev/null -w "%{http_code}" http://$address/api/session)" = 403 ] || fail "the API answers the box's own address, $address"
   ! podman exec check-16 $busybox wget -q -T 5 -O - http://$address/api/session 2>/dev/null || fail "a container reaches the API on $address"
   ! as_app curl -s -m 5 -o /dev/null http://$address/api/session || fail "an app on the host's network reaches the API on $address"
 done
+rule=(nixos-fw -i podman+ -p tcp --dport 80 -j REJECT --reject-with tcp-reset)
+iptables -w -D "${rule[@]}"
+refused=$(podman exec check-16 $busybox wget -T 5 -O - http://$gateway/api/session 2>&1 || true)
+iptables -w -I "${rule[@]}"
+grep -q 403 <<<"$refused" || fail "without the firewall, a container gets: $refused"
 socket=/run/erf-dashboard/admin.sock
 curl -sf -o /dev/null --unix-socket $socket $url/api/apps || fail "control: root cannot use the socket"
 ! as_app curl -s -m 5 -o /dev/null --unix-socket $socket $url/api/apps || fail "an app uses root's socket"
-file=/var/lib/erf/pairing/devices.json
 [ -s $file ] || fail "no $file"
 ! as_app cat $file 2>/dev/null || fail "an app reads the paired devices"
 echo "ok: apps cannot pair"
 
 login=$(systemctl cat getty@tty1 | grep -o '/nix/store/[^ ]*-erf-login') || fail "the console has no login of ours"
-# console <typed>: what the terminal shows
-console() { { sleep 2; echo "$1"; sleep 5; echo; sleep 1; } | script -qc "agetty --login-program $login --issue-file /etc/issue - linux" /dev/null; }
+running=$(systemctl show -p MainPID --value getty@tty1)
+tr '\0' ' ' < /proc/$running/cmdline | grep -qF "$login" || fail "the console on the screen still has the login from before the switch"
+# console <typed>...: what the terminal shows
+console() { { sleep 2; for typed; do printf "$typed"; sleep 5; done; } | script -qc "agetty --login-program $login --issue-file /etc/issue - linux" /dev/null; }
 pattern='[0-9A-Z]{4}-[0-9A-Z]{4}'
 grep -q "type code and press Enter" /etc/issue || fail "the console does not say how to get a code"
-shown=$(console code)
+shown=$(console "code\n" "\n")
 claim=$(grep -oE $pattern <<<"${shown#*login: }" | head -n 1) || fail "no code on the console: $shown"
 ! grep -qE $pattern <<<"${shown%%login: *}" || fail "a code before anyone asked"
 [[ ${shown##*"$claim"} == *$'\e[3J'* ]] || fail "the code stays on the screen"
 curl -sf -o /dev/null -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"name\":\"Console\"}" $url/api/claim || fail "the console's code does not work"
-[[ $(console admin) == *Password:* ]] || fail "others cannot log in on the console anymore"
-echo "ok: a code from the console, only when asked for"
+[[ $(console "admin\n" "\n") == *Password:* ]] || fail "others cannot log in on the console anymore"
+[[ $(console "code\n" "\003") =~ $pattern.*\[3J ]] || fail "the code stays on the screen after Ctrl-C"
+restart
+curl -sf -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d '{"name":"Asking"}' $url/api/join > /tmp/check-16
+shown=$(console "approve\n" "yes\n" "\n")
+code=$(jq -r .code /tmp/check-16)
+[[ $shown == *"${code:0:3} ${code:3}"* ]] || fail "the console does not show the code of who asks: $shown"
+curl -sf -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "$(jq '{ secret }' /tmp/check-16)" $url/api/join/status | grep -q paired || fail "a yes on the console does not let a device in"
+rm /tmp/check-16
+echo "ok: a code and a yes from the console, only when asked for"
 EOF
 echo PASS

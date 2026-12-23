@@ -15,11 +15,11 @@ async function answer<T>(res: Response): Promise<T> {
 
 export const get = <T,>(path: string) => fetch(`/api/${path}`).then(answer<T>)
 
-export const post = (path: string, body: Record<string, string> = {}) =>
+export const post = <T,>(path: string, body: Record<string, string> = {}) =>
   fetch(`/api/${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-erf": "1" },
     body: JSON.stringify(body),
-  }).then(answer<unknown>)
+  }).then(answer<T>)
 
 export const formatCode = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`

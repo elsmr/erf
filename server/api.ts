@@ -13,12 +13,15 @@ import {
   ask,
   claim,
   deviceOf,
+  isFromBox,
   joinRequests,
+  joinStatus,
   listDevices,
   newClaimCode,
   parseName,
   Refused,
   remove,
+  removeAll,
   rename,
   sessionOf,
 } from "./pairing.ts";
@@ -306,32 +309,42 @@ const isFromDashboard = (request: Request, url: URL) =>
 
 type Client = { isAdmin: true } | { isAdmin: false; address: string };
 
+/** The first one wins: a device that got in just now needs that cookie, not a new one for who it was. */
 const withCookie = (response: Response, cookie: string | undefined) => {
-  if (cookie) response.headers.set("set-cookie", cookie);
+  if (cookie && !response.headers.has("set-cookie")) response.headers.set("set-cookie", cookie);
   return response;
 };
 
 async function api(request: Request, url: URL, client: Client): Promise<Response> {
-  const { method } = request;
+  if (!client.isAdmin && isFromBox(client.address)) return json({ error: "not allowed" }, 403);
   // Before looking at who is asking: a device could otherwise send its last bytes after it was removed.
-  const sent: unknown = method === "POST" ? await request.json().catch(() => null) : null;
+  const sent: unknown = request.method === "POST" ? await request.json().catch(() => null) : null;
   const body = (typeof sent === "object" && sent !== null ? sent : {}) as Record<string, unknown>;
 
-  const device = deviceOf(request);
-  const isAllowed = client.isAdmin || device !== undefined;
-  const isPairing = ["/api/session", "/api/claim", "/api/join"].includes(url.pathname);
-  if (!isAllowed && !isPairing) return json({ error: "this device is not connected" }, 401);
-
   const secure = url.protocol === "https:";
-  const [resource, id, action, ...rest] = url.pathname.split("/").slice(2);
+  const { device, cookie } = deviceOf(request, secure);
+  const isPairing = ["/api/session", "/api/claim", "/api/join", "/api/join/status"].includes(url.pathname);
+  if (!client.isAdmin && !device && !isPairing) return json({ error: "this device is not connected" }, 401);
+  return withCookie(await route(request, url, body, client, device, secure), cookie);
+}
+
+async function route(
+  request: Request,
+  url: URL,
+  body: Record<string, unknown>,
+  client: Client,
+  device: ReturnType<typeof deviceOf>["device"],
+  secure: boolean,
+): Promise<Response> {
+  const { method } = request;
   if (method === "GET" || method === "HEAD") {
     switch (url.pathname) {
-      case "/api/session": {
-        const { session, cookie } = sessionOf(request, readBox().hostName, secure);
-        return withCookie(json(session), cookie);
-      }
+      case "/api/session":
+        return json(sessionOf(device, readBox().hostName));
       case "/api/apps":
         return json(await boxInfo());
+      case "/api/joins":
+        return json(joinRequests());
       case "/api/devices":
         return json(listDevices(device));
       default:
@@ -341,19 +354,31 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   if (method !== "POST") return json({ error: "method not allowed" }, 405);
   if (!client.isAdmin && !isFromDashboard(request, url)) return json({ error: "not allowed" }, 403);
 
-  if (id === undefined) {
-    if (client.isAdmin) {
-      const hours = Number(body.hours);
-      return resource === "claim-code" && hours > 0 ? json({ code: newClaimCode(hours) }) : json({ error: "not found" }, 404);
+  if (client.isAdmin) {
+    const hours = Number(body.hours);
+    if (url.pathname === "/api/claim-code" && hours > 0) return json({ code: newClaimCode(hours) });
+    if (url.pathname === "/api/reset-devices") {
+      removeAll();
+      return json({});
     }
-    if (resource === "claim") return withCookie(json({}), claim(client.address, body.code, parseName(body.name), secure));
-    if (resource === "join") return withCookie(json({}), ask(client.address, parseName(body.name), secure));
+  } else {
+    switch (url.pathname) {
+      case "/api/claim":
+        return withCookie(json({}), claim(client.address, body.code, parseName(body.name), secure));
+      case "/api/join":
+        return json(ask(client.address, parseName(body.name)));
+      case "/api/join/status": {
+        const { status, cookie } = joinStatus(body.secret, secure);
+        return withCookie(json(status), cookie);
+      }
+    }
   }
+  const [resource, id, action, ...rest] = url.pathname.split("/").slice(2);
   if (!id || !action || rest.length > 0) return json({ error: "not found" }, 404);
   switch (`${resource}/${action}`) {
     case "joins/approve":
     case "joins/deny":
-      answer(id, action === "approve");
+      answer(id, action === "approve", device);
       return json({});
     case "devices/rename":
       rename(id, parseName(body.name));
@@ -367,6 +392,8 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
 }
 
 async function handle(request: Request, client: Client): Promise<Response> {
+  // Without a log line: anyone could fill the log with them.
+  if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);
   const url = new URL(request.url);
   const isApi = url.pathname.startsWith("/api/");
   if (!isAllowedHost(url.hostname)) return isApi ? json({ error: "not allowed" }, 403) : otherName();
@@ -395,7 +422,7 @@ declare const Bun: {
 
 const options = {
   development: false,
-  maxRequestBodySize: 4096,
+  maxRequestBodySize: 16_384,
   error(error: Error) {
     console.error(error);
     return json({ error: "internal error" }, 500);
