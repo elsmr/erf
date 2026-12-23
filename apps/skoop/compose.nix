@@ -22,6 +22,7 @@
     user = "35700:35700";
     log-driver = "journald";
     extraOptions = [
+      "--hostname=skoop"
       "--network=host"
     ];
   };

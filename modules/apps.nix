@@ -156,6 +156,9 @@ let
         {
           systemd.targets."erf-app-${id}".wantedBy = lib.optional app.running "multi-user.target";
           systemd.slices."erf-app-${id}" = { };
+          # For apps on the host's network. Podman publishes ports past this, but on IPv4 only: opened, IPv6 is refused
+          # at once instead of timing out.
+          networking.firewall.allowedTCPPorts = [ app.meta.port ];
 
           systemd.services = lib.mkMerge [
             (lib.mapAttrs (_: _: {

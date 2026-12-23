@@ -11,9 +11,9 @@
   services.lima.enable = true;
   # lima-init adds the login user imperatively at boot.
   users.mutableUsers = true;
-  security.sudo.wheelNeedsPassword = false;
   nix.settings.trusted-users = [ "@wheel" ];
-  services.openssh.enable = true;
+  # lima-init makes it root-only for its own user's key; sshd reads the admin's as the admin.
+  systemd.tmpfiles.rules = [ "z /etc/ssh/authorized_keys.d 0755 root root" ];
 
   # The image comes with GRUB; real boxes use systemd-boot.
   boot.loader.systemd-boot.enable = true;

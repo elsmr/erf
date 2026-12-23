@@ -65,7 +65,10 @@
         modules = [
           self.nixosModules.default
           ./templates/box/host.nix
-          { erf.stateFile = ./templates/box/state.json; }
+          {
+            erf.stateFile = ./templates/box/state.json;
+            erf.admin.authorizedKeys = [ "ssh-ed25519 AAAA example" ];
+          }
         ];
       };
     };

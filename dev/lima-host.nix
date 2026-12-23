@@ -3,6 +3,7 @@
   imports = [ erf.nixosModules.lima ];
 
   networking.hostName = "erf";
+  erf.admin.authorizedKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFTfrmoPUlu9P8I5vviYOO3zHn4oYn3CCgXWgHePILI6 erf-admin" ];
   nixpkgs.hostPlatform = "aarch64-linux";
 
   # lima-init writes this to /etc/fstab at boot; NixOS regenerates fstab on switch and would unmount it.
