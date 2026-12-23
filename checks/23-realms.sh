@@ -48,10 +48,19 @@ app() {
 platform() {
   settled
   nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: $1" || true
-  nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "switch: $1"; }
+  nixos-rebuild switch $([ -d /boot/EFI/systemd ] || echo --install-bootloader) --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "switch: $1"; }
 }
 '
-box() { limactl shell --workdir /var/tmp "$vm" -- sudo bash -c "$lib$(cat)"; }
+vm() { limactl shell --workdir /var/tmp "$vm" -- sudo "$@"; }
+now() { vm bash -c "$lib$(cat)"; }
+# On its own in the box, so that it survives losing the connection.
+box() {
+  { echo "$lib"; cat; } | vm sh -c 'rm -f /tmp/box.rc; cat > /tmp/box.sh
+    systemd-run -q --collect --setenv=PATH="$PATH" --setenv=HOME=/root -p StandardOutput=truncate:/tmp/box.log -p StandardError=append:/tmp/box.log sh -c "bash /tmp/box.sh; echo \$? > /tmp/box.rc"'
+  until rc=$(vm cat /tmp/box.rc 2>/dev/null) && [ -n "$rc" ]; do sleep 2; done
+  vm cat /tmp/box.log
+  return "$rc"
+}
 wants() { [[ " $sections " == *" $1 "* ]]; }
 power_cut() { limactl stop -f "$vm" >/dev/null 2>&1; limactl start --tty=false "$vm" >/dev/null 2>&1; }
 
@@ -75,9 +84,10 @@ git add -A
 if [ ! -e /dev/disk/by-partlabel/disk-data-data ]; then
   $(nix build --no-link --print-out-paths /etc/nixos#nixosConfigurations.box.config.system.build.formatScript) >/dev/null
   udevadm settle
+fi
+if [ ! -d /boot/EFI/systemd ]; then
   # The image's GRUB, whose kernels leave no room for a second one on the small ESP.
   rm -rf /boot/grub /boot/kernels /boot/EFI /boot/loader
-  export NIXOS_INSTALL_BOOTLOADER=1
 fi
 
 # On a compose network, may talk to nobody.
@@ -117,24 +127,22 @@ services:
     command: ["httpd", "-f", "-p", "9993", "-h", "/etc"]
     ports: ["9993:9993"]
 YML
+systemctl is-active -q docker-registry || platform "first switch, for the registry"
 if [ ! -e /var/lib/check-cut ]; then
-  systemctl start docker-registry 2>/dev/null && {
-    skopeo copy -q --dest-tls-verify=false docker://$(sed -n 's/.*image: \(lscr.io[^:]*\):[^@]*\(@.*\)/\1\2/p' $src/apps/jackett/compose.yml) docker://localhost:5999/erf/cut:1
-    skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://localhost:5999/erf/cut:1 > /var/lib/check-cut
-  } || true
+  skopeo copy -q --dest-tls-verify=false docker://$(sed -n 's/.*image: \(lscr.io[^:]*\):[^@]*\(@.*\)/\1\2/p' $src/apps/jackett/compose.yml) docker://localhost:5999/erf/cut:1
+  skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://localhost:5999/erf/cut:1 > /tmp/cut; mv /tmp/cut /var/lib/check-cut
 fi
 # Many small files, from a registry on the box.
 app checkcut 9994 'network.allow = [ { to = "127.0.0.1"; port = 5999; } ];' <<YML
 name: checkcut
 services:
   web:
-    image: localhost:5999/erf/cut:1@$(cat /var/lib/check-cut 2>/dev/null || printf 'sha256:%064d' 0)
+    image: localhost:5999/erf/cut:1@$(cat /var/lib/check-cut)
     restart: unless-stopped
     environment: { PUID: 0, PGID: 0 }
     ports: ["9994:9117"]
 YML
 platform "setup for checks/23"
-[ -e /var/lib/check-cut ] || fail "the registry was not there yet; run this again"
 [ -s /var/lib/erf/secrets/backup ] || (umask 077; head -c 24 /dev/urandom | base64 > /var/lib/erf/secrets/backup)
 findmnt -no FSTYPE /data | grep -q btrfs || fail "/data is not btrfs"
 # Room for the others: this box has little memory.
@@ -391,7 +399,7 @@ EOF
   for moment in "during 0.2" "during 0.6" "during 1" "during 1.5" "during 2.5" "after 0" "after 0.5" "after 2" "after 6" "after 15"; do
     read -r when seconds <<<"$moment"
     id=cut$(date +%s)
-    { echo "id=$id when=$when seconds=$seconds"; cat <<'EOF'; } | box
+    { echo "id=$id when=$when seconds=$seconds"; cat <<'EOF'; } | now
 change checkcut '"enabled":false'
 request $id '{"app":"checkcut","enabled":true,"running":true}'
 downloading() { grep -q elements <<<"$(nft list set inet erf downloading)"; }
