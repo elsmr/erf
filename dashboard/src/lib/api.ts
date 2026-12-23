@@ -1,23 +1,58 @@
-/** Rejects with a message for the user. `status` is there for the answers that mean something else. */
+import { type ErrorBody, type Proof, PROOF_HEADER } from "../../../server/request.ts"
+import { en } from "@/strings"
+import { type PlainKey, sentence, t } from "./text.ts"
+
+type Extra = Pick<ErrorBody, "code" | "seconds">
+
+/** The message is a sentence for the user. `status` is there for the answers that mean something else; 0: no answer. */
 export class ApiError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  readonly code: ErrorBody["code"]
+  readonly seconds: number | undefined
+  constructor(status: number, message: string, { code, seconds }: Extra = {}) {
     super(message)
     this.status = status
+    this.code = code
+    this.seconds = seconds
   }
 }
 
-async function answer<T>(res: Response): Promise<T> {
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api/${path}`, init).catch(() => {
+    throw new ApiError(0, t("error.unreachable"))
+  })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new ApiError(res.status, body.error ?? res.statusText)
-  return body
+  if (res.ok) return body
+  const { code, error, seconds }: Partial<ErrorBody> = body
+  const known = [`error.${code}`, `trouble.${code}`].find((key): key is PlainKey => key in en)
+  throw new ApiError(res.status, known ? t(known) : error ? sentence(error) : t("error.other"), { code, seconds })
 }
 
-export const get = <T,>(path: string) => fetch(`/api/${path}`).then(answer<T>)
+export const get = <T,>(path: string) => call<T>(path)
 
-export const post = <T,>(path: string, body: Record<string, unknown> = {}) =>
-  fetch(`/api/${path}`, {
+/** Never in a cookie or in storage: only this page may have it. */
+const kept: { proof?: string } = {}
+export const keepProof = ({ proof }: Partial<Proof>) => {
+  kept.proof = proof
+}
+
+const send = <T,>(path: string, body: Record<string, unknown>) =>
+  call<T>(path, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-erf": "1" },
+    headers: { "content-type": "application/json", "x-erf": "1", ...(kept.proof && { [PROOF_HEADER]: kept.proof }) },
     body: JSON.stringify(body),
-  }).then(answer<T>)
+  })
+
+/** Set by AskPassword while it is on the page. Answers whether the password was right, or false when they gave up. */
+export const passwordPrompt: { ask?: () => Promise<boolean> } = {}
+
+/** Some changes take the password again. The box says which and when, so no page has to know. */
+export const post = async <T,>(path: string, body: Record<string, unknown> = {}): Promise<T> => {
+  try {
+    return await send<T>(path, body)
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || cause.code !== "password-needed" || !passwordPrompt.ask) throw cause
+    if (!(await passwordPrompt.ask())) throw new ApiError(cause.status, t("askPassword.cancelled"), { code: cause.code })
+    return send<T>(path, body)
+  }
+}

@@ -1,0 +1,415 @@
+import type { LucideIcon } from "lucide-react"
+import { type ReactNode, useCallback, useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
+import { ApiError, get } from "@/lib/api"
+import { appUrl, isHere } from "@/lib/app"
+import { DiskIcon, LogIcon, MemoryIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon } from "@/lib/icons"
+import { useLog } from "@/lib/log"
+import { useMetrics } from "@/lib/metrics"
+import { isPart, mergeChanges } from "@/lib/network"
+import { may } from "@/lib/people"
+import { go, links } from "@/lib/route"
+import { shareOfApp } from "@/lib/share"
+import { formatBytes, formatShare, t } from "@/lib/text"
+import { useDestinations } from "@/lib/traffic"
+import type { AppDetail, AppInfo, BoxInfo, Busy, MetricsRange, NetworkChange, Notice, Permission } from "../../server/request.ts"
+import { AppLog, Lines } from "./AppLog.tsx"
+import { NetworkPage, NetworkSection } from "./AppNetwork.tsx"
+import { AppTraffic, Destinations } from "./AppTraffic.tsx"
+import { AppBackupSection } from "./Backups.tsx"
+import { Charts, RangeSwitch } from "./Chart.tsx"
+import { Confirm } from "./Confirm.tsx"
+import type { Send } from "./Devices.tsx"
+import { BeforeInstalling, Installing } from "./Installing.tsx"
+import { Notices } from "./Notices.tsx"
+import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
+import { Share } from "./Share.tsx"
+
+export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => void
+
+type ActionsProps = { app: AppInfo; box: BoxInfo; act: (action: Busy["action"]) => void }
+
+function Actions({ app, box, act }: ActionsProps) {
+  const isBusy = app.busy !== null
+  const button = (action: "install" | "start" | "stop" | "restart", isMain = false) => (
+    <Button variant={isMain ? "default" : "outline"} disabled={isBusy} onClick={() => act(action)}>
+      {t(`do.${action}`)}
+    </Button>
+  )
+  if (!app.enabled) return may(box, "apps.install") && button("install", true)
+  const isDown = app.healthy === false
+  return (
+    <>
+      {app.running && !isDown && !isBusy && (
+        <Button asChild>
+          <a href={appUrl(app)}>{t("app.open")}</a>
+        </Button>
+      )}
+      {app.running && may(box, "apps.restart") && button("restart", isDown)}
+      {!app.running && may(box, "apps.run") && button("start", true)}
+      {!app.running && !may(box, "apps.run") && !isBusy && <p>{t("app.askAdmin")}</p>}
+      {app.running && may(box, "apps.run") && button("stop")}
+    </>
+  )
+}
+
+const TABS = [
+  { tab: "overview", icon: OverviewIcon, needs: ["status.read"] },
+  { tab: "log", icon: LogIcon, needs: ["apps.install"] },
+  { tab: "access", icon: TrafficIcon, needs: ["apps.install"] },
+  { tab: "settings", icon: SettingsIcon, needs: ["apps.network", "backups.manage", "settings.manage", "apps.remove"] },
+] as const satisfies { tab: string; icon: LucideIcon; needs: readonly Permission[] }[]
+type Tab = (typeof TABS)[number]["tab"]
+
+function Tabs({ id, tabs, tab }: { id: string; tabs: (typeof TABS)[number][]; tab: Tab }) {
+  if (tabs.length < 2) return null
+  return (
+    <nav aria-label={t("tab.label")} className="-mx-1 flex gap-1 overflow-x-auto border-b">
+      {tabs.map(({ tab: one, icon: Icon }) => (
+        <a
+          key={one}
+          href={links.appTab(id, one)}
+          aria-current={one === tab ? "page" : undefined}
+          className="-mb-px flex items-center gap-2 border-b-2 border-transparent px-2.5 py-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground -outline-offset-2 hover:text-foreground aria-[current]:border-foreground aria-[current]:text-foreground sm:px-3"
+        >
+          <Icon className="size-4 max-sm:hidden" aria-hidden />
+          {t(`tab.${one}`)}
+        </a>
+      ))}
+    </nav>
+  )
+}
+
+/** The newest of something, with all of it one click away. */
+function Newest({ title, href, children }: { title: string; href: string; children: ReactNode }) {
+  return (
+    <section className="min-w-0 rounded-lg border bg-card p-4">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h2 className="text-sm text-muted-foreground">{title}</h2>
+        <a href={href} className="rounded-md text-sm underline decoration-input underline-offset-3 hover:decoration-current">
+          {t("app.all")}
+        </a>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function NewestLines({ id }: { id: string }) {
+  const { page } = useLog(id, { part: "", search: "" }, true)
+  if (page === null) return null
+  return (
+    <Newest title={t("tab.log")} href={links.appTab(id, "log")}>
+      {page && (page.lines.length > 0 ? <Lines lines={page.lines.slice(-9)} isShort /> : <p className="text-sm">{t("log.empty")}</p>)}
+    </Newest>
+  )
+}
+
+function LastDestinations({ id, box }: { id: string; box: BoxInfo }) {
+  const destinations = useDestinations(id)
+  if (destinations === null) return null
+  return (
+    <Newest title={t("traffic.title")} href={links.appTab(id, "access")}>
+      {destinations &&
+        (destinations.length > 0 ? (
+          <Destinations id={id} box={box} destinations={destinations.slice(0, 4)} isShort />
+        ) : (
+          <p className="text-sm">{t("traffic.none")}</p>
+        ))}
+    </Newest>
+  )
+}
+
+type OverviewProps = {
+  id: string
+  box: BoxInfo
+  boxName: string
+  folders: NonNullable<AppDetail["folders"]>
+  range: MetricsRange
+  setRange: (range: MetricsRange) => void
+}
+
+/** Of now, on a box that keeps no history. */
+function Numbers({ app }: { app: AppInfo }) {
+  const numbers = [
+    { key: "use.processor", value: app.cpu === null ? null : formatShare(app.cpu) },
+    { key: "use.memory", value: app.memory === null ? null : formatBytes(app.memory) },
+    { key: "use.disk", value: app.disk === null ? null : formatBytes(app.disk) },
+  ] as const
+  return (
+    <dl className="flex flex-wrap gap-x-10 gap-y-4">
+      {numbers.map(({ key, value }) => (
+        <div key={key} hidden={value === null}>
+          <dt className="text-xs text-muted-foreground">{t(key)}</dt>
+          <dd className="tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function AppOverview({ id, box, boxName, folders, range, setRange }: OverviewProps) {
+  const metrics = useMetrics(`apps/${id}/metrics`, range)
+  const app = box.apps[id]
+  const disk = shareOfApp(id, box, boxName, "disk")
+  // A stopped app has none, so there is nothing to compare.
+  const memory = app?.running ? shareOfApp(id, box, boxName, "memory") : null
+  const parts = folders
+    .toSorted((a, b) => b.size - a.size)
+    .map(({ path, name, size }) => `${name ?? (path === "." ? t("use.rest") : path)} ${formatBytes(size)}`)
+  return (
+    <div className="space-y-8">
+      {metrics === null && app && <Numbers app={app} />}
+      {metrics && (
+        <div className="space-y-3">
+          <RangeSwitch range={range} setRange={setRange} />
+          <Charts metrics={metrics} range={range} icons={{ cpu: ProcessorIcon, memory: MemoryIcon, network: TrafficIcon, disk: DiskIcon }} />
+        </div>
+      )}
+      {(disk || memory) && (
+        <Section title={t("share.ofApp")}>
+          <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
+            {disk && (
+              <Share icon={DiskIcon} title={t("use.disk")} whole={disk}>
+                {parts.length > 1 && <p className="text-xs text-muted-foreground">{t("use.folders", { folders: parts.join(", ") })}</p>}
+              </Share>
+            )}
+            {memory && <Share icon={MemoryIcon} title={t("use.memory")} whole={memory} />}
+          </div>
+        </Section>
+      )}
+      {may(box, "apps.install") && (
+        <div className="grid gap-3 lg:grid-cols-2">
+          <NewestLines id={id} />
+          <LastDestinations id={id} box={box} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Fact({ name, children }: { name: string; children: React.ReactNode }) {
+  return (
+    <div className="sm:grid sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-4">
+      <dt className="text-muted-foreground">{name}</dt>
+      <dd className="font-mono [overflow-wrap:anywhere]">{children}</dd>
+    </div>
+  )
+}
+
+type Loaded = { detail?: AppDetail; status: "loading" | "done" | "failed" }
+
+function useDetail(id: string, mayLoad: boolean) {
+  const [loaded, setLoaded] = useState<Loaded>({ status: "loading" })
+  const load = useCallback(
+    () =>
+      get<AppDetail>(`apps/${id}`).then(
+        (detail) => setLoaded({ detail, status: "done" }),
+        // 404: a box that has no more to tell.
+        (cause) =>
+          setLoaded({ status: cause instanceof ApiError && cause.status === 404 ? "done" : "failed" }),
+      ),
+    [id],
+  )
+  useEffect(() => void (mayLoad && load()), [load, mayLoad])
+  return { ...loaded, load }
+}
+
+function Technical({ app, detail, status }: { app: AppInfo } & Loaded) {
+  return (
+    <details>
+      <summary className="w-fit cursor-pointer rounded-md py-2 text-sm text-muted-foreground hover:text-foreground">
+        {t("tech.title")}
+      </summary>
+      <div className="space-y-4 pt-2 text-xs">
+        <dl className="space-y-2">
+          <Fact name={t("tech.address")}>{appUrl(app)}</Fact>
+          {detail && (
+            <>
+              {detail.version && <Fact name={t("tech.version")}>{detail.version}</Fact>}
+              <Fact name={t("tech.data")}>{detail.dataDir}</Fact>
+              <Fact name={t("tech.user")}>{detail.uid}</Fact>
+              {detail.parts.map(({ name, image }) => (
+                <Fact key={name} name={name}>
+                  {image}
+                </Fact>
+              ))}
+            </>
+          )}
+        </dl>
+        {status !== "done" && (
+          <p className="text-muted-foreground" role="status">
+            {t(status === "failed" ? "tech.failed" : "loading")}
+          </p>
+        )}
+      </div>
+    </details>
+  )
+}
+
+type Props = {
+  id: string
+  app: AppInfo
+  notices: Notice[]
+  box: BoxInfo
+  boxName: string
+  act: Act
+  send: Send
+  dismiss: (id: string) => void
+  /** Chosen before installing, for when it is. */
+  change: NetworkChange
+  setChange: (change: NetworkChange) => void
+  range: MetricsRange
+  setRange: (range: MetricsRange) => void
+  /** Of its address: a tab, and what in it. */
+  tab?: string
+  part?: string
+}
+
+type SettingsProps = Pick<Props, "id" | "app" | "box" | "boxName" | "act" | "send"> & Loaded & { load: () => Promise<unknown> }
+
+function AppSettings({ id, app, box, boxName, act, send, detail, status, load }: SettingsProps) {
+  const [isRemoving, setIsRemoving] = useState(false)
+  const [isKeeping, setIsKeeping] = useState(false)
+  const names = { app: app.name, box: boxName }
+  const keep = (isKept: boolean) => void send(`apps/${id}/keep-version`, { isKept }, t("cant.keep")).finally(load)
+  return (
+    <div className="max-w-2xl space-y-10">
+      {detail?.network && <NetworkSection id={id} app={app} info={detail.network} change={{}} box={box} boxName={boxName} />}
+      {may(box, "backups.manage") && <AppBackupSection id={id} name={app.name} boxName={boxName} send={send} />}
+      {detail?.update && may(box, "settings.manage") && (
+        <Section title={t("update.title")}>
+          <Rows>
+            <li className="flex min-h-13 items-center gap-4 py-3">
+              <UpdatesIcon className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{t("update.keep")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {[
+                    detail.version && t("update.has", { version: detail.version }),
+                    detail.update.available &&
+                      t(detail.update.isKept ? "update.waiting" : "update.coming", { version: detail.update.available }),
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </p>
+              </div>
+              <Switch
+                aria-label={t("update.keep")}
+                checked={detail.update.isKept}
+                onChange={(e) => (e.target.checked ? setIsKeeping(true) : keep(false))}
+              />
+            </li>
+          </Rows>
+        </Section>
+      )}
+      <Technical app={app} detail={detail} status={status} />
+      {may(box, "apps.remove") && (
+        <Button variant="outline" disabled={app.busy !== null} onClick={() => setIsRemoving(true)}>
+          <RemoveIcon />
+          {t("app.remove", names)}
+        </Button>
+      )}
+      <Confirm
+        isOpen={isKeeping}
+        onClose={() => setIsKeeping(false)}
+        title={t("keep.title", names)}
+        text={t("keep.text", names)}
+        yes={t("keep.yes")}
+        onYes={() => keep(true)}
+      />
+      <Confirm
+        isOpen={isRemoving}
+        onClose={() => setIsRemoving(false)}
+        title={t("remove.title", names)}
+        text={app.disk === null ? t("remove.text", names) : t("remove.textSize", { ...names, size: formatBytes(app.disk) })}
+        yes={t("remove.yes")}
+        onYes={() => {
+          act(id, "remove")
+          go(links.home)
+        }}
+      />
+    </div>
+  )
+}
+
+export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, change, setChange, range, setRange, tab, part }: Props) {
+  const { detail, status, load } = useDetail(id, may(box, "apps.install"))
+  const isOnHome = isHere(app)
+  const isChanging = detail?.network?.isChanging ?? false
+  useEffect(() => {
+    if (!isChanging) return
+    const timer = setInterval(load, 1500)
+    return () => clearInterval(timer)
+  }, [isChanging, load])
+  const own = notices.filter((notice) => "app" in notice && notice.app === id)
+  const names = { app: app.name, box: boxName }
+  if (tab === "settings" && part && isPart(part) && may(box, "apps.network")) {
+    if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
+    const save = (changed: NetworkChange) => {
+      if (isOnHome) return send(`apps/${id}/network`, changed, t("cant.network", names)).finally(load)
+      setChange(mergeChanges(change, changed))
+      return Promise.resolve(true)
+    }
+    return (
+      <div className="max-w-2xl">
+        <NetworkPage key={part} id={id} app={app} info={detail.network} change={isOnHome ? {} : change} box={box} boxName={boxName} part={part} save={save} />
+      </div>
+    )
+  }
+  const tabs = TABS.filter(({ needs }) => needs.some((permission) => may(box, permission)))
+  const current = tabs.find((one) => one.tab === tab)?.tab ?? "overview"
+  const content = () => {
+    switch (current) {
+      case "log":
+        return <AppLog id={id} parts={detail?.parts.map(({ name }) => name) ?? []} />
+      case "access":
+        return <AppTraffic id={id} box={box} />
+      case "settings":
+        return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} />
+      default:
+        return <AppOverview id={id} box={box} boxName={boxName} folders={detail?.folders ?? []} range={range} setRange={setRange} />
+    }
+  }
+  return (
+    <div>
+      <Back href={links.home}>{t("nav.home")}</Back>
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5">
+          <div className="flex min-w-0 items-center gap-4">
+            <AppIcon src={app.icon} isOff={app.enabled && !app.running} className="size-16 p-2.5" />
+            <div className="min-w-0 space-y-0.5">
+              <Title>{app.name}</Title>
+              <p className="text-muted-foreground">{app.description}</p>
+              <AppState app={app} />
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Actions app={app} box={box} act={(action) => act(id, action, action === "install" ? { network: change } : {})} />
+          </div>
+        </div>
+        {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
+        {app.enabled ? (
+          <>
+            <Tabs id={id} tabs={tabs} tab={current} />
+            {content()}
+          </>
+        ) : (
+          <div className="max-w-2xl space-y-10">
+            {app.busy?.action === "install" && (
+              <Installing app={app} busy={app.busy} boxName={boxName} cancel={() => send(`apps/${id}/cancel`, {}, t("cant.cancel", names))} />
+            )}
+            {detail && app.busy?.action !== "install" && (
+              <>
+                {detail.network && <NetworkSection id={id} app={app} info={detail.network} change={change} box={box} boxName={boxName} />}
+                <BeforeInstalling detail={detail} app={app} box={box} boxName={boxName} />
+                <Technical app={app} detail={detail} status={status} />
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

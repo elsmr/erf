@@ -28,6 +28,8 @@ export const ACTIONS = {
 } satisfies Record<string, AppPatch>;
 export type Action = keyof typeof ACTIONS;
 
+export type Category = "documents" | "food" | "home" | "media" | "money" | "photos" | "tools";
+
 /** One app in `GET /api/apps`. */
 export type AppInfo = {
   name: string;
@@ -36,6 +38,12 @@ export type AppInfo = {
   /** Where it answers, on whatever name or address the dashboard was opened with. */
   port: number;
   path: string;
+  /** Who can open it; missing as long as the box only does `lan`. */
+  exposure?: Exposure;
+  /** For finding it among many. */
+  category?: Category;
+  /** Put on the box by its owner, not from the catalog: nobody looked at it for them. */
+  isOwn?: boolean;
   enabled: boolean;
   running: boolean;
   /** null while the app is not supposed to run. */
@@ -45,19 +53,305 @@ export type AppInfo = {
   /** Bytes. Disk stays after a removal, which keeps the data. */
   memory: number | null;
   disk: number | null;
-  busy: { action: Action | "restart"; queued: boolean } | null;
+  /** `POST /api/apps/<id>/delete-data`, not built yet: for good, and only of an app that is not installed. */
+  canDeleteData?: boolean;
+  busy: Busy | null;
   /** The last change, if it did not work out. `reverted`: the app is as it was before. */
-  failure: { action: Action; reason: string; reverted: boolean; time: number } | null;
+  failure: Failure | null;
 };
+export type Busy = {
+  action: Action | "restart" | "delete-data";
+  queued: boolean;
+  /** While installing or updating. Bytes, `total` null as long as it is not known. */
+  progress?: { step: "download"; done: number; total: number | null } | { step: "start" | "check" };
+  /** `POST /api/apps/<id>/cancel`, not built yet: as if it was never asked for, so no `failure`. */
+  canCancel?: boolean;
+};
+/** `reason`: English, for clients that have no words of their own for `code`. */
+export type Failure = { action: Action; code?: ReasonCode; reason: string; reverted: boolean; time: number };
+export type ReasonCode =
+  | "app-crashes"
+  | "app-doesnt-answer"
+  | "app-doesnt-stop"
+  | "box-full"
+  | "box-trouble"
+  /** The disk with the apps' data. */
+  | "disk-missing"
+  | "download-failed"
+  /** It has to be downloaded again, by stopping and starting it. */
+  | "download-missing"
+  /** The same, and that is happening now. */
+  | "downloading-again"
+  | "sign-in-missing"
+  | "sign-in-refused";
+
+/** `GET /api/apps`. Optional in here, and `code` in all of this file: server/api.ts does not send them yet. */
 export type BoxInfo = {
+  /** Of state.json's format. */
   version: number;
   hostName: string;
+  platform?: { version: string; /** Unix seconds. */ updated: number };
+  /** `address`: normally <hostName>.local, unless another device has that. `ips`: for devices that can't find names. */
+  network?: { address: string; ips: string[] };
+  /** Bytes. `disk` is where the apps keep their data. */
+  look?: Look;
+  /** Unix seconds, of the app that waits longest for one; null if not everything that should be is backed up. */
+  lastBackup?: number | null;
+  capacity?: { disk: number; diskFree: number; memory: number; memoryFree?: number };
+  /** `bootedAt`: Unix seconds. `temperature`: of the processor, in °C; null if the box can't tell. */
+  health?: { bootedAt: number; temperature: number | null };
+  notices?: Notice[];
   full: boolean;
   /** Undoing a change keeps failing; until it works, no other change is made. */
   stuck: boolean;
   /** Who is looking, as in Session; here it follows changes. Missing for root. */
   me?: Me;
   apps: Record<string, AppInfo>;
+};
+
+/**
+ * Something people should know. It is there for as long as its cause is. `bad` and `warn` need someone, `info` doesn't.
+ * What to say and which step to offer follow from `kind`.
+ */
+export type Notice = {
+  /** Another cause, or the same one again later, is another id. */
+  id: string;
+  level: "bad" | "warn" | "info";
+  /** Unix seconds; null if unknown. */
+  since: number | null;
+  /** `POST /api/notices/<id>/dismiss`, not built yet, hides it on all devices. */
+  canDismiss: boolean;
+} & (
+  | { kind: "undo-stuck" }
+  | { kind: "box-full" }
+  /** There is no backup place, and at least one app that has something to lose. */
+  | { kind: "backup-none" }
+  /** `since`: the last one. `warn` after 2 days, `bad` after 7. */
+  | { kind: "backup-late" }
+  /** Another device has the name, so the box is at `address` for now. */
+  | { kind: "address-taken"; address: string }
+  | { kind: "app-down"; app: string }
+  | ({ kind: "change-failed"; app: string } & Failure)
+);
+
+/** Who can do something about it. Others only hear that an Admin is needed. */
+export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
+  "address-taken": "network.manage",
+  "app-down": "apps.restart",
+  "backup-late": "backups.manage",
+  "backup-none": "backups.manage",
+  "box-full": "apps.remove",
+  "change-failed": "apps.run",
+  "undo-stuck": "settings.manage",
+};
+
+/** What follows from the rest of BoxInfo. One notice per app: if a change broke it, that says more than "it is down". */
+export function noticesOf({ stuck, full, apps }: Pick<BoxInfo, "stuck" | "full" | "apps">): Notice[] {
+  const ofApp = ([app, { healthy, busy, failure }]: [string, AppInfo]): Notice[] => {
+    if (busy) return [];
+    if (failure && (failure.reverted ? healthy !== false : healthy !== true)) {
+      const level = healthy === false && failure.code !== "downloading-again" ? "bad" : "info";
+      const id = `change-failed-${app}-${failure.time}`;
+      return [{ kind: "change-failed", id, level, since: failure.time, canDismiss: false, app, ...failure }];
+    }
+    if (healthy !== false) return [];
+    return [{ kind: "app-down", id: `app-down-${app}`, level: "bad", since: null, canDismiss: false, app }];
+  };
+  const ofBox: Notice[] = [
+    ...(stuck ? [{ kind: "undo-stuck", id: "undo-stuck", level: "warn", since: null, canDismiss: false } as const] : []),
+    ...(full ? [{ kind: "box-full", id: "box-full", level: "bad", since: null, canDismiss: false } as const] : []),
+  ];
+  const urgency = ["bad", "warn", "info"];
+  return [...ofBox, ...Object.entries(apps).flatMap(ofApp)].sort(
+    (a, b) => urgency.indexOf(a.level) - urgency.indexOf(b.level),
+  );
+}
+
+/** `GET /api/apps/<id>`, not built yet: what only the app's own page shows, for people who want to know how it is put together. */
+export type AppDetail = {
+  version?: string;
+  /** Bytes to download before it can start; 0 when that is done. */
+  download?: number;
+  /** Without it, the box does not limit what this app reaches, so the page promises nothing. */
+  network?: AppNetworkInfo;
+  /** What its data consists of. `name`: for people, from the catalog; null for what has none. "." is the rest. */
+  folders?: { path: string; name: string | null; size: number }[];
+  dataDir: string;
+  uid: number;
+  /** The containers it consists of. `image` as in compose.yml, with its digest. */
+  parts: { name: string; image: string }[];
+  /**
+   * `available`: a newer version than the one it has. `isKept`: it gets no updates, also no security fixes; changed with
+   * `POST /api/apps/<id>/keep-version` `{ isKept }`, not built yet.
+   */
+  update?: { available: string | null; isKept: boolean };
+};
+
+// --- what happened ---
+
+export const RANGES = ["hour", "day", "week"] as const;
+export type MetricsRange = (typeof RANGES)[number];
+/**
+ * `GET /api/metrics?range=day` for the box, `GET /api/apps/<id>/metrics?range=day` for one app; not built yet. Every list
+ * has one value per `step` seconds, the first of them for `from` (Unix seconds), the last for now. A value is the average
+ * over its step, and null where there is none: the box or the app was off.
+ */
+export type Metrics = {
+  from: number;
+  step: number;
+  /** Share of the whole box, 0-1. */
+  cpu: (number | null)[];
+  /** Bytes. */
+  memory: (number | null)[];
+  /** Bytes per second. */
+  received: (number | null)[];
+  sent: (number | null)[];
+  read: (number | null)[];
+  written: (number | null)[];
+};
+
+export type LogLine = { id: string; time: number; part: string; text: string };
+/**
+ * `GET /api/apps/<id>/log`, not built yet: at most 200 lines, oldest first. Without more it is the newest ones; `?before=`
+ * and `?after=` an id give the lines around it, so following it is asking for what came after the last. `&part=` and
+ * `&search=` leave out the rest. The lines can hold secrets.
+ */
+export type LogPage = { lines: LogLine[]; hasOlder: boolean };
+
+/** Where an app connects to, or tried to. `name`: of a site, a device at home or another app; the address if it has none. */
+export type Destination = { to: "internet" | "lan" | "app"; id: string; name: string };
+/** `GET /api/apps/<id>/destinations`, not built yet: of the last 30 days, the last used first. Sizes in bytes. */
+export type Traffic = Destination & { isAllowed: boolean; times: number; last: number; sent: number; received: number };
+/**
+ * `GET /api/apps/<id>/connections`, not built yet: one by one, the newest first, paged with `?before=` an id, and only
+ * those that were stopped with `&blocked=1`. `lookup`: it asked for the address of a name, and may not have used it.
+ */
+export type Connection = Destination & {
+  key: string;
+  time: number;
+  kind: "lookup" | "connection";
+  address: string | null;
+  port: number | null;
+  isAllowed: boolean;
+};
+export type ConnectionPage = { connections: Connection[]; hasOlder: boolean };
+
+/** `lan`: on the home network. `private`: also for the owner's own devices anywhere, through a VPN. `public`: for all. */
+export type Exposure = "lan" | "private" | "public";
+/** On the home network. `id`: what the box knows it by, or an IP address that someone typed. */
+export type HomeDevice = { id: string; name: string };
+/**
+ * Who can open one app, and what it can reach; the box blocks the rest. The catalog only says what it starts with. In
+ * state.json these are `ingress` and `egress` of the app, only where they differ from the catalog, so that the catalog
+ * can still improve the rest. On screen they are "Who can open it" and "What it can reach", never by these names.
+ */
+export type AppNetwork = {
+  ingress: { from: Exposure };
+  egress: Egress;
+};
+export type Egress = {
+  /** `names` also counts for what is below them: example.com for www.example.com. Kept when `mode` is another one. */
+  internet: { mode: "none" | "listed" | "open"; names: string[] };
+  /** Other devices at home, not the box itself. */
+  lan: { mode: "none" | "listed" | "all"; devices: HomeDevice[] };
+  /** Ids of apps it may use, each only on the port that app answers on. Not the other way around. */
+  apps: string[];
+};
+/**
+ * `POST /api/apps/<id>/network`: only what changes, each part as a whole; null puts one back to the catalog's. An install
+ * takes the same as `{ network }`. Goes through erf-apply, and into the history. Whatever makes an app `public` that was not,
+ * also putting back the catalog's or an install, needs `apps.public` as well.
+ */
+export type NetworkChange = {
+  ingress?: AppNetwork["ingress"] | null;
+  egress?: { [Part in keyof Egress]?: Egress[Part] | null };
+};
+/** Why the catalog lets it reach something, or offers to: "Subtitles". `isNeeded`: it does not work without. */
+export type NetworkHint = { name: string; isNeeded: boolean } & (
+  /** No names: anywhere, for an app that can't say beforehand. */
+  | { to: "internet"; names: string[] }
+  | { to: "lan" }
+  | { to: "app"; app: string }
+);
+/** What the box stopped in the last 30 days. `name`: an address on the internet, or of a device at home. */
+export type Blocked = { to: "internet" | "lan"; name: string; id: string; times: number; last: number };
+export type AppNetworkInfo = {
+  /** As chosen, also while that is still being applied. */
+  now: AppNetwork;
+  standard: AppNetwork;
+  isChanging: boolean;
+  hints: NetworkHint[];
+  blocked: Blocked[];
+  /** What this box can do; `private` takes a VPN, `public` a tunnel. */
+  exposures: Exposure[];
+  /** Where it answers from outside, null when it does not. */
+  link: string | null;
+};
+/** A name for `egress.internet.names`, in small letters. */
+export const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/** Every answer that is not 2xx. `seconds`: how long to wait, with `wait`. `error`: English, for clients that have no words of their own for `code`. */
+export type ErrorBody = { error: string; code?: ErrorCode | BackupErrorCode; seconds?: number };
+export type ErrorCode =
+  | "access-ended"
+  | "address-in-use"
+  | "address-invalid"
+  | "app-not-installed"
+  | "app-not-running"
+  | "code-refused"
+  | "device-gone"
+  | "last-admin"
+  | "name-invalid"
+  | "name-taken"
+  | "password-long"
+  /** Changing people takes the password again: ask for it, `POST /api/password/confirm`, then the same request once more. */
+  | "password-needed"
+  | "password-short"
+  | "too-many-changes"
+  | "wait"
+  | "wifi-name-invalid"
+  | "wifi-password-invalid"
+  | "wrong-password";
+
+/**
+ * `POST /api/look` changes any of these. `name`: what the box is called on screen, null for its host name. `color`: as
+ * "#0b5cad", null for the theme's own. What it does to the page is in /theme.css; see look.ts. Light or dark is up to each
+ * browser, and never sent.
+ */
+export type Look = { name: string | null; color: string | null };
+
+/**
+ * `POST /api/network/rename` `{ hostName }`, not built yet: 202, or `address-in-use`. The old address stops working, and
+ * people have to sign in again on every device: a browser knows the box by its address.
+ */
+export const HOST_NAME = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
+
+/** `GET /api/network/devices`, not built yet: what the box sees on the home network. */
+export type SeenDevice = HomeDevice & { ip: string };
+
+/** One in `GET /api/wifi`. */
+export type WifiNetwork = {
+  name: string;
+  /** The box has its password, or it needs none. */
+  known: boolean;
+  /** 1 to 4 bars, null when out of reach. */
+  signal: number | null;
+  /** Needs a password. */
+  secured: boolean;
+  /** It turned the box away, most likely for a wrong password. */
+  refused: boolean;
+};
+/**
+ * `GET /api/wifi`; null on a box without a Wi-Fi card. `POST /api/wifi/add` `{ name, password }` saves a network, which
+ * says nothing about whether it works; `POST /api/wifi/forget` `{ name, evenIfConnected? }`.
+ */
+export type WifiInfo = {
+  /** Connected by cable, which goes before Wi-Fi. */
+  cable: boolean;
+  /** The name of the network the box is on, null while it is on none. */
+  connected: string | null;
+  /** Known ones first, then by signal. */
+  networks: WifiNetwork[];
 };
 
 // --- people ---
@@ -146,21 +440,8 @@ export type ConfirmPassword = { password: string };
  */
 export type Proof = { proof: string; seconds: number };
 export const PROOF_HEADER = "x-erf-proof";
-/** For a page with words of its own. `wait` comes with `seconds`. */
-export type ErrorCode =
-  | "access-ended"
-  | "code-refused"
-  | "last-admin"
-  | "name-invalid"
-  | "name-taken"
-  | "password-long"
-  | "password-needed"
-  | "password-short"
-  | "wait"
-  | "wrong-password";
-
-/** `GET /api/session`, the one thing anyone can see. */
-export type Session = { hostName: string } & (
+/** `GET /api/session`, the one thing anyone can see. `name`: of Look. */
+export type Session = { hostName: string; name?: string | null } & (
   /** `me`: missing for root. */
   | { state: "signed-in"; me?: Me }
   /** `isNew`: nobody is on it yet, so it takes a claim code. */
@@ -183,6 +464,115 @@ export type DeviceInfo = {
   current: boolean;
   canChange: boolean;
 };
+
+export type BackupPolicy = "required" | "optional" | "none";
+export type BackupTrouble =
+  | "no-place"
+  | "never"
+  | "old"
+  | "off"
+  | "partly-off"
+  | "waiting"
+  | "shrunk"
+  | "box-full"
+  | "app-stuck"
+  | "sign-in-missing"
+  | "sign-in-refused"
+  | "unreachable"
+  | "unplugged"
+  | "disk-broken"
+  | "full"
+  | "other-host"
+  | "gone"
+  | "wrong-code"
+  | "damaged"
+  | "busy"
+  | "incomplete"
+  | "unknown";
+/** `text` is for the user, in English; `code` is for showing it another way. */
+export type BackupWarning = { code: BackupTrouble; text: string };
+/** One that can be restored. `time`: Unix seconds. `size`: bytes. */
+export type Backup = { place: string; id: string; time: number; size: number };
+/** Where a place is, without how to sign in. */
+export type BackupPlace =
+  | { kind: "ssh"; host: string; port: number; user: string; path: string }
+  /** `endpoint`: https://<host>. */
+  | { kind: "s3"; endpoint: string; bucket: string }
+  /** `disk`: the UUID of a filesystem on it. The rest only in answers, once the box has seen the disk. */
+  | { kind: "disk"; disk: string; label?: string | null; model?: string | null };
+/** One in `GET /api/backups/disks`. */
+export type BackupDisk = { disk: string; label: string | null; model: string | null; size: number };
+/** `code` next to `error`, when a request about a backup place is refused. */
+export type BackupErrorCode =
+  | "place-name-invalid"
+  | "place-address-invalid"
+  | "place-bucket-invalid"
+  | "place-disk-invalid"
+  | "place-sign-in-empty"
+  | "place-sign-in-too-long"
+  /** A PuTTY key; it has to be exported as an OpenSSH key. */
+  | "place-key-format"
+  | "place-gone"
+  | "place-busy"
+  | "no-place";
+export type BackupState = {
+  /** Newest first. */
+  backups: Backup[];
+  warning: BackupWarning | null;
+};
+/** `GET /api/backups`. Times are Unix seconds, sizes bytes. */
+export type BackupInfo = {
+  /** The recovery code can be shown and replaced here: see RecoverySheet below. Not built yet. */
+  canShowCode?: boolean;
+  running: boolean;
+  next: number | null;
+  /** When the recovery sheet was last shown to someone; null if never with the recovery code there is now. */
+  sheetShown: number | null;
+  /** `checked`: when the backups there were last read back and found intact. `used`: space taken there. */
+  places: Record<
+    string,
+    {
+      kind: "ssh" | "s3" | "disk";
+      place: BackupPlace | null;
+      /** From host.nix, not chosen on the box. */
+      preset: boolean;
+      warning: BackupWarning | null;
+      checked: number | null;
+      used: number | null;
+    }
+  >;
+  /**
+   * The last time someone added, changed or removed a place. `time`: when it got to this state. `fingerprint`: of
+   * the SSH server that answered, also when that is not the one from before (`other-host`); its owner can say what it is.
+   */
+  setup: {
+    name: string;
+    time: number;
+    state: "checking" | "saving" | "done" | "failed";
+    fingerprint: string | null;
+    warning: BackupWarning | null;
+  } | null;
+  /** The box itself: its settings, secrets and which apps it has. */
+  config: BackupState;
+  /** Apps that are installed or left data behind. */
+  apps: Record<
+    string,
+    BackupState & {
+      /** "." is everything that has no line of its own. `name`: null for that one. `size`: as of the last night. */
+      folders: Record<string, { name: string | null; policy: BackupPolicy; on: boolean; size: number | null }>;
+      /** The box was restored, but not this app's data yet. Starting the app means starting empty. */
+      waiting: boolean;
+      /** A changed choice of folders is being saved. */
+      busy: boolean;
+    }
+  >;
+};
+
+/**
+ * `POST /api/backup-code/show`, and `/replace`, which makes a new code first; not built yet. Both need `backups.code`, and
+ * go into the history with who did it. `places`: as restic writes them.
+ */
+export type RecoverySheet = { code: string; places: string[] };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 

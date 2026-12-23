@@ -1,0 +1,721 @@
+// A made-up box for `pnpm dev`, answering as server/request.ts says. Changes last until the dev server stops.
+// Another situation: open /?mock=<name of a scenario>; with anything after a dot, as in fine.2, it is a fresh one.
+
+import {
+  type Action,
+  ACTIONS,
+  type AppDetail,
+  type AppInfo,
+  type AppNetwork,
+  type AppNetworkInfo,
+  type BackupDisk,
+  type BackupInfo,
+  type BackupPlace,
+  type BoxInfo,
+  type CodeInfo,
+  type DeviceInfo,
+  type Exposure,
+  type Invite,
+  type Look,
+  type MetricsRange,
+  type Me,
+  type NetworkChange,
+  type NetworkHint,
+  type NewPerson,
+  type Notice,
+  MIN_PASSWORD,
+  noticesOf,
+  type Permission,
+  type PersonInfo,
+  type Proof,
+  permissionsOf,
+  type SeenDevice,
+  type Session,
+  type WifiInfo,
+} from "../../server/request.ts"
+import { themeCss } from "../../server/look.ts"
+import { connections, destinations, log, metrics } from "./history.ts"
+import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
+
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; proof?: Proof & { until: number }; isDown?: true; isOld?: true }
+
+const GB = 1024 ** 3
+const now = () => Math.floor(Date.now() / 1000)
+const ago = (hours: number) => now() - hours * 3600
+
+const app = (name: string, description: string, port: number, rest: Partial<AppInfo> = {}): AppInfo => ({
+  name,
+  description,
+  icon: `apps/${name.toLowerCase()}/icon.svg`,
+  port,
+  path: "/",
+  enabled: true,
+  running: true,
+  healthy: true,
+  cpu: 0.004,
+  memory: 0.2 * GB,
+  disk: 1.1 * GB,
+  busy: null,
+  failure: null,
+  ...rest,
+})
+const off = { running: false, healthy: null, cpu: null, memory: null }
+const available = { ...off, enabled: false, disk: null }
+
+const apps = {
+  immich: app("Immich", "Photos and videos from your phones", 2283, { cpu: 0.03, memory: 1.2 * GB, disk: 214 * GB }),
+  mealie: app("Mealie", "Recipes and shopping lists", 9925),
+  paperless: app("Paperless", "Scanned letters and invoices", 8000, { cpu: 0.01, memory: 0.6 * GB, disk: 6.4 * GB }),
+  audiobookshelf: app("Audiobookshelf", "Audiobooks and podcasts", 13378, { disk: 88 * GB }),
+  actual: app("Actual", "The household budget", 5006, { memory: 0.09 * GB, disk: 0.04 * GB }),
+  skoop: app("Skoop", "Movies and shows", 5700, { ...off, disk: 96 * GB }),
+  jackett: app("Jackett", "Searches torrent sites for Skoop", 9117, { ...available, icon: "apps/jackett/icon.png", category: "media" }),
+  jellyfin: app("Jellyfin", "Your own films and series, on every screen", 8096, { ...available, category: "media" }),
+  navidrome: app("Navidrome", "Your music", 4533, { ...available, disk: 2.1 * GB, category: "media", canDeleteData: true }),
+  vaultwarden: app("Vaultwarden", "Passwords, on every phone and computer", 8222, { ...available, category: "tools" }),
+  nextcloud: app("Nextcloud", "Files, calendars and contacts", 8443, { ...available, category: "documents" }),
+  syncthing: app("Syncthing", "The same folders on all your computers", 8384, { ...available, category: "documents" }),
+  freshrss: app("FreshRSS", "News from sites you follow", 8081, { ...available, category: "tools" }),
+  grocy: app("Grocy", "What is in the house, and what is almost finished", 9283, { ...available, category: "food" }),
+  photoframe: app("Photo frame", "Shows our photos on the old tablet", 8090, { ...available, isOwn: true, category: "photos" }),
+} satisfies Record<string, AppInfo>
+
+const box: BoxInfo = {
+  version: 1,
+  hostName: "maple",
+  network: { address: "maple.local", ips: ["192.168.1.24"] },
+  look: { name: null, color: null },
+  platform: { version: "26.12", updated: ago(72) },
+  capacity: { disk: 930 * GB, diskFree: 518 * GB, memory: 16 * GB, memoryFree: 11 * GB },
+  health: { bootedAt: ago(24 * 12), temperature: 48 },
+  full: false,
+  stuck: false,
+  apps,
+}
+const failed = { action: "install", code: "download-failed", reason: "couldn't download the app", reverted: true } as const
+
+const night = (daysAgo: number) => Math.floor(new Date().setHours(3, 12, 0, 0) / 1000) - daysAgo * 24 * 3600
+type AppBackup = BackupInfo["apps"][string]
+const made = (size: number, daysAgo: number) =>
+  Array.from({ length: 7 }, (_, i) => ({ place: "offsite", id: `${daysAgo + i}a7c`, time: night(daysAgo + i), size }))
+const everything = (size: number) => ({ ".": { name: null, policy: "required", on: true, size } }) as const
+const backedUp = (size: number, folders: AppBackup["folders"] = everything(size)): AppBackup => ({
+  backups: made(size, 0),
+  warning: null,
+  folders,
+  waiting: false,
+  busy: false,
+})
+const storageBox = { kind: "ssh", host: "u123456.your-storagebox.de", port: 23, user: "u123456-sub1", path: "backups/maple" } as const
+const backups: BackupInfo = {
+  canShowCode: true,
+  running: false,
+  next: night(-1),
+  sheetShown: ago(24 * 20),
+  places: {
+    offsite: { kind: "ssh", place: storageBox, preset: true, warning: null, checked: night(3), used: 226 * GB },
+  },
+  setup: null,
+  config: { backups: [{ place: "offsite", id: "c1", time: ago(5), size: 0.002 * GB }], warning: null },
+  apps: {
+    immich: backedUp(212 * GB, {
+      upload: { name: "Photos and videos", policy: "required", on: true, size: 212 * GB },
+      thumbs: { name: "Small previews", policy: "none", on: false, size: 1.8 * GB },
+      ".": { name: null, policy: "required", on: true, size: 0.2 * GB },
+    }),
+    mealie: backedUp(1.1 * GB),
+    paperless: backedUp(6.4 * GB),
+    audiobookshelf: backedUp(0.2 * GB, {
+      books: { name: "The books", policy: "optional", on: false, size: 88 * GB },
+      ".": { name: null, policy: "required", on: true, size: 0.2 * GB },
+    }),
+    actual: backedUp(0.04 * GB),
+    skoop: backedUp(0.01 * GB, {
+      media: { name: "Movies and shows", policy: "optional", on: false, size: 96 * GB },
+      ".": { name: null, policy: "required", on: true, size: 0.01 * GB },
+    }),
+  },
+}
+const noBackups: BackupInfo = {
+  ...backups,
+  sheetShown: null,
+  places: {},
+  config: { backups: [], warning: { code: "no-place", text: "not backed up: there is no backup place yet" } },
+  apps: Object.fromEntries(
+    Object.entries(backups.apps).map(([id, app]) => [id, { ...app, backups: [], warning: { code: "no-place", text: "" } }]),
+  ),
+}
+const lateBackups: BackupInfo = {
+  ...backups,
+  sheetShown: null,
+  places: {
+    offsite: { ...backups.places.offsite!, warning: { code: "sign-in-refused", text: "the sign-in to the backup place does not work" } },
+  },
+  apps: Object.fromEntries(
+    Object.entries(backups.apps).map(([id, app]) => [
+      id,
+      { ...app, backups: made(app.backups[0]!.size, 3), warning: { code: "old", text: "last backed up 3 days ago" } },
+    ]),
+  ),
+}
+
+const near = { known: false, secured: true, refused: false }
+const wifi: WifiInfo = {
+  cable: true,
+  connected: null,
+  networks: [
+    { ...near, name: "Janssens", known: true, signal: 4 },
+    { ...near, name: "Janssens-Garden", known: true, signal: null },
+    { ...near, name: "FRITZ!Box 7590", signal: 3 },
+    { ...near, name: "Proximus-Home-8A21", signal: 2 },
+    { ...near, name: "Café <b>Zwaan</b>", signal: 1, secured: false },
+  ],
+}
+
+const fine: Scenario = {
+  session: { state: "signed-in", hostName: "maple" },
+  box,
+  devices: [
+    { id: "a1", name: "Noor’s phone", added: ago(24 * 20), used: now(), current: true, person: "p1", personName: "Noor", canChange: true },
+    { id: "b2", name: "Mum’s phone", added: ago(24 * 20), used: ago(1), current: false, person: "p2", personName: "Mum", canChange: true },
+    { id: "c3", name: "Windows computer", added: ago(24 * 12), used: ago(24 * 9), current: false, person: "p1", personName: "Noor", canChange: true },
+  ],
+  dismissed: [],
+  backups,
+  wifi,
+  networks: {},
+  kept: [],
+  exposures: ["lan", "private", "public"],
+  people: [
+    { id: "p1", name: "Noor", role: "admin", expiresAt: null, isMe: true, hasPassword: true, invite: null },
+    { id: "p2", name: "Mum", role: "member", expiresAt: null, isMe: false, hasPassword: true, invite: null },
+    { id: "p3", name: "Sam", role: "admin", expiresAt: ago(-24 * 5), isMe: false, hasPassword: true, invite: null },
+    { id: "p4", name: "Lucas", role: "member", expiresAt: ago(24 * 12), isMe: false, hasPassword: true, invite: null },
+    { id: "p5", name: "Zoë", role: "member", expiresAt: null, isMe: false, hasPassword: false, invite: ago(-24 * 6) },
+  ],
+}
+const attention: Scenario = {
+  ...fine,
+  backups: lateBackups,
+  box: {
+    ...box,
+    full: true,
+    stuck: true,
+    capacity: { disk: 930 * GB, diskFree: 20 * GB, memory: 16 * GB },
+    apps: {
+      ...apps,
+      paperless: { ...apps.paperless, healthy: false },
+      mealie: {
+        ...apps.mealie,
+        healthy: false,
+        failure: { action: "start", code: "app-crashes", reason: "the app keeps crashing", reverted: false, time: ago(1) },
+      },
+      actual: { ...apps.actual, busy: { action: "restart", queued: false } },
+      jellyfin: { ...apps.jellyfin, failure: { ...failed, time: ago(2) } },
+      vaultwarden: { ...apps.vaultwarden, busy: { action: "install", queued: false, progress: { step: "download", done: 0.2 * GB, total: 0.4 * GB }, canCancel: true } },
+      long: app(
+        "Grandma’s genealogy and family history archive",
+        "Everything we know about the family since 1780, with letters, maps, church records and a tree to click through",
+        8085,
+      ),
+    },
+  },
+}
+const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, ...oldBox } = attention.box
+const oldApp = ({ category: _category, isOwn: _isOwn, canDeleteData: _canDeleteData, busy, ...rest }: AppInfo): AppInfo => ({
+  ...rest,
+  busy: busy && { action: busy.action, queued: busy.queued },
+})
+const oldApps = Object.fromEntries(Object.entries(oldBox.apps).map(([id, app]) => [id, oldApp(app)]))
+const NOTHING: AppNetwork = {
+  ingress: { from: "lan" },
+  egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] },
+}
+const listed = (...names: string[]) => ({ ...NOTHING.egress, internet: { mode: "listed" as const, names } })
+const STANDARD: Record<string, AppNetwork> = {
+  immich: { ...NOTHING, egress: listed("tiles.immich.cloud", "huggingface.co") },
+  jellyfin: { ...NOTHING, egress: listed("themoviedb.org", "fanart.tv") },
+  jackett: { ...NOTHING, egress: { ...NOTHING.egress, internet: { mode: "open", names: [] } } },
+  skoop: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: ["jackett"] } },
+}
+const asMember = (people: PersonInfo[]) => people.map((person) => ({ ...person, isMe: person.role === "member" && person.name === "Mum" }))
+const SCENARIOS: Record<string, Scenario> = {
+  fine,
+  attention,
+  first: {
+    ...fine,
+    backups: { ...noBackups, apps: {} },
+    box: { ...box, apps: Object.fromEntries(Object.entries(apps).map(([id, info]) => [id, { ...info, ...available }])) },
+  },
+  empty: { ...fine, box: { ...box, apps: {} } },
+  // What the API sends as long as the contract is not built.
+  old: { ...attention, box: { ...oldBox, apps: oldApps }, isOld: true },
+  colour: { ...fine, box: { ...box, look: { name: "Casa Janssens", color: "#f2b705" } } },
+  onwifi: {
+    ...fine,
+    box: { ...box, network: { address: "maple-2.local", ips: ["192.168.1.24"] } },
+    wifi: {
+      cable: false,
+      connected: "Janssens",
+      networks: wifi.networks.map((one) => (one.name === "Janssens-Garden" ? { ...one, signal: 2, refused: true } : one)),
+    },
+  },
+  // What feat/backups sends today: everything but the code.
+  oldbackups: {
+    ...fine,
+    backups: {
+      ...lateBackups,
+      canShowCode: undefined,
+      setup: { name: "usb", time: ago(2), state: "failed", fingerprint: null, warning: { code: "unplugged", text: "the disk for backups is not plugged in" } },
+    },
+  },
+  // The helper again, on a box where someone else opened an app to everyone.
+  helperpublic: {
+    ...fine,
+    people: fine.people.map((person) => ({ ...person, isMe: person.name === "Sam" })),
+    networks: { immich: { now: { ...(STANDARD.immich ?? NOTHING), ingress: { from: "public" } }, isChanging: false } },
+  },
+  // Without a VPN or a tunnel: apps only answer at home.
+  homeonly: { ...fine, exposures: ["lan"] },
+  nowifi: { ...fine, wifi: null },
+  unsafe: { ...fine, backups: noBackups },
+  down: { ...fine, isDown: true },
+  // Nobody uses it yet: the claim code is 7K3M-9QTX.
+  new: { ...fine, session: { state: "signed-out", hostName: "maple", isNew: true }, people: [] },
+  // The password is "correct horse battery" for everyone; Zoë has an invite, ZOE2-4567.
+  signedout: { ...fine, session: { state: "signed-out", hostName: "maple", isNew: false } },
+  // The helper: an admin with an end date.
+  helper: { ...fine, people: fine.people.map((person) => ({ ...person, isMe: person.name === "Sam" })) },
+  // Seen by someone who may only use the apps; with trouble that takes an admin.
+  member: { ...fine, people: asMember(fine.people) },
+  membertrouble: { ...attention, people: asMember(attention.people) },
+  memberfirst: { ...fine, box: { ...box, apps: {} }, people: asMember(fine.people) },
+}
+
+const PASSWORD = "correct horse battery"
+/** Always the same for a name, so that it can be typed in a test: ZOE2-4567. */
+const inviteCode = (name: string) =>
+  `${name.normalize("NFD").toUpperCase().replace(/[^A-Z]/g, "").padEnd(3, "X").slice(0, 3)}2-4567`
+
+const states = new Map<string, Scenario>()
+/** Which installation of an app is the last one asked for: an earlier, cancelled one must stop. */
+const installs = new Map<string, symbol>()
+
+const json = (body: unknown, status = 200) => Response.json(body, { status })
+const HINTS: Record<string, NetworkHint[]> = {
+  immich: [
+    { to: "internet", name: "Maps for your photos", names: ["tiles.immich.cloud"], isNeeded: false },
+    { to: "internet", name: "Recognising faces and things", names: ["huggingface.co"], isNeeded: false },
+  ],
+  jellyfin: [
+    { to: "internet", name: "Film and series information", names: ["themoviedb.org", "fanart.tv"], isNeeded: true },
+    { to: "internet", name: "Subtitles", names: ["opensubtitles.com"], isNeeded: false },
+    { to: "lan", name: "Playing on TVs and speakers", isNeeded: false },
+  ],
+  jackett: [{ to: "internet", name: "Torrent sites", names: [], isNeeded: true }],
+  skoop: [
+    { to: "internet", name: "Downloading films and series", names: [], isNeeded: true },
+    { to: "lan", name: "Playing on TVs", isNeeded: false },
+    { to: "app", name: "Searching torrent sites", app: "jackett", isNeeded: true },
+  ],
+}
+const SEEN: SeenDevice[] = [
+  { id: "tv", name: "Living room TV", ip: "192.168.1.31" },
+  { id: "printer", name: "Printer", ip: "192.168.1.40" },
+  { id: "router", name: "FRITZ!Box", ip: "192.168.1.1" },
+]
+const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInfo => {
+  const standard = STANDARD[id] ?? NOTHING
+  const { now: chosen = standard, isChanging = false } = networks[id] ?? {}
+  return {
+    now: chosen,
+    standard,
+    isChanging,
+    hints: HINTS[id] ?? [],
+    blocked:
+      id === "immich"
+        ? [
+            { to: "internet", name: "api.github.com", id: "api.github.com", times: 31, last: ago(3) },
+            { to: "lan", name: "FRITZ!Box", id: "router", times: 1, last: ago(24 * 5) },
+          ]
+        : [],
+    exposures,
+    link: chosen.ingress.from === "public" ? `https://${id}-maple.example.com` : null,
+  }
+}
+const detail = (id: string): AppDetail => ({
+  version: "1.4.2",
+  // Nextcloud does not fit in the scenario of a full box.
+  download: id === "nextcloud" ? 21 * GB : 0.4 * GB,
+  ...(id === "immich" && {
+    folders: [
+      { path: "upload", name: "Photos and videos", size: 212 * GB },
+      { path: "thumbs", name: "Small previews", size: 1.8 * GB },
+      { path: ".", name: null, size: 0.2 * GB },
+    ],
+  }),
+  dataDir: `/data/apps/${id}`,
+  uid: 32000 + Object.keys(apps).indexOf(id),
+  parts: ["server", "database"].map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),
+})
+const drawnIcon = (id: string) =>
+  new Response(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="hsl(${(id.charCodeAt(0) * 47 + id.length * 31) % 360} 60% 40%)"/><text x="16" y="22" font-family="sans-serif" font-weight="600" font-size="17" text-anchor="middle" fill="#fff">${id[0]!.toUpperCase()}</text></svg>`,
+    { headers: { "content-type": "image/svg+xml" } },
+  )
+
+/** As ROUTES in server/api.ts has them, and as the contract proposes for what is not there yet. */
+function needs(method: string, resource?: string, id?: string, action?: string): Permission | null {
+  if (resource === "apps" && !id) return "status.read"
+  if (resource?.startsWith("metrics") || (resource === "apps" && action?.startsWith("metrics"))) return "status.read"
+  if (resource === "apps" && method === "GET") return "apps.install"
+  if (resource === "apps" && action === "keep-version") return "settings.manage"
+  if (resource === "apps") {
+    if (action === "network") return "apps.network"
+    if (action === "restart") return "apps.restart"
+    if (action === "start" || action === "stop") return "apps.run"
+    return action === "install" || action === "cancel" ? "apps.install" : "apps.remove"
+  }
+  const others: Record<string, Permission> = {
+    backups: "backups.manage",
+    "backup-code": "backups.code",
+    devices: "devices.own",
+    look: "settings.manage",
+    network: "network.manage",
+    notices: "settings.manage",
+    people: "people.manage",
+    wifi: "network.manage",
+  }
+  return others[resource ?? ""] ?? null
+}
+
+export function handle(method: string, url: string, referer = "", body: Record<string, unknown> = {}, proof?: unknown): Response | undefined {
+  const [area, resource, id, action] = url.slice(1).split("/")
+  if (area === "apps" && resource && !["skoop", "jackett"].includes(resource)) return drawnIcon(resource)
+  // The box's own Wi-Fi has these at "/".
+  const isSetup = area === "wifi-setup" || area === "wifi-setup-done"
+  if (isSetup) {
+    const setup = "maple-setup"
+    const text =
+      area === "wifi-setup"
+        ? pickPage("Maple", wifi.networks, resource === "problem" ? "Maple couldn’t connect to Janssens. Is the password right?" : null)
+        : connectingPage("Maple", "http://maple.local", setup, "Café <b>Zwaan</b>")
+    return new Response(text, { headers: { "content-type": "text/html; charset=utf-8" } })
+  }
+  const isTheme = /^theme\.css(\?|$)/.test(area ?? "")
+  if (area !== "api" && !isTheme) return undefined
+
+  const name = (URL.canParse(referer) && new URL(referer).searchParams.get("mock")) || "fine"
+  const state = states.get(name) ?? SCENARIOS[name.split(".")[0]!] ?? fine
+  const save = (change: Partial<Scenario>) => void states.set(name, { ...(states.get(name) ?? state), ...change })
+  const saveApp = (app: string, change: Partial<AppInfo>) => {
+    const { box } = states.get(name) ?? state
+    save({ box: { ...box, apps: { ...box.apps, [app]: { ...box.apps[app]!, ...change } } } })
+  }
+  if (isTheme) {
+    if (!state.box.look) return json({ error: "not found" }, 404)
+    return new Response(themeCss(state.box.look), { headers: { "content-type": "text/css", "cache-control": "no-store" } })
+  }
+  if (state.isDown) return json({ error: "not there" }, 502)
+
+  const person = state.people.find(({ isMe }) => isMe)
+  const me: Me = person
+    ? { id: person.id, name: person.name, role: person.role, permissions: permissionsOf(person) }
+    : { id: "", name: "", role: "", permissions: [] }
+  const needed = needs(method, resource, id, action)
+  if (needed && !me.permissions.includes(needed)) return json({ error: "You can’t do that here, but an admin can" }, 403)
+
+  if (method === "GET") {
+    const { box, isOld, dismissed } = state
+    if (resource === "session") return json({ ...state.session, name: box.look?.name, ...(state.session.state === "signed-in" && { me }) })
+    if (resource === "devices") {
+      const all = state.devices.map((device) => ({ ...device, personName: state.people.find(({ id }) => id === device.person)?.name ?? "", current: me.id === "p1" ? device.current : device.person === me.id }))
+      const isAdmins = (id: string) => state.people.find((one) => one.id === id)?.role === "admin"
+      const canChange = (id: string) => id === me.id || me.permissions.includes("people.manage") || !isAdmins(id)
+      const listed = all.map((device) => ({ ...device, canChange: canChange(device.person) }))
+      return json(listed.filter((device) => me.permissions.includes("devices.manage") || device.person === me.id) satisfies DeviceInfo[])
+    }
+    if (resource === "people") return json(state.people)
+    if (resource === "network" && id === "devices" && !isOld) return json(SEEN)
+    if (resource === "wifi" && !isOld) return json(state.wifi)
+    if (resource === "backups" && id === "disks" && !isOld) {
+      return json([{ disk: "8f1c-22", label: "Photos", model: "Samsung T7", size: 1000 * GB }] satisfies BackupDisk[])
+    }
+    if (resource === "backups" && !isOld) return json(state.backups)
+    const asked = new URL(url, "http://maple").searchParams
+    const range = (asked.get("range") ?? "day") as MetricsRange
+    if (resource?.startsWith("metrics") && !isOld) return json(metrics("box", range, box))
+    if (resource === "apps" && id && action && !isOld) {
+      const [what] = action.split("?")
+      if (what === "metrics") return json(metrics(id, range, box))
+      if (what === "log") return json(log(id, asked))
+      if (what === "destinations") return json(destinations(id))
+      if (what === "connections") return json(connections(id, asked))
+      return json({ error: "not found" }, 404)
+    }
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), network: networkOf(id, state), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
+    if (resource !== "apps" || id) return json({ error: "not found" }, 404)
+    const hasPlace = Object.keys(state.backups.places).length > 0
+    const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
+    const lastBackup = hasPlace && last > 0 && Number.isFinite(last) ? last : null
+    const isLate = lastBackup !== null && lastBackup < ago(48)
+    const backupNotices: Notice[] = [
+      ...(hasPlace || Object.keys(state.backups.apps).length === 0 ? [] : [{ kind: "backup-none", id: "backup-none", level: "warn", since: null, canDismiss: true } as const]),
+      ...(isLate ? [{ kind: "backup-late", id: "backup-late", level: "warn", since: lastBackup, canDismiss: false } as const] : []),
+    ]
+    const address = box.network?.address ?? ""
+    const isTaken = !isOld && address !== `${box.hostName}.local`
+    const known: Notice[] = [
+      ...(isTaken ? [{ kind: "address-taken", id: "address-taken", level: "warn", since: null, canDismiss: false, address } as const] : []),
+      ...noticesOf(box),
+    ]
+    const notices = [...known.filter(({ level }) => level !== "info"), ...backupNotices, ...known.filter(({ level }) => level === "info")]
+      .map((notice) => ({ ...notice, canDismiss: notice.canDismiss || (notice.kind === "change-failed" && notice.level === "info") }))
+      .filter((notice) => !dismissed.includes(notice.id))
+    const running = Object.entries(box.apps).map(([key, app]) => {
+      const { cpu } = metrics(key, "hour", box)
+      return [key, { ...app, cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
+    })
+    return json(isOld ? { ...box, me } : { ...box, apps: Object.fromEntries(running), notices, lastBackup, me })
+  }
+
+  const saveBackups = (change: Partial<BackupInfo>) =>
+    save({ backups: { ...(states.get(name) ?? state).backups, ...change } })
+  if (resource === "backups" && !id) {
+    saveBackups({ running: true })
+    const done = (app: AppBackup): AppBackup => ({ ...app, warning: null, backups: [{ place: "offsite", id: "new", time: now(), size: app.backups[0]?.size ?? 0.1 * GB }, ...app.backups] })
+    const finish = () =>
+      saveBackups({ running: false, apps: Object.fromEntries(Object.entries(state.backups.apps).map(([app, backup]) => [app, done(backup)])) })
+    setTimeout(finish, 3000)
+  }
+  const [, , , target, verb] = url.slice(1).split("/")
+  if (resource === "backups" && id === "apps" && target && state.backups.apps[target]) {
+    const backup = state.backups.apps[target]
+    const folder = String(body.folder)
+    if (verb === "off" && backup.folders[folder]?.policy === "required" && !body.understood) return json({ warning: "" }, 409)
+    const folders = { ...backup.folders, [folder]: { ...backup.folders[folder]!, on: verb === "on" } }
+    saveBackups({ apps: { ...state.backups.apps, [target]: { ...backup, folders } } })
+  }
+  if (resource === "backups" && id === "places" && target) {
+    const { places, apps } = state.backups
+    if (verb === "remove") {
+      if (!body.understood) return json({ warning: "" }, 409)
+      saveBackups({ places: Object.fromEntries(Object.entries(places).filter(([other]) => other !== target)), setup: { name: target, state: "done", time: now(), fingerprint: null, warning: null } })
+      return json({}, 202)
+    }
+    const sent = body.place as BackupPlace | undefined
+    if (sent?.kind === "s3" && !/^[a-z0-9][a-z0-9.-]+$/.test(sent.bucket)) {
+      return json({ error: "check the name of the bucket", code: "place-bucket-invalid" }, 400)
+    }
+    const disk = { label: "Photos", model: "Samsung T7" }
+    const place = sent?.kind === "disk" ? { ...sent, ...disk } : (sent ?? places[target]?.place ?? null)
+    if (!place) return json({ error: "there is no such backup place", code: "place-gone" }, 404)
+    const step = (state: "checking" | "saving" | "done") => saveBackups({ setup: { name: target, time: now(), state, fingerprint: null, warning: null } })
+    const fail = (code: "sign-in-refused" | "other-host") => saveBackups({ setup: { name: target, time: now(), state: "failed", fingerprint: code === "other-host" ? "SHA256:XqpGJ9Yb1cH0r6zTgXo3v8N2mQeLkWfUuSdRtBaPyIw" : null, warning: { code, text: "" } } })
+    if (body.trustNewHost && !body.secret) return json({ error: "fill in the sign-in", code: "place-sign-in-empty" }, 400)
+    if (String(body.secret ?? "").startsWith("PuTTY-User-Key-File")) return json({ error: "PuTTY keys don't work here", code: "place-key-format" }, 400)
+    step("checking")
+    setTimeout(() => {
+      if (body.secret === "wrong") return fail("sign-in-refused")
+      if (place.kind === "ssh" && place.host === "replaced.example" && !body.trustNewHost) return fail("other-host")
+      step("saving")
+      setTimeout(() => {
+        const added = { kind: place.kind, place, preset: false, warning: null, checked: null, used: places[target]?.used ?? null }
+        saveBackups({
+          places: { ...places, [target]: added },
+          config: { backups: [{ place: target, id: "c2", time: now(), size: 0.002 * GB }], warning: null },
+          apps: Object.fromEntries(
+            Object.entries(apps).map(([app, backup]) => [app, { ...backup, warning: backup.backups.length > 0 ? null : { code: "never" as const, text: "not backed up yet" } }]),
+          ),
+        })
+        step("done")
+      }, 2500)
+    }, 2500)
+  }
+  if (resource === "backup-code") {
+    saveBackups({ sheetShown: now() })
+    const code = id === "replace" ? "W4VN-2HD8-TQ6K-X0ZB-9MFR-3GEA" : "7K3M-9QTX-0F4B-HW2E-RC8N-5YJD"
+    return json({ code, places: ["offsite: sftp://u123456-sub1@u123456.your-storagebox.de:23/backups"] })
+  }
+  const prove = () => {
+    const proof: Proof = { proof: crypto.randomUUID(), seconds: 300 }
+    save({ proof: { ...proof, until: now() + proof.seconds } })
+    return json(proof)
+  }
+  const signIn = (id: string, people = state.people) =>
+    save({
+      session: fine.session,
+      tries: 0,
+      people: people.map((person) => ({ ...person, isMe: person.id === id })),
+    })
+  const codeOf = (typed: unknown) => String(typed).toUpperCase().replace(/[^0-9A-Z]/g, "")
+  const invited = (code: string) => state.people.find((person) => person.invite !== null && codeOf(inviteCode(person.name)) === code)
+  const isClaim = (code: string) => state.people.length === 0 && code === "7K3M9QTX"
+  if (resource === "sign-in") {
+    const tries = (state.tries ?? 0) + 1
+    if (tries > 5) return json({ error: "too many tries", code: "wait", seconds: 5 }, 429)
+    const person = state.people.find((one) => one.name.toLowerCase() === String(body.name).toLowerCase() && one.hasPassword)
+    // Four waits, the fifth is right again, so that someone can see both.
+    if (!person || body.password !== PASSWORD) {
+      save({ tries })
+      if (tries === 5) setTimeout(() => save({ tries: 0 }), 5000)
+      return json({ error: "the name or the password is wrong", code: "wrong-password" }, 403)
+    }
+    if (person.expiresAt !== null && person.expiresAt < now()) return json({ error: "their time is over", code: "access-ended" }, 403)
+    signIn(person.id)
+    return prove()
+  }
+  if (resource === "codes") {
+    const code = codeOf(body.code)
+    const person = invited(code)
+    if (!person && !isClaim(code)) return json({ error: "that code doesn't work", code: "code-refused" }, 403)
+    if (id === "look") return json({ person: person?.name ?? null } satisfies CodeInfo)
+    if (String(body.password).length < MIN_PASSWORD) return json({ error: "too short", code: "password-short" }, 400)
+    const first: PersonInfo = { id: "p1", name: String(body.name), role: "admin", expiresAt: null, isMe: true, hasPassword: true, invite: null }
+    if (person) signIn(person.id, state.people.map((one) => (one === person ? { ...one, hasPassword: true, invite: null } : one)))
+    else signIn("p1", [first])
+    return prove()
+  }
+  if (resource === "sign-out") {
+    save({ session: { state: "signed-out", hostName: "maple", isNew: false } })
+    return json({})
+  }
+  if (resource === "password" && id === "confirm") {
+    if (body.password !== PASSWORD) return json({ error: "wrong", code: "wrong-password" }, 403)
+    return prove()
+  }
+  if (resource === "password") {
+    if (body.current !== PASSWORD) return json({ error: "wrong", code: "wrong-password" }, 403)
+    save({ devices: state.devices.filter((device) => device.current || device.person !== me.id) })
+    return json({})
+  }
+  const addPerson = ({ name: called, role = "member", expiresAt = null }: NewPerson) => {
+    const added = { id: `p${Date.now()}`, name: called, role, expiresAt, isMe: false, hasPassword: false, invite: ago(-24 * 7) }
+    save({ people: [...state.people, added] })
+    return added.id
+  }
+  const isTaken = (called: unknown, id?: string) =>
+    state.people.some((person) => person.id !== id && person.name.toLowerCase() === String(called).toLowerCase())
+  const isProven = state.proof !== undefined && state.proof.proof === proof && state.proof.until > now()
+  if (resource === "people" && action !== "remove" && !url.endsWith("/invite/withdraw") && !isProven) {
+    return json({ error: "type your password again", code: "password-needed" }, 403)
+  }
+  if (resource === "people" && id === "add") {
+    if (isTaken(body.name)) return json({ error: `There is already someone called ${String(body.name)}`, code: "name-taken" }, 409)
+    return json({ id: addPerson(body as NewPerson), code: inviteCode(String(body.name)), until: ago(-24 * 7) })
+  }
+  if (resource === "people" && url.endsWith("/invite/withdraw")) {
+    if (!state.people.some((person) => person.id === id && person.invite !== null)) return json({ error: "there is no open invite" }, 404)
+    save({ people: state.people.map((person) => (person.id === id ? { ...person, invite: null } : person)) })
+    return json({})
+  }
+  if (resource === "people" && id && action === "invite") {
+    save({ people: state.people.map((person) => (person.id === id ? { ...person, invite: ago(-24 * 7) } : person)) })
+    return json({ code: inviteCode(state.people.find((person) => person.id === id)?.name ?? ""), until: ago(-24 * 7) } satisfies Invite)
+  }
+  if (resource === "people" && id) {
+    if (action === "change" && isTaken(body.name, id)) return json({ error: `There is already someone called ${String(body.name)}`, code: "name-taken" }, 409)
+    const people = state.people.flatMap((person) =>
+      person.id !== id ? [person] : action === "remove" ? [] : [{ ...person, ...(body as Partial<PersonInfo>), ...((body.role ?? person.role) !== person.role && { invite: null }) }],
+    )
+    if (!people.some(({ role, expiresAt }) => role === "admin" && expiresAt === null)) {
+      return json({ error: "Someone has to be an admin without an end date. Make someone else one first", code: "last-admin" }, 409)
+    }
+    save({ people, ...(action === "remove" && { devices: state.devices.filter(({ person }) => person !== id) }) })
+  }
+  if (resource === "wifi" && state.wifi) {
+    const { networks, connected, cable } = state.wifi
+    const target = String(body.name)
+    if (id === "forget") {
+      if (target === connected && !cable && !body.evenIfConnected) return json({ error: "the box is connected through this network" }, 409)
+      const rest = networks.flatMap((one) => (one.name !== target ? [one] : one.signal === null ? [] : [{ ...one, known: false, refused: false }]))
+      save({ wifi: { ...state.wifi, networks: rest } })
+    }
+    if (id === "add") {
+      if (typeof body.password === "string" && !/^[\x20-\x7e]{8,63}$/.test(body.password)) {
+        return json({ error: "a Wi-Fi password has 8 to 63 letters, digits and signs", code: "wifi-password-invalid" }, 400)
+      }
+      const old = networks.find((one) => one.name === target)
+      const added = { name: target, signal: old?.signal ?? null, secured: body.password !== null, known: true, refused: body.password === "wrong password" }
+      save({ wifi: { ...state.wifi, networks: [added, ...networks.filter((one) => one.name !== target)].toSorted((a, b) => Number(b.known) - Number(a.known)) } })
+    }
+  }
+  if (resource === "network" && id === "rename") {
+    if (body.hostName === "printer") return json({ error: "another device has that name", code: "address-in-use" }, 409)
+    return json({}, 202)
+  }
+  if (resource === "look") save({ box: { ...state.box, look: { ...state.box.look!, ...(body as Partial<Look>) } } })
+  if (resource === "notices" && id) save({ dismissed: [...state.dismissed, id] })
+  if (resource === "devices" && action === "remove") save({ devices: state.devices.filter((device) => device.id !== id) })
+  if (resource === "apps" && id && action && state.box.apps[id]) {
+    const applyNetwork = ({ ingress, egress = {} }: NetworkChange) => {
+      const { now: before, standard } = networkOf(id, state)
+      const pick = <T,>(chosen: T | null | undefined, now: T, catalog: T) => (chosen === null ? catalog : (chosen ?? now))
+      const chosen: AppNetwork = {
+        ingress: pick(ingress, before.ingress, standard.ingress),
+        egress: {
+          internet: pick(egress.internet, before.egress.internet, standard.egress.internet),
+          lan: pick(egress.lan, before.egress.lan, standard.egress.lan),
+          apps: pick(egress.apps, before.egress.apps, standard.egress.apps),
+        },
+      }
+      const set = (isChanging: boolean) => save({ networks: { ...(states.get(name) ?? state).networks, [id]: { now: chosen, isChanging } } })
+      set(true)
+      saveApp(id, { exposure: chosen.ingress.from })
+      setTimeout(set, 3000, false)
+    }
+    const change = (action === "network" ? body : (body.network ?? {})) as NetworkChange
+    const { now: current, standard: catalog } = networkOf(id, state)
+    const from = change.ingress === null ? catalog.ingress.from : change.ingress?.from
+    if (from === "public" && current.ingress.from !== "public" && !me.permissions.includes("apps.public")) {
+      return json({ error: "You can’t do that here, but an admin can" }, 403)
+    }
+    if (action === "keep-version") {
+      save({ kept: [...state.kept.filter((other) => other !== id), ...(body.isKept ? [id] : [])] })
+      return json({}, 202)
+    }
+    if (action === "network") {
+      applyNetwork(body as NetworkChange)
+      return json({}, 202)
+    }
+    if (action === "install" && body.network) applyNetwork(body.network as NetworkChange)
+    if (action === "cancel") {
+      installs.delete(`${name}/${id}`)
+      saveApp(id, { busy: null })
+      return json({}, 202)
+    }
+    const patch = action === "restart" ? {} : ACTIONS[action as Action]
+    if (action === "delete-data") {
+      saveApp(id, { busy: { action, queued: false } })
+      setTimeout(() => saveApp(id, { busy: null, disk: null, canDeleteData: false }), 2000)
+      return json({}, 202)
+    }
+    const finish = () => {
+      const after = { ...(states.get(name) ?? state).box.apps[id]!, ...patch }
+      const isOn = after.enabled && after.running
+      const use = isOn ? { healthy: true, cpu: 0.02, memory: 0.3 * GB, disk: after.disk ?? 0.02 * GB } : off
+      saveApp(id, { ...after, ...use, running: after.running, busy: null, failure: null })
+    }
+    if (action !== "install") {
+      saveApp(id, { busy: { action: action as Action, queued: false } })
+      setTimeout(finish, 3000)
+      return json({}, 202)
+    }
+    const TICKS = 20
+    const install = Symbol()
+    installs.set(`${name}/${id}`, install)
+    const tick = (n: number) => {
+      if (installs.get(`${name}/${id}`) !== install) return
+      if (n === TICKS + 6) return finish()
+      const total = 0.4 * GB
+      const progress =
+        n < TICKS
+          ? { step: "download" as const, done: (total * n) / TICKS, total: n < 2 ? null : total }
+          : { step: n < TICKS + 3 ? ("start" as const) : ("check" as const) }
+      saveApp(id, { busy: { action: "install", queued: false, progress, canCancel: n < TICKS } })
+      setTimeout(tick, 500, n + 1)
+    }
+    tick(0)
+  }
+  return json({}, 202)
+}

@@ -1,158 +1,135 @@
-import { Pencil, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { get, post } from "@/lib/api"
-import { type DeviceInfo, MIN_PASSWORD } from "../../server/request.ts"
+import { get } from "@/lib/api"
+import { may } from "@/lib/people"
+import { links } from "@/lib/route"
+import { formatDay, rich, t } from "@/lib/text"
+import type { BoxInfo, DeviceInfo } from "../../server/request.ts"
+import { Confirm } from "./Confirm.tsx"
+import { Back, Rows, Section, Title } from "./parts.tsx"
 
-type Send = (path: string, body?: Record<string, unknown>) => void
+export type Send = (path: string, body?: Record<string, unknown>, failed?: string) => Promise<boolean>
 
-function RemoveDevice({ device, onClose, send }: { device?: DeviceInfo; onClose: () => void; send: Send }) {
-  return (
-    <AlertDialog open={device !== undefined} onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Sign out on {device?.name}
-            {device?.current && ", the device you’re using now"}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            Whoever uses it has to sign in again. Apps have their own sign-ins: on a lost phone, sign out there too, and
-            change the password.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={() => device && send(`devices/${device.id}/remove`)}>
-            Sign out
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
+type RowProps = { device: DeviceInfo; hasOthers: boolean; onRemove: () => void; send: Send }
 
-const formatDay = (seconds: number) => {
-  const [day, today] = [seconds * 1000, Date.now()].map((time) => new Date(time).toLocaleDateString([], { dateStyle: "medium" }))
-  return day === today ? "today" : `on ${day}`
-}
-
-function DeviceRow({ device, onRemove, send }: { device: DeviceInfo; onRemove: () => void; send: Send }) {
+function DeviceRow({ device, hasOthers, onRemove, send }: RowProps) {
   const [name, setName] = useState<string>()
   if (name !== undefined) {
     return (
-      <form
-        className="flex items-center gap-2 px-5 py-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          send(`devices/${device.id}/rename`, { name })
-          setName(undefined)
-        }}
-      >
-        <Input autoFocus aria-label="Name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
-        <Button type="button" variant="ghost" onClick={() => setName(undefined)}>
-          Cancel
-        </Button>
-        <Button type="submit" disabled={!name.trim()}>
-          Save
-        </Button>
-      </form>
+      <li>
+        <form
+          className="flex min-h-13 flex-wrap items-center gap-2 py-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            send(`devices/${device.id}/rename`, { name })
+            setName(undefined)
+          }}
+        >
+          <Input
+            autoFocus
+            aria-label={t("devices.name")}
+            className="w-auto min-w-40 flex-1"
+            value={name}
+            maxLength={40}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <Button type="submit" disabled={!name.trim()}>
+            {t("devices.save")}
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => setName(undefined)}>
+            {t("cancel")}
+          </Button>
+        </form>
+      </li>
     )
   }
+  const added = formatDay(device.added)
   return (
-    <div className="flex items-center gap-2 px-5 py-3">
-      <div className="min-w-0 grow">
-        <p className="truncate text-sm">{device.name}</p>
+    <li className="flex min-h-13 flex-wrap items-center gap-x-4 gap-y-1 py-3">
+      <div className="min-w-40 flex-1">
+        <p className="font-medium break-words">{device.name}</p>
         <p className="text-xs text-muted-foreground">
-          {device.personName} · {device.current ? "This device" : `Last used ${formatDay(device.used)}`} · Signed in {formatDay(device.added)}
+          {hasOthers && `${device.personName}. `}
+          {device.current ? t("devices.this", { added }) : t("devices.other", { used: formatDay(device.used), added })}
         </p>
       </div>
       {device.canChange && (
-        <>
-          <Button variant="ghost" size="icon-sm" aria-label={`Rename ${device.name}`} onClick={() => setName(device.name)}>
-            <Pencil />
+        <div className="-mx-3.5 flex">
+          <Button variant="ghost" aria-label={t("devices.renameOne", { device: device.name })} onClick={() => setName(device.name)}>
+            {t("devices.rename")}
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Sign out on ${device.name}`} onClick={onRemove}>
-            <Trash2 />
+          <Button variant="ghost" aria-label={t("devices.removeOne", { device: device.name })} onClick={onRemove}>
+            {t("devices.remove")}
           </Button>
-        </>
+        </div>
       )}
-    </div>
+    </li>
   )
 }
 
-/** `version` changes when something may have changed the list. */
-export function Devices({ hostName, version, send }: { hostName: string; version: unknown; send: Send }) {
+type Props = { box: BoxInfo; boxName: string; send: Send; isMine?: boolean }
+
+/** `isMine`: only one's own, from the personal menu. Everyone's are under Settings. */
+export function Devices({ box, boxName, send, isMine = false }: Props) {
+  const me = box.me?.id
   const [devices, setDevices] = useState<DeviceInfo[]>()
+  const [hasFailed, setHasFailed] = useState(false)
   const [removing, setRemoving] = useState<DeviceInfo>()
-  const load = useCallback(() => get<DeviceInfo[]>("devices").then(setDevices, () => {}), [])
-  useEffect(() => void load(), [load, version])
-
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        On these phones and computers someone is signed in to {hostName}. Sign out on those that nobody knows or uses.
-      </p>
-      <div className="divide-y rounded-lg border">
-        {devices?.map((device) => (
-          <DeviceRow key={device.id} device={device} send={send} onRemove={() => setRemoving(device)} />
-        ))}
-      </div>
-      <RemoveDevice device={removing} send={send} onClose={() => setRemoving(undefined)} />
-    </div>
+  const load = useCallback(
+    () =>
+      get<DeviceInfo[]>("devices").then(
+        (loaded) => {
+          setDevices(isMine ? loaded.filter(({ person }) => person === me) : loaded)
+          setHasFailed(false)
+        },
+        () => setHasFailed(true),
+      ),
+    [isMine, me],
   )
-}
+  // `box` is new after every change and every few seconds.
+  useEffect(() => void load(), [load, box])
 
-/** Signs out one's other devices as well. */
-export function ChangePassword() {
-  const [current, setCurrent] = useState("")
-  const [password, setPassword] = useState("")
-  const [answer, setAnswer] = useState<string>()
+  const hasLost = may(box, "people.manage") && !isMine
+
   return (
-    <form
-      className="max-w-sm space-y-4"
-      onSubmit={(e) => {
-        e.preventDefault()
-        post("password", { current, password }).then(
-          () => {
-            setCurrent("")
-            setPassword("")
-            setAnswer("Changed. Your other devices are signed out")
-          },
-          (cause: Error) => setAnswer(cause.message),
-        )
-      }}
-    >
-      <label className="block space-y-2 text-sm">
-        <span className="block">Your password now</span>
-        <Input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
-      </label>
-      <label className="block space-y-2 text-sm">
-        <span className="block">New password</span>
-        <Input
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={MIN_PASSWORD}
-          maxLength={128}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-      </label>
-      {answer && <p className="text-sm" role="status">{answer}.</p>}
-      <Button type="submit" variant="outline">
-        Change password
-      </Button>
-    </form>
+    <div>
+      {!isMine && <Back href={links.settings}>{t("settings.title")}</Back>}
+      <div className="space-y-12">
+        <div className="space-y-6">
+          <div className="space-y-1">
+            <Title>{t(isMine ? "me.devices" : "devices.title")}</Title>
+            <p className="text-muted-foreground">{t(isMine ? "devices.own" : "devices.text", { box: boxName })}</p>
+          </div>
+          {devices ? (
+            <Rows>
+              {devices.map((device) => (
+                <DeviceRow key={device.id} device={device} hasOthers={!isMine} send={send} onRemove={() => setRemoving(device)} />
+              ))}
+            </Rows>
+          ) : (
+            <p className="text-muted-foreground" role="status">
+              {t(hasFailed ? "devices.failed" : "loading")}
+            </p>
+          )}
+        </div>
+        <Section title={t("devices.another")}>
+          <p>{rich("devices.another.text", { address: <b className="font-medium">http://{box.hostName}.local</b> })}</p>
+        </Section>
+        {hasLost && (
+          <Section title={t("devices.lost")}>
+            <p>{rich("devices.lost.text", { box: boxName, command: <code className="font-mono">code</code> })}</p>
+          </Section>
+        )}
+      </div>
+      <Confirm
+        isOpen={removing !== undefined}
+        onClose={() => setRemoving(undefined)}
+        title={t(removing?.current ? "removeDevice.this" : "removeDevice.title", { device: removing?.name ?? "" })}
+        text={t("removeDevice.text")}
+        yes={t("removeDevice.yes")}
+        onYes={() => removing && void send(`devices/${removing.id}/remove`)}
+      />
+    </div>
   )
 }

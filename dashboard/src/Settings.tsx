@@ -1,0 +1,72 @@
+import { ChevronRight } from "lucide-react"
+import { type ReactNode, useSyncExternalStore } from "react"
+import { GROUPS, settingsFor } from "@/lib/settings"
+import { formatDate, t } from "@/lib/text"
+import type { BoxInfo } from "../../server/request.ts"
+import { Title } from "./parts.tsx"
+
+const wide = window.matchMedia("(min-width: 64rem)")
+const subscribe = (onChange: () => void) => {
+  wide.addEventListener("change", onChange)
+  return () => wide.removeEventListener("change", onChange)
+}
+
+type Props = { box: BoxInfo; current?: string; children: (id: string) => ReactNode }
+
+/** The list next to the page; on a phone the list first, and then the page. */
+export function SettingsFrame({ box, current, children }: Props) {
+  const isWide = useSyncExternalStore(subscribe, () => wide.matches)
+  const pages = settingsFor(box)
+  const shown = pages.find(({ id }) => id === current)?.id ?? (isWide ? pages[0]?.id : undefined)
+  const list = (
+    <nav aria-label={t("settings.title")} className="space-y-6">
+      {shown === undefined && <Title>{t("settings.title")}</Title>}
+      {GROUPS.map((group) => (
+        <div key={group} hidden={!pages.some((page) => page.group === group)}>
+          <h2 className="pb-1 text-xs text-muted-foreground lg:px-2.5">{t(`settings.${group}`)}</h2>
+          <ul className="max-lg:divide-y max-lg:border-y lg:space-y-0.5">
+            {pages
+              .filter((page) => page.group === group)
+              .map(({ id, link, title, icon: Icon }) => (
+                <li key={id}>
+                  <a
+                    href={link}
+                    aria-current={id === shown ? "page" : undefined}
+                    className="flex items-center gap-3 rounded-md font-medium max-lg:min-h-13 lg:px-2.5 lg:py-1.5 lg:text-sm lg:text-muted-foreground lg:hover:text-foreground lg:aria-[current]:bg-muted lg:aria-[current]:text-foreground"
+                  >
+                    <Icon className="size-4.5 shrink-0 text-muted-foreground lg:size-4" aria-hidden />
+                    <span className="flex-1">{title}</span>
+                    <ChevronRight className="size-4 text-muted-foreground lg:hidden" />
+                  </a>
+                </li>
+              ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  )
+  if (!isWide) return shown === undefined ? list : children(shown)
+  return (
+    <div className="grid grid-cols-[13rem_minmax(0,1fr)] gap-14">
+      <aside className="print:hidden">{list}</aside>
+      <div className="max-w-2xl">{shown && children(shown)}</div>
+    </div>
+  )
+}
+
+export function About({ box: { platform } }: { box: BoxInfo }) {
+  return (
+    <div className="space-y-3">
+      <Title>{t("about.title")}</Title>
+      <p>
+        {platform ? t("about.version", { version: platform.version, date: formatDate(platform.updated) }) : t("about.name")}
+      </p>
+      <p className="text-muted-foreground">
+        {t("about.license")}{" "}
+        <a className="underline decoration-input underline-offset-3 hover:decoration-current" href="https://github.com/elsmr/erf">
+          {t("about.source")}
+        </a>
+      </p>
+    </div>
+  )
+}

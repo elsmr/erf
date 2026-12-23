@@ -1,0 +1,322 @@
+import { ChevronRight } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { get, post } from "@/lib/api"
+import { dayOf, endOfDay, roleName, roleText, standing, today, usePeople } from "@/lib/people"
+import { go, links } from "@/lib/route"
+import { formatDate, formatDay, t } from "@/lib/text"
+import { type BoxInfo, type DeviceInfo, type Invite, permissionsOf, type PersonInfo, ROLES } from "../../server/request.ts"
+import { Confirm } from "./Confirm.tsx"
+import type { Send } from "./Devices.tsx"
+import { InviteLink } from "./InviteLink.tsx"
+import { Back, Choice, Rows, Section, Title } from "./parts.tsx"
+
+export type Person = { name: string; role: string; lastDay: string }
+const NOBODY: Person = { name: "", role: "member", lastDay: "" }
+const sent = ({ name, role, lastDay }: Person) => ({ name: name.trim(), role, expiresAt: endOfDay(lastDay) })
+
+function Fields({ person, change }: { person: Person; change: (person: Person) => void }) {
+  // Could manage people, but not with an end date.
+  const mayManage = (expiresAt: number | null) => permissionsOf({ role: person.role, expiresAt }).includes("people.manage")
+  const isHelper = mayManage(null) && !mayManage(endOfDay(person.lastDay))
+  return (
+    <>
+      <label className="block max-w-64 space-y-1.5">
+        <span className="block text-sm font-medium">{t("person.name")}</span>
+        <Input
+          value={person.name}
+          maxLength={40}
+          autoComplete="off"
+          onChange={(e) => change({ ...person, name: e.target.value })}
+        />
+      </label>
+      <fieldset>
+        <legend className="pb-1.5 text-sm font-medium">{t("person.role")}</legend>
+        <div className="divide-y border-y">
+          {Object.keys(ROLES).map((role) => (
+            <Choice
+              key={role}
+              group="role"
+              title={roleName(role)}
+              text={roleText(role)}
+              isChosen={person.role === role}
+              onChoose={() => change({ ...person, role })}
+            />
+          ))}
+        </div>
+      </fieldset>
+      <div className="space-y-1.5">
+        <label className="block max-w-64 space-y-1.5">
+          <span className="block text-sm font-medium">{t("person.lastDay")}</span>
+          <Input
+            type="date"
+            min={today()}
+            value={person.lastDay}
+            onChange={(e) => change({ ...person, lastDay: e.target.value })}
+          />
+        </label>
+        <p className="text-xs text-muted-foreground">
+          {t(isHelper ? "person.lastDay.admin" : "person.lastDay.text")}
+        </p>
+      </div>
+    </>
+  )
+}
+
+export function People({ box, boxName }: { box: BoxInfo; boxName: string }) {
+  const people = usePeople(box)
+  return (
+    <div>
+      <Back href={links.settings}>{t("settings.title")}</Back>
+      <div className="space-y-6">
+        <div className="space-y-1">
+          <Title>{t("people.title")}</Title>
+          <p className="text-muted-foreground">{t("people.text", { box: boxName })}</p>
+        </div>
+        {people ? (
+          <Rows>
+            {people.map((person) => (
+              <li key={person.id}>
+                <a href={links.person(person.id)} className="group flex min-h-13 items-center gap-3 rounded-md py-3">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium break-words underline-offset-3 group-hover:underline">
+                      {person.isMe ? t("people.me", { name: person.name }) : person.name}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">{standing(person)}</span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                </a>
+              </li>
+            ))}
+          </Rows>
+        ) : (
+          <p className="text-muted-foreground" role="status">
+            {t("loading")}
+          </p>
+        )}
+        <Button variant="outline" asChild>
+          <a href={links.addPerson}>{t("people.add")}</a>
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export function AddPerson({ box }: { box: BoxInfo }) {
+  const [person, setPerson] = useState(NOBODY)
+  const [invite, setInvite] = useState<Invite>()
+  const [problem, setProblem] = useState<string>()
+  const [isSending, setIsSending] = useState(false)
+  if (invite) {
+    return (
+      <div className="space-y-6">
+        <Title>{t("people.added", { name: person.name.trim() })}</Title>
+        <InviteLink box={box} name={person.name.trim()} invite={invite} />
+        <Button asChild>
+          <a href={links.people}>{t("people.done")}</a>
+        </Button>
+      </div>
+    )
+  }
+  return (
+    <div>
+      <Back href={links.people}>{t("people.title")}</Back>
+      <form
+        className="space-y-6"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setIsSending(true)
+          setProblem(undefined)
+          post<Invite>("people/add", sent(person))
+            .then(setInvite, (cause: Error) => setProblem(cause.message))
+            .finally(() => setIsSending(false))
+        }}
+      >
+        <div className="space-y-1">
+          <Title>{t("people.add")}</Title>
+          <p className="text-muted-foreground">{t("people.add.text")}</p>
+        </div>
+        <Fields person={person} change={setPerson} />
+        {problem && (
+          <p className="text-destructive" role="alert">
+            {problem}
+          </p>
+        )}
+        <Button type="submit" disabled={isSending || !person.name.trim()}>
+          {t("people.add.yes")}
+        </Button>
+      </form>
+    </div>
+  )
+}
+
+/** Making a new link is also what helps against a forgotten password. */
+type SignInProps = { person: PersonInfo; box: BoxInfo; invite?: Invite; setInvite: (invite?: Invite) => void; send: Send }
+
+function SignInOf({ person, box, invite, setInvite, send }: SignInProps) {
+  const [problem, setProblem] = useState<string>()
+  const [isSending, setIsSending] = useState(false)
+  const make = () => {
+    setIsSending(true)
+    setProblem(undefined)
+    post<Invite>(`people/${person.id}/invite`)
+      .then(setInvite, (cause: Error) => setProblem(cause.message))
+      .finally(() => setIsSending(false))
+  }
+  const withdraw = () => {
+    setIsSending(true)
+    // Also when it failed: the list says whether there still is one.
+    void send(`people/${person.id}/invite/withdraw`, {}, t("cant.withdraw")).finally(() => {
+      setInvite(undefined)
+      setIsSending(false)
+    })
+  }
+  const state = () => {
+    if (person.invite !== null) return t(person.hasPassword ? "person.reset" : "person.invited", { date: formatDate(person.invite) })
+    return t(person.hasPassword ? "person.hasPassword" : "person.noPassword")
+  }
+  return (
+    <Section title={t("person.signIn")}>
+      {invite ? <InviteLink box={box} name={person.name} invite={invite} /> : <p className="text-muted-foreground">{state()}</p>}
+      <div className="flex flex-wrap gap-2">
+        {!invite && (
+          <Button variant="outline" disabled={isSending} onClick={make}>
+            {t(person.hasPassword && person.invite === null ? "person.forgot" : "person.invite")}
+          </Button>
+        )}
+        {(invite || person.invite !== null) && (
+          <Button variant="outline" disabled={isSending} onClick={withdraw}>
+            {t("person.withdraw")}
+          </Button>
+        )}
+      </div>
+      {problem && (
+        <p className="text-destructive" role="alert">
+          {problem}
+        </p>
+      )}
+    </Section>
+  )
+}
+
+function DevicesOf({ person, box }: { person: PersonInfo; box: BoxInfo }) {
+  const [devices, setDevices] = useState<DeviceInfo[]>()
+  useEffect(() => void get<DeviceInfo[]>("devices").then(setDevices, () => {}), [box])
+  const own = devices?.filter((device) => device.person === person.id)
+  if (!own) return null
+  return (
+    <Section title={t("devices.title")}>
+      {own.length === 0 ? (
+        <p className="text-muted-foreground">{t("person.noDevices")}</p>
+      ) : (
+        <>
+          <Rows>
+            {own.map(({ id, name, current, used }) => (
+              <li key={id} className="py-3">
+                <p className="font-medium break-words">{name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {current ? t("devices.thisOne") : t("devices.used", { used: formatDay(used) })}
+                </p>
+              </li>
+            ))}
+          </Rows>
+          <a className="text-sm underline decoration-input underline-offset-3 hover:decoration-current" href={links.devices}>
+            {t("person.allDevices")}
+          </a>
+        </>
+      )}
+    </Section>
+  )
+}
+
+function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo; boxName: string; send: Send }) {
+  const saved = { name: person.name, role: person.role, lastDay: dayOf(person.expiresAt) }
+  const [changed, setChanged] = useState<Person>(saved)
+  const [isSending, setIsSending] = useState(false)
+  const [isSaved, setIsSaved] = useState(false)
+  /** Just made, so its link can still be shown. */
+  const [invite, setInvite] = useState<Invite>()
+  const [hadInvite, setHadInvite] = useState(false)
+  const [isRemoving, setIsRemoving] = useState(false)
+  const names = { name: person.name, box: boxName }
+  const isSame = JSON.stringify(sent(changed)) === JSON.stringify(sent(saved))
+  return (
+    <div className="space-y-12">
+      <form
+        className="space-y-6"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setIsSending(true)
+          setHadInvite(person.invite !== null || invite !== undefined)
+          // Only what changed: someone else may be changing the rest.
+          const before: Record<string, unknown> = sent(saved)
+          const change = Object.fromEntries(Object.entries(sent(changed)).filter(([key, value]) => value !== before[key]))
+          void send(`people/${person.id}/change`, change)
+            .then((isDone) => {
+              setIsSaved(isDone)
+              // Another role ends an open invite, and so can another last day. The list says what is left.
+              if (isDone && ("role" in change || "expiresAt" in change)) setInvite(undefined)
+            })
+            .finally(() => setIsSending(false))
+        }}
+      >
+        <div className="space-y-1">
+          <Title>{person.isMe ? t("people.me", names) : person.name}</Title>
+          <p className="text-muted-foreground">{standing(person)}</p>
+        </div>
+        <Fields
+          person={changed}
+          change={(next) => {
+            setChanged(next)
+            setIsSaved(false)
+          }}
+        />
+        <div className="flex items-center gap-4">
+          <Button type="submit" disabled={isSending || isSame || !changed.name.trim()}>
+            {t("person.save")}
+          </Button>
+          <p className="text-sm text-muted-foreground" role="status">
+            {isSaved && isSame && t(hadInvite && person.invite === null ? "person.savedInviteEnded" : "look.saved")}
+          </p>
+        </div>
+      </form>
+      {person.isMe ? (
+        <a className="block w-fit rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.myPassword}>
+          {t("password.title")}
+        </a>
+      ) : (
+        <SignInOf person={person} box={box} invite={invite} setInvite={setInvite} send={send} />
+      )}
+      <DevicesOf person={person} box={box} />
+      <Button variant="outline" onClick={() => setIsRemoving(true)}>
+        {t("person.remove", names)}
+      </Button>
+      <Confirm
+        isOpen={isRemoving}
+        onClose={() => setIsRemoving(false)}
+        title={person.isMe ? t("removePerson.me") : t("removePerson.title", names)}
+        text={t(person.isMe ? "removePerson.me.text" : "removePerson.text", names)}
+        yes={t("removePerson.yes")}
+        onYes={() => void send(`people/${person.id}/remove`).then((isDone) => isDone && go(links.people))}
+      />
+    </div>
+  )
+}
+
+export function PersonPage({ id, box, boxName, send }: { id: string; box: BoxInfo; boxName: string; send: Send }) {
+  const people = usePeople(box)
+  const person = people?.find((one) => one.id === id)
+  return (
+    <div>
+      <Back href={links.people}>{t("people.title")}</Back>
+      {person ? (
+        <Edit person={person} box={box} boxName={boxName} send={send} />
+      ) : (
+        <p className="text-muted-foreground" role="status">
+          {t(people ? "person.gone" : "loading")}
+        </p>
+      )}
+    </div>
+  )
+}

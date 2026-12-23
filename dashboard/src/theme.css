@@ -1,0 +1,80 @@
+/*
+ * Everything that makes this dashboard look like itself. No other file names a colour, a font or a corner.
+ *
+ * Each value has one role, so that a design kit (an Etikit kit.json) can set them all. An adapter then only has to write
+ * this file, from the kit's roles:
+ *
+ *   background                      bg             destructive            danger
+ *   foreground                      text           destructive-soft       danger-soft
+ *   card, popover                   surface        destructive-fill       danger-fill
+ *   muted                           subtle         destructive-fill-hover danger-hover
+ *   muted-foreground                muted          destructive-foreground on-danger
+ *   accent                          soft-hover     warning, warning-soft  the same
+ *   border                          line           radius-control, -card, -overlay   app-radius-*
+ *   input                           control        control-height         app-height
+ *   ring                            focus          text-*                 small, label, body, heading, app-title
+ *   primary, -hover, -foreground    primary, -hover, on-primary           shadow-overlay  the same
+ *   series-1 to -4                  data-1 to -4
+ *
+ * scrim and logo have no role in a kit: they stay as they are. Text on a soft colour is always foreground. A theme must
+ * keep text at 4.5:1 on background, card, muted, accent and the soft colours, and input and the series at 3:1.
+ *
+ * After this one comes /theme.css from the box, with what was chosen under Name and look; see server/look.ts.
+ */
+:root {
+  /* Light or dark as the device wants it. */
+  color-scheme: light dark;
+
+  --font-body: "Geist Variable", system-ui, sans-serif;
+  --font-title: var(--font-body);
+  --font-code: "Geist Mono Variable", monospace;
+
+  --text-small: 0.8125rem;
+  --text-label: 0.875rem;
+  --text-body: 0.9375rem;
+  --text-heading: 1rem;
+  --text-title: 1.5rem;
+
+  --radius-control: 0.5rem;
+  --radius-card: 0.625rem;
+  --radius-overlay: 0.75rem;
+  --control-height: 2.25rem;
+
+  --background: light-dark(oklch(1 0 0), oklch(0.12 0 0));
+  --foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --card: light-dark(oklch(1 0 0), oklch(0.16 0 0));
+  --popover: light-dark(oklch(1 0 0), oklch(0.2 0 0));
+  --muted: light-dark(oklch(0.965 0 0), oklch(0.21 0 0));
+  --muted-foreground: light-dark(oklch(0.5 0 0), oklch(0.72 0 0));
+  --accent: light-dark(oklch(0.93 0 0), oklch(0.27 0 0));
+  --border: light-dark(oklch(0.92 0 0), oklch(0.26 0 0));
+  --input: light-dark(oklch(0.63 0 0), oklch(0.52 0 0));
+  --ring: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --primary: light-dark(oklch(0.205 0 0), oklch(0.93 0 0));
+  --primary-hover: light-dark(oklch(0.32 0 0), oklch(0.84 0 0));
+  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.205 0 0));
+  --destructive: light-dark(oklch(0.53 0.2 27), oklch(0.74 0.16 22));
+  --destructive-soft: light-dark(oklch(0.955 0.022 20), oklch(0.25 0.055 22));
+  --destructive-fill: light-dark(oklch(0.53 0.2 27), oklch(0.55 0.19 27));
+  --destructive-fill-hover: light-dark(oklch(0.47 0.18 27), oklch(0.49 0.17 27));
+  --destructive-foreground: oklch(0.985 0 0);
+  --warning: light-dark(oklch(0.51 0.11 70), oklch(0.8 0.12 80));
+  --warning-soft: light-dark(oklch(0.965 0.03 85), oklch(0.255 0.04 80));
+  /* Parts of a whole, next to each other: the biggest apps on a disk. Never the only sign of which is which. */
+  --series-1: light-dark(oklch(0.55 0.13 255), oklch(0.72 0.12 255));
+  --series-2: light-dark(oklch(0.62 0.13 50), oklch(0.76 0.12 60));
+  --series-3: light-dark(oklch(0.57 0.1 165), oklch(0.75 0.1 165));
+  --series-4: light-dark(oklch(0.55 0.14 330), oklch(0.73 0.12 330));
+  --scrim: light-dark(oklch(0 0 0 / 40%), oklch(0 0 0 / 60%));
+  --shadow-overlay: 0 12px 32px light-dark(oklch(0 0 0 / 16%), oklch(0 0 0 / 60%));
+  /* Behind an app's own logo, in light and dark: most are drawn for a light page. */
+  --logo: oklch(0.965 0 0);
+}
+
+/* What someone chose for this browser; see lib/mode.ts. */
+:root[data-mode="light"] {
+  color-scheme: light;
+}
+:root[data-mode="dark"] {
+  color-scheme: dark;
+}

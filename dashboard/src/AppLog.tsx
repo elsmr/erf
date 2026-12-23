@@ -1,0 +1,101 @@
+import { useEffect, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
+import { type LogFilter, useLog } from "@/lib/log"
+import { formatClock, formatTime, t } from "@/lib/text"
+import { cn } from "@/lib/utils"
+import type { LogLine } from "../../server/request.ts"
+
+// What apps themselves write; there is no level that all of them share.
+const toneOf = (text: string) => {
+  if (/\b(error|fatal|panic|exception)\b/i.test(text)) return "text-destructive"
+  return /\bwarn(ing)?\b/i.test(text) ? "text-warning" : undefined
+}
+
+export function Lines({ lines, isShort = false }: { lines: LogLine[]; isShort?: boolean }) {
+  return (
+    <ol className="font-mono text-xs leading-relaxed">
+      {lines.map(({ id, time, part, text }) => (
+        <li key={id} className={cn("flex gap-3", toneOf(text))}>
+          <time className="shrink-0 text-muted-foreground tabular-nums" dateTime={new Date(time * 1000).toISOString()} title={formatTime(time)}>
+            {formatClock(time, true)}
+          </time>
+          {!isShort && <span className="w-16 shrink-0 truncate text-muted-foreground max-sm:hidden">{part}</span>}
+          <span className={cn("min-w-0", isShort ? "truncate" : "[overflow-wrap:anywhere]")}>{text}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+export function AppLog({ id, parts }: { id: string; parts: string[] }) {
+  const [filter, setFilter] = useState<LogFilter>({ part: "", search: "" })
+  const [isFollowing, setIsFollowing] = useState(true)
+  const { page, loadOlder } = useLog(id, filter, isFollowing)
+  const scroller = useRef<HTMLDivElement>(null)
+  // Stays at the end while following, unless someone scrolled up to read.
+  const isAtEnd = useRef(true)
+  const lastId = page?.lines.at(-1)?.id
+  useEffect(() => {
+    const element = scroller.current
+    if (element && isAtEnd.current) element.scrollTop = element.scrollHeight
+  }, [lastId])
+  if (page === null) return <p className="text-muted-foreground">{t("log.none")}</p>
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Input
+          type="search"
+          className="sm:w-64"
+          aria-label={t("log.search")}
+          placeholder={t("log.search")}
+          value={filter.search}
+          onChange={(e) => setFilter({ ...filter, search: e.target.value })}
+        />
+        {parts.length > 1 && (
+          <select
+            aria-label={t("log.part")}
+            className="h-(--control-height) rounded-md border border-input bg-card px-2.5 text-sm"
+            value={filter.part}
+            onChange={(e) => setFilter({ ...filter, part: e.target.value })}
+          >
+            <option value="">{t("log.allParts")}</option>
+            {parts.map((part) => (
+              <option key={part}>{part}</option>
+            ))}
+          </select>
+        )}
+        <label className="flex items-center gap-2 text-sm sm:ml-auto">
+          <Switch checked={isFollowing} onChange={(e) => setIsFollowing(e.target.checked)} />
+          {t("log.follow")}
+        </label>
+      </div>
+      <div
+        ref={scroller}
+        tabIndex={0}
+        role="region"
+        aria-label={t("tab.log")}
+        className="h-[60svh] min-h-72 overflow-auto rounded-lg border bg-card p-4"
+        onScroll={({ currentTarget: { scrollTop, scrollHeight, clientHeight } }) => {
+          isAtEnd.current = scrollHeight - scrollTop - clientHeight < 40
+        }}
+      >
+        {!page ? (
+          <p role="status">{t("loading")}</p>
+        ) : page.lines.length === 0 ? (
+          <p className="text-muted-foreground">{t(filter.search || filter.part ? "log.nothingFound" : "log.empty")}</p>
+        ) : (
+          <>
+            {page.hasOlder && (
+              <Button variant="link" className="mb-2 h-auto px-0 text-xs" onClick={() => void loadOlder()}>
+                {t("log.older")}
+              </Button>
+            )}
+            <Lines lines={page.lines} />
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

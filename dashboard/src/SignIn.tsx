@@ -1,179 +1,426 @@
-import { type SyntheticEvent, useEffect, useState } from "react"
+import { Eye, EyeOff } from "lucide-react"
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react"
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { post } from "@/lib/api"
-import { type CodeInfo, MIN_PASSWORD, type Session } from "../../server/request.ts"
+import { ApiError, keepProof, passwordPrompt, post } from "@/lib/api"
+import { go, links } from "@/lib/route"
+import { deviceName, isOpenLine, useProblem } from "@/lib/session"
+import { boxNameOf, rich, t } from "@/lib/text"
+import { type CodeInfo, type ConfirmPassword, type UseCode, MIN_PASSWORD, type NewPassword, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { Mark, Title } from "./parts.tsx"
 
-type SignedOut = Extract<Session, { state: "signed-out" }>
-
-const kinds: [RegExp, string][] = [
-  [/iPhone/, "iPhone"],
-  [/iPad/, "iPad"],
-  [/Android/, "Android phone"],
-  [/Macintosh/, "Mac"],
-  [/Windows/, "Windows computer"],
-]
-const device = kinds.find(([pattern]) => pattern.test(navigator.userAgent))?.[1] ?? "Computer"
-
-function Field({ label, ...input }: { label: string } & React.ComponentProps<typeof Input>) {
+function Frame({ box, children }: { box: string; children: ReactNode }) {
   return (
-    <label className="block space-y-2 text-sm">
-      <span className="block">{label}</span>
-      <Input {...input} />
+    <main className="mx-auto flex min-h-svh max-w-sm flex-col justify-center gap-6 px-6 py-12">
+      <title>{box}</title>
+      <Mark />
+      {children}
+      {isOpenLine && <p className="text-xs text-muted-foreground">{t("signIn.http")}</p>}
+    </main>
+  )
+}
+
+function Problem({ children }: { children?: string }) {
+  return (
+    children && (
+      <p className="text-destructive" role="alert">
+        {children}
+      </p>
+    )
+  )
+}
+
+type PasswordProps = {
+  label: string
+  value: string
+  set: (value: string) => void
+  /** `new-password`: a rule under it, and password managers offer to make one. */
+  kind: "current-password" | "new-password"
+}
+
+export function Password({ label, value, set, kind }: PasswordProps) {
+  const id = useId()
+  const [isShown, setIsShown] = useState(false)
+  const [isLeft, setIsLeft] = useState(false)
+  const isShort = kind === "new-password" && isLeft && value !== "" && value.length < MIN_PASSWORD
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-sm font-medium">
+        {label}
+      </label>
+      <div className="relative">
+        <Input
+          id={id}
+          type={isShown ? "text" : "password"}
+          name={kind}
+          autoComplete={kind}
+          autoCapitalize="none"
+          spellCheck={false}
+          className="pr-11"
+          value={value}
+          aria-describedby={kind === "new-password" ? `${id}-rule` : undefined}
+          aria-invalid={isShort}
+          onBlur={() => setIsLeft(true)}
+          onChange={(e) => set(e.target.value)}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="absolute inset-y-0 right-0 text-muted-foreground"
+          aria-label={t(isShown ? "password.hide" : "password.show")}
+          onClick={() => setIsShown(!isShown)}
+        >
+          {isShown ? <EyeOff /> : <Eye />}
+        </Button>
+      </div>
+      {kind === "new-password" && (
+        <p id={`${id}-rule`} className={isShort ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+          {t("password.rule", { count: MIN_PASSWORD })}
+        </p>
+      )}
+    </div>
+  )
+}
+
+type NameProps = { value: string; set: (value: string) => void; isNew?: boolean }
+
+function Name({ value, set, isNew = false }: NameProps) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="block text-sm font-medium">{t("signIn.name")}</span>
+      <Input
+        name="username"
+        autoComplete="username"
+        autoCapitalize="words"
+        spellCheck={false}
+        maxLength={40}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      />
+      {isNew && <span className="block text-xs text-muted-foreground">{t("signIn.name.new")}</span>}
     </label>
   )
 }
 
-/** The same for all three forms. `work` rejects with what to show. */
-function Form({ button, work, children }: { button: string; work: () => Promise<unknown>; children: React.ReactNode }) {
-  const [error, setError] = useState<string>()
+type Done = { onSignedIn: () => Promise<unknown> }
+
+export function SignInPage({ session, onSignedIn }: { session: Session } & Done) {
+  const [name, setName] = useState("")
+  const [password, setPassword] = useState("")
   const [isSending, setIsSending] = useState(false)
-  const onSubmit = (e: SyntheticEvent) => {
+  const { problem, isWaiting, show, clear } = useProblem()
+  const box = boxNameOf(session)
+  const submit = (e: FormEvent) => {
     e.preventDefault()
     setIsSending(true)
-    setError(undefined)
-    work()
-      .catch((cause: Error) => setError(cause.message))
+    clear()
+    post<Proof>("sign-in", { name: name.trim(), password, device: deviceName() } satisfies SignIn)
+      .then(keepProof)
+      .then(onSignedIn)
+      .catch(show)
       .finally(() => setIsSending(false))
   }
   return (
-    <form className="space-y-4" onSubmit={onSubmit}>
-      {children}
-      {error && (
-        <p className="text-sm text-red-400" role="alert">
-          {error}.
-        </p>
-      )}
-      <Button type="submit" className="w-full" disabled={isSending}>
-        {button}
-      </Button>
-    </form>
+    <Frame box={box}>
+      <Title>{t("signIn.title", { box })}</Title>
+      <form className="space-y-4" onSubmit={submit}>
+        <Name value={name} set={setName} />
+        <Password kind="current-password" label={t("signIn.password")} value={password} set={setPassword} />
+        <Problem>{problem}</Problem>
+        {isWaiting && <p className="text-sm text-muted-foreground">{t("signIn.wait.invite")}</p>}
+        <Button type="submit" className="w-full" disabled={isSending || isWaiting || !name.trim() || !password}>
+          {t("signIn.yes")}
+        </Button>
+      </form>
+      <details className="text-sm">
+        <summary className="w-fit cursor-pointer rounded-md text-muted-foreground hover:text-foreground">{t("signIn.trouble")}</summary>
+        <div className="space-y-3 pt-3">
+          <p>{t("signIn.forgot")}</p>
+          <p>
+            {rich("signIn.console", { box, command: <code className="font-mono">code</code> })}{" "}
+            <a className="underline decoration-input underline-offset-3 hover:decoration-current" href={links.invite()}>
+              {t("signIn.haveCode")}
+            </a>
+          </p>
+        </div>
+      </details>
+    </Frame>
   )
 }
 
-function SignInForm({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
-  const [name, setName] = useState("")
-  const [password, setPassword] = useState("")
+/** Typed codes have a dash, or not, or the wrong letters; the box sorts that out. */
+function CodeField({ label, value, set }: { label: string; value: string; set: (value: string) => void }) {
   return (
-    <Form button="Sign in" work={() => post("sign-in", { name, password, device }).then(onSignedIn)}>
-      <Field label="Name" autoComplete="username" required value={name} onChange={(e) => setName(e.target.value)} />
-      <Field
-        label="Password"
-        type="password"
-        autoComplete="current-password"
-        required
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
-    </Form>
-  )
-}
-
-function CodeForm({ onFound }: { onFound: (code: string) => void }) {
-  const [code, setCode] = useState("")
-  return (
-    <Form button="Continue" work={() => post<CodeInfo>("codes/look", { code }).then(() => onFound(code))}>
-      <Field
-        label="Your claim code"
+    <label className="block space-y-1.5">
+      <span className="block text-sm font-medium">{label}</span>
+      <Input
+        value={value}
         placeholder="XXXX-XXXX"
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
         className="font-mono uppercase"
-        required
-        value={code}
-        onChange={(e) => setCode(e.target.value)}
+        onChange={(e) => set(e.target.value)}
       />
-    </Form>
+    </label>
   )
 }
 
-function PasswordForm({ code, onSignedIn }: { code: string; onSignedIn: () => Promise<void> }) {
-  const [info, setInfo] = useState<CodeInfo>()
-  const [error, setError] = useState<string>()
+/** Nobody can sign in yet: whoever has the claim code becomes the first Admin. */
+export function FirstAdminPage({ session, onSignedIn }: { session: Session } & Done) {
+  const [code, setCode] = useState("")
   const [name, setName] = useState("")
   const [password, setPassword] = useState("")
-  const [isShown, setIsShown] = useState(false)
-  useEffect(() => void post<CodeInfo>("codes/look", { code }).then(setInfo, (cause: Error) => setError(cause.message)), [code])
-  if (error) return <p className="text-sm text-red-400" role="alert">{error}.</p>
-  if (!info) return null
-  const { person } = info
+  const [isSending, setIsSending] = useState(false)
+  const { problem, isWaiting, show, clear } = useProblem()
+  const box = boxNameOf(session)
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setIsSending(true)
+    clear()
+    post<Proof>("codes/use", { code: code.trim(), name: name.trim(), password, device: deviceName() } satisfies UseCode)
+      .then(keepProof)
+      .then(onSignedIn)
+      .catch(show)
+      .finally(() => setIsSending(false))
+  }
   return (
-    <Form button="Sign in" work={() => post("codes/use", { code, password, device, ...(person === null && { name }) }).then(onSignedIn)}>
-      <Field
-        label="Name"
-        autoComplete="username"
-        required
-        maxLength={40}
-        readOnly={person !== null}
-        value={person ?? name}
-        onChange={(e) => setName(e.target.value)}
-      />
-      <Field
-        label="Choose a password"
-        type={isShown ? "text" : "password"}
-        autoComplete="new-password"
-        required
-        minLength={MIN_PASSWORD}
-        maxLength={128}
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={isShown} onChange={(e) => setIsShown(e.target.checked)} />
-        Show it
-      </label>
-      <p className="text-xs text-muted-foreground">
-        At least {MIN_PASSWORD} characters; a few words are fine. Take one that you don’t use anywhere else.
+    <Frame box={box}>
+      <div className="space-y-1">
+        <Title>{t("first.title", { box })}</Title>
+        <p className="text-muted-foreground">{t("first.text")}</p>
+      </div>
+      <form className="space-y-4" onSubmit={submit}>
+        <CodeField label={t("first.code")} value={code} set={setCode} />
+        <Name isNew value={name} set={setName} />
+        <Password kind="new-password" label={t("password.new")} value={password} set={setPassword} />
+        <Problem>{problem}</Problem>
+        <Button
+          type="submit"
+          className="w-full"
+          disabled={isSending || isWaiting || !code.trim() || !name.trim() || password.length < MIN_PASSWORD}
+        >
+          {t("first.yes")}
+        </Button>
+      </form>
+      <p className="border-t pt-4 text-xs text-muted-foreground">
+        {rich("first.console", { box, command: <code className="font-mono text-foreground">code</code> })}
       </p>
-    </Form>
+    </Frame>
   )
 }
 
-/** After the #, so that it isn't sent to the box or anyone else until it is used. */
-const invited = () => location.hash.match(/^#\/invite\/([\w-]+)$/)?.[1]
+type InviteProps = { session: Session; code: string } & Done
 
-/** What anyone gets to see. */
-export default function SignIn({ session, refresh }: { session: SignedOut; refresh: () => Promise<void> }) {
-  const [code, setCode] = useState(invited)
-  const [hasCode, setHasCode] = useState(session.isNew)
+/** From an invite link, or a code from the box's screen. Nothing is used up before the button. */
+export function InvitePage({ session, code: linked, onSignedIn }: InviteProps) {
+  const [typed, setTyped] = useState("")
+  const [code, setCode] = useState(linked)
+  const [look, setLook] = useState<CodeInfo>()
+  const [isRefused, setIsRefused] = useState(false)
+  const [name, setName] = useState("")
+  const [password, setPassword] = useState("")
+  const [isSending, setIsSending] = useState(false)
+  const { problem, isWaiting, show, clear } = useProblem()
+  const box = boxNameOf(session)
   useEffect(() => {
-    const onHashChange = () => setCode(invited())
-    window.addEventListener("hashchange", onHashChange)
-    return () => window.removeEventListener("hashchange", onHashChange)
+    if (!code) return
+    let isStopped = false
+    post<CodeInfo>("codes/look", { code }).then(
+      (found) => !isStopped && setLook(found),
+      (cause) => {
+        if (isStopped) return
+        if (cause instanceof ApiError && cause.code === "code-refused") setIsRefused(true)
+        else show(cause)
+      },
+    )
+    return () => {
+      isStopped = true
+    }
+  }, [code, show])
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setIsSending(true)
+    clear()
+    const isNew = look?.person === null
+    post<Proof>("codes/use", { code, password, device: deviceName(), ...(isNew && { name: name.trim() }) } satisfies UseCode)
+      .then(keepProof)
+      .then(onSignedIn)
+      // Not left in the address: it is used up, and the page would ask for a password again.
+      .then(() => go(links.home))
+      .catch(show)
+      .finally(() => setIsSending(false))
+  }
+
+  if (isRefused || !code) {
+    const title = code === linked ? "invite.refused" : "invite.wrong"
+    return (
+      <Frame box={box}>
+        <div className="space-y-1">
+          <Title>{t(isRefused ? title : "invite.type")}</Title>
+          <p className="text-muted-foreground">{t(isRefused ? "invite.refused.text" : "invite.type.text")}</p>
+        </div>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setIsRefused(false)
+            clear()
+            setCode(typed.trim())
+          }}
+        >
+          <CodeField label={t("invite.code")} value={typed} set={setTyped} />
+          <Button type="submit" variant="outline" className="w-full" disabled={!typed.trim()}>
+            {t("invite.go")}
+          </Button>
+        </form>
+        <a className="w-fit rounded-md text-sm underline decoration-input underline-offset-3 hover:decoration-current" href={links.home}>
+          {t(session.state === "signed-in" ? "nav.home" : "invite.signIn")}
+        </a>
+      </Frame>
+    )
+  }
+  if (!look) return <Frame box={box}>{problem ? <Problem>{problem}</Problem> : <p role="status">{t("loading")}</p>}</Frame>
+  const { person } = look
+  // With a claim code, but people are here already: all Admins were locked out.
+  const isFirst = session.state === "signed-out" && session.isNew
+  return (
+    <Frame box={box}>
+      <div className="space-y-1">
+        <Title>{person === null ? t(isFirst ? "first.title" : "first.another.title", { box }) : t("invite.title", { name: person })}</Title>
+        <p className="text-muted-foreground">
+          {person === null ? t(isFirst ? "first.text" : "first.another") : t("invite.text", { box, name: person })}
+        </p>
+      </div>
+      {session.state === "signed-in" && session.me && session.me.name !== person && (
+        <p className="rounded-lg border px-4 py-3 text-sm">{t("invite.other", { name: session.me.name })}</p>
+      )}
+      <form className="space-y-4" onSubmit={submit}>
+        {person === null ? (
+          <Name isNew value={name} set={setName} />
+        ) : (
+          // For password managers, that keep a name with a password.
+          <input type="text" name="username" autoComplete="username" value={person} readOnly hidden />
+        )}
+        <Password kind="new-password" label={t("password.new")} value={password} set={setPassword} />
+        <Problem>{problem}</Problem>
+        <Button
+          type="submit"
+          className="w-full"
+          disabled={isSending || isWaiting || (person === null && !name.trim()) || password.length < MIN_PASSWORD}
+        >
+          {t("invite.yes")}
+        </Button>
+      </form>
+    </Frame>
+  )
+}
+
+/** The box's sentence is about signing in, where the name can be wrong too. */
+const ownPassword = (cause: unknown) =>
+  cause instanceof ApiError && cause.code === "wrong-password" ? new Error(t("password.wrong")) : cause
+
+/** Comes up when `post` hears that the box wants the password again. */
+export function AskPassword({ name }: { name: string }) {
+  const [asked, setAsked] = useState<{ answer: (isRight: boolean) => void }>()
+  const [password, setPassword] = useState("")
+  const [isSending, setIsSending] = useState(false)
+  const { problem, isWaiting, show, clear } = useProblem()
+  useEffect(() => {
+    passwordPrompt.ask = () => new Promise<boolean>((answer) => setAsked({ answer }))
+    return () => {
+      passwordPrompt.ask = undefined
+    }
   }, [])
-  const onSignedIn = () => {
-    history.replaceState(null, "", "/")
-    return refresh()
+  // Also when the page goes away, or another request asks: nobody is left waiting.
+  useEffect(() => () => asked?.answer(false), [asked])
+  const close = (isRight: boolean) => {
+    asked?.answer(isRight)
+    setAsked(undefined)
+    setPassword("")
+    clear()
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setIsSending(true)
+    clear()
+    post<Proof>("password/confirm", { password } satisfies ConfirmPassword)
+      .then(keepProof)
+      .then(() => close(true))
+      .catch((cause) => show(ownPassword(cause)))
+      .finally(() => setIsSending(false))
   }
   return (
-    <main className="mx-auto flex min-h-svh max-w-sm flex-col justify-center gap-6 px-6 py-12">
-      <title>{session.hostName}</title>
-      <h1 className="text-lg font-medium tracking-tight">
-        {session.isNew ? `Set up ${session.hostName}` : `Sign in to ${session.hostName}`}
-      </h1>
-      {code ? (
-        <PasswordForm key={code} code={code} onSignedIn={onSignedIn} />
-      ) : hasCode ? (
-        <CodeForm onFound={setCode} />
-      ) : (
-        <SignInForm onSignedIn={onSignedIn} />
-      )}
-      <p className="border-t pt-4 text-xs text-muted-foreground">
-        {session.isNew ? "No claim code?" : "Forgot your password? An Admin can give you a new invite link. Nobody can?"} Plug
-        a screen and a keyboard into {session.hostName}, type <span className="font-mono text-foreground">code</span> and
-        press Enter.{" "}
-        {!session.isNew && (
-          <button type="button" className="underline" onClick={() => (setCode(undefined), setHasCode(!hasCode))}>
-            {hasCode ? "Sign in with a password" : "I have a claim code"}
-          </button>
-        )}
-      </p>
-      {location.protocol === "http:" && (
-        <p className="text-xs text-muted-foreground">
-          This connection isn’t encrypted. Someone who listens in on your network could read what you type here.
-        </p>
-      )}
-    </main>
+    <AlertDialog open={asked !== undefined} onOpenChange={(isOpen) => !isOpen && close(false)}>
+      <AlertDialogContent
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          ;(e.currentTarget as HTMLElement).querySelector<HTMLInputElement>("input[type=password]")?.focus()
+        }}
+      >
+        <AlertDialogTitle>{t("askPassword.title")}</AlertDialogTitle>
+        <AlertDialogDescription>{t("askPassword.text")}</AlertDialogDescription>
+        <form className="space-y-4" onSubmit={submit}>
+          <input type="text" name="username" autoComplete="username" value={name} readOnly hidden />
+          <Password kind="current-password" label={t("askPassword.label")} value={password} set={setPassword} />
+          <Problem>{problem}</Problem>
+          <AlertDialogFooter>
+            <AlertDialogCancel type="button">{t("cancel")}</AlertDialogCancel>
+            <Button type="submit" disabled={isSending || isWaiting || !password}>
+              {t("askPassword.yes")}
+            </Button>
+          </AlertDialogFooter>
+        </form>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+export function PasswordPage({ name }: { name: string }) {
+  const [current, setCurrent] = useState("")
+  const [password, setPassword] = useState("")
+  const [isSending, setIsSending] = useState(false)
+  const [isDone, setIsDone] = useState(false)
+  const { problem, isWaiting, show, clear } = useProblem()
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setIsSending(true)
+    setIsDone(false)
+    clear()
+    post("password", { current, password } satisfies NewPassword)
+      .then(() => {
+        setIsDone(true)
+        setCurrent("")
+        setPassword("")
+      })
+      .catch((cause) => show(ownPassword(cause)))
+      .finally(() => setIsSending(false))
+  }
+  return (
+    <div className="max-w-sm space-y-6">
+      <div className="space-y-1">
+        <Title>{t("password.title")}</Title>
+        <p className="text-muted-foreground">{t("password.text")}</p>
+      </div>
+      <form className="space-y-4" onSubmit={submit}>
+        <input type="text" name="username" autoComplete="username" value={name} readOnly hidden />
+        <Password kind="current-password" label={t("password.current")} value={current} set={setCurrent} />
+        <Password kind="new-password" label={t("password.new")} value={password} set={setPassword} />
+        <Problem>{problem}</Problem>
+        <Button type="submit" disabled={isSending || isWaiting || !current || password.length < MIN_PASSWORD}>
+          {t("password.yes")}
+        </Button>
+        {isDone && <p role="status">{t("password.done")}</p>}
+      </form>
+    </div>
   )
 }

@@ -25,82 +25,116 @@ await new Promise((resolve) => app.listen(9016, resolve));
 
 async function check(browser) {
   const open = async () => (await browser.newContext()).newPage();
-  const me = (page) => page.evaluate(() => fetch("/api/session").then((response) => response.json()).then(({ me }) => me?.name));
+  const inside = (page, name) => page.getByRole("button", { name: `Menu of ${name}` }).waitFor();
+  const field = (page, name) => page.getByLabel(name, { exact: true });
+  const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
 
   const mum = await open();
   await mum.goto(URL);
-  await mum.getByLabel("Your claim code").fill("0000-0000");
-  await mum.getByRole("button", { name: "Continue" }).click();
+  await field(mum, "Claim code").fill("0000-0000");
+  await mum.getByLabel(/^Your name/).fill("Ann");
+  await field(mum, "New password").fill(PASSWORD);
+  await press(mum, "Start");
   await mum.getByRole("alert").getByText("That code doesn’t work").waitFor();
-  await mum.getByLabel("Your claim code").fill(root("claim-code").match(/[0-9A-Z]{4}-[0-9A-Z]{4}/)[0]);
-  await mum.getByRole("button", { name: "Continue" }).click();
-  await mum.getByLabel("Name", { exact: true }).fill("Ann");
-  await mum.getByLabel("Choose a password").fill(PASSWORD);
-  await mum.getByRole("button", { name: "Sign in" }).click();
-  await mum.getByPlaceholder("Search apps…").waitFor();
+  await field(mum, "Claim code").fill(root("claim-code").match(/[0-9A-Z]{4}-[0-9A-Z]{4}/)[0]);
+  await press(mum, "Start");
+  await inside(mum, "Ann");
   expect((await mum.evaluate(() => document.cookie)) === "", "scripts can read the cookie");
   await mum.reload();
-  await mum.getByPlaceholder("Search apps…").waitFor();
-  expect((await mum.getByRole("button", { name: "Install" }).count()) > 0, "an Admin can't install");
+  await inside(mum, "Ann");
+  expect((await mum.getByRole("button", { name: "Add apps" }).count()) > 0, "an Admin can't install");
+
+  await mum.getByRole("link", { name: "Settings" }).click();
+  await mum.getByRole("link", { name: /^People/ }).first().click();
+  await mum.getByRole("link", { name: "Add a person" }).click();
+  await field(mum, "Name").fill("Sam");
+  await press(mum, "Add");
+  // After a reload the page has nothing that says she typed her password; the cookie alone is not enough.
+  await field(mum, "Your password").fill("wrong horse battery");
+  await press(mum, "Continue");
+  await mum.getByRole("alertdialog").getByText("That is not the password you have now.").waitFor();
+  await field(mum, "Your password").fill(PASSWORD);
+  await press(mum, "Continue");
+  const link = await field(mum, "Invite link").inputValue();
+  expect(/^http:\/\/[a-z0-9-]+\.local\/#\/invite\/[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(link), `not a link: ${link}`);
+  await mum.getByRole("link", { name: "Done" }).click();
+  await mum.getByRole("link", { name: /^Sam Member\. Invited/ }).waitFor();
+
+  // Withdrawn, then a new one; the password was typed a moment ago.
+  await mum.getByRole("link", { name: /^Sam Member/ }).click();
+  await press(mum, "Withdraw the link");
+  await mum.getByText("They have no password yet, and no link that works.").waitFor();
+  const early = await open();
+  await early.goto(`${URL}/${new globalThis.URL(link).hash}`);
+  await early.getByRole("heading", { name: "This link doesn’t work anymore" }).waitFor();
+  await press(mum, "Make a new invite link");
+  const invite = new globalThis.URL(await field(mum, "Invite link").inputValue()).hash;
 
   const phone = await open();
   // What a page asks for, for the box to see: the code has to stay in the page until it is used.
   const asked = [];
   phone.on("request", (request) => asked.push(request.url()));
-  const link = await mum.evaluate(async (password) => {
-    const post = (path, body, proof = "") =>
-      fetch(`/api/${path}`, {
-        method: "POST",
-        headers: { "x-erf": "1", "x-erf-proof": proof, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }).then((response) => response.json());
-    const { proof } = await post("password/confirm", { password });
-    return `/#/invite/${(await post("people/add", { name: "Sam" }, proof)).code}`;
-  }, PASSWORD);
-  await phone.goto(URL + link);
-  await phone.getByLabel("Choose a password").waitFor();
-  expect((await phone.getByLabel("Name", { exact: true }).inputValue()) === "Sam", "the page doesn't say whose invite it is");
-  await phone.getByLabel("Choose a password").fill(PASSWORD);
-  await phone.getByRole("button", { name: "Sign in" }).click();
-  await phone.getByPlaceholder("Search apps…").waitFor();
-  expect(new globalThis.URL(phone.url()).hash === "", "the invite stays in the address");
-  expect(!asked.some((url) => url.includes(link.slice(-9))), "the invite was sent as part of an address");
-  expect((await phone.getByRole("button", { name: "Install" }).count()) === 0, "a Member sees Install");
-  await phone.getByLabel("Settings").click();
-  await phone.getByText(/^Sam · This device · Signed in today$/).waitFor();
-  expect((await phone.getByLabel(/^Sign out on /).count()) === 1, "a Member sees more than their own devices");
+  await phone.goto(`${URL}/${invite}`);
+  await phone.getByRole("heading", { name: "Choose a password, Sam" }).waitFor();
+  await field(phone, "New password").fill(PASSWORD);
+  await press(phone, "Save and sign in");
+  await inside(phone, "Sam");
+  expect(!phone.url().includes("invite"), "the invite stays in the address");
+  expect(!asked.some((url) => url.includes(invite.slice(-9))), "the invite was sent as part of an address");
+  expect((await phone.getByRole("button", { name: "Add apps" }).count()) === 0, "a Member sees Add apps");
+  expect((await phone.getByRole("link", { name: "Settings" }).count()) === 0, "a Member sees Settings");
+  await press(phone, "Menu of Sam");
+  await phone.getByRole("menuitem", { name: "My signed-in devices" }).click();
+  await phone.getByText("This device. Signed in today.").waitFor();
+  expect((await phone.getByLabel(/^Sign out /).count()) === 1, "a Member sees more than their own devices");
+  const late = await open();
+  await late.goto(`${URL}/${invite}`);
+  await late.getByRole("heading", { name: "This link doesn’t work anymore" }).waitFor();
 
-  await mum.getByLabel("Settings").click();
-  await mum.getByText(/^Sam · Last used today · Signed in today$/).waitFor();
-  await mum.getByLabel(/^Sign out on /).nth(1).click();
-  await mum.getByRole("button", { name: "Sign out", exact: true }).click();
-  await phone.getByLabel("Password", { exact: true }).waitFor();
+  await mum.getByRole("link", { name: /^Signed-in devices/ }).click();
+  await mum.getByText("Sam. Last used today. Signed in today.").waitFor();
+  await mum.getByLabel(/^Sign out /).nth(1).click();
+  await press(mum, "Sign out");
+  await phone.getByRole("heading", { name: /^Sign in to / }).waitFor();
 
-  await phone.getByLabel("Name", { exact: true }).fill("sam");
-  await phone.getByLabel("Password", { exact: true }).fill("wrong horse battery");
-  await phone.getByRole("button", { name: "Sign in" }).click();
-  await phone.getByRole("alert").getByText("don’t belong together").waitFor();
-  await phone.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await phone.getByRole("button", { name: "Sign in" }).click();
-  await phone.getByPlaceholder("Search apps…").waitFor();
+  await field(phone, "Your name").fill("sam");
+  await field(phone, "Password").fill("wrong horse battery");
+  await press(phone, "Sign in");
+  await phone.getByRole("alert").getByText("The name or the password is wrong.").waitFor();
+  await field(phone, "Password").fill(PASSWORD);
+  await press(phone, "Sign in");
+  await inside(phone, "Sam");
 
   // Sam's cookie, planted by an app in the browser of whoever signs in after that.
   planted = (await phone.context().cookies(`${URL}/api/session`)).find(({ name }) => name === "erf-device").value;
   const other = await open();
   await other.goto(APP);
   await other.goto(URL);
-  expect((await me(other)) === "Sam", "control: the app can't plant a cookie");
-  // Only the session has that cookie, so nothing else works: the page has to offer to sign in.
-  await other.getByLabel("Password", { exact: true }).waitFor({ timeout: 5000 });
-  const status = await other.evaluate(
-    (body) => fetch("/api/sign-in", { method: "POST", headers: { "x-erf": "1", "content-type": "application/json" }, body }).then(({ status }) => status),
-    JSON.stringify({ name: "Ann", password: PASSWORD, device: "Laptop" }),
-  );
-  expect(status === 200 && (await me(other)) === "Ann", `signed in as Ann (${status}), but is ${await me(other)}`);
+  const me = () => other.evaluate(() => fetch("/api/session").then((response) => response.json()).then(({ me }) => me?.name));
+  expect((await me()) === "Sam", "control: the app can't plant a cookie");
+  await field(other, "Your name").fill("Ann");
+  await field(other, "Password").fill(PASSWORD);
+  // Longer than the page waits before it asks the box again, which must not clear what was typed.
+  await other.waitForTimeout(6000);
+  await press(other, "Sign in");
+  await inside(other, "Ann");
+  expect((await me()) === "Ann", `signed in as Ann, but is ${await me()}`);
 
-  await phone.getByLabel("Settings").click();
-  await phone.getByRole("button", { name: "Sign out", exact: true }).click();
-  await phone.getByLabel("Password", { exact: true }).waitFor();
+  // One's own password, which signs out the other devices.
+  await press(other, "Menu of Ann");
+  await other.getByRole("menuitem", { name: "Change password" }).click();
+  await field(other, "Password you have now").fill("wrong horse battery");
+  await field(other, "New password").fill(`${PASSWORD} two`);
+  await press(other, "Change password");
+  await other.getByRole("alert").getByText("That is not the password you have now.").waitFor();
+  await field(other, "Password you have now").fill(PASSWORD);
+  await press(other, "Change password");
+  await other.getByText("Changed. You are signed out on your other devices.").waitFor();
+  await mum.getByRole("heading", { name: /^Sign in to / }).waitFor();
+
+  await press(phone, "Menu of Sam");
+  await phone.getByRole("menuitem", { name: "Sign out" }).click();
+  await phone.getByRole("heading", { name: /^Sign in to / }).waitFor();
 }
 
 const name = process.argv[2];

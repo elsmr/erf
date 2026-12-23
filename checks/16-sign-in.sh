@@ -473,7 +473,8 @@ local_box() {
   cp -R "$repo/dashboard/dist/." "$repo/dashboard/mock/apps" "$dir/site/"
   # As on a box: one file, and nothing to get from npm.
   bun build "$dir/server/api.ts" --target=bun --outfile="$dir/server/api.js" >/dev/null; rm -r "$dir/server/node_modules"
-  jq '{ version, hostName, names: [.hostName, "\(.hostName).local"], apps: (.apps | with_entries(.value += { target: "", slice: "", uid: 1, enabled: false })) }' "$repo/dashboard/mock/api/apps" > "$dir/etc/apps.json"
+  bun -e "import { handle } from '$repo/dashboard/mock/api.ts'; console.log(await handle('GET', '/api/apps').text())" |
+    jq '{ version, hostName, names: [.hostName, "\(.hostName).local"], apps: (.apps | with_entries(.value += { target: "", slice: "", uid: 1, enabled: false })) }' > "$dir/etc/apps.json"
   start() {
     STATE_DIRECTORY=$dir/state RUNTIME_DIRECTORY=$dir/run/erf-dashboard bun --no-install "$dir/server/api.js" 8016 "$dir/site" >> "$dir/log" 2>&1 &
     echo $! > "$dir/pid"; disown
