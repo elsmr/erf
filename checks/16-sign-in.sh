@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Who may use the dashboard and for what: nobody without signing in, by claim code, invite link or password. Runs the
-# server on this Mac first, then the same steps plus what needs a real box (apps, the console, file modes) in the Lima VM.
+# server on this Mac first, then the same steps plus what needs a real box (apps, the console, file modes) on ERF_TARGET.
 # LOCAL=1 stops after the Mac; KEEP=1 with it leaves the server running at http://localhost:8016. PLAYWRIGHT=<node_modules
 # that have playwright-core> also goes through the UI in three browsers (16-browsers.mjs). Needs `npm ci` in server/.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-# Needs $url, $file with the people, erf, `sql`, `log` and `restart`, which makes the server forget wrong tries.
+# Needs $url, $file with the people, erf, `sql` (which takes " for the quotes of SQL), `log` and `restart`, which makes the server forget wrong tries.
 steps='
 set -euo pipefail
 fail() { echo "FAIL: $1"; exit 1; }
@@ -28,6 +28,10 @@ state() { as $1 session >/dev/null; body .state; }
 proof=
 sure() { as $1 password/confirm "{\"password\":\"${2-$good}\"}" >/dev/null; proof=$(body .proof); }
 found() { grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}"; }
+# Not grep -q: that stops reading, and what writes to it then fails.
+has() { grep "$@" >/dev/null; }
+# The journal can be a moment late.
+logged() { for _ in 1 2 3 4 5; do ! log | has "$@" || return 0; sleep 0.5; done; return 1; }
 claim() { erf claim-code "$@" | found; }
 # in_as <device> <name> [password]: signs in
 in_as() { as $1 sign-in "{\"name\":\"$2\",\"password\":\"${3-$good}\",\"device\":\"$1\"}"; }
@@ -53,7 +57,7 @@ expect 401 "a made-up cookie" ask -H "Cookie: erf-device=undefined" $url/api/app
 expect 401 "an empty cookie" ask -H "Cookie: erf-device=" $url/api/apps
 expect 200 "session" as stranger session
 [ "$(body "[(keys | join(\" \")), .state, .isNew] | join(\" \")")" = "hostName isNew state signed-out true" ] || fail "a stranger learns more: $(cat $work/body)"
-lines=$(log | wc -l)
+sleep 1; lines=$(log | wc -l)
 expect 400 "a host that is no host" ask -H "Host: a b" $url/api/session
 expect 400 "no host" ask --http1.0 -H "Host:" $url/api/session
 [ "$(log | wc -l)" = "$lines" ] || fail "anyone can fill the log: $(log | tail -n 3)"
@@ -265,7 +269,7 @@ expect 200 "a planted cookie of someone whose time is over" ask -H "Cookie: erf-
 [ "$(body .me.name)" = Ann ] || fail "a planted cookie changes who it is: $(body .me)"
 for n in $(seq 20); do [ "$(left)" != "0 0" ] || break; sleep 1; done
 [ "$(left)" = "0 0" ] || fail "sessions and invites left after the end: $(left)"
-log | grep -q "^the last day of Sam (member, until .*) is over: signed out$" || fail "the end is not in the log"
+logged "^the last day of Sam (member, until .*) is over: signed out$" || fail "the end is not in the log"
 expect 200 "an end soon" sam "{\"expiresAt\":$(($(date +%s) + 2))}"; expect 200 "signing in before it" in_as lost Sam
 sleep 2.2; expect 200 "no end" sam "{\"expiresAt\":null}"
 expect 401 "a device from before the end" as lost apps
@@ -296,7 +300,7 @@ as sam3 devices >/dev/null
 [ "$(body "map(select(.canChange | not).personName) | unique | join(\" \")")" = Ann ] || fail "what an Admin with a last day can change: $(cat $work/body)"
 kims=$(device kim)
 expect 200 "with a last day, renaming the device of a member" as sam3 devices/$kims/rename "{\"name\":\"Kims\"}"
-log | grep -q "^Sam (device .*) renamed device $kims from kim to Kims$" || fail "renaming is not in the log"
+logged "^Sam (device .*) renamed device $kims from kim to Kims$" || fail "renaming is not in the log"
 expect 200 "with a last day, signing out the device of a member" as sam3 devices/$kims/remove "{}"
 expect 401 "that device" as kim apps
 as sam3 session >/dev/null
@@ -309,7 +313,7 @@ done
 expect 200 "removing Bo" as first people/$(id Bo)/remove "{}"
 expect 200 "a member again" sam "{\"role\":\"member\",\"expiresAt\":null}"
 expect 200 "removing Kim" as first people/$kim/remove "{}"
-log | grep -q "^Ann (device .*) removed Kim (member)$" || fail "removing someone is not in the log"
+logged "^Ann (device .*) removed Kim (member)$" || fail "removing someone is not in the log"
 [ "$(sql "select count(*) from session where userId = \"$kim\"") $(sql "select count(*) from account where userId = \"$kim\"")" = "0 0" ] || fail "something is left of Kim"
 echo "ok: everyone can do what their role allows, as long as it lasts"
 
@@ -324,16 +328,16 @@ wait $!
 expect 404 "signing it out twice" as first devices/$own/remove "{}"
 
 invite=$(erf people add Lee admin | found); expect 200 "added by root" use lee $invite "$good"; expect 200 "Lee, an Admin" as lee people
-erf people | grep -q "^Lee (admin)$" || fail "erf people: $(erf people)"
-erf people | grep -q "^  $(device lee)  signed in .* lee$" || fail "erf people: $(erf people)"
+erf people | has "^Lee (admin)$" || fail "erf people: $(erf people)"
+erf people | has "^  $(device lee)  signed in .* lee$" || fail "erf people: $(erf people)"
 erf people role lee member; expect 403 "a role from root" as lee people
 erf people last-day Lee 2020-01-31; expect 401 "a last day from root" as lee apps
-erf people | grep -q "^Lee (member, ended 2020-01-31)$" || fail "erf people: $(erf people)"
+erf people | has "^Lee (member, ended 2020-01-31)$" || fail "erf people: $(erf people)"
 [ -z "$(device lee)" ] || fail "still signed in after a last day in the past"
 erf people last-day Lee none; restart; expect 200 "no last day from root" in_as lee Lee
 erf people sign-out $(device lee); expect 401 "signed out by root" as lee apps
 expect 200 "reset by root" use lee $(erf people reset lee | found) "other horse battery"
-erf people | grep -q "^Lee (member)$" || fail "erf people: $(erf people)"
+erf people | has "^Lee (member)$" || fail "erf people: $(erf people)"
 restart; expect 200 "a claim code at the console" use max $({ sleep 1; echo; } | erf claim-code --console | found) "$good" Max
 expect 200 "a new Admin" as max people
 restart; expect 200 "a new password at the console" use max2 $({ sleep 1; echo ann; } | erf claim-code --console | found) "other horse battery"
@@ -379,7 +383,7 @@ restart
 # People type their password as their name, too.
 via=-6; for n in 1 2 3 4 5; do in_as typo "my secret password" Ann >/dev/null; done
 via=-4; refused wait 429 "a name that nobody has, too often" in_as typo "my secret password" Ann; via=
-log | grep -q "wrong tries with a password for an unknown name" || fail "guessing names is not in the log"
+logged "wrong tries with a password for an unknown name" || fail "guessing names is not in the log"
 [ "$(log | grep -c "wrong tries with a password for Ann")" -ge 1 ] || fail "guessing is not in the log"
 ! log | grep -F -e "$good" -e "correct horse" -e "guess number" -e "my secret" -e "$claim" -e "$invite" -e "$(token known)" -e "$(token first)" || fail "a secret in the log"
 echo "ok: guessing is limited"
@@ -408,7 +412,7 @@ via=-4; for n in 1 2 3; do in_as stranger Somebody >/dev/null; done
 refused wait 429 "a new device, while strangers guess" in_as fresh Ann
 expect 200 "where Ann signed in before" in_as known Ann
 expect 200 "and with her password again" as known password/confirm "{\"password\":\"$good\"}"
-log | grep -q "too many tries with a password, from all devices together" || fail "strangers are not in the log"
+logged "too many tries with a password, from all devices together" || fail "strangers are not in the log"
 erf people remove --all; rm -rf $work
 sed -i "" "s/MAX_TOTAL = 8/MAX_TOTAL = 60/" $dir/server/api.js; restart
 echo "ok: strangers together cannot keep out who is known"
@@ -435,7 +439,7 @@ local_box() {
   }
   restart() { stop; rm -f "$dir/run/erf-dashboard/admin.sock"; start; }
   erf() { bun --no-install "$dir/server/erf.ts" "$@"; }
-  sql() { sqlite3 "$dir/state/people.sqlite" "$1"; }
+  sql() { sqlite3 "$dir/state/people.sqlite" "$(tr "\042" "\047" <<<"$1")"; }
   start
   url=http://localhost:8016 file=$dir/state/people.sqlite
   log() { cat "$dir/log"; }
@@ -458,12 +462,13 @@ echo "PASS on this Mac"
 [ -z "${LOCAL:-}" ] || exit 0
 
 [ -n "${SKIP_SWITCH:-}" ] || "$repo/checks/01-skeleton.sh" | tail -n 1
-box() { limactl shell --workdir / erf -- sudo bash -c "$prelude$(cat)"; }
+. "$repo/checks/target.sh"
+box() { on_box bash -c "$prelude$(cat)"; }
 prelude='
 PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin
 url=http://localhost file=/var/lib/erf/people/people.sqlite
 sqlite=$(nix build --no-link --print-out-paths nixpkgs#sqlite.bin)/bin/sqlite3
-sql() { $sqlite -cmd ".timeout 5000" $file "$1"; }
+sql() { $sqlite -cmd ".timeout 5000" $file "$(tr "\042" "\047" <<<"$1")"; }
 log() { journalctl -q -o cat -u erf-dashboard; }
 restart() { systemctl restart erf-dashboard; curl -s --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null $url/api/session; }
 '
@@ -519,7 +524,7 @@ shown=$(console "code\n" "\n")
 claim=$(grep -oE $pattern <<<"${shown#*login: }" | head -n 1) || fail "no code on the console: $shown"
 ! grep -qE $pattern <<<"${shown%%login: *}" || fail "a code before anyone asked"
 [[ ${shown##*"$claim"} == *$'\e[3J'* ]] || fail "the code stays on the screen"
-[ "$(post codes/use "{\"code\":\"$claim\",\"password\":\"correct horse battery\",\"name\":\"Console\",\"device\":\"x\"}")" = "{}" ] || fail "the console's code does not work"
+[ "$(post codes/use "{\"code\":\"$claim\",\"password\":\"correct horse battery\",\"name\":\"Console\",\"device\":\"x\"}" | jq .seconds)" = 300 ] || fail "the console's code does not work"
 [[ $(console "admin\n" "\n") == *Password:* ]] || fail "others cannot log in on the console anymore"
 shown=$(console "code\n" "console\n" "\n")
 [[ $shown =~ /invite/($pattern) ]] || fail "no invite for who can't sign in: $shown"
