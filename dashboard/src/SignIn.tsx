@@ -2,7 +2,7 @@ import { type SyntheticEvent, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { post } from "@/lib/api"
-import type { CodeInfo, Session } from "../../server/request.ts"
+import { type CodeInfo, MIN_PASSWORD, type Session } from "../../server/request.ts"
 
 type SignedOut = Extract<Session, { state: "signed-out" }>
 
@@ -114,7 +114,7 @@ function PasswordForm({ code, onSignedIn }: { code: string; onSignedIn: () => Pr
         type={isShown ? "text" : "password"}
         autoComplete="new-password"
         required
-        minLength={12}
+        minLength={MIN_PASSWORD}
         maxLength={128}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
@@ -124,7 +124,7 @@ function PasswordForm({ code, onSignedIn }: { code: string; onSignedIn: () => Pr
         Show it
       </label>
       <p className="text-xs text-muted-foreground">
-        At least 12 characters; a few words are fine. Take one that you don’t use anywhere else.
+        At least {MIN_PASSWORD} characters; a few words are fine. Take one that you don’t use anywhere else.
       </p>
     </Form>
   )

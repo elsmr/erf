@@ -156,6 +156,9 @@ export type Session = { hostName: string } & (
   /** `isNew`: nobody is on it yet, so it takes a claim code. */
   | { state: "signed-out"; isNew: boolean }
 );
+
+export const MIN_PASSWORD = 12;
+
 /**
  * One in `GET /api/devices`: one's own, or everyone's with `devices.manage`. `person`: the id. `added` and `used`: Unix
  * seconds; `used` is right to the day. `canChange`: rename and sign out; not an Admin's by someone with a last day.

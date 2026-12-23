@@ -433,12 +433,16 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
 
 export default function App() {
   const [session, setSession] = useState<Session>()
+  // The box refused this device though the session looks fine: an app on another port can plant a cookie that does that.
+  // Signing in helps, so show that instead of asking for the session again and again.
+  const [isRefused, setIsRefused] = useState(false)
   const [offline, setOffline] = useState(false)
   const refresh = useCallback(
     () =>
       get<Session>("session").then(
         (loaded) => {
           setSession(loaded)
+          if (loaded.state === "signed-out") setIsRefused(false)
           setOffline(false)
         },
         () => setOffline(true),
@@ -446,7 +450,12 @@ export default function App() {
     [],
   )
 
-  const isSignedIn = session?.state === "signed-in"
+  const onSignedOut = useCallback(() => {
+    setIsRefused(true)
+    void refresh()
+  }, [refresh])
+
+  const isSignedIn = session?.state === "signed-in" && !isRefused
   useEffect(() => {
     void refresh()
     if (isSignedIn) return
@@ -454,7 +463,7 @@ export default function App() {
     return () => clearInterval(timer)
   }, [refresh, isSignedIn])
 
-  if (session?.state === "signed-in") return <Dashboard onSignedOut={refresh} />
+  if (isSignedIn) return <Dashboard onSignedOut={onSignedOut} />
   return (
     <>
       {offline && (
@@ -462,7 +471,12 @@ export default function App() {
           Can’t reach {session?.hostName ?? "the box"}. Trying again…
         </p>
       )}
-      {session && <SignIn session={session} refresh={refresh} />}
+      {session && (
+        <SignIn
+          session={session.state === "signed-out" ? session : { hostName: session.hostName, state: "signed-out", isNew: false }}
+          refresh={() => refresh().then(() => setIsRefused(false))}
+        />
+      )}
     </>
   )
 }

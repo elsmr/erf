@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { get, post } from "@/lib/api"
-import type { DeviceInfo } from "../../server/request.ts"
+import { type DeviceInfo, MIN_PASSWORD } from "../../server/request.ts"
 
 type Send = (path: string, body?: Record<string, unknown>) => void
 
@@ -143,7 +143,7 @@ export function ChangePassword() {
           type="password"
           autoComplete="new-password"
           required
-          minLength={12}
+          minLength={MIN_PASSWORD}
           maxLength={128}
           value={password}
           onChange={(e) => setPassword(e.target.value)}

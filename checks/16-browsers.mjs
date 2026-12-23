@@ -85,6 +85,8 @@ async function check(browser) {
   await other.goto(APP);
   await other.goto(URL);
   expect((await me(other)) === "Sam", "control: the app can't plant a cookie");
+  // Only the session has that cookie, so nothing else works: the page has to offer to sign in.
+  await other.getByLabel("Password", { exact: true }).waitFor({ timeout: 5000 });
   const status = await other.evaluate(
     (body) => fetch("/api/sign-in", { method: "POST", headers: { "x-erf": "1", "content-type": "application/json" }, body }).then(({ status }) => status),
     JSON.stringify({ name: "Ann", password: PASSWORD, device: "Laptop" }),

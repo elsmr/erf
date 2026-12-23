@@ -12,7 +12,10 @@ stdenvNoCC.mkDerivation {
 
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.fileFilter (file: file.hasExt "ts") ./.;
+    # Not there in git, but after `npm ci` in a working tree.
+    fileset = lib.fileset.difference (lib.fileset.fileFilter (file: file.hasExt "ts") ./.) (
+      lib.fileset.maybeMissing ./node_modules
+    );
   };
 
   nativeBuildInputs = [ bun ];

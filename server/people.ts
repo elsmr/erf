@@ -17,7 +17,17 @@ import { APIError } from "better-auth/api";
 import { getMigrations } from "better-auth/db/migration";
 import { username } from "better-auth/plugins/username";
 import { type Counted, countTry, forgetTries, hashOf, hashOfTyped, newCode, newToken, Refused } from "./codes.ts";
-import { type DeviceInfo, type Invite, type Me, type Permission, permissionsOf, type PersonInfo, ROLES, type Session } from "./request.ts";
+import {
+  type DeviceInfo,
+  type Invite,
+  type Me,
+  MIN_PASSWORD,
+  type Permission,
+  permissionsOf,
+  type PersonInfo,
+  ROLES,
+  type Session,
+} from "./request.ts";
 
 /** The id is for good: apps will know people by it. `expiresAt`: Unix seconds. `hasPassword`: 0 or 1. */
 type Person = { id: string; name: string; role: string; expiresAt: number | null; hasPassword: number };
@@ -50,7 +60,7 @@ const COOKIE_DAYS = 400;
 const DAY = 86_400;
 const MAX_MISSED = 2;
 const INVITE_HOURS = 7 * 24;
-const [MIN_PASSWORD, MAX_PASSWORD] = [12, 128];
+const MAX_PASSWORD = 128;
 // Can't be anyone's: see `parseName`.
 const NOBODY = "\0";
 
