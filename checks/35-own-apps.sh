@@ -27,11 +27,11 @@ box() { on_box bash -c "$lib$(cat)"; }
 
 cleanup() {
   box <<'EOF'
-settled; rm -rf apps; jq '.apps |= del(.checkown)' state.json > /tmp/state.json; cp /tmp/state.json state.json
+settled; rm -rf apps; jq '.apps |= del(.checkown, .checkrival)' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git add -A; git diff --cached --quiet || git commit -qm "box: drop own apps"
 EOF
   "$repo/checks/01-skeleton.sh" | tail -n 1
-  box <<<'for dir in /data/{apps,realms}/checkown; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done'
+  box <<<'for dir in /data/{apps,realms}/{checkown,checkrival}; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done'
 }
 cleanup
 trap cleanup EXIT
@@ -44,7 +44,8 @@ refuses "own app 'checkown' needs a \`uid\`"
 own checkown '{ "uid": 39117, "meta": { "name": "Own", "description": "", "port": 3000 } }' 3000
 refuses "two apps share a uid"
 own checkown '{ "uid": 50001, "meta": { "name": "Own", "description": "", "port": 3000 }, "backup": { "files": { "policy": "optional" } } }' 3000
-platform "an own app"
+own checkrival '{ "uid": 50002, "meta": { "name": "Rival", "description": "", "port": 3000 } }' 3000
+platform "own apps"
 [ "$(app checkown '[.name, .isOwn, .enabled, has("icon")]')" = '["Own",true,false,false]' ] || fail "not offered: $(app checkown .)"
 [ "$(app jackett .isOwn)" = null ] || fail "says that jackett is an own app"
 
@@ -63,7 +64,7 @@ before="$(running) $(started)"
 [ "$(change jackett '"running": false')$(change jackett '"running": true')" = appliedapplied ] || fail "jackett does not stop and start"
 [ "$(started)" = "${before##* }" ] && [ "$(systemctl show -p MainPID --value erf-dashboard)" = "${before%% *}" ] || fail "a change of another app restarted it, or the dashboard"
 # Not both, and what runs stays.
-[ "$(change norish '"enabled": true')" = reverted ] || fail "two apps on one port"
+[ "$(change checkrival '"enabled": true')" = reverted ] || fail "two apps on one port"
 curl -sf -o /dev/null localhost:3000/hostname && [ "$(started)" = "${before##* }" ] || fail "installing another one on its port took it down"
 ok "not in the way of others, nor they of it"
 

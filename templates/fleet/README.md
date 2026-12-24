@@ -13,6 +13,12 @@ No secrets in here; `hooks/pre-commit` refuses the obvious ones. After cloning, 
     ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=known_hosts admin@<box>.local \
       'sudo sh -c "umask 077; cat > /var/lib/erf/secrets/<name>"' < ~/.config/erf/secrets/<name>
 
+## Own apps
+
+An app that is not in erf's catalog is a folder `boxes/<box>/apps/<id>/` with a `compose.yml` and an `app.json`, like those in
+erf's `apps/`. It also says a `uid` of its own, from 50000 to 59999, which has to stay the same. With the id of an app from
+the catalog it takes the place of that one.
+
 ## Backups
 
 In the box's `host.nix`, one directory or bucket per box:

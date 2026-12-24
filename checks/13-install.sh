@@ -2,13 +2,14 @@
 # A box's whole life, with the CLI on this Mac: new, install with jackett and skoop, an admin using the dashboard, pull,
 # deploy, deploys that meet an app change or cut the box off, a power cut, handover.
 # The box is a QEMU machine (ARM, so at full speed). Not covered: x86 hardware, /dev/dri, <box>.local on a real network.
-# Needs Nix, ~/.config/erf/secrets/skoop and, to build the installer, the Lima box.
+# Needs Nix, the fleet repo for skoop, ~/.config/erf/secrets/skoop and, to build the installer, the Lima box.
 # KEEP=1 leaves the machine running. ISO=<file> keeps the installer and its throwaway key there for the next run.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(cd "${TMPDIR:-/tmp}" && pwd -P)
 work=$tmp/erf-check-13
 token=~/.config/erf/secrets/skoop
+skoop=${ERF_FLEET:-$HOME/projects/github/elsmr/erf-fleet}/boxes/lab/apps/skoop
 start=$(date +%s)
 fail() { echo "FAIL: $1"; exit 1; }
 ok() { echo "ok: $1 ($((($(date +%s) - start) / 60)) min)"; }
@@ -74,7 +75,9 @@ add() { edit "s|^  system.stateVersion|  $1\n\$&|"; }
 
 # The platform comes from a private repo that the box cannot read: only what the install copied can satisfy this lock file,
 # which names a commit that does not exist. A new one every time: Nix remembers what it saw in a commit.
-erf new --apps jackett,skoop
+erf new --apps jackett
+mkdir "$box/apps"; cp -R "$skoop" "$box/apps/"
+jq '.apps.skoop = { enabled: true }' "$box/state.json" > "$work/state.json"; mv "$work/state.json" "$box/state.json"
 # For what this script adds to it.
 edit 's/^\{$/{ lib, ... }:\n{\n  imports = [ ];/'
 mkdir "$work/erf"

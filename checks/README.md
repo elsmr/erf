@@ -25,7 +25,8 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 - A power cut loses what the box had not written out, not what the machine under it still had in memory.
 - `checks/14` takes the box off its network for minutes; it runs on by itself.
 - `checks/01` formats the data disk of a Lima box that is not btrfs yet.
-- `checks/08b` and `11` need skoop, so its token in the box's `/var/lib/erf/secrets/skoop`.
+- `checks/08b`, `11` and `13` need skoop, so the private fleet repo, which has the app (`ERF_FLEET`), and its token: for `08b` and
+  `11` in the box's `/var/lib/erf/secrets/skoop`.
 - `checks/24` begins with `24-restore.test.mts` on the Mac, which needs GNU's cp and du: `brew install coreutils`.
 - `checks/13` starts its own machine on the Mac and ignores `ERF_TARGET`.
 - `checks/13-box-first.sh` tries pull and deploy between two git repos on the Mac: no box, takes seconds. Run it after every change to them.

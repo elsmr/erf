@@ -5,7 +5,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
-[ -n "${SKIP_SWITCH:-}" ] || "$repo/checks/01-skeleton.sh" | tail -n 1
+[ -n "${SKIP_SWITCH:-}" ] || { give_skoop; "$repo/checks/01-skeleton.sh" | tail -n 1; }
 
 box() { on_box bash -c "$(cat)"; }
 as() { ssh -F none ${target_ssh[@]+"${target_ssh[@]}"} -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$@"; }

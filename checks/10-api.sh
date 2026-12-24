@@ -33,7 +33,7 @@ box() { on_box bash -c "$lib$(cat)"; }
 reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
-jq '.apps = { jackett: { enabled: false } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+jq '.apps = { jackett: { enabled: false }, norish: { enabled: false, egress: { apps: ["jackett"] } } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 rm -f /var/lib/erf/apply/*.json /tmp/check-10
 ! command -v erf >/dev/null || erf people remove --all
 git diff --quiet || git commit -qam "box: reset for checks/10"
@@ -60,15 +60,15 @@ act jackett stop
 code=$(post jackett/restart); [ $code = 409 ] || fail "restarting a stopped app returned $code"
 act jackett start
 eventually jackett .healthy
-# Apps must not get at the dashboard: on a network of their own, here jackett, or on the box's, here as skoop's uid.
+# Apps must not get at the dashboard: on a network of their own, here jackett, or on the box's, here as Norish's user.
 own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
 d jackett exec jackett-jackett-1 curl -s -m 10 -o /dev/null http://$own:9117 || fail "jackett cannot reach the box at all"
 ! d jackett exec jackett-jackett-1 curl -s -m 10 -o /dev/null http://$own/ || fail "jackett reaches the dashboard"
-as_skoop() { setpriv --reuid 35700 --regid 35700 --clear-groups "$@"; }
-as_skoop curl -s -m 10 -o /dev/null http://127.0.0.1:9117 || fail "an app on the host's network cannot reach another app"
+as_norish() { setpriv --reuid 33000 --regid 33000 --clear-groups "$@"; }
+as_norish curl -s -m 10 -o /dev/null http://127.0.0.1:9117 || fail "an app on the host's network cannot reach another app"
 for address in 127.0.0.1 "[::1]" $own; do
   curl -sf -m 10 -o /dev/null http://$address/ || fail "root cannot reach the dashboard on $address"
-  ! as_skoop curl -s -m 10 -o /dev/null http://$address/ || fail "an app on the host's network reaches the dashboard on $address"
+  ! as_norish curl -s -m 10 -o /dev/null http://$address/ || fail "an app on the host's network reaches the dashboard on $address"
 done
 echo "ok: apps cannot reach the dashboard"
 
@@ -110,7 +110,7 @@ code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: http://evil
 code=$(curl -s -o /dev/null -w "%{http_code}" --path-as-is localhost/../../etc/passwd); [ $code = 404 ] || fail "path traversal returned $code"
 ! curl -sI localhost/ | grep -qi "^access-control" || fail "CORS headers"
 curl -sI localhost/ | grep -qi "^content-security-policy: default-src 'none'" || fail "no CSP on the page"
-curl -sI localhost/apps/skoop/icon.svg | grep -qi "^content-security-policy:.*sandbox" || fail "icons are not sandboxed"
+curl -sI localhost/apps/norish/icon.svg | grep -qi "^content-security-policy:.*sandbox" || fail "icons are not sandboxed"
 [ -z "$(ls /run/erf/requests)" ] && [ "$(git rev-parse HEAD)" = "$head" ] || fail "a rejected request got through"
 echo "ok: rejected requests"
 

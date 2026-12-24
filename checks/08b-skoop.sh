@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Installs skoop from its private repository through the dashboard, checks the app contract, garbage-collects, rebuilds
 # the box and restarts skoop with egress blocked, then restarts the VM. Leaves skoop enabled.
-# Needs a read-only access token for docker.io/elsmr/skoop in the box's /var/lib/erf/secrets/skoop.
+# Needs the fleet repo, for the app, and a read-only access token for docker.io/elsmr/skoop in the box's /var/lib/erf/secrets/skoop.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
+give_skoop
 "$repo/checks/01-skeleton.sh" | tail -n 1
 
 box() { on_box bash -c "set -euo pipefail; $realm_lib $1"; }
