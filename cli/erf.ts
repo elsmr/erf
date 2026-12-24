@@ -31,7 +31,10 @@ erf handover <box>                      ERASE everything people left on it, to g
 
 A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy, claim,
 backup, wifi and handover take --target too, for when neither works. A target is <host[:port]>. Wi-Fi passwords are asked
-for, or read from ~/.config/erf/secrets/wifi-<name>.`;
+for, or read from ~/.config/erf/secrets/wifi-<name>.
+
+With a key in ~/.config/erf/secrets/<box>-help-key, erf install prepares the box so that its people can let you in from
+outside: sudo erf-help start on the box. The key is from your Tailscale account: it works once, has a tag, is not ephemeral.`;
 
 const HOME = homedir();
 const ERF = resolve(import.meta.dirname, "..");
@@ -325,7 +328,7 @@ const tokensFor = ({ secrets }: Plan) =>
   Object.entries(secrets).flatMap(([app, { enable, secret }]) => {
     if (!secret) return [];
     // A box can change its own host.nix, and here are those of all boxes.
-    if (secret.endsWith("-recovery-code")) stop(`${app} asks for ${secret}: a recovery code is no sign-in`);
+    if (/-(recovery-code|help-key)$/.test(secret)) stop(`${app} asks for ${secret}, which is no sign-in`);
     const file = join(SECRETS, secret);
     if (fs.existsSync(file)) return [{ name: secret, value: fs.readFileSync(file) }];
     if (enable) stop(`${app} needs a token in ${file}`);
@@ -417,6 +420,9 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   }
   const plan = undecided ? planOf(source) : first;
   const tokens = tokensFor(plan);
+  const helpKey = join(SECRETS, `${box}-help-key`);
+  const canHelp = fs.existsSync(helpKey);
+  if (!canHelp) console.log(`note: no key in ${helpKey}, so ${box}'s people can't let you in from outside`);
 
   const lines = plan.disks.map(({ device, destroy }) => {
     const name = onInstaller(`readlink -f -- ${quote(device)}`).split("/").at(-1);
@@ -448,6 +454,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   must("ssh", [...options, `root@${target.host}`, "tar -x --no-same-owner -C /run/erf-install/box"], input(tar(source, ["."])));
   for (const { name, value } of tokens) onInstaller(`umask 077; cat > /run/erf-install/tokens/${name}`, value);
   if (firstWifi) onInstaller("umask 077; cat > /run/erf-install/first-wifi.json", Buffer.from(firstWifi));
+  if (canHelp) onInstaller("umask 077; cat > /run/erf-install/help-key", fs.readFileSync(helpKey));
   // The one input the machine cannot download: its repo is private.
   const { inputs } = JSON.parse(nix(["flake", "archive", "--json", `path:${source}`])) as { inputs: { erf: { path: string } } };
   nix(["copy", "--no-check-sigs", "--to", `ssh-ng://root@${target.host}`, inputs.erf.path], {
@@ -931,6 +938,7 @@ They still have to choose where its backups go: until then there are none. And w
 
 Still on the box:
 - your SSH key, from host.nix: you can get in, and the new people should know that
+- if you prepared it for help from outside: that. You can only get in that way after they start it, for a day at most
 - its name, which apps it has, and the rest of host.nix. Services you added there keep what they stored, such as a VPN's
   sign-in: take those out first${signIns.map((file) => `\n- ${file}, to download that app: whoever has the box can read it`).join("")}
 If one of its backup places was a disk, take that out: the backups on it are not erased.

@@ -1,6 +1,6 @@
-# Installs a box on the machine that runs this, from /run/erf-install: box/ (its repo), tokens/ and first-wifi.json. `erf
-# install` puts them there, has the box's keys made, then starts the rest as a service, so that it goes on and finishes
-# when the computer that runs it goes away. The screen shows `status`.
+# Installs a box on the machine that runs this, from /run/erf-install: box/ (its repo), tokens/, first-wifi.json and
+# help-key. `erf install` puts them there, has the box's keys made, then starts the rest as a service, so that it goes on
+# and finishes when the computer that runs it goes away. The screen shows `status`.
 # /run is in memory: tokens and keys are only written to the box's own disk.
 set -euo pipefail
 what=$1
@@ -70,9 +70,14 @@ cp -r /run/erf-install/tokens/. var/lib/erf/secrets/
 chmod -R u=rwX,go= var/lib/erf/secrets
 install -m 600 /run/erf-install/setup-code var/lib/erf/setup-code
 [ ! -e /run/erf-install/first-wifi.json ] || install -m 600 /run/erf-install/first-wifi.json var/lib/erf/first-wifi.json
+# The key works once, for this, and stays in memory: the box keeps one that only says which box it is.
+if [ -e /run/erf-install/help-key ]; then
+  nixos-enter --root /mnt --silent -c "erf-help join" < /run/erf-install/help-key ||
+    echo "note: the box is not prepared for help from outside. After this: erf-help join on the box, with a new key"
+fi
 sync
 cd /run/erf-install
-rm -rf tokens first-wifi.json host-key
+rm -rf tokens first-wifi.json help-key host-key
 say "Done. $name is installed." "" "1. This machine turns itself off within a minute." "2. Take the USB stick out." "3. Turn it on: it becomes $name.local"
 echo "done" > outcome
 # Off, not a restart: with the stick still in, many machines would start the installer again. The minute is for `erf

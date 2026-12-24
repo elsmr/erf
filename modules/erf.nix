@@ -33,6 +33,7 @@ in
     ./apply.nix
     ./backup.nix
     ./egress.nix
+    ./help.nix
     ./network.nix
     ./people.nix
     ./realms.nix
