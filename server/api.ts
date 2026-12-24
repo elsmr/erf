@@ -1,5 +1,5 @@
-// The dashboard's web server: the built UI, app icons and the API. Runs as `erf`, which can do two things to the box:
-// queue a request for erf-apply and try-restart an app. Only people who signed in may use the API (see people.ts), and other
+// The dashboard's web server: the built UI, app icons and the API. Runs as `erf`, which can do few things to the box:
+// queue a request for erf-apply, try-restart an app, start a backup, and start and stop help from outside. Only people who signed in may use the API (see people.ts), and other
 // websites open in their browsers may not (see `isAllowedHost` and `isFromDashboard`). Root gets in through a socket.
 
 import { randomUUID } from "node:crypto";
@@ -23,6 +23,7 @@ import { logOf } from "./journal.ts";
 import { answers, exec, FOUND, INFLIGHT, INSTALL_ASKED, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
 import { isFromBox, Refused, textOf } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
+import { helpInfo, helpNow, switchHelp } from "./help.ts";
 import { openLive } from "./live.ts";
 import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
 import { startNetworkLog } from "./network-log.ts";
@@ -328,6 +329,7 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
     health: healthOfBox(),
     notices: noticesNow(noticesOf(seen, backups.notices)),
     lastBackup: backups.lastBackup,
+    help: helpNow(),
     ...(caller !== "root" && { me: meOf(caller) }),
     ...(provider() && { canConnect: true }),
     ...(running?.version && {
@@ -433,6 +435,23 @@ async function showCode({ caller, body, request, keepOpen }: Call, isNew: boolea
   if ("refused" in shown) return json(shown.refused, 409);
   console.log(`${nameOf(caller)} was shown the recovery code`);
   return json(shown.sheet);
+}
+
+// --- help from outside ---
+
+async function startHelp(caller: Caller) {
+  const { isPrepared, again } = helpInfo();
+  if (!isPrepared) return json({ error: "this box is not prepared for help from outside", code: "help-not-prepared" }, 409);
+  if (again !== null && !helpNow()) return json({ error: "help was on for too long this week", code: "help-used-up" }, 409);
+  await switchHelp("start");
+  console.log(`${nameOf(caller)} asked for help from outside`);
+  return json({});
+}
+
+async function stopHelp(caller: Caller) {
+  await switchHelp("stop");
+  console.log(`${nameOf(caller)} stopped help from outside`);
+  return json({});
 }
 
 // --- http ---
@@ -584,6 +603,9 @@ const ROUTES: Record<string, Route> = {
   "POST notices/:id/dismiss": { needs: "settings.manage", run: ({ id }) => putAway(id) },
   "POST updates/look": { needs: "settings.manage", run: () => askRoot(LOOK_ASKED) },
   "POST updates/install": { needs: "settings.manage", run: ({ body }) => askInstall(body) },
+  "GET help": { needs: "help.manage", run: helpInfo },
+  "POST help/start": { needs: "help.manage", asksPassword: "now", run: ({ caller }) => startHelp(caller) },
+  "POST help/stop": { needs: "help.manage", run: ({ caller }) => stopHelp(caller) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
   "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },

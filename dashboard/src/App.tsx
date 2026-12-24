@@ -14,6 +14,7 @@ import { Backups } from "./Backups.tsx"
 import { BackupSetup } from "./BackupSetup.tsx"
 import { Connected } from "./Connected.tsx"
 import { Devices } from "./Devices.tsx"
+import { Help, HelpBar } from "./Help.tsx"
 import { Home } from "./Home.tsx"
 import { LookPage } from "./LookPage.tsx"
 import { AddWifi, ChangeAddress, Network } from "./Network.tsx"
@@ -225,6 +226,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         if (third === "place") return <BackupSetup key={fourth} boxName={boxName} name={fourth} />
         if (third === "sheet" && may(box, "backups.code")) return <RecoverySheetPage boxName={boxName} />
         return <Backups box={box} boxName={boxName} send={send} />
+      case "help":
+        return <Help help={box.help} boxName={boxName} send={send} />
       case "network":
         if (third === "wifi") return <AddWifi boxName={boxName} wanted={fourth ? decodeURIComponent(fourth) : undefined} />
         if (third === "address") return <ChangeAddress box={box} boxName={boxName} />
@@ -285,6 +288,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     <>
       <title>{isHome ? boxName : `${placeTitle} · ${boxName}`}</title>
       <Header box={box} boxName={boxName} place={place} search={() => setPalette("all")} onSignedOut={onSignedOut} />
+      {box?.help && !(isSettings && second === "help" && may(box, "help.manage")) && <HelpBar help={box.help} box={box} boxName={boxName} send={send} />}
       <main className="mx-auto max-w-5xl px-4 pt-7 pb-24 sm:px-6 sm:pt-10">
         {!isHome && box && isOffline && (
           <div className="mb-10 max-w-2xl rounded-lg bg-destructive-soft px-5 py-4" role="alert">

@@ -64,7 +64,7 @@ help_ssh() {
     -o ConnectTimeout=30 -o "ProxyCommand=$dir/tools/bin/tailscale --socket=$dir/helper/socket nc %h %p" "$@"
 }
 policy() { cp $dir/policy-$1.json $dir/policy.json; systemctl kill -s HUP check-headscale; sleep 3; }
-is_off() { [ "$(systemctl show -P ActiveState erf-help)" = "${1:-inactive}" ] && ! pgrep -u erf-help > /dev/null; }
+is_off() { [ "$(systemctl show -P ActiveState erf-help)" = inactive ] && ! pgrep -u erf-help > /dev/null; }
 # listen <seconds>: what the box sends to or gets from the internet.
 listen() { timeout $1 tcpdump -i erfout -l -nn "host 198.51.100.1 and not port 2222 and not arp" > packets 2>/dev/null || true; }
 # From something that is up since the box started: the clock changes here.
@@ -96,7 +96,7 @@ BOX
 root '
 systemctl restart systemd-timesyncd; systemctl stop "check-*" 2>/dev/null || true; ip netns del erf-out 2>/dev/null || true; ip netns del erf-home 2>/dev/null || true
 ! mountpoint -q /mnt/box || umount /mnt/box
-rm -rf helper db.sqlite* *.key /var/lib/erf-help
+rm -rf helper db.sqlite* *.key /var/lib/erf-help /var/lib/erf/help.json
 [ -e id ] || ssh-keygen -q -t ed25519 -N "" -f id
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout tls.pem -out cert.pem -days 3650 -subj /CN=check -addext subjectAltName=IP:198.51.100.1 2>/dev/null
 # What it offers the box: names of its own, and with the route below a way into another network.
@@ -253,6 +253,72 @@ erf-help stop | grep -q ^Off && is_off || fail "does not stop"
 ! reach $(box_ip) 22 || fail "still in after erf-help stop"'
 ok "erf deploy from outside; erf-help stop"
 
+# --- from the dashboard ---
+
+root '
+good="correct horse battery" proof=
+asked() { curl -s -o body -w "%{http_code}" -b $1 -c $1 -H "Origin: http://localhost" -H "X-Erf: 1" -H "X-Erf-Proof: $proof" -H "Content-Type: application/json" "${@:3}" localhost/api/$2; }
+get() { asked $1 $2; }
+post() { local json=${3:-}; asked $1 $2 -d "${json:-"{}"}"; }
+expect() { local got; got=$("${@:3}"); [ "$got" = "$1" ] || fail "$2: $got instead of $1: $(cat body)"; }
+now() { get member apps > /dev/null; jq -r ".help${1:-}" body; }
+rm -f admin member; erf people remove --all > /dev/null
+code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
+expect 200 "an Admin" post admin codes/use "{\"code\":\"$code\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"check\"}"
+proof=$(jq -r .proof body)
+expect 200 "adding a Member" post admin people/add "{\"name\":\"Ben\"}"
+expect 200 "the Member" post member codes/use "{\"code\":\"$(jq -r .code body)\",\"password\":\"$good\",\"device\":\"check\"}"
+sure() { post $1 password/confirm "{\"password\":\"$good\"}" > /dev/null; proof=$(jq -r .proof body); }
+
+rm -f /var/lib/erf/help.json
+expect 200 "what it is" get admin help
+[ "$(jq -c "[.isPrepared, .again]" body)" = "[true,null]" ] && jq -e ".keys | length > 0" body > /dev/null || fail "says: $(cat body)"
+sure member
+for what in start stop; do expect 403 "a Member, $what" post member help/$what; done
+expect 403 "a Member, whose keys" get member help
+proof=; expect 403 "with only the cookie" post admin help/start
+[ "$(jq -r .code body)" = password-needed ] || fail "does not ask for the password"
+[ "$(now)" = null ] && is_off || fail "on without the password"
+sure admin; expect 200 "asking for help" post admin help/start
+for _ in $(seq 30); do [ "$(now .isConnected)" != true ] || break; sleep 1; done
+[ "$(now .isConnected)" = true ] || fail "a Member does not see that it is on: $(cat body)"
+left=$(($(now .until) - $(date +%s))); [ $left -gt 86000 ] && [ $left -le 86400 ] || fail "ends in $left seconds"
+help_ssh admin@$(box_ip) true || fail "no SSH after asking on the page"
+# No internet.
+ip link set erfout down
+for _ in $(seq 200); do [ "$(now .isConnected)" = true ] || break; sleep 1; done
+[ "$(now .isConnected)" = false ] || fail "says it is connected without internet"
+ip link set erfout up
+proof=; expect 200 "stopping without the password" post admin help/stop
+[ "$(now)" = null ] && is_off || fail "still on after stopping"
+'
+ok "an Admin starts it with the password and stops it without; everyone sees it"
+
+root '
+as_erf() { runuser -u erf -- "$@" > /dev/null 2>&1; }
+as_erf systemctl --no-ask-password start erf-help.service && ! is_off || fail "the dashboard may not start it"
+for verb in restart try-restart reload-or-restart kill freeze reset-failed; do ! as_erf systemctl --no-ask-password $verb erf-help.service || fail "the dashboard may $verb it"; done
+for what in "start erf-help-ended.service" "start sshd.service" "stop sshd.service" "start erf-apply.service" "stop erf-backup.service" "set-property --runtime erf-help.service RuntimeMaxSec=9d" "enable erf-help.service"; do
+  ! as_erf systemctl --no-ask-password $what || fail "the dashboard may $what"
+done
+! as_erf systemd-run --no-ask-password true || fail "the dashboard may run anything"
+! as_erf sh -c "echo [] > /var/lib/erf/help.json" && ! as_erf rm -f /var/lib/erf/help.json || fail "the dashboard changes how long it was on"
+as_erf systemctl --no-ask-password stop erf-help.service && is_off || fail "the dashboard may not stop it"
+jq -e "last | .seconds < 1200" /var/lib/erf/help.json > /dev/null || fail "a few minutes count as a day: $(cat /var/lib/erf/help.json)"
+
+# Two days and a bit, of the last seven.
+day=86400 now=$(date +%s)
+echo "[{\"start\":$((now - 6 * day)),\"seconds\":$day},{\"start\":$((now - 3 * day)),\"seconds\":$day},{\"start\":$((now - day)),\"seconds\":600}]" > /var/lib/erf/help.json
+as_erf systemctl --no-ask-password start erf-help.service || true
+is_off || fail "on again after more than two days of it"
+[ -z "$(systemctl --failed --plain --no-legend)" ] || fail "a refused start counts as broken"
+! out=$(erf-help start 2>&1) && grep -q "last 7 days" <<<"$out" && is_off || fail "erf-help starts it all the same: $out"
+code=$(curl -s -o body -w "%{http_code}" --unix-socket /run/erf-dashboard/admin.sock -d "{}" localhost/api/help/start)
+[ "$code $(jq -r .code body)" = "409 help-used-up" ] || fail "the page does not say that: $code $(cat body)"
+rm /var/lib/erf/help.json
+'
+ok "the dashboard can ask root for start and stop only, and not for more than three days in seven"
+
 # --- how it ends ---
 
 edit 's|^  erf.help.server|  erf.help.minutes = 1;\n$&|'
@@ -270,7 +336,7 @@ ends() {
   help_ssh admin@$(box_ip) sleep 300 > /dev/null 2>&1 & session=$!
   sleep 20; signed_in || fail "nobody was in"
   eval "$1"
-  while ! is_off ${2:-}; do [ $(($(uptime_now) - since)) -lt 75 ] || fail "still on after $(($(uptime_now) - since)) seconds: $1"; sleep 1; done
+  while ! is_off; do [ $(($(uptime_now) - since)) -lt 75 ] || fail "still on after $(($(uptime_now) - since)) seconds: $1"; sleep 1; done
   [ $(($(uptime_now) - since)) -ge 40 ] || fail "ended after $(($(uptime_now) - since)) seconds: $1"
   sleep 3; ! signed_in || fail "the session goes on: $1"
   kill $session 2>/dev/null || true
@@ -280,11 +346,9 @@ ends "date -s \"+3 days\" > /dev/null"
 ends "erf-help start > /dev/null"
 [ -z "$(systemctl --failed --plain --no-legend)" ] || fail "counts as broken: $(systemctl --failed --plain --no-legend)"
 # When what should end it hangs.
-ends "kill -STOP \$(systemctl show -P MainPID erf-help)" failed
-systemctl reset-failed erf-help
+ends "kill -STOP \$(systemctl show -P MainPID erf-help)"
 erf-help start > /dev/null; kill -KILL $(pgrep -u erf-help -x tailscaled || pgrep -u erf-help -f bin/tailscaled | tail -n 1); sleep 5
-is_off failed || fail "comes back after a crash, for another day"
-systemctl reset-failed erf-help
+is_off || fail "after a crash it comes back, or every erf deploy undoes itself"
 # What a machine that goes to sleep starts first, and in the same way.
 erf-help start > /dev/null; systemd-run -q --wait --job-mode=replace-irreversibly -p Requires=sleep.target true; sleep 6
 is_off || fail "goes on while the box sleeps"

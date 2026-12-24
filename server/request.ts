@@ -119,12 +119,30 @@ export type BoxInfo = {
   /** `bootedAt`: Unix seconds. `temperature`: of the processor, in °C; null if the box can't tell. */
   health?: { bootedAt: number; temperature: number | null };
   notices?: Notice[];
+  /**
+   * Help from outside, null while it is off. Unix seconds. `isConnected`: whether the person who set up the box can get in,
+   * as far as the box knows; without internet they can't.
+   */
+  help?: { since: number; until: number; isConnected: boolean } | null;
   full: boolean;
   /** Undoing a change keeps failing; until it works, no other change is made. */
   stuck: boolean;
   /** Who is looking, as in Session; here it follows changes. Missing for root. */
   me?: Me;
   apps: Record<string, AppInfo>;
+};
+
+/**
+ * `GET /api/help`. `POST /api/help/start`, with the password typed just before, lets the person who set up the box in from
+ * outside over SSH, for a day at most; `POST /api/help/stop` ends it. See modules/help.nix.
+ */
+export type HelpInfo = {
+  /** Without it, `help-not-prepared`: only the person who set up the box can change that. */
+  isPrepared: boolean;
+  /** Unix seconds: until then it was on too much, `help-used-up`. */
+  again: number | null;
+  /** The names in the SSH keys that open the box. */
+  keys: string[];
 };
 
 /** `notes`: what changes, in plain words; `{box}` in them is the box's name. `restart`: the box restarts for it. */
@@ -400,6 +418,8 @@ export type ErrorCode =
   | "app-not-running"
   | "code-refused"
   | "device-gone"
+  | "help-not-prepared"
+  | "help-used-up"
   | "last-admin"
   | "name-invalid"
   | "name-taken"
@@ -474,6 +494,8 @@ export const PERMISSIONS = [
   "settings.manage",
   /** The box's own connection and address. */
   "network.manage",
+  /** To let the person who set up the box in from outside. */
+  "help.manage",
   "backups.manage",
   /** To see or replace the recovery code. */
   "backups.code",

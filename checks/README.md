@@ -29,5 +29,6 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
   `11` in the box's `/var/lib/erf/secrets/skoop`.
 - `checks/24` begins with `24-restore.test.mts` on the Mac, which needs GNU's cp and du: `brew install coreutils`.
 - `checks/19` changes the box's clock, cuts its power and hands it over; it brings its own Headscale. Not on a Lima box.
+  How many days of help there can be is in `19-help-days.ts`, on the Mac.
 - `checks/13` starts its own machine on the Mac and ignores `ERF_TARGET`.
 - `checks/13-box-first.sh` tries pull and deploy between two git repos on the Mac: no box, takes seconds. Run it after every change to them.

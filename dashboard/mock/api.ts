@@ -13,6 +13,7 @@ import {
   type BackupInfo,
   type BackupPlace,
   type BoxInfo,
+  type HelpInfo,
   type CodeInfo,
   type ConnectedApp,
   type ConsentRequest,
@@ -99,6 +100,7 @@ const box: BoxInfo = {
   stuck: false,
   apps,
   updates: upToDate,
+  help: null,
 }
 const newer: Updates = {
   ...upToDate,
@@ -250,7 +252,7 @@ const attention: Scenario = {
     },
   },
 }
-const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, updates: _updates, ...oldBox } = attention.box
+const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, updates: _updates, help: _help, ...oldBox } = attention.box
 const oldApp = ({ category: _category, isOwn: _isOwn, canDeleteData: _canDeleteData, busy, ...rest }: AppInfo): AppInfo => ({
   ...rest,
   busy: busy && { action: busy.action, queued: busy.queued },
@@ -291,6 +293,12 @@ const SCENARIOS: Record<string, Scenario> = {
   noupdate: { ...fine, box: { ...box, updates: { ...upToDate, checked: ago(50), problem: "unreachable" } } },
   untrusted: { ...fine, box: { ...box, updates: { ...upToDate, problem: "refused" } } },
   nonumber: { ...fine, box: { ...box, platform: undefined, updates: { ...upToDate, last: null } } },
+  helpon: { ...fine, box: { ...box, help: { since: ago(2), until: ago(-22), isConnected: true } } },
+  memberhelp: { ...fine, box: { ...box, help: { since: ago(2), until: ago(-22), isConnected: true } }, people: asMember(fine.people) },
+  // Never prepared, on for too long already, and no internet.
+  helpnot: fine,
+  helpused: fine,
+  helpoffline: { ...fine, box: { ...box, help: { since: ago(1), until: ago(-23), isConnected: false } } },
   colour: { ...fine, box: { ...box, look: { name: "Casa Janssens", color: "#f2b705" } } },
   onwifi: {
     ...fine,
@@ -423,6 +431,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     "backup-code": "backups.code",
     connections: "devices.own",
     devices: "devices.own",
+    help: "help.manage",
     look: "settings.manage",
     network: "network.manage",
     notices: "settings.manage",
@@ -486,6 +495,9 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     }
     if (resource === "network" && id === "devices" && !isOld) return json(SEEN)
     if (resource === "wifi" && !isOld) return json(state.wifi)
+    if (resource === "help" && !isOld) {
+      return json({ isPrepared: !name.startsWith("helpnot"), again: name.startsWith("helpused") ? ago(-24 * 2) : null, keys: ["elias@macbook"] } satisfies HelpInfo)
+    }
     if (resource === "backups" && id === "disks" && !isOld) {
       return json([{ disk: "8f1c-22", label: "Photos", model: "Samsung T7", size: 1000 * GB }] satisfies BackupDisk[])
     }
@@ -590,6 +602,20 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     saveBackups({ sheetShown: now() })
     const code = id === "replace" ? "W4VN-2HD8-TQ6K-X0ZB-9MFR-3GEA" : "7K3M-9QTX-0F4B-HW2E-RC8N-5YJD"
     return json({ code, places: ["offsite: sftp://u123456-sub1@u123456.your-storagebox.de:23/backups"] })
+  }
+  if (resource === "help") {
+    const setHelp = (help: BoxInfo["help"]) => save({ box: { ...(states.get(name) ?? state).box, help } })
+    if (id === "start") {
+      if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+      const help = { since: now(), until: now() + 24 * 3600, isConnected: false }
+      setHelp(help)
+      setTimeout(() => (states.get(name) ?? state).box.help && setHelp({ ...help, isConnected: true }), 5000)
+      return json({})
+    }
+    if (id === "stop") {
+      setHelp(null)
+      return json({})
+    }
   }
   const prove = () => {
     const proof: Proof = { proof: crypto.randomUUID(), seconds: 300 }

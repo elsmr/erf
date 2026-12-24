@@ -1,6 +1,7 @@
-# Help from outside: `erf-help start` lets the person who set up the box sign in over SSH from any network, for at most
-# a day. For that it has a Tailscale of its own, on that person's account. It has no network interface: whoever may
-# reach it there gets the port with the same number on this box, and the rules below only leave SSH.
+# Help from outside: the dashboard or `erf-help start` lets the person who set up the box sign in over SSH from any
+# network, for a day at most, and three in a week (server/help.ts). For that it has a Tailscale of its own, on that
+# person's account. It has no network interface: whoever may reach it there gets the port with the same number on this
+# box, and the rules below only leave SSH.
 #
 # What the account has to do: a tag for boxes that may reach nothing, with SSH from that person's devices as the only
 # way in. The box can't check that. The rules here hold whatever the account says.
@@ -23,6 +24,26 @@ let
   tailscaled =
     state:
     "${lib.getExe' pkgs.coreutils "env"} TS_DISABLE_TAILDROP=true TS_DISABLE_SSH_SERVER=true ${lib.getExe' pkgs.tailscale "tailscaled"} --tun=userspace-networking --port=0 --statedir=${state} --socket=/run/erf-help/socket --no-logs-no-support";
+
+  isOnline = ".BackendState == \"Running\" and .Self.Online";
+
+  # Beside it, whether it is connected, for the dashboard: only its own user may ask it that.
+  daemon = pkgs.writeShellScript "erf-help-daemon" ''
+    PATH=${
+      lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.jq
+      ]
+    }
+    chmod 755 /run/erf-help-connected
+    while sleep 3; do
+      if timeout 10 ${lib.getExe pkgs.tailscale} --socket=/run/erf-help/socket status --json 2>/dev/null | jq -e '${isOnline}' > /dev/null
+      then touch /run/erf-help-connected/yes; else rm -f /run/erf-help-connected/yes; fi
+    done &
+    exec ${tailscaled "/var/lib/erf-help"}
+  '';
+
+  help = "${lib.getExe pkgs.bun} --no-install ${../server}/help.ts";
 
   rules = pkgs.writeText "erf-help.nft" ''
     table inet erf_help
@@ -66,17 +87,17 @@ let
 
       status() {
         systemctl is-active -q erf-help || { echo "Off: nobody can get in from outside."; return; }
-        started=$(systemctl show -P ExecMainStartTimestampMonotonic erf-help)
-        left=$((started / 1000000 + ${toString seconds} - $(cut -d . -f 1 /proc/uptime)))
+        left=$(jq --argjson up "$(cut -d ' ' -f 1 /proc/uptime)" '.started + .seconds - $up | floor' /run/erf/help.json)
         echo "On until $(date -d "$left seconds" '+%A %H:%M'): the person who set up ${config.networking.hostName} can get in from outside, over SSH."
-        is '.BackendState == "Running" and .Self.Online' || echo "It is not connected yet. Does the internet work here? It keeps trying."
+        is '${isOnline}' || echo "It is not connected yet. Does the internet work here? It keeps trying."
       }
 
       case ''${1:-} in
         start)
           [ -s $state/tailscaled.state ] || stop "this box is not prepared for that: see erf-help join"
           systemctl start erf-help
-          for _ in $(seq 30); do ! is '.BackendState == "Running" and .Self.Online' || break; sleep 1; done
+          [ -e /run/erf/help.json ] || stop "it was on for more than 2 of the last 7 days: journalctl -u erf-help says when it can start again"
+          for _ in $(seq 30); do ! is '${isOnline}' || break; sleep 1; done
           status
           ;;
         stop) systemctl stop erf-help; status ;;
@@ -131,6 +152,28 @@ in
     users.groups.${user} = { };
     environment.systemPackages = [ erf-help ];
 
+    # Their names only, for the page where people ask for help.
+    environment.etc."erf/help-keys.json".text = builtins.toJSON (
+      map (key: lib.last (builtins.match "(.* )?[a-z0-9@.-]+ AAAA[^ ]* *(.*)" key)) (
+        lib.filter (key: builtins.match ".* AAAA.*" key != null) (
+          lib.concatMap (
+            { openssh, ... }:
+            openssh.authorizedKeys.keys
+            ++ lib.concatMap (file: lib.splitString "\n" (lib.readFile file)) openssh.authorizedKeys.keyFiles
+          ) (lib.attrValues config.users.users)
+        )
+      )
+    );
+
+    # The dashboard asks for someone's password before a start; how often there can be one is up to the unit.
+    security.polkit.extraConfig = ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.systemd1.manage-units" && subject.isInGroup("erf")
+          && action.lookup("unit") == "erf-help.service" && /^(start|stop)$/.test(action.lookup("verb")))
+          return polkit.Result.YES;
+      });
+    '';
+
     # Nothing wants it, so it is off after every start of the box. No Restart, and not restarted by an update either:
     # each start would begin a new day.
     systemd.services.erf-help = {
@@ -139,19 +182,29 @@ in
       # The clocks below stand still while the box sleeps.
       conflicts = [ "sleep.target" ];
       before = [ "sleep.target" ];
+      onFailure = [ "erf-help-ended.service" ];
+      unitConfig.ConditionFileNotEmpty = "/var/lib/erf-help/tailscaled.state";
+      # ExecCondition is for that.
+      startLimitIntervalSec = 0;
       serviceConfig = {
         Type = "exec";
         User = user;
+        # A "no" doesn't count as a failure here.
+        ExecCondition = "+${help} begin ${toString seconds}";
         ExecStartPre = "+${loadRules}";
         # Neither looks at the time of day. The second is for when the first does not work: it counts as a failure.
-        ExecStart = "${lib.getExe' pkgs.coreutils "timeout"} ${toString (seconds - 10)} ${tailscaled "/var/lib/erf-help"}";
+        ExecStart = "${lib.getExe' pkgs.coreutils "timeout"} ${toString (seconds - 10)} ${daemon}";
+        ExecStopPost = "+${help} end";
         SuccessExitStatus = 124;
         RuntimeMaxSec = seconds;
         TimeoutStopSec = 5;
         StateDirectory = "erf-help";
         StateDirectoryMode = "0700";
         # Whoever can use its socket can reach what the account lets this box reach.
-        RuntimeDirectory = "erf-help";
+        RuntimeDirectory = [
+          "erf-help"
+          "erf-help-connected"
+        ];
         RuntimeDirectoryMode = "0700";
         InaccessiblePaths = config.erf.dataDir;
         CapabilityBoundingSet = "";
@@ -183,6 +236,11 @@ in
           "~@privileged"
         ];
       };
+    };
+    # However it ended, it is off and that is fine. As a failed unit it would make every `erf deploy` undo itself.
+    systemd.services.erf-help-ended.serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${lib.getExe' config.systemd.package "systemctl"} reset-failed erf-help.service";
     };
   };
 }

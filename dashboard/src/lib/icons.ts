@@ -11,6 +11,7 @@ export {
   Globe as InternetIcon,
   HardDrive as DiskIcon,
   House as HomeIcon,
+  LifeBuoy as HelpIcon,
   Info as AboutIcon,
   MemoryStick as MemoryIcon,
   Network as NetworkIcon,

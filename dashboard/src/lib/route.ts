@@ -25,6 +25,7 @@ export const links = {
   /** To change where it is, or its sign-in. */
   backupPlace: (name: string) => `#/settings/backups/place/${name}`,
   backupSheet: "#/settings/backups/sheet",
+  help: "#/settings/help",
   updates: "#/settings/updates",
   about: "#/settings/about",
   space: "#/settings/space",
