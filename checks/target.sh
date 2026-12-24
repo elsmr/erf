@@ -12,7 +12,10 @@ lab_host=${ERF_LAB:-admin@lab.local}
 
 # ssh hands its arguments to a shell on the other side.
 quoted() { printf '%q ' "$@"; }
-lab() { "${lab_ssh[@]}" "$lab_host" "$(quoted sudo "$@")"; }
+# ERF_LAB=localhost: this machine does what lab does otherwise.
+lab() {
+  if [ "$lab_host" = localhost ]; then sudo env "PATH=$PATH" "$@"; else "${lab_ssh[@]}" "$lab_host" "$(quoted sudo "$@")"; fi
+}
 
 # target_host and target_ssh are how to get to the box's sshd, for checks that log in themselves.
 case $target in
@@ -29,7 +32,9 @@ case $target in
     target_host=127.0.0.1
     target_port=$(lab cat "/var/lib/erf-test/$target_name.port") || { echo "no test VM $target_name on lab; see dev/lab-vm.sh" >&2; exit 1; }
     # Every VM has a new host key; the way there is through lab, whose key is known.
-    target_ssh=(-p "$target_port" -o "ProxyCommand=$(quoted "${lab_ssh[@]}" -W "127.0.0.1:$target_port" "$lab_host")")
+    target_ssh=(-p "$target_port")
+    [ "$lab_host" = localhost ] ||
+      target_ssh+=(-o "ProxyCommand=$(quoted "${lab_ssh[@]}" -W "127.0.0.1:$target_port" "$lab_host")")
     on_box() {
       "${ssh_keyed[@]}" "${target_ssh[@]}" -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \

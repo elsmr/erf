@@ -45,7 +45,7 @@ ok() { echo "ok: $1 ($((($(date +%s) - start) / 60)) min)"; }
 PATH=$PATH:/nix/var/nix/profiles/default/bin
 RESTIC_BIN=$(nix --extra-experimental-features "nix-command flakes" build --no-link --print-out-paths --inputs-from "$repo" 'nixpkgs#restic^out')/bin \
   bun test "$repo/checks/24-restore.test.mts" 2>&1 | grep -E '^\(fail\)|error:|^ +[0-9]+ (pass|fail)' || { echo "FAIL: checks/24-restore.test.mts"; exit 1; }
-ok "restores that are killed at every step, on this Mac"
+ok "restores that are killed at every step, on this computer"
 
 # Its app would be unknown to a new copy of the platform.
 box <<'EOF'
@@ -121,7 +121,10 @@ jq '.apps = { jackett: { enabled: true }, checkbak: { enabled: true } }' /etc/ni
 git add -A; git commit -qm "box: check 24"
 # An app without its image fails to start; erf-apply gets that, below.
 { nixos-rebuild switch --flake /etc/nixos#box 2>&1 || true; } | tail -n 1
-systemctl restart erf-dashboard; systemctl start erf-apply; settle; up; up 9990
+systemctl restart erf-dashboard
+# Jackett's registry can be too busy for a moment, and by itself erf-apply tries again only after 10 minutes.
+for _ in $(seq 5); do systemctl start erf-apply; settle; ! systemctl is-active -q erf-app-jackett || break; sleep 30; done
+up; up 9990
 erf people remove --all; rm -f /root/ann
 code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
 [ "$(ann codes/use "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"name\":\"Ann\",\"device\":\"checks/24\"}")" = 200 ] || fail "cannot sign in"
@@ -333,6 +336,8 @@ systemctl start --no-block erf-backup
 for _ in $(seq 600); do [ -e /data/.backup/snapshot/jackett/data/config/huge ] && break; sleep 0.1; done
 sleep 3; busy erf-backup || fail "the backup was too quick to interrupt"
 # The servers are on this box here, but elsewhere in the world they would keep their power, and what they said they have.
+# The backup stands still meanwhile, or it renames files that are being looked at.
+systemctl kill -s STOP erf-backup; sleep 1
 find /home/vault/backups /var/lib/check-24/s3 -type f -mmin -5 -exec sync {} +
 echo cue
 EOF
@@ -357,6 +362,8 @@ up 9990; before=$(token)
 if [ $moment = 0 ]; then
   echo made-by-the-backup > /data/apps/checkbak/files/token; echo "TOKEN=made-by-the-backup" > $S/apps/checkbak.env; systemctl restart erf-app-checkbak; up 9990; systemctl start erf-backup
 fi
+# The settings are backed up after a start: a server elsewhere would not lose what it just got, so it has to be in the sync.
+systemctl start erf-backup-config
 echo later > /data/apps/checkbak/files/token; echo TOKEN=later > $S/apps/checkbak.env; sync
 { erf-backup restore checkbak > /tmp/out 2>&1; } &
 until [ -e /var/lib/erf/backup/moving.json ]; do :; done

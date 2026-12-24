@@ -18,8 +18,23 @@ dev/lab-vm.sh destroy mybranch
 ```
 
 One box runs one check at a time. lab takes three VMs (2 CPUs, 3 GiB each) and refuses when it has less than 4 GiB left.
+With `ERF_LAB=localhost` a Linux machine with KVM and Nix does what lab does.
 Console: `journalctl -u erf-test-<name>` on lab. After a restart of lab, destroy and create them again.
 Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab to let garbage collection have them.
+
+## On GitHub
+
+`.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: `08` on each push to master; `08`, `09`,
+`24` and `32` each night; `12-update` only by hand. What failed is on the run's page, and the logs are public. One check on
+a branch, for who may push to it (a newer run of the same check on that branch cancels the older):
+
+```sh
+gh workflow run boxes.yml --ref mybranch -f check=09-apply
+```
+
+Not there: `08b`, `11` and `13`, which need skoop.
+
+## Good to know
 
 - A VM on lab can reach what listens on lab's own loopback, its dashboard included: only run code you trust.
 - A power cut loses what the box had not written out, not what the machine under it still had in memory.
@@ -27,7 +42,7 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 - `checks/01` formats the data disk of a Lima box that is not btrfs yet.
 - `checks/08b`, `11` and `13` need skoop, so the private fleet repo, which has the app (`ERF_FLEET`), and its token: for `08b` and
   `11` in the box's `/var/lib/erf/secrets/skoop`.
-- `checks/24` begins with `24-restore.test.mts` on the Mac, which needs GNU's cp and du: `brew install coreutils`.
+- `checks/24` begins with `24-restore.test.mts` on this computer, which on a Mac needs GNU's cp and du: `brew install coreutils`.
 - `checks/19` changes the box's clock, cuts its power and hands it over; it brings its own Headscale. Not on a Lima box.
   How many days of help there can be is in `19-help-days.ts`, on the Mac.
 - `checks/13` starts its own machine on the Mac and ignores `ERF_TARGET`.

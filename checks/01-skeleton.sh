@@ -23,6 +23,8 @@ fi
 if [ ! -d /etc/nixos/.git ]; then
   mkdir -p /etc/nixos; cp /var/lib/erf-src/templates/box/state.json /etc/nixos/
   git init -q && git add -A && git commit -qm 'box: bootstrap'
+  # It failed at boot, without a repo. A switch while it waits for its next try counts as failed.
+  systemctl stop erf-apply
 fi
 
 sed 's|github:elsmr/erf|path:/var/lib/erf-src$flake_dir|' /var/lib/erf-src/templates/box/flake.nix > /etc/nixos/flake.nix

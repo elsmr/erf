@@ -1,12 +1,14 @@
 // Restoring an app, killed before every change it makes to files; run by checks/24-backups.sh. The real server/backup.ts on
-// a Mac: paths moved into a temporary directory; btrfs, systemctl and restic faked. Needs GNU's cp and du (coreutils from
-// Homebrew), and RESTIC_BIN, the directory with restic.
+// this computer: paths moved into a temporary directory; btrfs, systemctl and restic faked. Needs GNU's cp and du (on a
+// Mac coreutils from Homebrew), and RESTIC_BIN, the directory with restic.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join } from "node:path";
 
 const SERVER = join(import.meta.dir, "../server");
+const TMP = fs.realpathSync("/tmp");
+const GNU = process.platform === "darwin" ? "g" : "/usr/bin/";
 const boxes: string[] = [];
 setDefaultTimeout(60_000);
 // A process of its own: spawnSync keeps this one from answering.
@@ -30,7 +32,7 @@ export const fs: typeof real = { ...real, ...Object.fromEntries(changing.map((na
 `;
 
 function makeBox({ port = web.port, folders = { ".": true, cache: false } as Record<string, boolean>, restic = "", others = false } = {}) {
-  const T = fs.mkdtempSync("/private/tmp/erf-24.");
+  const T = fs.mkdtempSync(`${TMP}/erf-24.`);
   boxes.push(T);
   const at = (path: string) => join(T, path);
   const put = (path: string, text: string, mode = 0o644) => { fs.mkdirSync(join(at(path), ".."), { recursive: true }); fs.writeFileSync(at(path), text, { mode }); };
@@ -56,13 +58,13 @@ function makeBox({ port = web.port, folders = { ".": true, cache: false } as Rec
   put("sys/fs/cgroup/user.slice/user-39025.slice/cgroup.freeze", "0");
   put("active", "active");
   const bin = (name: string, text: string) => put(`bin/${name}`, `#!/bin/bash\nT=${T}\n${text}\n`, 0o755);
-  bin("btrfs", `echo "btrfs $*" >> $T/ops; case "$1 $2" in "subvolume create") mkdir "\${@: -1}" ;; "subvolume snapshot") sleep "\${SNAPSHOT_TAKES:-0}"; gcp -a "$4" "$5" ;; "subvolume delete") rm -rf "\${@: -1}" ;; esac`);
+  bin("btrfs", `echo "btrfs $*" >> $T/ops; case "$1 $2" in "subvolume create") mkdir "\${@: -1}" ;; "subvolume snapshot") sleep "\${SNAPSHOT_TAKES:-0}"; ${GNU}cp -a "$4" "$5" ;; "subvolume delete") rm -rf "\${@: -1}" ;; esac`);
   // Starting does what prepareRealm and makeSecrets in modules/realms.nix do.
   bin("systemctl", `case "$*" in "show -p ActiveState"*) cat $T/active ;; stop*) echo inactive > $T/active ;; start*erf-app*) echo active > $T/active; mkdir -p $T/data/apps/app; [ -e $T/var/lib/erf/secrets/apps/app.env ] || (umask 077; echo TOKEN=made > $T/var/lib/erf/secrets/apps/app.env) ;; esac`);
-  bin("cp", `[ -z "$STARTED_MEANWHILE" ] || echo active > $T/active; exec gcp "$@"`);
-  bin("du", `exec gdu "$@"`);
+  bin("cp", `[ -z "$STARTED_MEANWHILE" ] || echo active > $T/active; exec ${GNU}cp "$@"`);
+  bin("du", `exec ${GNU}du "$@"`);
   if (!restic) bin("restic", `case " $* " in *" snapshots "*incomplete*) echo '[]' ;; *" snapshots "*) echo '[{"id":"abc","time":"2026-01-01T00:00:00Z","tags":["data","secrets","app=app","path=.","without=cache"]}]' ;;
- *" restore "*) to=$(printf '%s\\n' "$@" | sed -n 's/^--target=//p'); gcp -a $T/backup/data/. $to/ ;; *" dump "*) cat $T/backup/secrets.env; exit \${DUMP_EXIT:-0} ;; esac`);
+ *" restore "*) to=$(printf '%s\\n' "$@" | sed -n 's/^--target=//p'); ${GNU}cp -a $T/backup/data/. $to/ ;; *" dump "*) cat $T/backup/secrets.env; exit \${DUMP_EXIT:-0} ;; esac`);
   const run = (args: string[], env: Record<string, string> = {}) => spawnSync("bun", ["--no-install", at("server/backup.ts"), ...args],
     { cwd: "/", encoding: "utf8", env: { ...process.env, PATH: `${T}/bin:${restic ? `${restic}:` : ""}${process.env.PATH}`, OPS: at("ops"), RESTIC_CACHE_DIR: at("rcache"), RESTIC_HOST: "t", ...env } });
   const read = (path: string) => (fs.existsSync(at(path)) ? fs.readFileSync(at(path), "utf8").trim() : null);

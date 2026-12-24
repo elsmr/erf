@@ -33,8 +33,8 @@ exec 9> /run/erf-test.lock; flock 9
 [ $(awk '/MemAvailable/ { print $2 }' /proc/meminfo) -ge $((4 * 1024 * 1024)) ] || fail "less than 4 GiB of memory available on lab"
 if [ ! -e $base ]; then
   # root builds without the daemon, so inside this unit.
-  systemd-run -q --collect --wait --pipe -p CPUWeight=20 -p IOWeight=20 -p Nice=19 \
-    /run/current-system/sw/bin/nix build --out-link $base "path:$src?dir=dev#nixosConfigurations.testvm.config.system.build.testVm" </dev/null
+  systemd-run -q --collect --wait --pipe -p CPUWeight=20 -p IOWeight=20 -p Nice=19 -p LimitNOFILE=1048576 \
+    "$(command -v nix)" build --out-link $base "path:$src?dir=dev#nixosConfigurations.testvm.config.system.build.testVm" </dev/null
 fi
 rm -rf $src
 
@@ -69,8 +69,8 @@ exec $base/qemu/bin/qemu-system-x86_64 -M q35 -accel kvm -cpu host -smp 2 -m 307
 VM
 # Restart: a power cut is one kill. The user exists only while the VM does.
 systemd-run -q --unit=erf-test-$name -p DynamicUser=yes -p StateDirectory=erf-test/$name -p Restart=always -p RestartSec=0 \
-  -p CPUWeight=20 -p IOWeight=20 -E PATH=/run/current-system/sw/bin \
-  /run/current-system/sw/bin/bash $dir/$name.sh $(readlink -f $base) $port "${iso:+$dir/$name.iso}"
+  -p CPUWeight=20 -p IOWeight=20 -E PATH=/run/current-system/sw/bin:/usr/bin \
+  "$BASH" $dir/$name.sh $(readlink -f $base) $port "${iso:+$dir/$name.iso}"
 LAB
     [ -n "$iso" ] || { ERF_TARGET=lab:$name; . "$repo/checks/target.sh"; wait_for_box; }
     echo "ERF_TARGET=lab:$name"

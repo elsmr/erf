@@ -1,0 +1,84 @@
+# The checks that need a box, in a test VM on GitHub's machine. See checks/README.md.
+name: Boxes
+run-name: Boxes${{ inputs.check && format(' ({0})', inputs.check) || '' }}
+
+# No pull_request: only who may push to this repo gets to start a VM.
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+    inputs:
+      check:
+        type: choice
+        options: [all, 01-skeleton, 08-apps, 09-apply, 12-update, 24-backups, 32-realms]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boxes-${{ github.ref }}-${{ inputs.check || github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  box:
+    if: github.repository == 'elsmr/erf'
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # What is not in this list does not run.
+        check: >-
+          ${{ fromJSON('{
+            "push": ["08-apps"],
+            "all": ["08-apps", "09-apply", "24-backups", "32-realms"],
+            "01-skeleton": ["01-skeleton"],
+            "08-apps": ["08-apps"],
+            "09-apply": ["09-apply"],
+            "12-update": ["12-update"],
+            "24-backups": ["24-backups"],
+            "32-realms": ["32-realms"]
+          }')[inputs.check || (github.event_name == 'schedule' && 'all' || 'push')] }}
+    env:
+      CHECK: ${{ matrix.check }}
+      ERF_LAB: localhost
+      ERF_TARGET: lab:ci
+      ERF_KEY: /home/runner/.ssh/erf_ci
+    defaults:
+      run:
+        # With pipefail, unlike the default.
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#bun | sed 's|$|/bin|' >> "$GITHUB_PATH"
+      - name: A key for this run only
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keygen -q -t ed25519 -N '' -C erf-ci -f "$ERF_KEY"
+          sed -i "s|ssh-ed25519 [^\"]*|$(cat "$ERF_KEY.pub")|" dev/test-vm.nix
+      - name: Make and start the VM
+        run: dev/lab-vm.sh create ci
+      - name: Check
+        # The others need a box that 01 has been on.
+        run: |
+          {
+            checks/01-skeleton.sh
+            [ "$CHECK" = 01-skeleton ] || "checks/$CHECK.sh"
+          } 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: What went wrong
+        if: failure()
+        run: |
+          log=$RUNNER_TEMP/check.log
+          [ -s "$log" ] || echo "the VM does not start: see the log of this job" > "$log"
+          echo "::error title=$CHECK::$(grep -m 1 FAIL "$log" || tail -n 1 "$log")"
+          { echo "### $CHECK"; echo '```'; tail -n 60 "$log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          . checks/target.sh
+          on_box bash -c 'systemctl --failed --no-pager; df -h / /data; free -m; journalctl -b -p warning --no-pager | tail -n 60; journalctl -u erf-apply -o cat --no-pager | tail -n 60' ||
+            sudo journalctl -u erf-test-ci -o cat --no-pager | tail -n 150
