@@ -219,7 +219,7 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
 
 const metrics = startMetrics(
   process.env.CACHE_DIRECTORY!,
-  () => new Map(Object.entries(readBox().apps).flatMap(([id, app]) => (app.enabled ? [[id, app.slice]] : []))),
+  () => new Map(Object.entries(readBox().apps).flatMap(([id, app]) => (app.enabled && app.running ? [[id, app.slice]] : []))),
 );
 // systemd asks like this; what was measured since the last time would be lost.
 process.on("SIGTERM", () => {

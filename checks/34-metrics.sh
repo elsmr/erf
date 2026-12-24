@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Numbers over time and logs on a real box, with Jackett: the graphs follow what an app does, and outlive a restart of the
-# dashboard and of the box; the log pages, searches and follows; and what measuring costs.
+# Numbers over time on a real box, with Jackett: the graphs follow what an app does, and outlive a restart of the dashboard
+# and of the box; and what measuring costs.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
@@ -14,13 +14,13 @@ api() { curl -sf --unix-socket /run/erf-dashboard/admin.sock "localhost/api/$1";
 act() {
   curl -sf -X POST --unix-socket /run/erf-dashboard/admin.sock -H "Content-Type: application/json" -d "{}" localhost/api/apps/$1/$2 >/dev/null || fail "$2 $1"
   for _ in $(seq 150); do
-    [ "$(api apps | jq ".apps.$1 | .busy == null and .failure == null and (.enabled | not or .healthy != false)")" = true ] && return; sleep 2
+    [ "$(api apps | jq ".apps.$1 | .busy == null and .failure == null and ((.enabled | not) or .healthy != false)")" = true ] && return; sleep 2
   done
   fail "$2 $1: $(api apps | jq -c .apps.$1)"
 }
 slice=$(jq -r .apps.jackett.slice /etc/erf/apps.json)
 # in_app <command>...: as if the app did it
-in_app() { systemd-run -q --wait --collect --slice=$slice -- "$@"; }
+in_app() { systemd-run -q --wait --collect --slice=$slice -E PATH="$PATH" -- "$@"; }
 known() { api "$1" | jq "[.$2[] | select(. != null)] | length"; }
 highest() { api "$1" | jq "[.$2[-12:][] | select(. != null)] | max // 0"; }
 over() { jq -en "$1 > $2" >/dev/null; }
@@ -30,6 +30,7 @@ box() { on_box bash -c "$lib$(cat)"; }
 out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; exit 1; }
 box <<'EOF'
 [ "$(api apps | jq .apps.jackett.enabled)" = true ] || act jackett install
+[ "$(api apps | jq .apps.jackett.running)" = true ] || act jackett start
 sleep 25
 api apps | jq -e '.capacity | .disk > .diskFree and .memory > .memoryFree and .memoryFree > 0' >/dev/null || fail "capacity: $(api apps | jq -c .capacity)"
 [ "$(api apps | jq .health.bootedAt)" = "$(awk '/^btime/ { print $2 }' /proc/stat)" ] || fail "since when it runs"
@@ -55,28 +56,10 @@ points=$(known "apps/jackett/metrics?range=hour" cpu); systemctl restart erf-das
 [ "$(stat -c %a /var/cache/erf/metrics)" = 700 ] || fail "others can read the history"
 echo "ok: a restart of the dashboard keeps it"
 
-log() { api "apps/jackett/log?$1"; }
-[ "$(log "" | jq '[.lines[] | select(.part == "jackett")] | length > 0')" = true ] || fail "nothing of the container: $(log "" | jq -c '.lines[-3:]')"
-last=$(log "" | jq -r '.lines[-1].id | @uri')
-[ "$(log "after=$last" | jq '.lines | length')" = 0 ] || fail "lines after the last one"
-in_app bash -c 'for i in $(seq 450); do echo "check-34 [$i] a.b"; done'; sleep 1
-[ "$(log "after=$last" | jq -r '[.lines[].text | select(startswith("check-34"))][0]')" = "check-34 [1] a.b" ] || fail "following misses the first new line"
-newest=$(log "search=check-34"); [ "$(jq -c '[(.lines | length), .lines[-1].text, .hasOlder]' <<<"$newest")" = '[200,"check-34 [450] a.b",true]' ] || fail "newest page: $(jq -c '[(.lines | length), .lines[-1].text, .hasOlder]' <<<"$newest")"
-older=$(log "search=check-34&before=$(jq -r '.lines[0].id | @uri' <<<"$newest")")
-[ "$(jq -c '[.lines[0].text, .lines[-1].text]' <<<"$older")" = '["check-34 [51] a.b","check-34 [250] a.b"]' ] || fail "page before: $(jq -c '[.lines[0].text, .lines[-1].text]' <<<"$older")"
-oldest=$(log "search=CHECK-34&before=$(jq -r '.lines[0].id | @uri' <<<"$older")")
-[ "$(jq -c '[(.lines | length), .hasOlder]' <<<"$oldest")" = '[50,false]' ] || fail "last page: $(jq -c '[(.lines | length), .hasOlder]' <<<"$oldest")"
-[ "$(log "search=%5B7%5D%20a.b" | jq '.lines | length')" = 1 ] || fail "a search is taken as a pattern"
-[ "$(log "part=jackett&search=check-34" | jq '.lines | length')" = 0 ] || fail "lines of another part"
-[ "$(log "" | jq '[.lines[] | select(.text | test("erf-dashboard|sshd"))] | length')" = 0 ] || fail "lines of the box itself"
-echo "ok: the log: pages, search, following"
-
-last=$(log "" | jq -r '.lines[-1].id | @uri')
-took=$(for _ in 1 2 3 4 5; do curl -s -o /dev/null -w "%{time_total}\n" --unix-socket /run/erf-dashboard/admin.sock "localhost/api/apps/jackett/log?after=$last"; done | sort -n | sed -n 3p)
 cpu() { systemctl show -p CPUUsageNSec --value erf-dashboard; }
 sleep 5; from=$(cpu); sleep 60; to=$(cpu)
 share=$(jq -n "($to - $from) / 60e9 * 100")
-echo "cost: $share % of one core with nobody looking, $(($(systemctl show -p MemoryCurrent --value erf-dashboard) / 1048576)) MB for the whole server, $took s to ask for new lines"
+echo "cost: $share % of one core with nobody looking, $(($(systemctl show -p MemoryCurrent --value erf-dashboard) / 1048576)) MB for the whole server"
 over 2 "$share" || fail "measuring takes $share % of a core"
 known "apps/jackett/metrics?range=hour" cpu > /var/tmp/check-34-points
 EOF
@@ -89,7 +72,6 @@ sleep 25; points=$(</var/tmp/check-34-points); rm /var/tmp/check-34-points
 echo "ok: a restart of the box keeps it"
 act jackett stop; sleep 21
 [ "$(api "apps/jackett/metrics?range=hour" | jq -c '.cpu[-1]')" = null ] || fail "a stopped app still has numbers"
-[ "$(api apps/jackett/log | jq '.lines | length > 0')" = true ] || fail "no log of a stopped app"
 act jackett remove
 EOF
 echo PASS

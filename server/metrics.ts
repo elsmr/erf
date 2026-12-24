@@ -134,7 +134,7 @@ export function capacityOf(dataDir: string | undefined): BoxInfo["capacity"] {
 const BOX = "box:";
 const SAVE_EVERY = 15 * 60_000;
 
-/** `slicesOf`: of the apps that are there now. `dir`: where to keep it when the server stops. */
+/** `slicesOf`: of the apps that are supposed to run now. `dir`: where to keep it when the server stops. */
 export function startMetrics(dir: string, slicesOf: () => Map<string, string>) {
   const file = join(dir, "metrics.json");
   const restored = () => {

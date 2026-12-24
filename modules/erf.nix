@@ -150,8 +150,6 @@ in
       serviceConfig = {
         User = "erf";
         Group = "erf";
-        # What apps write; see server/journal.ts. It is the whole journal, so nothing secret may be logged there.
-        SupplementaryGroups = [ "systemd-journal" ];
         # Bun would otherwise download a package it can't find, while it runs.
         ExecStart = "${lib.getExe pkgs.bun} --no-install ${built ../server}/api.js ${toString cfg.dashboardPort} ${site}";
         Restart = "always";
