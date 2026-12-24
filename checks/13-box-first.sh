@@ -140,8 +140,7 @@ t_a_file_git_ignores_here_stays_on_the_box() {
   [ -e "$BOX/etc/nixos/notes.local" ] || no "deploy removed the box's file"
 }
 t_export_ignore_does_not_remove_files() {
-  echo 'extra.nix export-ignore' > "$BOX/etc/nixos/.gitattributes"; box_commit
-  erf pull || no "pull failed"
+  echo 'extra.nix export-ignore' > "$dir/.gitattributes"; erf deploy || no "refuses the admin's .gitattributes"
   sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
   [ -e "$BOX/etc/nixos/extra.nix" ] || no "deploy removed the box's file"
 }
@@ -191,6 +190,45 @@ t_only_releases_of_erf_are_trusted() {
   # Nix takes what is in "info" over what is in "locked".
   refuses "$(released "$good" '' ',"info":{"url":"file:///private/x.tar.gz"}')"
   refuses "$(released "$releases/v0.4.1/erf.tar.gz" '' ',"info":{"url":"file:///private/x.tar.gz"}')"
+  refuses "$(released "$good" '' ',"unknown":1')"
+  for locked in null '{}' '[]'; do
+    refuses '{"nodes":{"erf":{"locked":'"$locked"',"info":{"type":"path","path":"/private"}},"root":{}}}'
+  done
+  refuses '{"nodes":{"erf":{"original":{"type":"path","path":"/private"}},"root":{}}}'
+  refuses '{"nodes":{"root":{}},"unknown":1}'
+}
+t_nix_reads_here_what_was_checked() {
+  local evil='{"nodes":{"erf":{"locked":{"type":"path","path":"/private"}},"root":{}}}' before; before=$(in_fleet rev-parse HEAD)
+  refuses() {
+    for _ in first second; do
+      ! erf deploy || no "takes $1"
+      [ "$(in_fleet rev-parse HEAD)" = "$before" ] && [ -z "$(in_fleet status --short)" ] || no "$1 changed the fleet"
+    done
+    grep -q "$2" "$work/out" || no "stops for another reason at $1"
+    on_box reset -q --hard "$(cat "$dir/.pulled")"
+  }
+  # To macOS these are flake.lock and flake.nix: with the Kelvin sign, and fl as one letter.
+  plant 100644 blob $'flake.loc\xe2\x84\xaa' "$evil"; refuses "another flake.lock" "rename these on b"
+  plant 100644 blob $'\xef\xac\x82ake.nix' '{ inputs.x.url = "path:/private"; }'; refuses "another flake.nix" "rename these on b"
+  plant 100644 blob FLAKE.LOCK "$evil"; refuses "capitals" "rename these on b"
+  plant 100644 blob .PULLED x; refuses "another .pulled" "rename these on b"
+  on_box rm -q flake.nix; on_box commit -qm "no flake.nix"; refuses "no flake.nix" "changed where its software comes from"
+  # In this encoding a yen sign is a backslash, so that Nix would read a second "locked".
+  for file in .gitattributes .GitAttributes apps/x/.gitattributes; do
+    mkdir -p "$BOX/etc/nixos/apps/x"; echo '* working-tree-encoding=SHIFT_JIS' > "$BOX/etc/nixos/$file"; box_commit
+    refuses "$file" "changed where its software comes from"
+  done
+}
+t_a_new_history_is_not_trusted() {
+  in_fleet rm -q boxes/b/.pulled; in_fleet commit -qm "from before .pulled"
+  erf pull || no "refuses a box from before .pulled"
+  in_fleet rm -q boxes/b/.pulled; in_fleet commit -qm "from before .pulled"
+  lock 1 '"type":"path","path":"/private"' > "$BOX/etc/nixos/flake.lock"; on_box commit -qa --amend -m install
+  ! erf pull || no "a box's first commit decides what is trusted"
+  grep -q "changed where its software comes from" "$work/out" || no "stops for another reason"
+  # What it tells the admin to do.
+  eval "$(sed -n 's/.*Look at it: //p' "$work/out")" | grep -q '^+.*/private' || no "does not show the difference"
+  cp "$BOX/etc/nixos/flake.lock" "$dir"; in_fleet commit -qam "it is right"; erf pull || no "refuses what the admin has looked at"
 }
 t_links_do_not_lead_out() {
   echo precious > "$HOME/file"; ln -s "$HOME/file" "$BOX/etc/nixos/.pulled"; box_commit

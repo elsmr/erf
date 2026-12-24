@@ -564,20 +564,40 @@ async function check(box: string, target: Target, direct: boolean, patience: num
 
 const RELEASE = /^https:\/\/github\.com\/elsmr\/erf\/releases\/download\/v\d+\.\d+\.\d+\/erf\.tar\.gz$/;
 
+type Locked = Record<string, unknown>;
+type Lock = { nodes: Record<string, { inputs?: object; original?: object; flake?: boolean; locked?: Locked }>; root?: string; version?: number };
+
 /** Each version has its own address, and a box that updates itself gets there without the fleet. */
-const isRelease = ({ type, url, narHash, lastModified, ...more }: Record<string, unknown>) =>
+const isRelease = ({ type, url, narHash, lastModified, ...more }: Locked) =>
   type === "tarball" && typeof url === "string" && RELEASE.test(url) && Object.keys(more).length === 0;
 
-/** Where Nix gets a box's inputs from, whatever their version. Without releases of erf: those are always right. */
+/**
+ * Where Nix gets a box's inputs from, whatever their version. Without releases of erf: those are always right. What isn't
+ * known here is in it as well, as Nix may know it: it puts a node's "info" over its "locked".
+ */
 const sourcesOf = (tree: string): string[] => {
   const { ok, out } = run("git", ["-C", FLEET, "show", `${tree}:flake.lock`], { stdio: ["ignore", "pipe", "ignore"] });
-  const { nodes } = (ok ? JSON.parse(out) : { nodes: {} }) as { nodes: Record<string, { locked?: object; info?: object }> };
-  // Nix puts "info" over "locked".
-  const inputs = Object.values(nodes).flatMap(({ locked, info }) => (locked ? [{ ...locked, ...info }] : []));
+  const { nodes, root, version, ...more } = (ok ? JSON.parse(out) : { nodes: {} }) as Lock;
   return [
     git(FLEET, "ls-tree", "--format=%(objectname)", tree, "flake.nix"),
-    ...inputs.filter((input) => !isRelease(input)).map((input) => JSON.stringify({ ...input, rev: 0, revCount: 0, narHash: 0, lastModified: 0 })),
+    // Can have git write other text here than what is checked.
+    ...entriesOf(tree).filter((entry) => /[\t/]\.gitattributes$/i.test(entry)),
+    JSON.stringify(more),
+    ...Object.values(nodes)
+      .filter((node) => Object.keys(node).some((key) => key !== "inputs"))
+      .map(({ inputs, original, flake, locked, ...more }) => ({ locked: { ...locked }, more }))
+      .filter(({ locked, more }) => !isRelease(locked) || Object.keys(more).length > 0)
+      .map(({ locked, more }) => JSON.stringify([{ ...locked, rev: 0, revCount: 0, narHash: 0, lastModified: 0 }, more])),
   ];
+};
+
+const entriesOf = (tree: string) => git(FLEET, "ls-tree", "-rz", tree).split("\0").filter(Boolean);
+
+/** Names that could be the same file on a Mac, or that only look like another. */
+const oddNames = (files: string[]) => {
+  const paths = [...new Set(files.flatMap((file) => file.split("/").map((_, end, parts) => parts.slice(0, end + 1).join("/"))))];
+  const spellings = Map.groupBy(paths, (path) => path.toLowerCase());
+  return paths.filter((path) => !/^[ -~]+$/.test(path) || spellings.get(path.toLowerCase())!.length > 1);
 };
 
 /**
@@ -598,8 +618,12 @@ function pull(box: string, target: Target, message = "from the box") {
     git(FLEET, "ls-tree", "--format=%(objectname)", `HEAD:${path}`, file) === git(FLEET, "rev-parse", `${theirs}:${file}`);
   if (known === theirs && THE_BOXS.every(isSame)) return;
   // Links and other repos could lead out of the fleet.
-  const odd = git(FLEET, "ls-tree", "-rz", theirs).split("\0").filter((entry) => entry && !entry.startsWith("100"));
-  if (odd.length > 0) stop(`${box}'s repo has something else than files: ${plain(odd.map((entry) => entry.split("\t")[1]).join(", "))}`);
+  const entries = entriesOf(theirs);
+  const nameOf = (entry: string) => entry.slice(entry.indexOf("\t") + 1);
+  const odd = entries.filter((entry) => !entry.startsWith("100"));
+  if (odd.length > 0) stop(`${box}'s repo has something else than files: ${plain(odd.map(nameOf).join(", "))}`);
+  const names = oddNames([PULLED, ...entries.map(nameOf)]);
+  if (names.length > 0) stop(`rename these on ${box}: two names that differ only in capitals, or a name with something else than plain letters, digits and signs: ${plain(names.join(", "))}`);
   // From before this was written down: the install, which the fleet had as well.
   const base = known ?? git(FLEET, "rev-list", "--max-parents=0", theirs).split("\n").at(-1)!;
   if (!run("git", ["-C", FLEET, "merge-base", "--is-ancestor", base, theirs], { stdio: "ignore" }).ok) {
@@ -607,10 +631,11 @@ function pull(box: string, target: Target, message = "from the box") {
   }
 
   // This computer fetches them, with its own files and GitHub token in reach, and deploy sends them to the box.
-  const trusted = [...sourcesOf(base), ...sourcesOf(git(FLEET, "rev-parse", `HEAD:${path}`))];
+  // Without .pulled, where the box's history begins is only the box's word.
+  const trusted = [...(known ? sourcesOf(known) : []), ...sourcesOf(git(FLEET, "rev-parse", `HEAD:${path}`))];
   if (sourcesOf(theirs).some((source) => !trusted.includes(source))) {
-    stop(`${box} changed where its software comes from. Look at it: git -C ${FLEET} diff ${base.slice(0, 7)} refs/erf/${box} -- flake.nix flake.lock
-If that is right, put the box's version of both in ${path}, commit, then run this again`);
+    stop(`${box} changed where its software comes from. Look at it: git -C ${FLEET} diff HEAD:${path} refs/erf/${box} -- flake.nix flake.lock ':(glob)**/.gitattributes'
+If that is right, put the box's version of these in ${path}, commit, then run this again`);
   }
 
   const index = join(git(FLEET, "rev-parse", "--absolute-git-dir"), "erf-index");
