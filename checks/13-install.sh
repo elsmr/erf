@@ -3,7 +3,7 @@
 # deploy, deploys that meet an app change or cut the box off, a power cut, handover.
 # The box is a QEMU machine (ARM, so at full speed). Not covered: x86 hardware, /dev/dri, <box>.local on a real network.
 # Needs Nix, the fleet repo for skoop, ~/.config/erf/secrets/skoop and, to build the installer, the Lima box.
-# KEEP=1 leaves the machine running. ISO=<file> keeps the installer and its throwaway key there for the next run.
+# VERSION=<branch>, already pushed, is what the last part puts on the box; else master. KEEP=1 leaves the machine running. ISO=<file> keeps the installer and its throwaway key there for the next run.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(cd "${TMPDIR:-/tmp}" && pwd -P)
@@ -356,4 +356,17 @@ root test -e /data/apps/skoop/config/config.toml || fail "skoop did not start ov
 ! app jackett .enabled 2>/dev/null || fail "someone from before the handover is still signed in"
 sign_in "$out" || fail "the code from the handover does not work"
 ok "handover"
+
+# Last, as what runs from here on is not this worktree.
+version=${VERSION:-master}
+before=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
+erf deploy $at --version "$version"
+after=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
+[ "$after" != "$before" ] && [ "$after" = "$(git -C "$repo" ls-remote https://github.com/elsmr/erf.git "refs/heads/$version" | cut -f1)" ] || fail "asked for $version, and got $after"
+settled; in_step; healthy 5
+# Not back by itself: neither with the next deploy nor with an old lock in the fleet repo.
+git -C "$ERF_FLEET" show HEAD~2:boxes/testbox/flake.lock > "$box/flake.lock"; add 'environment.etc.check-13-last.text = "x";'
+erf deploy $at
+[ "$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)" = "$after" ] && root test -e /etc/check-13-last || fail "a deploy changed which erf the box has"
+ok "another version of erf, only when asked"
 echo PASS
