@@ -4,6 +4,7 @@
 import {
   type Action,
   ACTIONS,
+  type AppConnection,
   type AppDetail,
   type AppInfo,
   type AppNetwork,
@@ -13,6 +14,8 @@ import {
   type BackupPlace,
   type BoxInfo,
   type CodeInfo,
+  type ConnectedApp,
+  type ConsentRequest,
   type DeviceInfo,
   type Exposure,
   type Invite,
@@ -37,7 +40,7 @@ import { themeCss } from "../../server/look.ts"
 import { connections, destinations, log, metrics } from "./history.ts"
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true }
 
 const GB = 1024 ** 3
 const now = () => Math.floor(Date.now() / 1000)
@@ -81,6 +84,7 @@ const apps = {
 } satisfies Record<string, AppInfo>
 
 const box: BoxInfo = {
+  canConnect: true,
   version: 1,
   hostName: "maple",
   network: { address: "maple.local", ips: ["192.168.1.24"] },
@@ -172,6 +176,13 @@ const wifi: WifiInfo = {
   ],
 }
 
+const CLAUDE: ConnectedApp = { name: "Claude Code", site: "claude.ai", isChecked: true }
+const TOOL: ConnectedApp = { name: "Photos of Noor", site: null, isChecked: false }
+const ASKING: Record<string, Omit<ConsentRequest, "query">> = {
+  claude: { app: CLAUDE, goesTo: null, scopes: ["openid", "profile", "offline_access"] },
+  tool: { app: TOOL, goesTo: "photos.example.com", scopes: ["openid", "profile", "email", "groups"] },
+}
+
 const fine: Scenario = {
   session: { state: "signed-in", hostName: "maple" },
   box,
@@ -179,6 +190,10 @@ const fine: Scenario = {
     { id: "a1", name: "Noor’s phone", added: ago(24 * 20), used: now(), current: true, person: "p1", personName: "Noor", canChange: true },
     { id: "b2", name: "Mum’s phone", added: ago(24 * 20), used: ago(1), current: false, person: "p2", personName: "Mum", canChange: true },
     { id: "c3", name: "Windows computer", added: ago(24 * 12), used: ago(24 * 9), current: false, person: "p1", personName: "Noor", canChange: true },
+  ],
+  connections: [
+    { id: "k1", app: CLAUDE, person: "p1", personName: "Noor", scopes: ASKING.claude!.scopes, since: ago(24 * 6), used: ago(2), canChange: true },
+    { id: "k2", app: TOOL, person: "p2", personName: "Mum", scopes: ASKING.tool!.scopes, since: ago(24 * 40), used: ago(24 * 31), canChange: true },
   ],
   dismissed: [],
   backups,
@@ -381,6 +396,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
   const others: Record<string, Permission> = {
     backups: "backups.manage",
     "backup-code": "backups.code",
+    connections: "devices.own",
     devices: "devices.own",
     look: "settings.manage",
     network: "network.manage",
@@ -438,6 +454,10 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       return json(listed.filter((device) => me.permissions.includes("devices.manage") || device.person === me.id) satisfies DeviceInfo[])
     }
     if (resource === "people") return json(state.people)
+    if (resource === "connections") {
+      const all = state.connections.map((one) => ({ ...one, canChange: one.person === me.id || me.permissions.includes("people.manage") }))
+      return json(all.filter((one) => me.permissions.includes("devices.manage") || one.person === me.id) satisfies AppConnection[])
+    }
     if (resource === "network" && id === "devices" && !isOld) return json(SEEN)
     if (resource === "wifi" && !isOld) return json(state.wifi)
     if (resource === "backups" && id === "disks" && !isOld) {
@@ -579,13 +599,17 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     else signIn("p1", [first])
     return prove()
   }
-  // An app asks with /?mock=fine&sig=x; with &prompt=login it wants the password again.
+  // An app asks with /?mock=fine&sig=x; with &prompt=login it wants the password again, with &client_id=tool or claude to
+  // be connected.
   if (resource === "continue") {
     const asked = new URLSearchParams(String(body.query))
     if (asked.get("client_id") === "gone") return json({ error: "not found" }, 404)
     if (asked.get("prompt") === "login" && !state.signedIn) return json({ error: "Type your password first", code: "password-needed" }, 403)
+    const app = ASKING[asked.get("client_id") ?? ""]
+    if (app) return json({ ask: { ...app, query: String(body.query) } satisfies ConsentRequest })
     return json({ to: "/wifi-setup?back-in-the-app" })
   }
+  if (resource === "consent") return json({ to: `/wifi-setup?${body.accept ? "connected" : "not-connected"}` })
   if (resource === "sign-out") {
     save({ session: { state: "signed-out", hostName: "maple", isNew: false } })
     return json({})
@@ -662,6 +686,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   }
   if (resource === "look") save({ box: { ...state.box, look: { ...state.box.look!, ...(body as Partial<Look>) } } })
   if (resource === "notices" && id) save({ dismissed: [...state.dismissed, id] })
+  if (resource === "connections" && action === "remove") save({ connections: state.connections.filter((one) => one.id !== id) })
   if (resource === "devices" && action === "remove") save({ devices: state.devices.filter((device) => device.id !== id) })
   if (resource === "apps" && id && action && state.box.apps[id]) {
     const applyNetwork = ({ ingress, egress = {} }: NetworkChange) => {

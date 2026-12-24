@@ -11,6 +11,7 @@ import { reloadTheme } from "@/lib/look"
 import { type Act, AppPage } from "./AppPage.tsx"
 import { Backups } from "./Backups.tsx"
 import { BackupSetup } from "./BackupSetup.tsx"
+import { Connected } from "./Connected.tsx"
 import { Devices } from "./Devices.tsx"
 import { Home } from "./Home.tsx"
 import { LookPage } from "./LookPage.tsx"
@@ -181,6 +182,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         return box.me && <AccountPage me={box.me} onChanged={refresh} />
       case "my-devices":
         return <Devices key="mine" isMine box={box} boxName={boxName} send={send} />
+      case "connected":
+        return <Connected box={box} boxName={boxName} send={send} />
       case "mode":
         return <ModePage />
       case "people":

@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "dependencies": {
+    "@better-auth/cimd": "1.7.31",
     "@better-auth/oauth-provider": "1.7.31",
     "better-auth": "1.7.31"
   },

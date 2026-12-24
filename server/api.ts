@@ -10,6 +10,7 @@ import { extname, join } from "node:path";
 import { type Answer, backupInfo, backUpNow, chooseBackup, listDisks, removePlaceRequest, savePlaceRequest } from "./backup-api.ts";
 import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait, WIFI_SOCKET } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
+import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import {
   addPerson,
   type Caller,
@@ -19,7 +20,7 @@ import {
   changePerson,
   claimCode,
   confirm,
-  continueToApp,
+  appCookieFor,
   invite,
   isConfirmed,
   listDevices,
@@ -219,6 +220,7 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
     full: isFull(),
     stuck: isStuck(),
     ...(caller !== "root" && { me: meOf(caller) }),
+    ...(provider() && { canConnect: true }),
     apps: Object.fromEntries(Object.entries(apps).map(info)),
   };
 }
@@ -386,6 +388,8 @@ const ROUTES: Record<string, Route> = {
   "POST people/:id/invite/withdraw": { needs: "people.manage", run: ({ id, caller }) => withdrawInvite(id, caller) },
   "POST people/:id/change": { needs: "people.manage", asksPassword: true, run: ({ id, body, caller }) => changePerson(id, body, caller) },
   "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
+  "GET connections": { needs: "devices.own", run: ({ caller }) => listConnections(caller) },
+  "POST connections/:id/remove": { needs: "devices.own", run: ({ id, caller }) => disconnect(id, caller) },
   "GET devices": { needs: "devices.own", run: ({ caller }) => listDevices(caller) },
   "POST devices/:id/rename": { needs: "devices.own", run: ({ id, body, caller }) => renameDevice(id, parseName(body.name), caller) },
   "POST devices/:id/remove": { needs: "devices.own", run: ({ id, caller }) => removeDevice(id, caller) },
@@ -436,10 +440,12 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
         return !caller || caller === "root" ? json({ error: "not found" }, 404) : signedIn(await changePassword(caller, body, place));
       case "POST /api/continue": {
         if (!caller || caller === "root" || !provider()) return json({ error: "not found" }, 404);
-        const { to, cookie } = continueToApp(caller, body.query, request, secure);
+        const next = await continueToApp(caller, body.query, request);
         // Today's new ones include it.
-        return withCookies(json({ to }), cookies.length === 0 && cookie ? [cookie] : cookies);
+        return withCookies(json(next), cookies.length === 0 ? appCookieFor(caller, request, secure) : cookies);
       }
+      case "POST /api/consent":
+        return !caller || caller === "root" || !provider() ? json({ error: "not found" }, 404) : json(await answerConsent(caller, body, request));
       default:
         return caller ? answerTo(method, request, url, body, caller, secure) : json({ error: "not found" }, 404);
     }

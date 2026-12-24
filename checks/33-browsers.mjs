@@ -24,12 +24,14 @@ run("sqlite3", `${process.env.SERVER}/state/people.sqlite`, `insert into oauthCl
 const app = http.createServer(async (request, response) => {
   const url = new URL(request.url, APP);
   if (url.pathname === "/callback") {
-    const form = { grant_type: "authorization_code", code: url.searchParams.get("code"), redirect_uri: `${APP}/callback`, code_verifier: VERIFIER, client_id: "photos", client_secret: "secret" };
+    const client = url.searchParams.get("state");
+    const form = { grant_type: "authorization_code", code: url.searchParams.get("code"), redirect_uri: `${APP}/callback`, code_verifier: VERIFIER, client_id: client, ...(client === "photos" && { client_secret: "secret" }) };
     const token = await fetch(`${BOX}/auth/oauth2/token`, { method: "POST", body: new URLSearchParams(form) }).then((answer) => answer.json());
+    if (!token.access_token) return response.setHeader("content-type", "text/html").end(`<h1>Nothing: ${url.searchParams.get("error")}</h1>`);
     const person = await fetch(`${BOX}/auth/oauth2/userinfo`, { headers: { authorization: `Bearer ${token.access_token}` } }).then((answer) => answer.json());
     response.setHeader("content-type", "text/html").end(`<h1>Photos of ${person.name}</h1>`);
   } else if (url.pathname === "/") {
-    const asked = { response_type: "code", client_id: "photos", redirect_uri: `${APP}/callback`, scope: "openid profile", state: "s", code_challenge: sha(VERIFIER), code_challenge_method: "S256" };
+    const asked = { response_type: "code", client_id: "photos", redirect_uri: `${APP}/callback`, scope: "openid profile", state: url.searchParams.get("client_id") ?? "photos", code_challenge: sha(VERIFIER), code_challenge_method: "S256" };
     response.writeHead(302, { location: `${BOX}/auth/oauth2/authorize?${new URLSearchParams({ ...asked, ...Object.fromEntries(url.searchParams) })}` }).end();
   } else response.writeHead(404).end();
 });
@@ -108,7 +110,29 @@ async function check(browser) {
   await stranger.goto(APP);
   await stranger.getByRole("heading", { name: "Photos of Ann" }).waitFor();
 
+  await checkConnect(stranger);
   await checkSignOut(browser);
+}
+
+/** With an app that nobody installed: it registers itself. */
+async function checkConnect(page) {
+  const registration = { client_name: "Some <b>tool</b>", redirect_uris: [`${APP}/callback`], token_endpoint_auth_method: "none" };
+  const tool = await fetch(`${BOX}/auth/oauth2/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(registration) }).then((answer) => answer.json());
+  const start = async () => {
+    await page.goto(`${APP}/?client_id=${tool.client_id}`);
+    await page.getByRole("heading", { name: /^Some <b>tool<\/b> wants to connect to / }).waitFor();
+    await page.getByText("Not checked.").waitFor();
+  };
+  await start();
+  await page.getByRole("button", { name: "Don’t connect" }).click();
+  await page.getByRole("heading", { name: "Nothing: access_denied" }).waitFor();
+  await start();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("heading", { name: "Photos of Ann" }).waitFor();
+  await page.goto(`${BOX}/#/settings/connected`);
+  await page.getByRole("button", { name: "Disconnect Some <b>tool</b>" }).click();
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await page.getByText("None yet.").waitFor();
 }
 
 const name = process.argv[2];

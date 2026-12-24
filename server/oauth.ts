@@ -1,11 +1,13 @@
 // Signing in to apps with the box: what is under /auth, as Better Auth answers it. Only the paths below are open.
 
 import { isFromBox } from "./codes.ts";
+import { prepare, registrationOf } from "./connections.ts";
 import { provider } from "./oauth-config.ts";
 import { askBetterAuth } from "./people.ts";
 
 const SERVER_METADATA = "/auth/.well-known/oauth-authorization-server";
 const OPENID_METADATA = "/auth/.well-known/openid-configuration";
+const REGISTER = "/auth/oauth2/register";
 const CONFIRM = "/auth/oauth2/end-session/confirm";
 
 /** `who`: a browser, with someone in front of it, or also an app's own server. */
@@ -16,6 +18,7 @@ const PATHS: Record<string, { methods: string[]; who: "browser" | "app" }> = {
   "/auth/oauth2/authorize": { methods: ["GET", "POST"], who: "browser" },
   "/auth/oauth2/token": { methods: ["POST"], who: "app" },
   "/auth/oauth2/userinfo": { methods: ["GET", "POST"], who: "app" },
+  [REGISTER]: { methods: ["POST"], who: "app" },
   "/auth/oauth2/revoke": { methods: ["POST"], who: "app" },
   "/auth/oauth2/end-session": { methods: ["GET", "POST"], who: "browser" },
   [CONFIRM]: { methods: ["POST"], who: "browser" },
@@ -39,6 +42,13 @@ async function withoutClosed(answer: Response) {
   return Response.json({ ...Object.fromEntries(all), claims_parameter_supported: false }, { headers: { "cache-control": answer.headers.get("cache-control") ?? "no-store" } });
 }
 
+function safe(response: Response) {
+  response.headers.set("x-content-type-options", "nosniff");
+  // Not "no-referrer": browsers would then hide where the answer to CONFIRM comes from.
+  response.headers.set("referrer-policy", "same-origin");
+  return response;
+}
+
 export async function answerApps(request: Request, url: URL, address: string): Promise<Response> {
   const path = ALSO[url.pathname] ?? url.pathname;
   if (!provider() || !Object.hasOwn(PATHS, path)) return refuse(404, "not_found");
@@ -49,16 +59,20 @@ export async function answerApps(request: Request, url: URL, address: string): P
   // Better Auth would take it from any page.
   if (path === CONFIRM && request.headers.get("origin") !== url.origin) return refuse(403, "access_denied");
 
+  if (path === REGISTER) {
+    const registration = registrationOf(await request.json().catch(() => null), address);
+    if (!registration) return refuse(429, "temporarily_unavailable");
+    // Without cookies or a token: it isn't anyone's.
+    const passed = new Request(`${url.origin}${path}`, { method, headers: { host: url.host, "content-type": "application/json" }, body: JSON.stringify(registration) });
+    return safe(await askBetterAuth(passed, passed, false, false));
+  }
   const headers = new Headers(HEADERS.flatMap((name) => (request.headers.has(name) ? [[name, request.headers.get(name)!]] : [])));
   headers.set("host", url.host);
   const isAuthorize = path === "/auth/oauth2/authorize";
   const isForm = method === "POST";
   // Of an app's request to sign someone in, wherever it is.
   const asked = new URLSearchParams(isForm ? await request.text() : url.search);
-  // Better Auth would take it for everything the app may ever ask.
-  if (isAuthorize && !asked.get("scope")) asked.set("scope", "openid");
-  // With it an app could get what its scopes don't allow.
-  if (isAuthorize) asked.delete("claims");
+  if (isAuthorize) prepare(asked);
   const passed = new Request(`${url.origin}${path}${isForm ? url.search : asked.size > 0 ? `?${asked}` : ""}`, {
     method,
     headers,
@@ -67,10 +81,15 @@ export async function answerApps(request: Request, url: URL, address: string): P
   // Without a page there is no way to get today's new cookie.
   const isStrict = isAuthorize && asked.get("prompt") !== "none";
   const answer = await askBetterAuth(passed, request, isStrict, url.protocol === "https:");
+  if (isAuthorize && answer.status >= 400) {
+    const { error = "server_error" } = (await answer.json().catch(() => ({}))) as { error?: string };
+    // For the page: someone is looking at this.
+    return safe(new Response(null, { status: 302, headers: { location: `/?${new URLSearchParams({ error })}`, "cache-control": "no-store" } }));
+  }
   const isMetadata = path === SERVER_METADATA || path === OPENID_METADATA;
-  const response = isMetadata && answer.ok ? await withoutClosed(answer) : answer;
-  response.headers.set("x-content-type-options", "nosniff");
-  // Not "no-referrer": browsers would then hide where the answer to CONFIRM comes from.
-  response.headers.set("referrer-policy", "same-origin");
+  const response = safe(isMetadata && answer.ok ? await withoutClosed(answer) : answer);
+  // The page is the same as for signing in, and asks us what to do.
+  const next = response.headers.get("location");
+  if (next?.startsWith("/consent?")) response.headers.set("location", next.replace("/consent", "/"));
   return request.method === "HEAD" ? new Response(null, response) : response;
 }

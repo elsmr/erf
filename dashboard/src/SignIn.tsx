@@ -15,7 +15,8 @@ import { roleName } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { deviceName, isOpenLine, useProblem } from "@/lib/session"
 import { boxNameOf, rich, t } from "@/lib/text"
-import { type CodeInfo, type ConfirmPassword, type Continue, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type NewName, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { type CodeInfo, type ConfirmPassword, type ConsentRequest, type Continue, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type NewName, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { AskToConnect } from "./Connected.tsx"
 import { Back, Mark, Section, Title } from "./parts.tsx"
 
 function Frame({ box, children }: { box: string; children: ReactNode }) {
@@ -168,10 +169,15 @@ type BackProps = { session: Session; query: string; onSignedOut: () => void } & 
 export function BackToApp({ session, query, onSignedOut, onSignedIn }: BackProps) {
   const [tries, setTries] = useState(0)
   const [error, setError] = useState<Error>()
+  const [ask, setAsk] = useState<ConsentRequest>()
   useEffect(() => {
     let isStopped = false
-    post<{ to: string }>("continue", { query } satisfies Continue).then(
-      ({ to }) => isStopped || location.replace(to),
+    post<{ to: string } | { ask: ConsentRequest }>("continue", { query } satisfies Continue).then(
+      (next) => {
+        if (isStopped) return
+        if ("ask" in next) setAsk(next.ask)
+        else location.replace(next.to)
+      },
       (cause) => {
         if (isStopped) return
         if (cause instanceof ApiError && cause.status === 401) onSignedOut()
@@ -190,6 +196,13 @@ export function BackToApp({ session, query, onSignedOut, onSignedIn }: BackProps
     return <SignInPage session={session} note={t("toApp.again")} onSignedIn={() => onSignedIn().then(again)} />
   }
   const box = boxNameOf(session)
+  if (ask) {
+    return (
+      <Frame box={box}>
+        <AskToConnect ask={ask} boxName={box} person={session.state === "signed-in" ? session.me?.name : undefined} onSignedOut={onSignedOut} />
+      </Frame>
+    )
+  }
   if (!error) {
     return (
       <Frame box={box}>
@@ -505,8 +518,9 @@ export function AccountPage({ me, onChanged }: { me: Me; onChanged: () => Promis
     setIsSending(true)
     setIsDone(false)
     clear()
-    post("password", { current, password } satisfies NewPassword)
-      .then(() => {
+    post<Proof>("password", { current, password } satisfies NewPassword)
+      .then((proof) => {
+        keepProof(proof)
         setIsDone(true)
         setCurrent("")
         setPassword("")

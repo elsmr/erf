@@ -98,6 +98,8 @@ export type ReasonCode =
 
 /** `GET /api/apps`. Optional in here, and `code` in all of this file: server/api.ts does not send them yet. */
 export type BoxInfo = {
+  /** Whether apps can sign people in with the box. */
+  canConnect?: true;
   /** Of state.json's format. */
   version: number;
   hostName: string;
@@ -305,6 +307,7 @@ export const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z
 export type ErrorBody = { error: string; code?: ErrorCode | BackupErrorCode; seconds?: number };
 export type ErrorCode =
   | "access-ended"
+  | "app-request-refused"
   | "address-in-use"
   | "address-invalid"
   | "app-not-installed"
@@ -455,9 +458,30 @@ export type Proof = { proof: string; seconds: number };
 export const PROOF_HEADER = "x-erf-proof";
 /**
  * `POST /api/continue`, for who is signed in and came to the page with an app's request in its address (`sig` is in it).
- * `query`: all after the ?. Answers where to go next, `to`; or `password-needed`: then sign in, not just confirm.
+ * `query`: all after the ?. Answers where to go next, `to`; or what to ask first, `ask`; or `password-needed`: then sign
+ * in, not just confirm.
  */
 export type Continue = { query: string };
+/** `goesTo`: the site that gets the answer; null for a program on the device itself. `query`: to send back. */
+export type ConsentRequest = { query: string; app: ConnectedApp; goesTo: string | null; scopes: string[] };
+/** `POST /api/consent`. Answers where to go next, `to`, also after a no. */
+export type Consent = { query: string; accept: boolean };
+/** Nobody checked the name when `isChecked` is false: the app chose it. `site`: it is from there for certain. */
+export type ConnectedApp = { name: string; site: string | null; isChecked: boolean };
+/**
+ * `GET /api/connections`: apps that someone said yes to. One's own; who may sign out others' devices sees all. Unix
+ * seconds. To end it: `POST /api/connections/<id>/remove`.
+ */
+export type AppConnection = {
+  id: string;
+  app: ConnectedApp;
+  person: string;
+  personName: string;
+  scopes: string[];
+  since: number;
+  used: number;
+  canChange: boolean;
+};
 /** `GET /api/session`, the one thing anyone can see. `name`: of Look. */
 export type Session = { hostName: string; name?: string | null } & (
   /** `me`: missing for root. */

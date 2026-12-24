@@ -1,6 +1,8 @@
 // How the box signs people in to apps: as an OAuth 2.1 and OpenID Connect provider, by Better Auth's plugin. Its requests
 // are answered in oauth.ts. Off unless the box's configuration says so; the tables are there either way.
 
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { APIError, createAuthEndpoint } from "better-auth/api";
 import { jwt } from "better-auth/plugins/jwt";
@@ -38,12 +40,17 @@ export const oauthPlugins = (isActive: (user: { expiresAt: number | null }) => b
   oauthProvider({
     // Both with the request after a ?.
     loginPage: "/",
+    // Only for us to tell it from the other: see oauth.ts.
     consentPage: "/consent",
     scopes: IDENTITY_SCOPES,
     advertisedMetadata: {
       claims_supported: ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "name", "given_name", "family_name", "preferred_username", "email", "email_verified", "groups"],
     },
     grantTypes: ["authorization_code", "refresh_token"],
+    // Anyone may, as in the standard: it gives nothing until someone says yes. What they send goes through connections.ts.
+    allowDynamicClientRegistration: true,
+    allowUnauthenticatedClientRegistration: true,
+    clientRegistrationDefaultApplicationType: "infer",
     accessTokenExpiresIn: 300,
     idTokenExpiresIn: 300,
     refreshTokenExpiresIn: 30 * DAY,
@@ -63,6 +70,14 @@ export const oauthPlugins = (isActive: (user: { expiresAt: number | null }) => b
       }
       return {};
     },
+  }),
+  cimd({
+    // Its own: connects only to public addresses, and doesn't follow redirects. Bun's fetch would.
+    fetchClientMetadataResource,
+    metadataProfile: "mcp-2026-07-28",
+    // So that a known tool keeps working when the internet doesn't.
+    metadataStaleIfError: "24h",
+    metadataFetchPolicy: { maximumFetchesPerMinute: 30, maximumFetchesPerOriginPerMinute: 10 },
   }),
   {
     id: "erf",

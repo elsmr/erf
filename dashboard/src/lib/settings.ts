@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react"
 import type { BoxInfo, Permission } from "../../../server/request.ts"
-import { AboutIcon, AccountIcon, BackupsIcon, DevicesIcon, DiskIcon, LookIcon, ModeIcon, NetworkIcon, PeopleIcon } from "./icons.ts"
+import { AboutIcon, AccountIcon, BackupsIcon, ConnectedIcon, DevicesIcon, DiskIcon, LookIcon, ModeIcon, NetworkIcon, PeopleIcon } from "./icons.ts"
 import { may } from "./people.ts"
 import { links } from "./route.ts"
 import { t } from "./text.ts"
@@ -15,6 +15,7 @@ export function settingsFor(box: BoxInfo): Page[] {
   return [
     ...page("account", "you", links.account, t("account.title"), AccountIcon, undefined, box.me !== undefined),
     ...page("my-devices", "you", links.myDevices, t("me.devices"), DevicesIcon, "devices.own"),
+    ...page("connected", "you", links.connected, t("connected.title"), ConnectedIcon, "devices.own", box.canConnect === true),
     ...page("mode", "you", links.mode, t("mode.title"), ModeIcon),
     ...page("people", "people", links.people, t("people.title"), PeopleIcon, "people.manage"),
     ...page("devices", "people", links.devices, t("devices.title"), DevicesIcon, "devices.manage"),

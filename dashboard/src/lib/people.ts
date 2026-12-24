@@ -15,7 +15,7 @@ export function usePeople(version?: unknown) {
   return people
 }
 
-const textOf = (key: string, other: string) => (key in en ? t(key as PlainKey) : other)
+export const textOf = (key: string, other: string) => (key in en ? t(key as PlainKey) : other)
 /** A role that this page has no words for goes by the name it has on the box. */
 export const roleName = (role: string) => textOf(`role.${role}`, role)
 export const roleText = (role: string) => textOf(`role.${role}.text`, "")

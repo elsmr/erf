@@ -1,0 +1,134 @@
+// Apps and tools that people connect themselves: nobody installed them, so the box asks before one gets anything. They
+// make themselves known, by the address of a document about them (CIMD) or by registering (DCR). Apps from the catalog are
+// known already; their rows say `skipConsent`.
+
+import { countInMinute, lastMinute, Refused, textOf } from "./codes.ts";
+import { answerAs, type Caller, continuing, db, dropLooseTokens, mayChange, maySee, personById, type Visitor } from "./people.ts";
+import type { AppConnection, ConnectedApp, ConsentRequest } from "./request.ts";
+
+type Client = { clientId: string; name: string | null; clientDiscoveryId: string | null; skipConsent: number | null };
+
+const clientWith = (id: string) =>
+  db.query<Client, [string]>("select clientId, name, clientDiscoveryId, skipConsent from oauthClient where clientId = ?").get(id);
+
+function appOf({ clientId, name, clientDiscoveryId, skipConsent }: Client): ConnectedApp {
+  // Only the box itself writes rows without either, for the catalog.
+  const site = clientDiscoveryId === "cimd" ? new URL(clientId).hostname : null;
+  // It chose that itself: nothing in it may change how the rest of the page looks.
+  const shown = (name ?? "").normalize().replace(/\p{C}/gu, "").replace(/\s+/gu, " ").trim().slice(0, 60);
+  return { name: shown || (site ?? ""), site, isChecked: site !== null || skipConsent === 1 };
+}
+
+const hostOf = (address: string) => {
+  const { protocol, hostname, host } = new URL(address);
+  const isHere = !/^https?:$/.test(protocol) || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname);
+  return isHere ? null : host;
+};
+
+/** What an app asks, as Better Auth should hear it. Changes `asked`. */
+export function prepare(asked: URLSearchParams) {
+  // Better Auth would take it for everything the app may ever ask.
+  if (!asked.get("scope")) asked.set("scope", "openid");
+  // With it an app could get what its scopes don't allow.
+  asked.delete("claims");
+  // Only at an https address is it certain who gets the answer. Elsewhere any program can say that it is this app, so an
+  // earlier yes doesn't count.
+  const isCertain = (asked.get("redirect_uri") ?? "https:").startsWith("https:");
+  const prompt = (asked.get("prompt") ?? "").split(" ").filter((one) => one !== "");
+  const isKnown = clientWith(asked.get("client_id") ?? "")?.skipConsent === 1;
+  if (!isKnown && !isCertain && !prompt.includes("consent")) asked.set("prompt", [...prompt, "consent"].join(" "));
+}
+
+/** Goes on with what an app asked. Answers where to, or what to ask first. */
+export async function continueToApp(visitor: Visitor, query: unknown, request: Request): Promise<{ to: string } | { ask: ConsentRequest }> {
+  const params = continuing(visitor, query);
+  prepare(params);
+  const { url } = await answerAs(visitor, `/auth/oauth2/authorize?${params}`, request);
+  if (!url.startsWith("/consent?")) return { to: url };
+  const signed = url.slice(url.indexOf("?") + 1);
+  const asked = new URLSearchParams(signed);
+  return {
+    ask: {
+      query: signed,
+      app: appOf(clientWith(asked.get("client_id")!)!),
+      goesTo: hostOf(asked.get("redirect_uri")!),
+      scopes: asked.get("scope")!.split(" "),
+    },
+  };
+}
+
+/** `query`: of a ConsentRequest; Better Auth checks that it made it, in the last ten minutes. */
+export async function answerConsent(visitor: Visitor, body: Record<string, unknown>, request: Request): Promise<{ to: string }> {
+  const accept = body.accept === true;
+  const { url } = await answerAs(visitor, "/auth/oauth2/consent", request, { accept, oauth_query: textOf(body.query) });
+  const client = clientWith(new URLSearchParams(textOf(body.query)).get("client_id") ?? "");
+  // Back to our own page: it wants the password again first.
+  if (accept && client && !url.startsWith("/")) {
+    // Else it counts as one that was never connected: see `dropUnused`.
+    db.query("update oauthClient set updatedAt = ? where clientId = ?").run(new Date(Date.now() + 1000).toISOString(), client.clientId);
+    console.log(`${visitor.person.name} connected ${describe(appOf(client))}`);
+  }
+  return { to: url };
+}
+
+const describe = ({ name, site, isChecked }: ConnectedApp) => `${JSON.stringify(name)} (${site ?? (isChecked ? "from the catalog" : "not checked")})`;
+
+// --- who is connected ---
+
+type Row = Client & { id: string; person: string; scopes: string; since: string; used: string | null };
+const ROWS = `select consent.id, consent.userId as person, consent.scopes, consent.createdAt as since, clientId, name, clientDiscoveryId, skipConsent, max(
+    coalesce((select max(createdAt) from oauthAccessToken token where token.clientId = consent.clientId and token.userId = consent.userId), ''),
+    coalesce((select max(createdAt) from oauthRefreshToken token where token.clientId = consent.clientId and token.userId = consent.userId), '')) as used
+  from oauthConsent consent join oauthClient using (clientId)`;
+const secondsOf = (date: string) => Math.floor(Date.parse(date) / 1000);
+
+export const listConnections = (caller: Caller): AppConnection[] =>
+  db
+    .query<Row, []>(`${ROWS} order by consent.rowid`)
+    .all()
+    .filter((row) => maySee(caller, row))
+    .map((row) => ({
+      id: row.id,
+      app: appOf(row),
+      person: row.person,
+      personName: personById(row.person)?.name ?? "",
+      scopes: JSON.parse(row.scopes) as string[],
+      since: secondsOf(row.since),
+      used: secondsOf(row.used || row.since),
+      canChange: mayChange(caller, row),
+    }));
+
+/** Ends what the app has. It can ask again, and then someone has to say yes again. */
+export function disconnect(id: string, caller: Caller) {
+  const row = db.query<Row, [string]>(`${ROWS} where consent.id = ?`).get(id);
+  if (!row || !maySee(caller, row)) throw new Refused(404, "That app was already disconnected");
+  if (!mayChange(caller, row)) throw new Refused(403, "Only an Admin without a last day can disconnect that app");
+  const { clientId, person } = row;
+  db.transaction(() => {
+    db.query("delete from oauthConsent where id = ?").run(id);
+    db.query("update oauthAccessToken set revoked = ?, refreshId = null where clientId = ? and userId = ?").run(new Date().toISOString(), clientId, person);
+    db.query(
+      "delete from verification where json_valid(value) and json_extract(value, '$.userId') = ? and json_extract(value, '$.query.client_id') = ?",
+    ).run(person, clientId);
+  })();
+  dropLooseTokens();
+  // One that was just being renewed is written after this.
+  setTimeout(dropLooseTokens, 2000);
+  const by = caller === "root" ? caller : caller.person.name;
+  console.log(`${by} disconnected ${describe(appOf(row))} of ${personById(person)?.name}`);
+}
+
+// --- registering (DCR) ---
+
+const MAX_PER_MINUTE = { address: 10, all: 30 };
+// What else someone sends is left out: the box would have to fetch some of it, or send something there.
+const FIELDS = ["client_name", "redirect_uris", "post_logout_redirect_uris", "token_endpoint_auth_method", "grant_types", "response_types", "application_type", "scope", "software_id", "software_version"];
+
+/** Of someone's registration, what the box takes. Null: too many. */
+export function registrationOf(sent: unknown, address: string) {
+  const [mine, all] = [`register ${address}`, "register"];
+  if (lastMinute(mine).length >= MAX_PER_MINUTE.address || lastMinute(all).length >= MAX_PER_MINUTE.all) return null;
+  for (const key of [mine, all]) countInMinute(key);
+  const fields = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>) : {};
+  return Object.fromEntries(FIELDS.flatMap((name) => (Object.hasOwn(fields, name) ? [[name, fields[name]]] : [])));
+}

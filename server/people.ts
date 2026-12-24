@@ -62,7 +62,7 @@ type Device = {
   used: number;
 };
 /** Someone at one of their devices. */
-type Visitor = { person: Person; device: Device };
+export type Visitor = { person: Person; device: Device };
 export type Caller = Visitor | "root";
 /** What a page gets back for its cookies, and to show that it asked for the password. */
 export type SignedIn = { cookies: string[]; proof: Proof };
@@ -107,7 +107,7 @@ const normalize = (name: string) =>
 const FILE = join(process.env.STATE_DIRECTORY!, "people.sqlite");
 const COPY = join(process.env.STATE_DIRECTORY!, "people.before-update.sqlite");
 const isNew = !fs.existsSync(FILE);
-const db = new Database(FILE, { create: true, strict: true });
+export const db = new Database(FILE, { create: true, strict: true });
 fs.chmodSync(FILE, 0o600);
 db.run("pragma foreign_keys = on");
 // Or what was deleted stays readable in the file, for whoever gets the box next.
@@ -224,7 +224,7 @@ const { internalAdapter, password: hashing, authCookies } = await auth.$context;
 const PERSON = `select id, name, role, endsAt as expiresAt, exists(
   select 1 from account where userId = user.id and providerId = 'credential' and password is not null) as hasPassword from user`;
 const allPeople = () => db.query<Person, []>(`${PERSON} order by rowid`).all();
-const personById = (id: string) => db.query<Person, [string]>(`${PERSON} where id = ?`).get(id);
+export const personById = (id: string) => db.query<Person, [string]>(`${PERSON} where id = ?`).get(id);
 const personNamed = (name: string) => db.query<Person, [string]>(`${PERSON} where username = ?`).get(normalize(name));
 /** A session without a hash is not done yet. */
 const DEVICE = `select id, userId as person, deviceName as name, hash, previous, missed, unixepoch(createdAt) as added, used
@@ -510,6 +510,25 @@ async function endPassed() {
 // Caught: a full disk is one, and an error in a timer would end the server, which people need to make space.
 setInterval(() => void inTurn(endPassed).catch((error) => console.error("ending access:", error)), CHECK_EVERY);
 
+/** Of apps that nobody is connected to anymore. */
+export function dropLooseTokens() {
+  db.run(`delete from oauthRefreshToken where clientId in (select clientId from oauthClient where skipConsent is not 1)
+    and not exists (select 1 from oauthConsent consent where consent.clientId = oauthRefreshToken.clientId and consent.userId = oauthRefreshToken.userId)`);
+}
+
+const MAX_UNUSED = 200;
+/**
+ * Apps that made themselves known, but that nobody ever connected: anyone can do that. One that was connected before stays:
+ * it doesn't register again. A document is simply fetched again.
+ */
+function dropUnused(before: string) {
+  const unused = `skipConsent is not 1 and (clientDiscoveryId is not null or updatedAt = createdAt)
+    and not exists (select 1 from oauthConsent consent where consent.clientId = oauthClient.clientId)`;
+  db.query(
+    `delete from oauthClient where ${unused} and (createdAt < ? or rowid not in (select rowid from oauthClient where ${unused} order by rowid desc limit ${MAX_UNUSED}))`,
+  ).run(before);
+}
+
 /**
  * Better Auth leaves these. The refresh tokens of an app that keeps using them would work forever. Of each app's access
  * tokens the last one of a session stays, and doesn't go along with a refresh token: Better Auth goes by them when it tells
@@ -527,6 +546,8 @@ function cleanUp() {
          select max(rowid) from oauthAccessToken where sessionId is not null group by clientId, sessionId)`,
     ).run(now);
     for (const table of ["verification", "oauthClientAssertion"]) db.query(`delete from ${table} where expiresAt < ?`).run(now);
+    dropLooseTokens();
+    dropUnused(at(1));
   })();
 }
 const cleanUpSafely = () => {
@@ -617,6 +638,22 @@ export function isConfirmed(caller: Caller, request: Request) {
 
 const SESSION_COOKIE = authCookies.sessionToken.name;
 
+/** For a request to Better Auth, or null if that device was signed out. */
+async function sessionCookieOf(device: string) {
+  const session = db.query<{ token: string }, [string]>("select token from session where id = ?").get(device);
+  return session && `${SESSION_COOKIE}=${encodeURIComponent(`${session.token}.${await makeSignature(session.token, SECRET)}`)}`;
+}
+
+/** Where Better Auth sends someone who is on the dashboard's page. `original`: the page's request. */
+export async function answerAs({ device }: Visitor, path: string, original: Request, body?: unknown): Promise<{ url: string }> {
+  const { origin } = new URL(original.url);
+  const headers = { accept: "application/json", "content-type": "application/json", origin, cookie: (await sessionCookieOf(device.id)) ?? "" };
+  const answer = await auth.handler(new Request(`${origin}${path}`, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) }));
+  const { url } = (await answer.json().catch(() => ({}))) as { url?: unknown };
+  if (!answer.ok || typeof url !== "string") throw new Refused(400, "That took too long, or the app asked in a wrong way. Start again in the app", "app-request-refused");
+  return { url };
+}
+
 /**
  * Better Auth's answer to a request at /auth, from who is signed in on this browser. Its own cookie for that stays in the
  * box: it is readable in the database, and never changes. `isStrict`: not when today's new cookie is due, as only the
@@ -624,16 +661,10 @@ const SESSION_COOKIE = authCookies.sessionToken.name;
  */
 export async function askBetterAuth(request: Request, original: Request, isStrict: boolean, secure: boolean): Promise<Response> {
   const found = findVisitor(cookiesOf(original, APP_COOKIE).map(hashOf));
-  const session =
-    found && !(isStrict && found.isDue)
-      ? db.query<{ token: string }, [string]>("select token from session where id = ?").get(found.device.id)
-      : null;
+  const session = found && !(isStrict && found.isDue) ? await sessionCookieOf(found.device.id) : null;
   // The one that asks whether to sign out is its own as well.
   const cookies = (original.headers.get("cookie") ?? "").split(";").filter((pair) => pair.trim().startsWith(`${SESSION_COOKIE}.`));
-  if (session) {
-    const signed = `${session.token}.${await makeSignature(session.token, SECRET)}`;
-    cookies.push(`${SESSION_COOKIE}=${encodeURIComponent(signed)}`);
-  }
+  if (session) cookies.push(session);
   if (cookies.length > 0) request.headers.set("cookie", cookies.join("; "));
 
   const answered = await auth.handler(request);
@@ -650,10 +681,10 @@ export async function askBetterAuth(request: Request, original: Request, isStric
 }
 
 /**
- * Back to what an app asked, for someone who is signed in now. `query` is as Better Auth sent them to the page with it. An
- * app can want the password again: then signing in has to come after that.
+ * What an app asked, for someone who is signed in now. `query` is as Better Auth sent them to the page with it. An app can
+ * want the password again: then signing in has to come after that.
  */
-export function continueToApp({ device }: Visitor, query: unknown, request: Request, secure: boolean) {
+export function continuing({ device }: Visitor, query: unknown) {
   const params = new URLSearchParams(textOf(query));
   const asked = Number(params.get("ba_iat"));
   // Not `added`: in whole seconds, one from just before would do.
@@ -671,8 +702,13 @@ export function continueToApp({ device }: Visitor, query: unknown, request: Requ
     if (others.length > 0) params.set("prompt", others.join(" "));
     else params.delete("prompt");
   }
+  return params;
+}
+
+/** For the next app, without coming to the page first. */
+export function appCookieFor({ device }: Visitor, request: Request, secure: boolean) {
   const token = cookiesOf(request, COOKIE).find((value) => [device.hash, device.previous].includes(hashOf(hashOf(value))));
-  return { to: `/auth/oauth2/authorize?${params}`, cookie: token && appCookie(token, secure) };
+  return token ? [appCookie(token, secure)] : [];
 }
 
 // --- codes and invites ---
@@ -861,11 +897,13 @@ export async function removeAll() {
 
 // --- signed-in devices ---
 
-const maySee = (caller: Caller, device: Device) =>
+type Owned = Pick<Device, "person">;
+
+export const maySee = (caller: Caller, device: Owned) =>
   mayDo(caller, "devices.manage") || (caller !== "root" && device.person === caller.person.id);
 
 /** Who has a last day can't sign out those who could end it sooner. */
-function mayChange(caller: Caller, device: Device) {
+export function mayChange(caller: Caller, device: Owned) {
   if (mayDo(caller, "people.manage") || (caller !== "root" && device.person === caller.person.id)) return true;
   const role = personById(device.person)?.role ?? "";
   return mayDo(caller, "devices.manage") && !ROLES[role]?.includes("people.manage");

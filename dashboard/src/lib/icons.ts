@@ -15,6 +15,7 @@ export {
   MemoryStick as MemoryIcon,
   Network as NetworkIcon,
   Paintbrush as LookIcon,
+  Plug as ConnectedIcon,
   RefreshCw as UpdatesIcon,
   ScrollText as LogIcon,
   Settings as SettingsIcon,

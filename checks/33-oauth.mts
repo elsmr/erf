@@ -36,6 +36,8 @@ class Browser {
   cookies = new Map<string, { path: string; value: string }>();
   proof = "";
   async send(url: string, init: { method?: string; form?: Record<string, string>; json?: unknown; headers?: Record<string, string> } = {}) {
+    // Back at an app: its address says what it got.
+    if (/^https?:/.test(url) && new URL(url).origin !== BOX) return new Response(null, { status: 302, headers: { location: url } });
     const { pathname } = new URL(url, BOX);
     const cookie = [...this.cookies].filter(([, { path }]) => pathname.startsWith(path)).map(([key, { value }]) => `${key.split(" ")[0]}=${value}`).join("; ");
     const answer = await fetch(new URL(url, BOX), {
@@ -154,7 +156,7 @@ step("it says where everything is, wherever the standards look", async () => {
   same(body.issuer, ISSUER, "issuer");
   same([body.response_types_supported, body.code_challenge_methods_supported, body.grant_types_supported], [["code"], ["S256"], ["authorization_code", "refresh_token"]], "only the safe ways");
   same(body.id_token_signing_alg_values_supported, ["RS256"], "signatures");
-  same([body.registration_endpoint, body.introspection_endpoint], [undefined, undefined], "registering and introspection are closed");
+  same([body.introspection_endpoint, body.registration_endpoint, body.client_id_metadata_document_supported], [undefined, `${ISSUER}/oauth2/register`, true], "introspection is closed, registering is open");
   for (const path of ["/.well-known/openid-configuration/auth", "/.well-known/oauth-authorization-server/auth", "/auth/.well-known/oauth-authorization-server"]) {
     same((await get(path)).body.token_endpoint, `${ISSUER}/oauth2/token`, path);
   }
@@ -506,6 +508,138 @@ step("an app can't get around the scopes it has", async () => {
   same((await get("/auth/.well-known/openid-configuration")).body.claims_parameter_supported, false, "announced");
 });
 
+const LOCAL = "http://127.0.0.1:5173/callback";
+const register = async (more: Record<string, unknown> = {}) => {
+  const sent = { client_name: "Some tool", redirect_uris: [LOCAL], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], ...more };
+  const answer = await fetch(`${ISSUER}/oauth2/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sent) });
+  return { status: answer.status, body: (await answer.json()) as Record<string, any> };
+};
+/** What the page gets to ask, or where it goes on to. */
+const ask = async (browser: Browser, more: Record<string, string | null>) => {
+  const answer = await browser.send(authorize({ redirect_uri: LOCAL, ...more }));
+  const location = answer.headers.get("location")!;
+  return location.startsWith("/?") ? (await browser.page(location)).body : { to: location };
+};
+const say = (browser: Browser, query: string, accept: boolean) => browser.api("consent", { query, accept });
+const codeOf = (to: string) => new URL(to, BOX).searchParams.get("code");
+const exchangeAs = (client_id: string, code: string | null) => exchange(code, { client_id, redirect_uri: LOCAL }, {});
+const refreshAs = (client_id: string, refresh_token: string) => token({ grant_type: "refresh_token", refresh_token, client_id }, {});
+let tool = "";
+
+step("anyone can register an app, but it gets nothing by that", async () => {
+  await ann.api("password/confirm", { password: PASSWORD });
+  const added = await ann.api("people/add", { name: "Sam" });
+  id.sam = added.body.id;
+  same((await sam.api("codes/use", { code: added.body.code, password: PASSWORD, device: "Phone" })).status, 200, "the invite");
+  const { status, body } = await register({
+    client_name: "Photos\u202e\n  of\u0000 Ann", backchannel_logout_uri: "https://evil.example/x", jwks_uri: "https://evil.example/x", logo_uri: "https://evil.example/x",
+    skip_consent: true, enable_end_session: true, require_pkce: false, metadata: { a: 1 }, resources: ["https://evil.example"], client_id: "photos",
+  });
+  same(status, 201, `registering: ${JSON.stringify(body)}`);
+  tool = body.client_id;
+  isTrue(tool !== "photos", "it chose its id");
+  const row = sql("select * from oauthClient where clientId = ?", tool)[0]!;
+  same([row.backchannelLogoutUri, row.jwksUri, row.icon, row.metadata, row.userId], [null, null, null, null, null], "what else it sent");
+  isTrue(row.skipConsent !== 1 && row.enableEndSession !== 1 && row.requirePKCE !== 0, `it chose its rights: ${JSON.stringify(row)}`);
+  same((await register({ redirect_uris: ["javascript:alert(1)//"] })).status, 400, "a script as callback");
+  same((await register({ redirect_uris: ["data:text/html,x"] })).status, 400, "a page as callback");
+  same((await register({ scope: "openid people.manage" })).status, 400, "a scope nobody has");
+  same((await register({ grant_types: ["client_credentials"] })).status, 400, "acting by itself");
+});
+
+step("nobody is connected before they say so", async () => {
+  const { ask: asked } = await ask(ann, { client_id: tool, scope: "openid profile offline_access" });
+  same([asked.app, asked.goesTo, asked.scopes], [{ name: "Photos of Ann", site: null, isChecked: false }, null, ["openid", "profile", "offline_access"]], "what the page shows");
+  same((await sam.send(authorize({ client_id: tool, redirect_uri: LOCAL, prompt: "none" }))).headers.get("location")?.includes("code="), false, "without asking");
+  for (const query of [asked.query.replace("offline_access", "email"), asked.query.replace(tool, "docs"), asked.query.replace(/sig=[^&]+/, "sig=x"), "", 1]) {
+    same((await say(ann, query, true)).body.code, "app-request-refused", `a yes to something else: ${query}`);
+  }
+  same((await new Browser().api("consent", { query: asked.query, accept: true })).status, 401, "by nobody");
+  same((await ann.send("/api/consent", { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost:9033", "x-erf": "1" } })).status, 403, "from another page");
+  const no = await say(ann, asked.query, false);
+  same([new URL(no.body.to).searchParams.get("error"), codeOf(no.body.to)], ["access_denied", null], "a no");
+  same((await ann.api("connections")).body, [], "after a no");
+  isTrue(new URL(no.body.to).origin === new URL(LOCAL).origin, "the app hears it");
+});
+
+step("after a yes it is connected, until someone ends it", async () => {
+  const connect = async (browser: Browser) => {
+    const { ask: asked } = await ask(browser, { client_id: tool, scope: "openid profile offline_access" });
+    const got = await exchangeAs(tool, codeOf((await say(browser, asked.query, true)).body.to));
+    same(got.status, 200, `tokens: ${JSON.stringify(got)}`);
+    return got;
+  };
+  const anns = await connect(ann), sams = await connect(sam);
+  same((await userInfo(anns.access_token)).body.name, "Ann", "who it is");
+  const list = async (browser: Browser) => (await browser.api("connections")).body as unknown as Record<string, any>[];
+  same((await list(sam)).map(({ personName, canChange, app, scopes }) => [personName, canChange, app.name, scopes]), [["Sam", true, "Photos of Ann", ["openid", "profile", "offline_access"]]], "a Member's list");
+  const all = await list(ann);
+  same(all.map(({ personName }) => personName), ["Ann", "Sam"], "an Admin's list");
+  isTrue(all.every(({ since, used }) => Math.abs(since - Date.now() / 1000) < 60 && used >= since - 1), `times: ${JSON.stringify(all)}`);
+
+  // On this device, any program can say it is that tool.
+  isTrue((await ask(ann, { client_id: tool, scope: "openid" })).ask, "a second time it isn't asked");
+  same((await ann.send(authorize({ client_id: tool, redirect_uri: LOCAL, scope: "openid", prompt: "none" }))).headers.get("location")?.includes("code="), false, "without a page, after a yes");
+
+  same((await sam.api(`connections/${all[0]!.id}/remove`, {})).status, 404, "a Member ending an Admin's");
+  const next = await refreshAs(tool, sams.refresh_token);
+  same(next.status, 200, "refreshing");
+  const { ask: asked } = await ask(sam, { client_id: tool, scope: "openid profile offline_access" });
+  const waiting = codeOf((await say(sam, asked.query, true)).body.to);
+  same((await ann.api(`connections/${all[1]!.id}/remove`, {})).status, 200, "an Admin ending a Member's");
+  same((await refreshAs(tool, next.refresh_token)).error, "invalid_grant", "refreshing after that");
+  same((await userInfo(next.access_token)).status, 401, "its access token");
+  same((await exchangeAs(tool, waiting)).access_token, undefined, "a code that wasn't used yet");
+  same(await list(sam), [], "the list after that");
+  same((await ann.api(`connections/${all[1]!.id}/remove`, {})).status, 404, "twice");
+  same((await refreshAs(tool, anns.refresh_token)).status, 200, "Ann's goes on");
+  isTrue((await Bun.file(`${dir}/log`).text()).includes('Ann disconnected "Photos of Ann" (not checked) of Sam'), "not in the log");
+});
+
+step("a site that gets the answer itself is asked about once, and again for more", async () => {
+  const site = "https://tool.example/callback";
+  const { body } = await register({ client_name: "Site", redirect_uris: [site] });
+  const asking = (scope: string) => ask(ann, { client_id: body.client_id, redirect_uri: site, scope });
+  const first = (await asking("openid profile")).ask;
+  same(first.goesTo, "tool.example", "where it goes");
+  isTrue(codeOf((await say(ann, first.query, true)).body.to), "after a yes");
+  isTrue(codeOf((await asking("openid")).to), "for less");
+  isTrue((await asking("openid email")).ask, "for more");
+});
+
+step("apps that nobody connects go by themselves", async () => {
+  const unused = (await register()).body.client_id;
+  const old = "'2026-01-01T00:00:00.000Z'";
+  sql(`update oauthClient set updatedAt = case when updatedAt = createdAt then ${old} else updatedAt end, createdAt = ${old} where clientId in (?, ?)`, unused, tool);
+  sql("delete from oauthConsent where clientId = ?", tool);
+  await restart();
+  const left = sql<{ clientId: string }>("select clientId from oauthClient").map(({ clientId }) => clientId);
+  same([left.includes(unused), left.includes(tool), left.includes("photos")], [false, true, true], "which are left");
+  same(sql("select 1 from oauthRefreshToken where clientId = ?", tool), [], "tokens without a yes");
+  const answers = [];
+  for (let i = 0; i < 12; i++) answers.push((await register()).status);
+  same(answers.slice(9), [201, 429, 429], "too many in a minute");
+});
+
+step("an app can be known by its address, if that is on the internet", async () => {
+  const refused = async (client_id: string) => {
+    const answer = await ann.send(authorize({ client_id, redirect_uri: LOCAL }));
+    return paramsOf(answer).get("error");
+  };
+  for (const at of ["https://127.0.0.1/x.json", "https://192.168.1.1/x.json", "https://[::1]/x.json", "https://localhost/x.json", "https://box.local/x.json", "http://example.com/x.json", "https://localtest.me/x.json"]) {
+    same(await refused(at), "invalid_client", at);
+  }
+  const real = "https://claude.ai/oauth/claude-code-client-metadata";
+  if (!(await fetch(real).catch(() => null))?.ok) return console.log("  (no internet: not tried with a real one)");
+  const { ask: asked } = await ask(ann, { client_id: real, redirect_uri: "http://localhost:4321/callback", scope: "openid" });
+  same([asked.app.site, asked.app.isChecked, asked.goesTo], ["claude.ai", true, null], "a real one");
+  isTrue(codeOf((await say(ann, asked.query, true)).body.to), "after a yes");
+  same((await ann.send(authorize({ client_id: real, redirect_uri: "https://evil.example/callback" }))).headers.get("location")?.startsWith("/?error="), true, "a callback it doesn't have");
+  sql("delete from oauthConsent where clientId = ?", real);
+  sql("delete from oauthClient where clientId = ?", real);
+  isTrue((await ask(ann, { client_id: real, redirect_uri: "http://localhost:4321/callback", scope: "openid" })).ask, "again after it was cleaned up");
+});
+
 step("signing out a device ends what apps got from it, except what works without", async () => {
   const mine = new Browser();
   await mine.signIn("Ann");
@@ -520,7 +654,7 @@ step("signing out a device ends what apps got from it, except what works without
 
 step("nothing else of Better Auth is open", async () => {
   const closed = ["sign-in/username", "sign-in/email", "sign-up/email", "sign-out", "get-session", "token", "update-user", "change-password", "list-sessions", "error", "ok",
-    "oauth2/introspect", "oauth2/register", "oauth2/consent", "oauth2/continue", "oauth2/create-client", "oauth2/get-clients", "oauth2/public-client", "oauth2/delete-client", "oauth2/get-consents",
+    "oauth2/introspect", "oauth2/consent", "oauth2/continue", "oauth2/create-client", "oauth2/get-clients", "oauth2/public-client", "oauth2/delete-client", "oauth2/get-consents",
     "admin/oauth2/create-client", "admin/oauth2/resources", "oauth2/authorize/", "oauth2/../sign-out", "OAUTH2/token", "constructor", "__proto__"];
   for (const path of closed) {
     for (const init of [{}, { json: {} }]) {
