@@ -251,7 +251,8 @@ in
 
     # A switch wants to talk to the manager of every user logind knows, by default also for 10 seconds after an app stopped.
     services.logind.settings.Login.UserStopDelaySec = 0;
-    # What apps write is apart from the box's own log, so that the dashboard can read the one without the other.
+    # What apps write is apart from the box's own log, so that the dashboard can read the one without the other. `docker logs`
+    # doesn't look there: journalctl --namespace=erf-apps CONTAINER_NAME=jackett-jackett-1
     environment.etc."systemd/journald@erf-apps.conf".text = ''
       [Journal]
       Storage=persistent

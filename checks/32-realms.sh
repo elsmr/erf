@@ -247,7 +247,8 @@ ok "what is taken away ends at once"
 
 # Visitors, by their own address.
 for port in 9117 9991 9992; do ip netns exec check-lan curl -s -m 5 -o /dev/null http://10.66.0.1:$port/ || fail "the home network does not reach :$port"; done
-grep -q "10\.66\.0\.2" <<<"$(d checka logs --tail 20 checka-web-1 2>&1)" || fail "the app does not see a visitor's address: $(d checka logs --tail 5 checka-web-1 2>&1)"
+said=$(journalctl --namespace=erf-apps -q -o cat -n 20 --no-pager CONTAINER_NAME=checka-web-1)
+grep -q "10\.66\.0\.2" <<<"$said" || fail "the app does not see a visitor's address: $said"
 ok "the home network reaches apps"
 
 # Control: it is these rules that refuse.
