@@ -1,7 +1,7 @@
 // Numbers over time, in a fixed amount of memory: for each subject (the box, an app) and each range a ring of the newest
 // steps. NaN: nothing was measured then. No clock and no files here, so checks/34-history.ts can try everything.
 
-import type { Metrics, MetricsRange } from "./request.ts";
+import type { Metrics, MetricsRange, Point } from "./request.ts";
 
 export const KINDS = ["cpu", "memory", "received", "sent", "read", "written"] as const;
 /** null: it can't be told. */
@@ -81,6 +81,14 @@ export function metricsOf({ newest, subjects }: History, subject: string, range:
   const list = (kind: number) =>
     Array.from({ length: count }, (_, i) => (values && first + i >= 0 ? rounded(values[placeOf(range, kind, first + i)]!) : null));
   return { from: first * step, step, ...(Object.fromEntries(KINDS.map((name, kind) => [name, list(kind)])) as Record<(typeof KINDS)[number], (number | null)[]>) };
+}
+
+/** The newest step. */
+export function pointOf(history: History, subject: string, range: MetricsRange): Point {
+  const step = stepIn(range, history.newest);
+  const values = history.subjects.get(subject);
+  const numbers = KINDS.map((name, kind) => [name, values ? rounded(values[placeOf(range, kind, step)]!) : null]);
+  return { time: step * RINGS[range].step, ...(Object.fromEntries(numbers) as Numbers) };
 }
 
 export const pack = ({ newest, subjects }: History) => ({

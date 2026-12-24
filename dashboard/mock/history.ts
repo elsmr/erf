@@ -1,6 +1,6 @@
 // What a made-up box did lately, for mock/api.ts: the same every time it is asked, up to the present.
 
-import type { BoxInfo, Connection, ConnectionPage, LogLine, LogPage, Metrics, MetricsRange, Traffic } from "../../server/request.ts"
+import type { BoxInfo, Connection, LiveEvents, ConnectionPage, LogLine, LogPage, Metrics, MetricsRange, Traffic } from "../../server/request.ts"
 
 const GB = 1024 ** 3
 const KB = 1024
@@ -14,9 +14,9 @@ const chance = (seed: string, n: number) => {
 }
 
 const STEPS: Record<MetricsRange, { step: number; count: number }> = {
-  hour: { step: 30, count: 120 },
+  hour: { step: 10, count: 360 },
   day: { step: 300, count: 288 },
-  week: { step: 3600, count: 168 },
+  week: { step: 1800, count: 336 },
 }
 
 /** Busy in the evening, and at three at night, when it is backed up. */
@@ -110,4 +110,36 @@ export function connections(id: string, asked: URLSearchParams): ConnectionPage 
     return { key: String(n), time: now() - 60 * (4 + n * 23), kind: isLookup ? "lookup" : "connection", to, id: place, name, isAllowed, address: isLookup ? null : address, port: isLookup ? null : 443 }
   }).filter((one) => (before === null || Number(one.key) > Number(before)) && (!asked.has("blocked") || !one.isAllowed))
   return { connections: all.slice(0, 50), hasOlder: all.length > 50 }
+}
+
+/** The newest number and new lines every second; the box has them every ten and at once. */
+export function live(id: string | null, asked: URLSearchParams, boxNow: () => BoxInfo): Response {
+  const range = asked.get("range") as MetricsRange | null
+  const encoder = new TextEncoder()
+  const state: { timer?: ReturnType<typeof setInterval>; last?: string } = {}
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = <E extends keyof LiveEvents>(event: E, data: LiveEvents[E], lastId?: string) =>
+        controller.enqueue(encoder.encode(`event: ${event}\n${lastId ? `id: ${lastId}\n` : ""}data: ${JSON.stringify(data)}\n\n`))
+      const numbers = () => metrics(id ?? "box", range!, boxNow())
+      const lines = (after: string | null) => {
+        const query = new URLSearchParams({ part: asked.get("part") ?? "", search: asked.get("search") ?? "", ...(after && { after }) })
+        const page = log(id!, query)
+        state.last = page.lines.at(-1)?.id ?? state.last ?? String(Math.floor(now() / EVERY))
+        if (page.lines.length > 0 || !after) send("log", { ...page, isStart: !after }, page.lines.at(-1)?.id)
+      }
+      if (range) send("metrics", numbers())
+      if (asked.has("log")) lines(asked.get("after"))
+      state.timer = setInterval(() => {
+        send("alive", {})
+        if (asked.has("log")) lines(state.last!)
+        if (!range) return
+        const { from, step, ...lists } = numbers()
+        const newest = Object.fromEntries(Object.entries(lists).map(([kind, list]) => [kind, list.at(-1) ?? null]))
+        send("point", { time: from + (lists.cpu.length - 1) * step, ...newest } as LiveEvents["point"])
+      }, 1000)
+    },
+    cancel: () => clearInterval(state.timer),
+  })
+  return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } })
 }

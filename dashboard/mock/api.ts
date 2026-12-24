@@ -37,7 +37,7 @@ import {
   type WifiInfo,
 } from "../../server/request.ts"
 import { themeCss } from "../../server/look.ts"
-import { connections, destinations, log, metrics } from "./history.ts"
+import { connections, destinations, live, log, metrics } from "./history.ts"
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
 type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true }
@@ -384,7 +384,7 @@ const drawnIcon = (id: string) =>
 /** As ROUTES in server/api.ts has them, and as the contract proposes for what is not there yet. */
 function needs(method: string, resource?: string, id?: string, action?: string): Permission | null {
   if (resource === "apps" && !id) return "status.read"
-  if (resource?.startsWith("metrics") || (resource === "apps" && action?.startsWith("metrics"))) return "status.read"
+  if (resource?.startsWith("live") || resource?.startsWith("metrics") || (resource === "apps" && action?.startsWith("metrics"))) return "status.read"
   if (resource === "apps" && action && /^(log|destinations|connections)/.test(action)) return "apps.logs"
   if (resource === "apps" && method === "GET") return "apps.install"
   if (resource === "apps" && action === "keep-version") return "settings.manage"
@@ -467,6 +467,10 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (resource === "backups" && !isOld) return json(state.backups)
     const asked = new URL(url, "http://maple").searchParams
     const range = (asked.get("range") ?? "day") as MetricsRange
+    if (resource?.startsWith("live")) {
+      if (asked.has("log") && !me.permissions.includes("apps.logs")) return json({ error: "not allowed" }, 403)
+      return live(asked.get("app"), asked, () => (states.get(name) ?? state).box)
+    }
     if (resource?.startsWith("metrics") && !isOld) return json(metrics("box", range, box))
     if (resource === "apps" && id && action && !isOld) {
       const [what] = action.split("?")

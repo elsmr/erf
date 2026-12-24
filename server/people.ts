@@ -321,6 +321,13 @@ export function callerOf(request: Request, secure: boolean): { caller?: Visitor;
   return { caller: { person, device: { ...device, used: now } }, cookies: cookiesFor(token, secure) };
 }
 
+/** For an answer that goes on: who it is by now, and nobody once they are signed out. */
+export function stillThere({ device }: Visitor): Visitor | undefined {
+  const [now] = db.query<Device, [string]>(`${DEVICE} and id = ?`).all(device.id);
+  const person = now && personById(now.person);
+  return now && person && isActive(person) ? { person, device: now } : undefined;
+}
+
 export const mayDo = (caller: Caller, permission: Permission) =>
   caller === "root" || permissionsOf(caller.person).includes(permission);
 

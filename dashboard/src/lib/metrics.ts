@@ -1,22 +1,17 @@
-import { useEffect, useState } from "react"
-import type { Metrics, MetricsRange } from "../../../server/request.ts"
-import { ApiError, get } from "./api.ts"
+import type { Metrics, Point } from "../../../server/request.ts"
 
-const EVERY: Record<MetricsRange, number> = { hour: 10_000, day: 60_000, week: 300_000 }
-
-/** undefined: not known yet. null: this box keeps no history. While a new range loads, the last one stays. */
-export function useMetrics(path: string, range: MetricsRange) {
-  const [metrics, setMetrics] = useState<Metrics | null>()
-  useEffect(() => {
-    const load = () =>
-      get<Metrics>(`${path}?range=${range}`).then(setMetrics, (cause) => {
-        if (cause instanceof ApiError && cause.status === 404) setMetrics(null)
-      })
-    void load()
-    const timer = setInterval(() => document.hidden || void load(), EVERY[range])
-    return () => clearInterval(timer)
-  }, [path, range])
-  return metrics
+/** The list moves along with time: what is newer than its end pushes out the oldest. */
+export function withPoint(metrics: Metrics, { time, ...point }: Point): Metrics {
+  const { from, step, ...lists } = metrics
+  const count = lists.cpu.length
+  const ahead = Math.round((time - from) / step) - (count - 1)
+  // Of before: a point that was on its way when all of it was sent.
+  if (ahead < 0) return metrics
+  const holes = Array.from({ length: Math.min(Math.max(ahead - 1, 0), count) }, () => null)
+  const add = (list: (number | null)[], value: number | null) =>
+    ahead === 0 ? [...list.slice(0, -1), value] : [...list, ...holes, value].slice(-count)
+  const kinds = Object.keys(lists) as (keyof typeof lists)[]
+  return { from: from + ahead * step, step, ...(Object.fromEntries(kinds.map((kind) => [kind, add(lists[kind], point[kind])])) as typeof lists) }
 }
 
 const isKnown = (value: number | null) => value !== null

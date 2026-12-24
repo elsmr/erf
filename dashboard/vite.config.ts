@@ -20,7 +20,12 @@ const mockApi: Plugin = {
         return next()
       }
       res.writeHead(answer.status, Object.fromEntries(answer.headers))
-      res.end(await answer.text())
+      if (answer.headers.get('content-type') !== 'text/event-stream') return res.end(await answer.text())
+      // One that goes on until the page closes it.
+      const reader = answer.body!.getReader()
+      res.on('close', () => void reader.cancel())
+      for (let part = await reader.read(); !part.done; part = await reader.read()) res.write(part.value)
+      res.end()
     })
   },
 }

@@ -4,8 +4,8 @@
 import * as fs from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { emptyHistory, metricsOf, type Numbers, pack, record, STEP, unpack } from "./history.ts";
-import type { BoxInfo, MetricsRange } from "./request.ts";
+import { emptyHistory, metricsOf, type Numbers, pack, pointOf, record, STEP, unpack } from "./history.ts";
+import type { BoxInfo, Metrics, MetricsRange, Point } from "./request.ts";
 
 /** Counters since some start, of which only the difference says something, and memory in bytes. */
 export type Reading = { cpu: number | null } & Omit<Numbers, "cpu">;
@@ -134,8 +134,18 @@ export function capacityOf(dataDir: string | undefined): BoxInfo["capacity"] {
 const BOX = "box:";
 const SAVE_EVERY = 15 * 60_000;
 
+/** The numbers over time, wherever they are kept. `app`: null for the box itself. */
+export type Metering = {
+  of: (app: string | null, range: MetricsRange) => Metrics;
+  newest: (app: string | null, range: MetricsRange) => Point;
+  /** Calls it after every measurement, until the function it returns is called. */
+  listen: (listener: () => void) => () => void;
+  /** Before the server stops. */
+  save: () => void;
+};
+
 /** `slicesOf`: of the apps that are supposed to run now. `dir`: where to keep it when the server stops. */
-export function startMetrics(dir: string, slicesOf: () => Map<string, string>) {
+export function startMetrics(dir: string, slicesOf: () => Map<string, string>): Metering {
   const file = join(dir, "metrics.json");
   const restored = () => {
     try {
@@ -152,12 +162,14 @@ export function startMetrics(dir: string, slicesOf: () => Map<string, string>) {
   });
   const last = { ...readAll() };
 
+  const listeners = new Set<() => void>();
   const sample = () => {
     const now = readAll();
     const seconds = (now.at - last.at) / 1000;
     const numbers = [...now.readings].map(([id, reading]) => [id, numbersOf(last.readings.get(id), reading, seconds)] as const);
     record(history, Date.now() / 1000, new Map(numbers));
     Object.assign(last, now);
+    for (const listener of listeners) listener();
   };
   // Just after a step ends, or now and then one would get two and the next none.
   const next = () => {
@@ -182,5 +194,13 @@ export function startMetrics(dir: string, slicesOf: () => Map<string, string>) {
     }
   };
   setInterval(save, SAVE_EVERY);
-  return { save, of: (app: string | null, range: MetricsRange) => metricsOf(history, app ?? BOX, range) };
+  return {
+    of: (app, range) => metricsOf(history, app ?? BOX, range),
+    newest: (app, range) => pointOf(history, app ?? BOX, range),
+    listen: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    save,
+  };
 }

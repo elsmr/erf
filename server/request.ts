@@ -206,7 +206,7 @@ export type AppDetail = {
 export const RANGES = ["hour", "day", "week"] as const;
 export type MetricsRange = (typeof RANGES)[number];
 /**
- * `GET /api/metrics?range=day` for the box, `GET /api/apps/<id>/metrics?range=day` for one app. Every list
+ * `GET /api/metrics?range=day` for the box, `GET /api/apps/<id>/metrics?range=day` for one app; live in Live below. Every list
  * has one value per `step` seconds, the first of them for `from` (Unix seconds), the last for now. A value is the average
  * over its step, and null where there is none: the box or the app was off.
  */
@@ -227,10 +227,30 @@ export type Metrics = {
 export type LogLine = { id: string; time: number; part: string; text: string };
 /**
  * `GET /api/apps/<id>/log`: at most 200 lines, oldest first. Without more it is the newest ones; `?before=`
- * and `?after=` an id give the lines around it, so following it is asking for what came after the last. `&part=` and
- * `&search=` leave out the rest. The lines can hold secrets.
+ * and `?after=` an id give the lines around it. `&part=` and `&search=` leave out the rest. The lines can hold secrets.
+ * To follow it: Live below.
  */
 export type LogPage = { lines: LogLine[]; hasOlder: boolean };
+
+/** The numbers of the step that starts at `time`: a new one, or better numbers for the newest one there was. */
+export type Point = { time: number } & { [kind in Exclude<keyof Metrics, "from" | "step">]: number | null };
+/**
+ * `GET /api/live?range=hour&app=<id>&log=1&part=&search=&after=`, server-sent events: at most one per page, as a browser opens
+ * only six connections to a box. `range`: numbers of the box, or of `app`. `log` takes `apps.logs`. The events:
+ * - `metrics`, all of the range, at the start. Then a `point` every ten seconds.
+ * - `log`, with the id of its last line. With `isStart` it is the newest page; without, what comes after the lines before,
+ *   and at the start what comes after `after`, or Last-Event-ID.
+ * - `alive`, now and then: without it for LIVE_SILENCE seconds, the box is gone.
+ * - `elsewhere`: this device has too many of these; this one, the oldest, ends.
+ */
+export type LiveEvents = {
+  metrics: Metrics;
+  point: Point;
+  log: LogPage & { isStart: boolean };
+  alive: Record<string, never>;
+  elsewhere: Record<string, never>;
+};
+export const LIVE_SILENCE = 40;
 
 /** Where an app connects to, or tried to. `name`: of a site, a device at home or another app; the address if it has none. */
 export type Destination = { to: "internet" | "lan" | "app"; id: string; name: string };

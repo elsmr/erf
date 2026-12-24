@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { type LogFilter, useLog } from "@/lib/log"
+import { EVERYTHING, type LogFilter, useLive } from "@/lib/live"
 import { formatClock, formatTime, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { LogLine } from "../../server/request.ts"
@@ -30,9 +30,9 @@ export function Lines({ lines, isShort = false }: { lines: LogLine[]; isShort?: 
 }
 
 export function AppLog({ id, parts }: { id: string; parts: string[] }) {
-  const [filter, setFilter] = useState<LogFilter>({ part: "", search: "" })
+  const [filter, setFilter] = useState<LogFilter>(EVERYTHING)
   const [isFollowing, setIsFollowing] = useState(true)
-  const { page, loadOlder } = useLog(id, filter, isFollowing)
+  const { log: page, loadOlder } = useLive({ app: id, log: filter, isPaused: !isFollowing })
   const scroller = useRef<HTMLDivElement>(null)
   // Stays at the end while following, unless someone scrolled up to read.
   const isAtEnd = useRef(true)
@@ -46,7 +46,6 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
     const element = scroller.current
     if (element && isAtEnd.current) element.scrollTop = element.scrollHeight
   }, [lastId])
-  if (page === null) return <p className="text-muted-foreground">{t("log.none")}</p>
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">

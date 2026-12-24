@@ -5,15 +5,14 @@ import { Switch } from "@/components/ui/switch"
 import { ApiError, get } from "@/lib/api"
 import { appUrl, isHere } from "@/lib/app"
 import { DiskIcon, LogIcon, MemoryIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon } from "@/lib/icons"
-import { useLog } from "@/lib/log"
-import { useMetrics } from "@/lib/metrics"
+import { EVERYTHING, useLive } from "@/lib/live"
 import { isPart, mergeChanges } from "@/lib/network"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { shareOfApp } from "@/lib/share"
-import { formatBytes, formatShare, t } from "@/lib/text"
+import { formatBytes, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
-import type { AppDetail, AppInfo, BoxInfo, Busy, MetricsRange, NetworkChange, Notice, Permission } from "../../server/request.ts"
+import type { AppDetail, AppInfo, BoxInfo, Busy, LogPage, MetricsRange, NetworkChange, Notice, Permission } from "../../server/request.ts"
 import { AppLog, Lines } from "./AppLog.tsx"
 import { NetworkPage, NetworkSection } from "./AppNetwork.tsx"
 import { AppTraffic, Destinations } from "./AppTraffic.tsx"
@@ -96,9 +95,7 @@ function Newest({ title, href, children }: { title: string; href: string; childr
   )
 }
 
-function NewestLines({ id }: { id: string }) {
-  const { page } = useLog(id, { part: "", search: "" }, true)
-  if (page === null) return null
+function NewestLines({ id, page }: { id: string; page?: LogPage }) {
   return (
     <Newest title={t("tab.log")} href={links.appTab(id, "log")}>
       {page && (page.lines.length > 0 ? <Lines lines={page.lines.slice(-9)} isShort /> : <p className="text-sm">{t("log.empty")}</p>)}
@@ -130,27 +127,8 @@ type OverviewProps = {
   setRange: (range: MetricsRange) => void
 }
 
-/** Of now, on a box that keeps no history. */
-function Numbers({ app }: { app: AppInfo }) {
-  const numbers = [
-    { key: "use.processor", value: app.cpu === null ? null : formatShare(app.cpu) },
-    { key: "use.memory", value: app.memory === null ? null : formatBytes(app.memory) },
-    { key: "use.disk", value: app.disk === null ? null : formatBytes(app.disk) },
-  ] as const
-  return (
-    <dl className="flex flex-wrap gap-x-10 gap-y-4">
-      {numbers.map(({ key, value }) => (
-        <div key={key} hidden={value === null}>
-          <dt className="text-xs text-muted-foreground">{t(key)}</dt>
-          <dd className="tabular-nums">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
 function AppOverview({ id, box, boxName, folders, range, setRange }: OverviewProps) {
-  const metrics = useMetrics(`apps/${id}/metrics`, range)
+  const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
   const disk = shareOfApp(id, box, boxName, "disk")
   // A stopped app has none, so there is nothing to compare.
@@ -160,7 +138,6 @@ function AppOverview({ id, box, boxName, folders, range, setRange }: OverviewPro
     .map(({ path, name, size }) => `${name ?? (path === "." ? t("use.rest") : path)} ${formatBytes(size)}`)
   return (
     <div className="space-y-8">
-      {metrics === null && app && <Numbers app={app} />}
       {metrics && (
         <div className="space-y-3">
           <RangeSwitch range={range} setRange={setRange} />
@@ -181,7 +158,7 @@ function AppOverview({ id, box, boxName, folders, range, setRange }: OverviewPro
       )}
       {may(box, "apps.logs") && (
         <div className="grid gap-3 lg:grid-cols-2">
-          <NewestLines id={id} />
+          <NewestLines id={id} page={log} />
           <LastDestinations id={id} box={box} />
         </div>
       )}

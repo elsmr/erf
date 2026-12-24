@@ -12,6 +12,7 @@ import { logOf } from "./journal.ts";
 import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait, WIFI_SOCKET } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
+import { openLive } from "./live.ts";
 import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
 import {
   addPerson,
@@ -350,7 +351,8 @@ const isFromDashboard = (request: Request, url: URL) =>
   request.headers.get("x-erf") === "1" &&
   request.headers.get("content-type") === "application/json";
 
-type Client = { isAdmin: true } | { isAdmin: false; address: string };
+/** `keepOpen`: for an answer that goes on, also when there is nothing to say for a while. */
+type Client = { keepOpen: () => void } & ({ isAdmin: true } | { isAdmin: false; address: string });
 
 const withCookies = (response: Response, cookies: string[]) => {
   for (const cookie of cookies) response.headers.append("set-cookie", cookie);
@@ -359,7 +361,7 @@ const withCookies = (response: Response, cookies: string[]) => {
 
 const refusal = ({ message, status, code, seconds }: Refused) => json({ error: message, code, seconds }, status);
 
-type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<string, unknown> };
+type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<string, unknown>; request: Request; keepOpen: () => void };
 /** `asksPassword`: for what would let whoever has a copy of the cookie stay. */
 /** Its own service does that, as root: see wifi-service.ts. */
 async function wifi(path: string, body?: Record<string, unknown>) {
@@ -377,6 +379,16 @@ const ROUTES: Record<string, Route> = {
   "GET apps": { needs: "status.read", run: ({ caller }) => boxInfo(caller) },
   "GET metrics": { needs: "status.read", run: ({ query }) => metricsFor(null, query) },
   "GET apps/:id/metrics": { needs: "status.read", run: ({ id, query }) => metricsFor(id, query) },
+  "GET live": {
+    needs: "status.read",
+    run: ({ caller, query, request, keepOpen }) => {
+      const { apps } = readBox();
+      const sliceOf = (app: string) => (Object.hasOwn(apps, app) ? apps[app]!.slice : undefined);
+      const response = openLive({ caller, query, request, metering: metrics, sliceOf });
+      keepOpen();
+      return response;
+    },
+  },
   "GET apps/:id/log": { needs: "apps.logs", run: ({ id, query }) => logFor(id, query) },
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
   "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },
@@ -435,6 +447,10 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   // Before that as well: a request from elsewhere must not use up the day's new cookie.
   if (method === "POST" && !client.isAdmin && !isFromDashboard(request, url)) return json({ error: "not allowed" }, 403);
 
+  // An app on another port can't read an answer, but could keep live ones open with the cookie that comes along.
+  const origin = request.headers.get("origin");
+  if (url.pathname === "/api/live" && (request.method !== "GET" || (origin !== null && origin !== url.origin))) return json({ error: "not allowed" }, 403);
+
   const secure = url.protocol === "https:";
   const { caller, cookies } = client.isAdmin ? { caller: "root" as const, cookies: [] } : callerOf(request, secure);
   const name = `${method} ${url.pathname}`;
@@ -463,7 +479,7 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
       case "POST /api/consent":
         return !caller || caller === "root" || !provider() ? json({ error: "not found" }, 404) : json(await answerConsent(caller, body, request));
       default:
-        return caller ? answerTo(method, request, url, body, caller, secure) : json({ error: "not found" }, 404);
+        return caller ? answerTo(method, request, url, body, caller, secure, client) : json({ error: "not found" }, 404);
     }
   };
   // A refusal has to bring the new cookie along as well.
@@ -487,6 +503,7 @@ async function answerTo(
   body: Record<string, unknown>,
   caller: Caller,
   secure: boolean,
+  client: Client,
 ): Promise<Response> {
   const name = `${method} ${url.pathname}`;
   if (caller === "root") {
@@ -510,7 +527,7 @@ async function answerTo(
   if (!found) return json({ error: "not found" }, 404);
   if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an Admin" }, 403);
   if (found.route.asksPassword) refuseUnconfirmed(caller, request);
-  const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body });
+  const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body, request, keepOpen: client.keepOpen });
   return result instanceof Response ? result : json(result ?? {});
 }
 
@@ -535,9 +552,9 @@ const options = {
     return json({ error: "internal error" }, 500);
   },
 } as const;
-Bun.serve({ ...options, unix: join(process.env.RUNTIME_DIRECTORY!, "admin.sock"), fetch: (request) => handle(request, { isAdmin: true }) });
+Bun.serve({ ...options, unix: join(process.env.RUNTIME_DIRECTORY!, "admin.sock"), fetch: (request, server) => handle(request, { isAdmin: true, keepOpen: () => server.timeout(request, 0) }) });
 Bun.serve({
   ...options,
   port: PORT,
-  fetch: (request, server) => handle(request, { isAdmin: false, address: server.requestIP(request)?.address ?? "unknown" }),
+  fetch: (request, server) => handle(request, { isAdmin: false, address: server.requestIP(request)?.address ?? "unknown", keepOpen: () => server.timeout(request, 0) }),
 });

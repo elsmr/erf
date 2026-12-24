@@ -1,15 +1,21 @@
-// What apps write, from the journal. Needs the group systemd-journal, see modules/erf.nix.
+// What the containers of apps write. It has a journal of its own, which the dashboard may read, unlike the box's: see
+// modules/realms.nix.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import { Refused } from "./codes.ts";
 import type { LogLine, LogPage } from "./request.ts";
 
-const PAGE = 200;
+export const PAGE = 200;
 const MAX_TEXT = 4000;
 // A search for something rare reads all there is, and a few of those must not keep the box busy.
 const MAX_SECONDS = 5;
 const MAX_RUNNING = 4;
+
+// Docker's own way in: what else is there of an app is about Docker and its user manager. journald says itself whose slice
+// it is, so an app can't write lines for another one.
+const from = (slice: string) => ["--namespace=erf-apps", "--quiet", "--no-pager", "--all", "--output=json", "--output-fields=MESSAGE,CONTAINER_NAME", `_SYSTEMD_SLICE=${slice}`, "_TRANSPORT=journal"];
 
 type Entry = Partial<Record<"MESSAGE" | "CONTAINER_NAME" | "__CURSOR" | "__REALTIME_TIMESTAMP", string | number[] | null>>;
 
@@ -19,12 +25,11 @@ const partOf = (app: string, container: string) =>
 
 export function lineOf(app: string, json: string): LogLine[] {
   const { MESSAGE, CONTAINER_NAME, __CURSOR, __REALTIME_TIMESTAMP } = JSON.parse(json) as Entry;
-  if (typeof __CURSOR !== "string" || MESSAGE === null || MESSAGE === undefined) return [];
+  if (typeof __CURSOR !== "string" || MESSAGE === null || MESSAGE === undefined || typeof CONTAINER_NAME !== "string") return [];
   // The journal gives bytes when it isn't plain text, as with colours.
   const message = stripVTControlCharacters(typeof MESSAGE === "string" ? MESSAGE : Buffer.from(MESSAGE).toString());
   const text = message.length > MAX_TEXT ? `${message.slice(0, MAX_TEXT)}…` : message;
-  const part = typeof CONTAINER_NAME === "string" ? partOf(app, CONTAINER_NAME) : "";
-  return [{ id: __CURSOR, time: Number(__REALTIME_TIMESTAMP) / 1e6, part, text }];
+  return [{ id: __CURSOR, time: Number(__REALTIME_TIMESTAMP) / 1e6, part: partOf(app, CONTAINER_NAME), text }];
 }
 
 /** `after` finds the oldest ones after it, the others the newest: their order is that of the answer. */
@@ -33,12 +38,11 @@ export function argumentsFor(app: string, slice: string, query: URLSearchParams)
   for (const id of [before, after]) if (id && !/^[\w=;]{1,300}$/.test(id)) throw new Refused(400, "That is not a line of the log");
   if (part && !/^[\w.-]{1,100}$/.test(part)) throw new Refused(400, "That is not a part of the app");
   return [
-    ...["--quiet", "--no-pager", "--all", "--output=json", "--output-fields=MESSAGE,CONTAINER_NAME"],
+    ...from(slice),
     ...(after ? [`--after-cursor=${after}`, `--lines=+${PAGE}`] : ["--reverse", `--lines=${PAGE + 2}`]),
     ...(before && !after ? [`--cursor=${before}`] : []),
     // As plain text: every sign that means something in a pattern gets a \.
     ...(search ? [`--grep=${search.slice(0, 200).replace(/[^\p{L}\p{N}\s]/gu, "\\$&")}`, "--case-sensitive=no"] : []),
-    `_SYSTEMD_SLICE=${slice}`,
     ...(part ? [`CONTAINER_NAME=${part}`, `CONTAINER_NAME=${app}-${part}-1`] : []),
   ];
 }
@@ -58,6 +62,7 @@ const journalctl = (args: string[]) =>
     });
   });
 
+/** `PAGE` long, or shorter when there is no more. */
 export async function logOf(app: string, slice: string, query: URLSearchParams): Promise<LogPage> {
   const args = argumentsFor(app, slice, query);
   if (running.size >= MAX_RUNNING) throw new Refused(503, "Too many people are reading logs. Try again in a moment");
@@ -69,4 +74,66 @@ export async function logOf(app: string, slice: string, query: URLSearchParams):
   // The one it starts at is known already.
   const older = found.filter(({ id }) => id !== query.get("before"));
   return { lines: older.slice(0, PAGE).reverse(), hasOlder: older.length > PAGE || (isCut && older.length > 0) };
+}
+
+// --- following ---
+
+type Follower = { ready: Promise<void>; listeners: Set<Follow>; flush: () => void; stop: () => void };
+type Follow = { lines: (lines: LogLine[]) => void; ended: () => void };
+/** One per app, however many people look. */
+const followers = new Map<string, Follower>();
+const EVERY = 200;
+
+function startFollower(app: string, slice: string): Follower {
+  const listeners = new Set<Follow>();
+  // The last line there is comes at once, and says that it is listening.
+  const child = spawn("journalctl", [...from(slice), "--follow", "--lines=1"], { stdio: ["ignore", "pipe", "ignore"] });
+  const waiting: LogLine[] = [];
+  const { promise: ready, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, 500);
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    resolve();
+    waiting.push(...lineOf(app, line));
+    // Of an app that writes more than anyone can read; the rest is in the log.
+    if (waiting.length > PAGE * 5) waiting.splice(0, waiting.length - PAGE * 5);
+  });
+  const flush = () => {
+    const lines = waiting.splice(0);
+    if (lines.length > 0) for (const listener of listeners) listener.lines(lines);
+  };
+  const timer = setInterval(flush, EVERY);
+  const stop = () => {
+    clearInterval(timer);
+    if (followers.get(app) === follower) followers.delete(app);
+    child.kill();
+  };
+  // Whoever listened asks again, and goes on after the last line they had.
+  const end = () => {
+    stop();
+    resolve();
+    for (const listener of listeners) listener.ended();
+  };
+  child.on("error", end).on("exit", end);
+  const follower = { ready, listeners, flush, stop };
+  return follower;
+}
+
+/** New lines of an app from now on, all of its parts; resolves once none can be missed. */
+export async function follow(app: string, slice: string, listener: Follow): Promise<() => void> {
+  const follower = followers.get(app) ?? startFollower(app, slice);
+  followers.set(app, follower);
+  // What waits is from before this one came.
+  follower.flush();
+  follower.listeners.add(listener);
+  await follower.ready;
+  return () => {
+    follower.listeners.delete(listener);
+    if (follower.listeners.size === 0) follower.stop();
+  };
+}
+
+/** The same choice as in `argumentsFor`, for a line that is new. */
+export function fits({ part, text }: LogLine, query: URLSearchParams): boolean {
+  const [wanted, search] = [query.get("part"), query.get("search")?.toLowerCase()];
+  return (!wanted || part === wanted) && (!search || text.toLowerCase().includes(search));
 }

@@ -281,9 +281,18 @@ refused wrong-password 403 "signing in with the old name" in_as sam3 Sam
 expect 200 "the name from before" sam "{\"name\":\"Sam\"}"
 expect 200 "an end" sam "{\"expiresAt\":$(($(date +%s) + 3))}"
 expect 200 "before the end" as sam apps
+# What a page gets live goes on for as long as they may see it: numbers come every ten seconds.
+live() { curl -sN -m 40 -b $work/$1 "$url/api/live?range=hour" > $work/live-$1; }
+live sam & live first & sleep 2
 invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 sleep 4
 expect 401 "after the end" as sam apps
+sleep 1; seen=$(wc -c < $work/live-sam); [ "$seen" -gt 100 ] || fail "nothing live before the end"
+sleep 21; [ "$(wc -c < $work/live-sam)" = "$seen" ] || fail "live goes on after the end"
+[ "$(grep -c "^event: point" $work/live-first)" -ge 1 ] || fail "others get nothing live"
+expect 401 "live, signed out" as stranger live?range=hour
+expect 403 "live, for a page of an app" ask -H "Origin: http://localhost:9117" -b $work/first "$url/api/live?range=hour"
+expect 403 "HEAD of live" ask -I -b $work/first "$url/api/live?range=hour"
 [ "$(state sam)" = signed-out ] || fail "after the end, the page still works"
 cp $work/sam $work/lost
 restart; sure first
