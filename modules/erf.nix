@@ -10,8 +10,8 @@ let
   # A release brings them built: nothing from npm on the box.
   built = dir: if builtins.pathExists (dir + "/built") then dir + "/built" else pkgs.callPackage dir { };
 
-  icon = id: app: "apps/${id}/${app.meta.icon}";
-  withIcon = lib.filterAttrs (_: app: app.meta.icon != null) cfg.apps;
+  icon = id: app: "apps/${id}/${app.icon}";
+  withIcon = lib.filterAttrs (_: app: app.icon != null) cfg.apps;
 
   # Only depends on what apps there are, not on state.json: a change of state must not restart the dashboard that shows it.
   site = pkgs.symlinkJoin {
@@ -21,7 +21,7 @@ let
       (pkgs.linkFarm "erf-icons" (
         lib.mapAttrsToList (id: app: {
           name = icon id app;
-          path = "${app.source}/${app.meta.icon}";
+          path = "${app.source}/${app.icon}";
         }) withIcon
       ))
     ];
@@ -126,20 +126,18 @@ in
         ++ cfg.extraNames
       );
       apps = lib.mapAttrs (id: app: {
-        inherit (app.meta)
+        inherit (app)
           name
           description
           port
           path
-          ;
-        inherit (app)
           running
           target
           slice
           uid
           ;
         enabled = app.enable;
-        ${if app.meta.icon != null then "icon" else null} = icon id app;
+        ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;
       }) cfg.apps;
     };

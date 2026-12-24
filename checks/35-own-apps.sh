@@ -20,8 +20,8 @@ change() {
   jq -r .state /var/lib/erf/apply/$id.json
 }
 app() { curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq -c ".apps.$1 | $2"; }
-# own <folder> <JSON for app.json> [port]
-own() { mkdir -p apps/$1; echo "$2" > apps/$1/app.json; printf "name: $1\nservices: { web: { image: \"%s\", command: [httpd, -f, -p, \"$3\", -h, /etc], ports: [\"$3:$3\"], volumes: [\"./files:/files\"] } }\n" $(image busybox) > apps/$1/compose.yml; }
+# own <folder> <lines for app.toml> <port>
+own() { mkdir -p apps/$1; printf "%s\n" "format = 1" "port = $3" "$2" > apps/$1/app.toml; printf "name: $1\nservices: { web: { image: \"%s\", command: [httpd, -f, -p, \"$3\", -h, /etc], ports: [\"$3:$3\"], volumes: [\"./files:/files\"] } }\n" $(image busybox) > apps/$1/compose.yml; }
 '
 box() { on_box bash -c "$lib$(cat)"; }
 
@@ -39,12 +39,12 @@ trap cleanup EXIT
 box <<'EOF'
 [ "$(change jackett '"enabled": true, "running": true')" = applied ] || fail "no jackett"
 # On the port that Norish has in the catalog.
-own checkown '{ "meta": { "name": "Own", "description": "", "port": 3000 } }' 3000
+own checkown 'name = "Own"' 3000
 refuses "own app 'checkown' needs a \`uid\`"
-own checkown '{ "uid": 39117, "meta": { "name": "Own", "description": "", "port": 3000 } }' 3000
+own checkown $'uid = 39117\nname = "Own"' 3000
 refuses "two apps share a uid"
-own checkown '{ "uid": 50001, "meta": { "name": "Own", "description": "", "port": 3000 }, "backup": { "files": { "policy": "optional" } } }' 3000
-own checkrival '{ "uid": 50002, "meta": { "name": "Rival", "description": "", "port": 3000 } }' 3000
+own checkown $'uid = 50001\nname = "Own"\nfolders.files.kind = "media"' 3000
+own checkrival $'uid = 50002\nname = "Rival"' 3000
 platform "own apps"
 [ "$(app checkown '[.name, .isOwn, .enabled, has("icon")]')" = '["Own",true,false,false]' ] || fail "not offered: $(app checkown .)"
 [ "$(app jackett .isOwn)" = null ] || fail "says that jackett is an own app"
@@ -69,7 +69,7 @@ curl -sf -o /dev/null localhost:3000/hostname && [ "$(started)" = "${before##* }
 ok "not in the way of others, nor they of it"
 
 # As an old version that the box keeps, or one that someone changed.
-cp -r /var/lib/erf-src/apps/jackett apps/; jq '.uid = 39117 | .meta.name = "Kept"' apps/jackett/app.json > /tmp/kept.json; cp /tmp/kept.json apps/jackett/app.json
+cp -r /var/lib/erf-src/apps/jackett apps/; sed -i 's/^name = .*/name = "Kept"\nuid = 39117/' apps/jackett/app.toml
 platform "a jackett of its own"
 [ "$(app jackett '[.name, .isOwn, .enabled]')" = '["Kept",true,true]' ] || fail "the catalog's wins: $(app jackett .)"
 for _ in $(seq 60); do ! curl -sf -o /dev/null localhost:9117 || break; sleep 2; done

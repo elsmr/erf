@@ -109,8 +109,13 @@ services:
     environment: { TOKEN: "\${TOKEN}" }
     command: ["sh", "-c", "httpd -p 9990 -h /etc; n=0; while :; do n=\$\$((n + 1)); for to in a b; do echo \$\$n > /files/.x; mv /files/.x /files/\$\$to; done; sleep 0.01; done"]
 YML
-echo '{ "meta": { "name": "checkbak", "description": "", "port": 9990 }, "secrets": { "TOKEN": "hex" },
-  "backup": { "files/big": { "policy": "optional" } } }' > /var/lib/erf-src/apps/checkbak/app.json
+cat > /var/lib/erf-src/apps/checkbak/app.toml <<TOML
+format = 1
+name = "checkbak"
+port = 9990
+secrets.TOKEN = "hex"
+folders."files/big".kind = "media"
+TOML
 nix flake update erf --flake /etc/nixos 2>/dev/null
 jq '.apps = { jackett: { enabled: true }, checkbak: { enabled: true } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git add -A; git commit -qm "box: check 24"
@@ -356,7 +361,7 @@ ok "a new recovery code, failing places, old backups"
 box <<'EOF'
 settle; cd /etc/nixos
 # With an app that the catalog drops afterwards.
-cp -r /var/lib/erf-src/apps/checkbak /var/lib/erf-src/apps/checkgone; sed -i 's/"port": 9990/"port": 9989/' /var/lib/erf-src/apps/checkgone/app.json; sed -i 's/checkbak/checkgone/; s/9990/9989/g' /var/lib/erf-src/apps/checkgone/compose.yml
+cp -r /var/lib/erf-src/apps/checkbak /var/lib/erf-src/apps/checkgone; sed -i 's/^port = 9990/port = 9989/' /var/lib/erf-src/apps/checkgone/app.toml; sed -i 's/checkbak/checkgone/; s/9990/9989/g' /var/lib/erf-src/apps/checkgone/compose.yml
 nix flake update erf --flake /etc/nixos 2>/dev/null; jq '.apps.checkgone = { enabled: true, running: false }' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git commit -qam "box: an app that will go"
 # The vault user's last session may be ending, which fails too.

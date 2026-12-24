@@ -1,0 +1,9 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
+format = 1
+name = "Jackett"
+description = "Searches torrent sites for other apps."
+port = 9117
+
+# Torrent sites, whichever people pick.
+[egress.internet]
+mode = "open"

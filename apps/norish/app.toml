@@ -1,0 +1,19 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
+format = 1
+name = "Norish"
+description = "Recipes and meal planning"
+port = 3000
+# Its first start sets up the database.
+startTimeout = 600
+
+[secrets]
+MASTER_KEY = "base64"
+POSTGRES_PASSWORD = "hex"
+OBSCURA_CDP_TOKEN = "hex"
+
+[limits]
+memory = "2G"
+
+# Recipes come from any website.
+[egress.internet]
+mode = "open"

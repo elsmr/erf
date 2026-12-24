@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import { join, normalize } from "node:path";
 import type { Image } from "./realm.ts";
 
-type Policy = { id: string; dataDir: string; hostNetwork: boolean; dockerSocket: boolean; devices: string[]; ports: number[] };
+type Policy = { id: string; dataDir: string; hostNetwork: boolean; devices: string[]; ports: number[] };
 type Volume = { type: string; source?: string; target: string };
 type Service = Record<string, unknown> & {
   image?: string;
@@ -57,7 +57,7 @@ function refusals(service: Service, policy: Policy): string[] {
     ...((service.ports ?? []) as { published?: string }[]).map(
       ({ published }) => !policy.ports.includes(Number(published)) && `port ${published ?? "of Docker's choice"}; add it to \`ports\``,
     ),
-    !policy.dockerSocket && binds.some((source) => DOCKER_SOCKET.includes(source)) && "control over its own Docker (docker.sock)",
+    binds.some((source) => DOCKER_SOCKET.includes(source)) && "control over its own Docker (docker.sock)",
     on("privileged") && "full control over the box (privileged)",
     shares("pid") && "to see all programs on the box (pid: host)",
     shares("ipc") && "to share memory with all programs on the box (ipc: host)",
@@ -66,7 +66,7 @@ function refusals(service: Service, policy: Policy): string[] {
     shares("userns_mode") && "to share the box's users (userns_mode: host)",
     on("cgroup_parent") && "to leave its resource limits (cgroup_parent)",
     on("gpus") && "a graphics card by `gpus`; use `devices`",
-    on("env_file") && "a file with settings (env_file); use `secrets` in app.json",
+    on("env_file") && "a file with settings (env_file); use `secrets` in app.toml",
     // It would need the internet for all of the app, and what comes out is another thing every time.
     on("build") && "to be built on the box (build); use an image",
     (service.network_mode ?? "").includes("$") && "a network that is not fixed (network_mode)",
@@ -118,7 +118,7 @@ if (refused.length > 0 || services.length === 0) {
 const devices = services.filter(([, service]) => service.devices).map(([name, { devices }]) => [name, { devices }] as const);
 const ownerOf = (user = "") => (/^\d+(:\d+)?$/.test(user) ? (user.includes(":") ? user : `${user}:${user}`) : "-");
 const directories = services.flatMap(([, { volumes = [], user }]) =>
-  volumes.filter(({ type, source }) => type === "bind" && !DOCKER_SOCKET.includes(source!)).map(({ source }) => `${ownerOf(user)} ${source}`),
+  volumes.filter(({ type }) => type === "bind").map(({ source }) => `${ownerOf(user)} ${source}`),
 );
 const images = services.map(([, { image, platform }]): Image => ({
   image: image!,

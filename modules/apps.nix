@@ -14,12 +14,13 @@ let
   cfg = config.erf;
   inherit (lib) mkOption types;
 
+  inherit (import ../lib/app-file.nix { inherit lib; }) fields;
   appsIn = import ../lib/apps.nix { inherit lib; };
   published = appsIn ../apps;
   own = lib.optionalAttrs (cfg.ownApps != null) (appsIn cfg.ownApps);
   ownUids = lib.mapAttrsToList (_: app: app.uid or null) own;
   inherit (cfg) catalog;
-  # app.json only says what an app starts with: host.nix can change every value, and state.json wins from both.
+  # app.toml only says what an app starts with: host.nix can change every value, and state.json wins from both.
   defaults = lib.mapAttrs (
     _: value: if lib.isAttrs value then lib.mapAttrs (_: lib.mkDefault) value else lib.mkDefault value
   );
@@ -27,21 +28,12 @@ let
   appOptions =
     { name, config, ... }:
     {
+      imports = [ fields ];
       options = {
-        meta = {
-          name = mkOption { type = types.str; };
-          description = mkOption { type = types.str; };
-          icon = mkOption {
-            type = types.nullOr types.str;
-            default = null;
-            description = "A file in its directory.";
-          };
-          port = mkOption { type = types.port; };
-          path = mkOption {
-            # It follows the port in an address, where anything but a slash could make it another host.
-            type = types.strMatching "/[!-~]*";
-            default = "/";
-          };
+        icon = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "A file in its directory.";
         };
         source = mkOption {
           type = types.path;
@@ -79,50 +71,20 @@ let
           readOnly = true;
           default = "${cfg.dataDir}/apps/${name}";
         };
-        uid = mkOption {
-          type = types.int;
-          default = 30000 + config.meta.port;
-          defaultText = "30000 + meta.port";
-          description = "Its user on the box. Never changes: the app's files belong to it.";
-        };
-        # Sign-in for downloading the app's images. The admin puts the token in passwordFile: it must not end up in git
-        # or the store.
+        # The admin puts the token there: it must not end up in git or the store.
         login = mkOption {
-          default = null;
           type = types.nullOr (
             types.submodule (
               { config, ... }:
               {
-                options = {
-                  registry = mkOption {
-                    type = types.str;
-                    example = "docker.io";
-                  };
-                  username = mkOption { type = types.str; };
-                  secret = mkOption { type = types.strMatching "[a-z0-9-]+"; };
-                  passwordFile = mkOption {
-                    type = types.str;
-                    readOnly = true;
-                    default = "/var/lib/erf/secrets/${config.secret}";
-                  };
+                options.passwordFile = mkOption {
+                  type = types.str;
+                  readOnly = true;
+                  default = "/var/lib/erf/secrets/${config.secret}";
                 };
               }
             )
           );
-        };
-        limits = {
-          memory = mkOption {
-            type = types.strMatching "[0-9]+[KMGT%]";
-            default = "25%";
-            description = "Ceiling for all of the app together, not a reservation.";
-          };
-          disk = mkOption {
-            type = types.strMatching "[0-9]+[KMGT%]";
-            # So that one app alone can't take the last space from the others' databases.
-            default = "90%";
-            example = "50G";
-            description = "Its data and its images together.";
-          };
         };
       };
     };
@@ -143,7 +105,7 @@ in
       # One that isn't installed makes way for an own app with its uid, or a new one in the catalog would stop the update.
       default =
         lib.filterAttrs (
-          id: app: cfg.state.apps.${id}.enabled or false || !lib.elem (app.uid or (30000 + app.meta.port)) ownUids
+          id: app: cfg.state.apps.${id}.enabled or false || !lib.elem (app.uid or (30000 + app.port)) ownUids
         ) published
         // own;
       description = "What each app starts with.";
@@ -194,7 +156,7 @@ in
             # Below: people (1000-29999), nixbld (30001-30032). Above: systemd's dynamic users, nobody. The last part is
             # for own apps, so that a new one in the catalog never meets them.
             assertion = app.uid >= 31000 && app.uid <= (if app.isOwn then 59999 else 49999);
-            message = "erf: app '${id}' has uid ${toString app.uid}, outside 31000-${if app.isOwn then "59999" else "49999"}; set `uid` in its app.json";
+            message = "erf: app '${id}' has uid ${toString app.uid}, outside 31000-${if app.isOwn then "59999" else "49999"}; set `uid` in its app.toml";
           }
           {
             # The registry gets to see it, and in the same folder are the backups' sign-ins and the recovery code.
@@ -206,7 +168,7 @@ in
           {
             # From its port it could be the one of another app, now or after an update, and so own that one's data.
             assertion = app.isOwn -> own.${id} ? uid;
-            message = "erf: own app '${id}' needs a `uid` in its app.json, from 50000-59999; a copy of a catalog app keeps that one's, 30000 + its port";
+            message = "erf: own app '${id}' needs a `uid` in its app.toml, from 50000-59999; a copy of a catalog app keeps that one's, 30000 + its port";
           }
         ]) cfg.apps
       )

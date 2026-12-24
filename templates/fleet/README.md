@@ -19,9 +19,23 @@ what to change. Everything else of NixOS can go in there too, at your own risk.
 
 ## Own apps
 
-An app that is not in erf's catalog is a folder `boxes/<box>/apps/<id>/` with a `compose.yml` and an `app.json`, like those in
-erf's `apps/`. It also says a `uid` of its own, from 50000 to 59999, which has to stay the same. With the id of an app from
-the catalog it takes the place of that one.
+An app that is not in erf's catalog is a folder `boxes/<box>/apps/<id>/` with a `compose.yml` and an `app.toml`, like those in
+erf's `apps/`:
+
+```toml
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
+format = 1
+# Its user on the box: any from 50000 to 59999 that no other app has. It has to stay the same.
+uid = 50001
+name = "Photos"
+port = 3000
+
+[folders]
+library = { kind = "media", name = "Photos and videos" }
+```
+
+The first line lets an editor help with the fields (VS Code: the extension Even Better TOML). Folders that are not in there count
+as `data`. With the id of an app from the catalog it takes the place of that one.
 
 ## Backups
 

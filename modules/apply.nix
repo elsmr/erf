@@ -25,8 +25,9 @@ let
           uid
           realmDir
           engineGid
+          port
+          path
           ;
-        inherit (app.meta) port path;
         compose = "${app.compose}";
       }) cfg.apps;
     }

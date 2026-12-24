@@ -12,7 +12,6 @@
 }:
 let
   cfg = config.erf;
-  inherit (lib) mkOption types;
   apps = cfg.apps;
 
   range = app: "${toString app.subidBase}-${toString (app.subidBase + 65535)}";
@@ -73,7 +72,7 @@ let
         ct direction reply ct state established,related accept
         fib daddr type local tcp dport { ${
           lib.concatMapStringsSep ", " toString (
-            [ app.meta.port ] ++ app.ports ++ map (other: apps.${other}.meta.port) (
+            [ app.port ] ++ app.ports ++ map (other: apps.${other}.port) (
               # The port of one that is not installed can be another app's.
               lib.filter (other: apps.${other}.enable or false) app.egress.apps
             )
@@ -178,104 +177,13 @@ let
       systemctl kill --signal=HUP 'erf-names-*'
     }
   '';
-
-  name = types.strMatching "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]";
-  address = types.strMatching "((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])";
 in
 {
-  options.erf.apps = mkOption {
-    type = types.attrsOf (
-      types.submodule {
-        options = {
-          ports = mkOption {
-            type = types.listOf types.port;
-            default = [ ];
-            description = "Published ports besides meta.port.";
-          };
-          hostNetwork = mkOption {
-            type = types.bool;
-            default = false;
-            description = "May use the box's network directly (network_mode: host), for discovery at home.";
-          };
-          ingress.from = mkOption {
-            # "private" takes a VPN and "public" a tunnel, which erf does not have yet.
-            type = types.enum [ "lan" ];
-            default = "lan";
-            description = "Who can open it.";
-          };
-          egress = {
-            internet = mkOption {
-              default = { };
-              type = types.submodule {
-                options = {
-                  mode = mkOption {
-                    type = types.enum [
-                      "none"
-                      "listed"
-                      "open"
-                    ];
-                    default = "none";
-                  };
-                  names = mkOption {
-                    type = types.listOf name;
-                    default = [ ];
-                    example = [ "example.com" ];
-                    description = "Sites for `listed`, with everything below them.";
-                  };
-                };
-              };
-            };
-            lan = mkOption {
-              default = { };
-              description = "Other devices at home, not the box itself.";
-              type = types.submodule {
-                options = {
-                  mode = mkOption {
-                    type = types.enum [
-                      "none"
-                      "listed"
-                      "all"
-                    ];
-                    default = "none";
-                  };
-                  devices = mkOption {
-                    default = [ ];
-                    description = "For `listed`.";
-                    type = types.listOf (
-                      types.submodule {
-                        options = {
-                          id = mkOption {
-                            type = address;
-                            example = "192.168.1.20";
-                          };
-                          name = mkOption {
-                            type = types.str;
-                            default = "";
-                          };
-                        };
-                      }
-                    );
-                  };
-                };
-              };
-            };
-            apps = mkOption {
-              # Also one that is gone: an update that drops an app must not break boxes where another one may use it.
-              type = types.listOf (types.strMatching "[a-z0-9]+");
-              default = [ ];
-              description = "Other apps on the box, each on the port it answers on.";
-            };
-          };
-        };
-      }
-    );
-  };
-
   config = {
     assertions =
       let
         # Not all there are: a new one in the catalog must not get in the way of an own app.
-        ports = lib.concatMap (app: lib.optionals app.enable ([ app.meta.port ] ++ app.ports)) (lib.attrValues apps);
+        ports = lib.concatMap (app: lib.optionals app.enable ([ app.port ] ++ app.ports)) (lib.attrValues apps);
       in
       [
         {
@@ -284,13 +192,13 @@ in
         }
       ];
 
-    # Each part that people chose replaces that of app.json as a whole.
+    # Each part that people chose replaces that of app.toml as a whole.
     erf.apps = lib.mapAttrs (
       _: chosen: lib.mapAttrs (_: lib.mapAttrs (_: lib.mkForce)) (lib.intersectAttrs { ingress = null; egress = null; } chosen)
     ) (lib.intersectAttrs cfg.catalog cfg.state.apps);
 
     networking.firewall.allowedTCPPorts = lib.concatLists (
-      lib.mapAttrsToList (_: app: [ app.meta.port ] ++ app.ports) (
+      lib.mapAttrsToList (_: app: [ app.port ] ++ app.ports) (
         lib.filterAttrs (_: app: app.enable && app.ingress.from == "lan") apps
       )
     );

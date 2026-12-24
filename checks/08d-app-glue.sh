@@ -11,13 +11,15 @@ box() { on_box bash -c "set -euo pipefail; $realm_lib$(cat)"; }
 
 box <<'EOF'
 src=$(mktemp -d); trap "rm -rf $src" EXIT
-# expect <message|ok> <state.json apps> [jq filter for jackett's app.json]
+# expect <message|ok> <state.json apps> [lines of jackett's app.toml, instead of those with the same key]
 expect() {
   rm -rf $src/erf; cp -r /var/lib/erf-src $src/erf
-  jq "${3:-.}" /var/lib/erf-src/apps/jackett/app.json > $src/erf/apps/jackett/app.json
+  for line in "${@:3}"; do
+    { echo "$line"; grep -v "^${line%% *} " $src/erf/apps/jackett/app.toml; } > $src/app.toml; mv $src/app.toml $src/erf/apps/jackett/
+  done
   echo "{\"version\":1,\"apps\":$2}" > $src/erf/templates/box/state.json
   out=$(nix eval --raw "path:$src/erf?dir=dev#nixosConfigurations.example.config.system.build.toplevel.drvPath" 2>&1) && out="$out ok"
-  grep -qF -- "$1" <<<"$out" || { echo "FAIL: expected \"$1\" for $2 ${3:-}"; tail -n 5 <<<"$out"; exit 1; }
+  grep -qF -- "$1" <<<"$out" || { echo "FAIL: expected \"$1\" for $2 ${*:3}"; tail -n 5 <<<"$out"; exit 1; }
 }
 on='{"jackett":{"enabled":true}}'
 expect " ok" "$on"
@@ -25,19 +27,19 @@ expect "ignoring unknown app 'gone'" '{"gone":{"enabled":false}}'
 expect " ok" '{"gone":{"enabled":false}}'
 expect "enables unknown app 'gone'" '{"gone":{"enabled":true}}'
 both='{"jackett":{"enabled":true},"norish":{"enabled":true}}'
-expect "share a uid" "$on" .meta.port=3000
-expect "use the same port" "$both" ".ports = [3000]"
+expect "share a uid" "$on" "port = 3000"
+expect "use the same port" "$both" "ports = [3000]"
 # Of one that is not installed.
-expect " ok" "$on" ".ports = [3000]"
-expect "use the same port" "$on" ".ports = [80]"
-expect "use the same port" "$on" ".ports = [22]"
-expect "has uid 62400, outside 31000-49999" "$on" .meta.port=32400
-expect "has uid 30080, outside 31000-49999" "$on" .meta.port=80
-expect " ok" "$on" ".meta.port = 32400 | .uid = 40000"
-expect "nope" "$on" .nope=1
+expect " ok" "$on" "ports = [3000]"
+expect "use the same port" "$on" "ports = [80]"
+expect "use the same port" "$on" "ports = [22]"
+expect "has uid 62400, outside 31000-49999" "$on" "port = 32400"
+expect "has uid 30080, outside 31000-49999" "$on" "port = 80"
+expect " ok" "$on" "port = 32400" "uid = 40000"
+expect "nope" "$on" "nope = 1"
 
-for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do expect "has a secret whose name is not a plain word" "$on" ".secrets[\"$name\"] = \"hex\""; done
-expect " ok" "$on" ".secrets.LDAP_ENV = \"hex\""
+for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do expect "has a secret whose name is not a plain word" "$on" "secrets.\"$name\" = \"hex\""; done
+expect " ok" "$on" "secrets.LDAP_ENV = \"hex\""
 
 # state.json of other versions of erf.
 echo '{"version":2,"apps":{}}' > $src/erf/templates/box/state.json
@@ -68,7 +70,7 @@ image=busybox@sha256:$(printf '%064d' 0) none='{}'
 # resolve <service as JSON> [policy] [rest of compose.yml]
 resolve() {
   jq -n --argjson service "$1" --argjson rest "${3:-$none}" --arg image $image '{ name: "x", services: { part: ({ image: $image } + $service) } } + $rest' > $out/in.json
-  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", hostNetwork: false, dockerSocket: false, devices: [], ports: [9000] } + $more')" $out 2>&1
+  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", hostNetwork: false, devices: [], ports: [9000] } + $more')" $out 2>&1
 }
 # refused <words> <service> [policy] [rest]
 refused() {
@@ -80,7 +82,6 @@ accepted() { text=$(resolve "$@") || { echo "FAIL: refused $1 with: $text"; exit
 volume() { echo '{"volumes":[{"type":"bind","source":"'$1'","target":"/x"}]}'; }
 
 accepted "$(volume /data/apps/x/db)"
-accepted "$(volume /var/run/docker.sock)" '{"dockerSocket":true}'
 refused "(docker.sock)" "$(volume /var/run/docker.sock)"
 accepted '{"ports":[{"target":80,"published":"9000"}],"cap_add":["CHOWN"],"security_opt":["no-new-privileges:true"],"x-note":1,"networks":{"default":null}}' "$none" '{"networks":{"default":{"name":"x_default"}},"x-note":1}'
 for nothing in '{"name":"x"}' '{"name":"x","services":{}}'; do

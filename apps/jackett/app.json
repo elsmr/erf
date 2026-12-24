@@ -1,8 +1,0 @@
-{
-  "meta": {
-    "name": "Jackett",
-    "description": "Searches torrent sites for other apps.",
-    "port": 9117
-  },
-  "egress": { "internet": { "mode": "open" } }
-}

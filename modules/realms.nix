@@ -32,10 +32,9 @@ let
           inherit (app)
             dataDir
             hostNetwork
-            dockerSocket
             devices
             ;
-          ports = [ app.meta.port ] ++ app.ports;
+          ports = [ app.port ] ++ app.ports;
         };
       }
       ''
@@ -195,36 +194,10 @@ in
               default = subidBase config + 65534;
               description = "What only its Docker talks to the network as: 65535 in the realm.";
             };
-            devices = mkOption {
-              type = types.listOf (types.strMatching "/dev/[A-Za-z0-9/_:-]+");
-              default = [ ];
-              example = [ "/dev/dri" ];
-              description = "Devices that compose.yml may ask for; left out on a box that doesn't have them.";
-            };
-            dockerSocket = mkOption {
-              type = types.bool;
-              default = false;
-              description = "May use its own Docker (/var/run/docker.sock), and so do anything its user on the box may.";
-            };
-            secrets = mkOption {
-              type = types.attrsOf (
-                types.enum [
-                  "hex"
-                  "base64"
-                ]
-              );
-              default = { };
-              description = "Generated once per box, 32 bytes each; compose.yml uses them as \${NAME}.";
-            };
             secretsFile = mkOption {
               type = types.str;
               readOnly = true;
               default = "/var/lib/erf/secrets/apps/${name}.env";
-            };
-            startTimeout = mkOption {
-              type = types.int;
-              default = 180;
-              description = "Seconds until every part of the app must be healthy.";
             };
           };
         }
@@ -310,8 +283,7 @@ in
       serviceConfig = {
         Type = "notify";
         NotifyAccess = "all";
-        # The second socket is inside its own mount namespace, for apps that want /var/run/docker.sock.
-        ExecStart = "${pkgs.docker.moby}/bin/dockerd-rootless --config-file ${daemonConfig} --data-root %h/docker -H unix://%t/docker.sock -H unix:///run/docker.sock";
+        ExecStart = "${pkgs.docker.moby}/bin/dockerd-rootless --config-file ${daemonConfig} --data-root %h/docker -H unix://%t/docker.sock";
         Delegate = true;
         KillMode = "mixed";
         Restart = "always";
@@ -361,7 +333,7 @@ in
             DOCKER_HOST = "unix:///run/user/${toString app.uid}/docker.sock";
             # Not from the app's home, where its containers may have put something.
             DOCKER_CONFIG = "/var/empty";
-            APP_URL = "http://${config.networking.hostName}.local:${toString app.meta.port}";
+            APP_URL = "http://${config.networking.hostName}.local:${toString app.port}";
           };
           serviceConfig = {
             Type = "oneshot";

@@ -14,6 +14,24 @@ let
   inState = cfg.state.backup.places or { };
   isRemoved = setting: setting.removed or false;
 
+  # required: backed up unless someone turns it off; optional: only when someone turns it on; none: can be made again.
+  policyOf = {
+    settings = "required";
+    data = "required";
+    media = "optional";
+    cache = "none";
+  };
+  # With the rest of its data. Too much is safer than too little.
+  foldersOf =
+    app:
+    {
+      "." = {
+        kind = "data";
+        name = null;
+      };
+    }
+    // app.folders;
+
   place =
     { name, config, ... }:
     {
@@ -150,53 +168,6 @@ in
         Every one gets everything. One outside the house is what counts. What is chosen in the dashboard wins.
       '';
     };
-
-    apps = mkOption {
-      type = types.attrsOf (
-        types.submodule (
-          { ... }:
-          {
-            options.backup = mkOption {
-              type = types.attrsOf (
-                types.submodule {
-                  options = {
-                    policy = mkOption {
-                      type = types.enum [
-                        "required"
-                        "optional"
-                        "none"
-                      ];
-                      description = ''
-                        required: backed up unless someone turns it off; optional: only when someone turns it on; none:
-                        can be made again.
-                      '';
-                    };
-                    name = mkOption {
-                      type = types.nullOr types.str;
-                      default = null;
-                      example = "Photos and videos";
-                      description = "What it is, for the box's people.";
-                    };
-                  };
-                }
-              );
-              default = { };
-              # Too much is safer than too little.
-              apply =
-                folders:
-                {
-                  "." = {
-                    policy = "required";
-                    name = null;
-                  };
-                }
-                // folders;
-              description = ''Folders in the app's data that are not like the rest of it, which is "." and required.'';
-            };
-          }
-        )
-      );
-    };
   };
 
   config = {
@@ -205,7 +176,7 @@ in
         lib.mapAttrsToList (
           id: app:
           let
-            folders = lib.remove "." (lib.attrNames app.backup);
+            folders = lib.remove "." (lib.attrNames app.folders);
           in
           [
             {
@@ -248,8 +219,10 @@ in
         device = if place.disk == null then null else "/dev/disk/by-uuid/${place.disk}";
       }) places;
       apps = lib.mapAttrs (id: app: {
-        inherit (app.meta) name port path;
         inherit (app)
+          name
+          port
+          path
           target
           slice
           uid
@@ -257,10 +230,15 @@ in
           secretsFile
           ;
         shouldRun = app.enable && app.running;
-        folders = lib.mapAttrs (folder: { policy, name }: {
-          inherit policy name;
-          on = cfg.state.apps.${id}.backup.${folder} or (policy == "required");
-        }) app.backup;
+        folders = lib.mapAttrs (
+          folder:
+          { kind, name }:
+          {
+            inherit name;
+            policy = policyOf.${kind};
+            on = cfg.state.apps.${id}.backup.${folder} or (policyOf.${kind} == "required");
+          }
+        ) (foldersOf app);
       }) cfg.apps;
     };
 
