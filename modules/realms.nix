@@ -251,6 +251,17 @@ in
 
     # A switch wants to talk to the manager of every user logind knows, by default also for 10 seconds after an app stopped.
     services.logind.settings.Login.UserStopDelaySec = 0;
+    # What apps write is apart from the box's own log, so that the dashboard can read the one without the other.
+    environment.etc."systemd/journald@erf-apps.conf".text = ''
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=1G
+      SplitMode=none
+    '';
+    systemd.tmpfiles.rules = [
+      "d /var/log/journal/%m.erf-apps 2755 root systemd-journal -"
+      "a+ /var/log/journal/%m.erf-apps - - - - u:erf:r-x,d:u:erf:r-x"
+    ];
 
     # Of apps that this switch removed: their targets are stopped by now, which does not wait for the rest. This does.
     system.activationScripts.erf-removed-apps = lib.concatMapStrings (app: ''
@@ -310,6 +321,10 @@ in
           unitConfig.RequiresMountsFor = cfg.dataDir;
           restartTriggers = [ config.systemd.user.units."erf-engine.service".unit ];
           serviceConfig = {
+            LogNamespace = "erf-apps";
+            # Of all its containers together: they share the room there is, and one that never stops would push the others out.
+            LogRateLimitIntervalSec = "5min";
+            LogRateLimitBurst = 1000;
             ExecStartPre = "+${prepareRealm app}";
             # NixOS leaves users alone. Not of a removed app, or the switch that stops it would start it again.
             X-RestartIfChanged = app.enable;

@@ -24,6 +24,8 @@ type Wanted = {
 export function useLive({ app, range, log: filter, isPaused = false }: Wanted) {
   const [metrics, setMetrics] = useState<Metrics>()
   const [log, setLog] = useState<LogPage>()
+  /** What the lines on the page were chosen with. */
+  const [shown, setShown] = useState<string>()
   const { part = "", search = "" } = filter ?? {}
   const query = new URLSearchParams({
     ...(app !== undefined && { app }),
@@ -32,10 +34,29 @@ export function useLive({ app, range, log: filter, isPaused = false }: Wanted) {
   }).toString()
 
   /** Of the lines for this same choice. */
-  const last = useRef<{ query: string; id?: string }>({ query })
+  const last = useRef<{ query: string; isShown?: true; id?: string }>({ query })
   useEffect(() => {
-    if (isPaused) return
     if (last.current.query !== query) last.current = { query }
+    if (isPaused) {
+      if (last.current.isShown) return
+      // Another choice, once: nothing follows.
+      const once: { isStopped?: true } = {}
+      const timer = setTimeout(() => {
+        get<LogPage>(`apps/${app}/log?${new URLSearchParams({ part, search })}`).then(
+          (page) => {
+            if (once.isStopped) return
+            last.current = { query, isShown: true, id: page.lines.at(-1)?.id }
+            setLog(page)
+            setShown(query)
+          },
+          () => {},
+        )
+      }, 300)
+      return () => {
+        once.isStopped = true
+        clearTimeout(timer)
+      }
+    }
     const live: { source?: EventSource; timer?: number; heard: number } = { heard: 0 }
     const close = () => {
       clearTimeout(live.timer)
@@ -59,7 +80,8 @@ export function useLive({ app, range, log: filter, isPaused = false }: Wanted) {
       on("metrics", setMetrics)
       on("point", (point) => setMetrics((before) => before && withPoint(before, point)))
       on("log", ({ isStart, ...page }, id) => {
-        last.current = { query, ...(id && { id }) }
+        last.current = { query, isShown: true, ...(id && { id }) }
+        setShown(query)
         setLog((before) => {
           if (isStart || !before) return page
           const lines = [...before.lines, ...page.lines]
@@ -84,7 +106,7 @@ export function useLive({ app, range, log: filter, isPaused = false }: Wanted) {
       document.removeEventListener("visibilitychange", look)
       window.removeEventListener("focus", look)
     }
-  }, [query, search, isPaused])
+  }, [query, app, part, search, isPaused])
 
   const first = log?.lines[0]?.id
   const loadOlder = useCallback(async () => {
@@ -93,5 +115,5 @@ export function useLive({ app, range, log: filter, isPaused = false }: Wanted) {
     const older = await get<LogPage>(`apps/${app}/log?${asked}`).catch(() => null)
     if (older) setLog((before) => before && { lines: [...older.lines, ...before.lines], hasOlder: older.hasOlder })
   }, [app, part, search, first])
-  return { metrics, log, loadOlder }
+  return { metrics, log, loadOlder, isSearching: log !== undefined && shown !== query }
 }

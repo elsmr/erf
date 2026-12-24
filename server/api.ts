@@ -389,7 +389,14 @@ const ROUTES: Record<string, Route> = {
       return response;
     },
   },
-  "GET apps/:id/log": { needs: "apps.logs", run: ({ id, query }) => logFor(id, query) },
+  "GET apps/:id/log": {
+    needs: "apps.logs",
+    run: ({ id, query, keepOpen }) => {
+      // A search can take longer than a connection is kept for.
+      keepOpen();
+      return logFor(id, query);
+    },
+  },
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
   "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },
   "POST apps/:id/stop": { needs: "apps.run", run: ({ id }) => change(id, "stop") },

@@ -9,8 +9,8 @@ import type { LogLine, LogPage } from "./request.ts";
 
 export const PAGE = 200;
 const MAX_TEXT = 4000;
-// A search for something rare reads all there is, and a few of those must not keep the box busy.
-const MAX_SECONDS = 5;
+// A search for something rare reads all there is, about 10 s for a full journal, and a few of those must not keep the box busy.
+const MAX_SECONDS = 20;
 const MAX_RUNNING = 4;
 
 // Docker's own way in: what else is there of an app is about Docker and its user manager. journald says itself whose slice

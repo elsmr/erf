@@ -262,7 +262,7 @@ function hasFailed(app: App, since: number) {
 async function appFailure(app: App, entry: Entry, since: number): Promise<Failed | null> {
   const { target, port, path, slice } = app;
   const failure = (reason: string) =>
-    new Failed(reason, output("journalctl", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`));
+    new Failed(reason, output("journalctl", "--namespace=+erf-apps", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`));
   if (!shouldRun(entry)) {
     const problem = await wait(async () => (unitState(target) === "active" ? "active" : null), APP_TIMEOUT);
     return problem ? failure("the app didn't stop") : null;

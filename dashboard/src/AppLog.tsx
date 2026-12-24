@@ -32,7 +32,7 @@ export function Lines({ lines, isShort = false }: { lines: LogLine[]; isShort?: 
 export function AppLog({ id, parts }: { id: string; parts: string[] }) {
   const [filter, setFilter] = useState<LogFilter>(EVERYTHING)
   const [isFollowing, setIsFollowing] = useState(true)
-  const { log: page, loadOlder } = useLive({ app: id, log: filter, isPaused: !isFollowing })
+  const { log: page, loadOlder, isSearching } = useLive({ app: id, log: filter, isPaused: !isFollowing })
   const scroller = useRef<HTMLDivElement>(null)
   // Stays at the end while following, unless someone scrolled up to read.
   const isAtEnd = useRef(true)
@@ -80,12 +80,13 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
         tabIndex={0}
         role="region"
         aria-label={t("tab.log")}
-        className="h-[60svh] min-h-72 overflow-auto rounded-lg border bg-card p-4"
+        aria-busy={isSearching}
+        className={cn("h-[60svh] min-h-72 overflow-auto rounded-lg border bg-card p-4", isSearching && "text-muted-foreground")}
         onScroll={({ currentTarget: { scrollTop, scrollHeight, clientHeight } }) => {
           isAtEnd.current = scrollHeight - scrollTop - clientHeight < 40
         }}
       >
-        {!page ? (
+        {!page || (isSearching && page.lines.length === 0) ? (
           <p role="status">{t("loading")}</p>
         ) : page.lines.length === 0 ? (
           <p className="text-muted-foreground">{t(filter.search || filter.part ? "log.nothingFound" : "log.empty")}</p>
