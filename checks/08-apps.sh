@@ -59,6 +59,69 @@ test -d /data/apps/jackett/config || { echo 'FAIL: disabling deleted jackett dat
 curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -Eq '\"jackett\":\\{[^}]*\"enabled\":false' || { echo 'FAIL: /api/apps does not list jackett as disabled'; exit 1; }
 "
 
+# Downloads that fail, from a registry that answers the first <tries> with <status>. Docker makes one try of several
+# requests at once.
+{ box "$(cat)"; } <<'EOF'
+fail() { echo "FAIL: $1"; journalctl -u erf-apply -n 20 --no-pager -o cat; exit 1; }
+status() { jq -r ".$2 // empty" /var/lib/erf/apply/check-08-$1.json 2>/dev/null || true; }
+request() { rm -f /var/lib/erf/apply/check-08-$1.json; echo "$2" > /run/erf/requests/.$1; mv /run/erf/requests/.$1 /run/erf/requests/check-08-$1.json; }
+# await <id> <state> <seconds>
+await() {
+  for _ in $(seq $3); do case $(status $1 state) in ""|applying) sleep 1 ;; *) break ;; esac; done
+  [ "$(status $1 state)" = $2 ] || fail "$1 is \"$(status $1 state)\" ($(status $1 reason)) after at most $3 s, expected $2"
+}
+cat > /tmp/erf-check-registry.ts <<'TS'
+const [status, tries] = process.argv.slice(2).map(Number);
+const seen = { tries: 0, last: 0 };
+Bun.serve({ hostname: "127.0.0.1", port: 5998, fetch(request) {
+  if (Date.now() - seen.last > 1000) seen.tries++;
+  seen.last = Date.now();
+  console.log(`try ${seen.tries}`);
+  return seen.tries > tries ? Response.redirect(`http://localhost:5999${new URL(request.url).pathname}`, 307) : new Response(null, { status });
+} });
+TS
+bun=$(sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' /etc/systemd/system/erf-dashboard.service)
+# registry <status> <tries>
+registry() {
+  systemctl stop erf-check-registry 2>/dev/null || true
+  systemd-run -q --collect --unit erf-check-registry $bun /tmp/erf-check-registry.ts $1 $2
+  for _ in $(seq 50); do [ -z "$(ss -Hltn sport = 5998)" ] || return 0; sleep 0.1; done
+  fail "the registry does not start"
+}
+tried() { journalctl -o cat "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value erf-check-registry)" | grep -qx "try $1"; }
+trap 'systemctl stop erf-check-registry' EXIT
+
+digest=$(image busybox); digest=${digest#*@}
+printf 'name: jackett\nservices: { web: { image: "localhost:5998/check/busybox@%s", ports: ["9117:9117"], command: [httpd, -f, -p, "9117", -h, /bin] } }\n' $digest > /var/lib/erf-src/apps/jackett/compose.yml
+nix flake update erf --flake /etc/nixos 2>/dev/null
+git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost commit -qam "box: jackett from a busy registry"
+nixos-rebuild switch --flake /etc/nixos#box >/dev/null 2>&1 || fail "the switch failed"
+
+registry 404 99
+request missing '{ "app": "jackett", "enabled": true }'
+await missing reverted 15
+! tried 2 || fail "tried again to download an image that does not exist"
+echo "ok: an image that does not exist fails at once"
+
+registry 429 2
+request busy '{ "app": "jackett", "enabled": true }'
+await busy applied 180
+curl -so /dev/null localhost:9117 || fail "jackett does not answer"
+echo "ok: downloads from a registry that was busy twice"
+request remove '{ "app": "jackett", "enabled": false }'
+await remove applied 180
+
+registry 429 99
+request hopeless '{ "app": "jackett", "enabled": true }'
+for _ in $(seq 30); do ! tried 2 || break; sleep 1; done
+tried 2 || fail "did not try again"
+request other '{ "app": "norish", "enabled": false }'
+await hopeless reverted 5
+grep -q "try again later" <<<"$(status hopeless reason)" || fail "wrong reason: $(status hopeless reason)"
+await other applied 120
+echo "ok: a change to another app does not wait for the next try"
+EOF
+
 box "
 { nix eval --impure --expr '(((builtins.getFlake \"/etc/nixos\").nixosConfigurations.box.extendModules { modules = [ { erf.apps.foo-bar.meta = { name = \"x\"; description = \"x\"; icon = /etc/nixos/flake.nix; port = 1; }; } ]; }).config.system.build.toplevel.drvPath)' || true; } 2>&1 | grep -q \"erf: app id 'foo-bar'\" || { echo 'FAIL: app id with - was accepted'; exit 1; }
 "

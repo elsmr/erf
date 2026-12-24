@@ -3,7 +3,7 @@
 
 import * as fs from "node:fs";
 import { join } from "node:path";
-import { Failed, readJson, run, stepFailed } from "./lib.ts";
+import { Failed, jsonFiles, readJson, REQUESTS, run, stepFailed, wait } from "./lib.ts";
 
 /** An app, as in /etc/erf/apply.json. */
 export type App = {
@@ -30,6 +30,8 @@ export const TROUBLE = "something went wrong on the box; try again, or ask the p
 const NO_DOWNLOAD = "couldn't download the app";
 // Apart from the start of an app: a slow connection must not make an app impossible to install.
 const DOWNLOAD_TIMEOUT = 3600;
+// Seconds before each next try when a registry gets too many requests. Docker's own tries are milliseconds apart.
+const RETRY_WAITS = [5, 15, 40];
 // An engine that hangs must not hold up every other change.
 const TIMEOUT = 120;
 
@@ -71,10 +73,23 @@ function signIn({ registry, username, passwordFile }: NonNullable<App["login"]>)
   return { auths: { [server]: { auth } } };
 }
 
-const downloadFailed = ({ login }: App, log: string) =>
-  login && /incorrect username or password|unauthorized|access to the resource is denied|forbidden|no basic auth/i.test(log)
+const isBusy = (log: string) => /too ?many ?requests/i.test(log);
+
+function downloadFailed({ login }: App, log: string) {
+  if (isBusy(log)) return new Failed("too many downloads at the moment; try again later", log);
+  return login && /incorrect username or password|unauthorized|access to the resource is denied|forbidden|no basic auth/i.test(log)
     ? new Failed("the sign-in to download this app no longer works; ask the person who set up the box", log)
     : stepFailed(NO_DOWNLOAD, log);
+}
+
+async function pull(app: App, { image, platform }: Image, config: string, [seconds, ...later] = RETRY_WAITS): ReturnType<typeof docker> {
+  const args = ["pull", "--quiet", ...(platform ? ["--platform", platform] : []), image];
+  const result = await docker(app, args, config, DOWNLOAD_TIMEOUT);
+  if (result.ok || !isBusy(result.log) || seconds === undefined) return result;
+  // erf-apply does one thing at a time, so what people ask for in the meantime ends the waiting, and with it this download.
+  const waited = await wait(async () => (jsonFiles(REQUESTS).length > 0 ? null : "nothing asked"), seconds);
+  return waited ? pull(app, { image, platform }, config, later) : result;
+}
 
 /** Resolves to why it did not work; throws `Failed` when it could not even start. */
 export async function download(app: App): Promise<Failed | null> {
@@ -93,9 +108,8 @@ export async function download(app: App): Promise<Failed | null> {
     fs.chownSync(join(config, "config.json"), 0, app.uid);
     fs.chownSync(config, 0, app.uid);
     await run("nft", "add", ...online, `{ ${app.engineGid} timeout ${missing.length * DOWNLOAD_TIMEOUT}s }`);
-    for (const { image, platform } of missing) {
-      const pull = ["pull", "--quiet", ...(platform ? ["--platform", platform] : []), image];
-      const { ok, log } = await docker(app, pull, config, DOWNLOAD_TIMEOUT);
+    for (const image of missing) {
+      const { ok, log } = await pull(app, image, config);
       if (!ok) return downloadFailed(app, log);
     }
     return null;
