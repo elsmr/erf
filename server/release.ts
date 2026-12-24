@@ -86,17 +86,22 @@ export function openIndex(text: string, seen = 0, { ref, environment }: Signer =
   try {
     fs.writeFileSync(join(dir, "index"), index);
     fs.writeFileSync(join(dir, "bundle"), JSON.stringify(bundle));
-    const signed = cosign(
-      dir,
-      "verify-blob",
-      "--bundle=bundle",
-      `--certificate-identity=${REPO}/.github/workflows/release.yml@${ref}`,
-      "--certificate-oidc-issuer=https://token.actions.githubusercontent.com",
-      "index",
-    );
-    // verify-blob fails the same way without internet; this only fetches the keys.
-    if (!signed && !cosign(dir, "initialize")) throw new Error("can't reach sigstore.dev to check who made this list of versions");
-    if (!signed) throw new Refused("this list of versions was not made by the release workflow");
+    const signed = () =>
+      cosign(
+        dir,
+        "verify-blob",
+        "--bundle=bundle",
+        `--certificate-identity=${REPO}/.github/workflows/release.yml@${ref}`,
+        "--certificate-oidc-issuer=https://token.actions.githubusercontent.com",
+        // The identity names the workflow's file; another repository that calls it would get the same one.
+        `--certificate-github-workflow-repository=${new URL(REPO).pathname.slice(1)}`,
+        "index",
+      );
+    if (!signed()) {
+      // verify-blob fails the same way without internet; this only fetches the keys. It may have been gone for a moment only.
+      if (!cosign(dir, "initialize")) throw new Error("can't reach sigstore.dev to check who made this list of versions");
+      if (!signed()) throw new Refused("this list of versions was not made by the release workflow");
+    }
   } finally {
     fs.rmSync(dir, { recursive: true });
   }

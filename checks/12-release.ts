@@ -101,6 +101,10 @@ if (dir && process.env.ERF_TARGET) {
   const failsWith = (message: RegExp) => (error: Error) => !(error instanceof Refused) && message.test(error.message);
   withEnv({ HTTPS_PROXY: "http://127.0.0.1:1" }, () => assert.throws(() => openIndex(text, 0, signer), failsWith(/can't reach/)));
   withEnv({ PATH: "/var/empty" }, () => assert.throws(() => openIndex(text, 0, signer), failsWith(/did not work/)));
+  const shaky = fs.mkdtempSync(join(tmpdir(), "erf-"));
+  const once = '#!/bin/sh\n[ -e "$0.1" ] || { : > "$0.1"; exit 1; }\nPATH=${PATH#*:} exec cosign "$@"\n';
+  fs.writeFileSync(join(shaky, "cosign"), once, { mode: 0o755 });
+  withEnv({ PATH: `${shaky}:${process.env.PATH}` }, () => assert.deepEqual(openIndex(text, 0, signer), index, "internet that was gone for a moment"));
 
   if (process.env.ERF_SIGNER) {
     assert.throws(() => openIndex(text), Refused, "a box doesn't take a dry run");
