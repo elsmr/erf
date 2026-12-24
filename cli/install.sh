@@ -42,7 +42,8 @@ mountpoint -q /mnt
 next "finding out what to download"
 # The platform's repo is private; the lock file is satisfied by what `erf install` sent.
 nix copy --no-check-sigs --to /mnt "$(cat platform)"
-size=$(nix build --store /mnt --dry-run "$source.toplevel" 2>&1 | sed -n 's/.*, \([0-9.]* .iB\) unpacked.*/\1/p' | head -n 1)
+# Only for the screen; whatever is wrong shows in the next step.
+size=$(nix build --store /mnt --dry-run "$source.toplevel" 2>&1 | sed -n 's/.*, \([0-9.]* .iB\) unpacked.*/\1/p' | head -n 1) || true
 
 next "downloading and building"
 used() { df --output=used -B 1M /mnt | tail -n 1; }
