@@ -94,7 +94,7 @@ outside() {
 BOX
 
 root '
-systemctl restart systemd-timesyncd; systemctl stop "check-*" 2>/dev/null || true; ip netns del erf-out 2>/dev/null || true; ip netns del erf-home 2>/dev/null || true
+systemctl restart systemd-timesyncd; systemctl stop "check-*" erf-help 2>/dev/null || true; ip netns del erf-out 2>/dev/null || true; ip netns del erf-home 2>/dev/null || true
 ! mountpoint -q /mnt/box || umount /mnt/box
 rm -rf helper db.sqlite* *.key /var/lib/erf-help /var/lib/erf/help.json
 [ -e id ] || ssh-keygen -q -t ed25519 -N "" -f id
@@ -295,21 +295,49 @@ proof=; expect 200 "stopping without the password" post admin help/stop
 ok "an Admin starts it with the password and stops it without; everyone sees it"
 
 root '
-as_erf() { runuser -u erf -- "$@" > /dev/null 2>&1; }
-as_erf systemctl --no-ask-password start erf-help.service && ! is_off || fail "the dashboard may not start it"
-for verb in restart try-restart reload-or-restart kill freeze reset-failed; do ! as_erf systemctl --no-ask-password $verb erf-help.service || fail "the dashboard may $verb it"; done
-for what in "start erf-help-ended.service" "start sshd.service" "stop sshd.service" "start erf-apply.service" "stop erf-backup.service" "set-property --runtime erf-help.service RuntimeMaxSec=9d" "enable erf-help.service"; do
-  ! as_erf systemctl --no-ask-password $what || fail "the dashboard may $what"
+as_erf() { runuser -u erf -- "$@" 2>&1; }
+ask() { printf -- "$1\n" | runuser -u ${2:-erf} -- $dir/tools/bin/socat -t 60 - UNIX-CONNECT:/run/erf-help-ask.sock 2>/dev/null; }
+# Systemd itself refuses a transient unit only because the real one has a file. For help, polkit has to refuse it first.
+transient() {
+  local how unit out
+  for how in "" "--property=User=root" "--slice=system.slice" "--no-block --job-mode=replace" "--on-active=1s"; do
+    ! out=$(as_erf systemd-run --no-ask-password --unit=erf-help.service $how touch $dir/ran) && grep -q "Access denied" <<<"$out" || fail "the dashboard may run anything as erf-help, $1, $how: $out"
+    ! as_erf systemd-run --no-ask-password --unit=erf-backup.service $how touch $dir/ran > /dev/null || fail "the dashboard may run anything as erf-backup, $how"
+  done
+  for unit in erf-help erf-backup; do
+    ! as_erf varlinkctl call /run/systemd/io.systemd.Manager io.systemd.Unit.StartTransient "{\"context\":{\"ID\":\"$unit.service\",\"Service\":{\"ExecStart\":[{\"path\":\"$dir/tools/bin/touch\",\"arguments\":[\"touch\",\"$dir/ran\"]}]}}}" > /dev/null || fail "the dashboard may run anything as $unit over Varlink"
+  done
+  ! as_erf systemd-run --no-ask-password --scope touch $dir/ran > /dev/null && ! as_erf systemd-run --no-ask-password true > /dev/null || fail "the dashboard may run anything"
+  sleep 2; [ ! -e $dir/ran ] || fail "the dashboard ran something as root, $1"
+}
+rm -f ran; transient "while it is off"
+[ "$(ask start)" = done ] && ! is_off || fail "the dashboard may not start it"
+transient "while it is on"
+pid=$(systemctl show -P MainPID erf-help)
+for who in nobody erf-help; do [ -z "$(ask stop $who)" ] || fail "$who may stop it"; done
+for what in restart "stop erf-help" "stopp" "start sshd.service" "\nstop" "-H x" ""; do [ -z "$(ask "$what")" ] || fail "takes: $what"; done
+for verb in start stop restart try-restart reload-or-restart kill freeze reset-failed "set-property --runtime" enable "mask --runtime" "link --runtime"; do
+  ! as_erf systemctl --no-ask-password $verb erf-help.service $([[ $verb != set-property* ]] || echo RuntimeMaxSec=9d) > /dev/null || fail "the dashboard may $verb it"
 done
-! as_erf systemd-run --no-ask-password true || fail "the dashboard may run anything"
-! as_erf sh -c "echo [] > /var/lib/erf/help.json" && ! as_erf rm -f /var/lib/erf/help.json || fail "the dashboard changes how long it was on"
-as_erf systemctl --no-ask-password stop erf-help.service && is_off || fail "the dashboard may not stop it"
+! as_erf systemctl --no-ask-password edit --runtime --stdin erf-help.service <<<"[Service]" > /dev/null || fail "the dashboard may edit it"
+for what in "start erf-help-ended.service" "start erf-help-ask@x.service" "start sshd.service" "stop sshd.service" "start erf-apply.service" "stop erf-backup.service"; do
+  ! as_erf systemctl --no-ask-password $what > /dev/null || fail "the dashboard may $what"
+done
+[ "$(systemctl show -P MainPID erf-help)" = "$pid" ] && [ -z "$(systemctl show -P DropInPaths erf-help)" ] || fail "one of those did something"
+! as_erf sh -c "echo [] > /var/lib/erf/help.json" > /dev/null && ! as_erf rm -f /var/lib/erf/help.json > /dev/null || fail "the dashboard changes how long it was on"
+[ "$(ask stop)" = done ] && is_off || fail "the dashboard may not stop it"
 jq -e "last | .seconds < 1200" /var/lib/erf/help.json > /dev/null || fail "a few minutes count as a day: $(cat /var/lib/erf/help.json)"
+
+# When it cannot be written down.
+rm /var/lib/erf/help.json; mkdir /var/lib/erf/help.json
+out=$(ask start); sleep 1
+[ -z "$out" ] && is_off || fail "on without counting it, or says that it is"
+rmdir /var/lib/erf/help.json
 
 # Two days and a bit, of the last seven.
 day=86400 now=$(date +%s)
 echo "[{\"start\":$((now - 6 * day)),\"seconds\":$day},{\"start\":$((now - 3 * day)),\"seconds\":$day},{\"start\":$((now - day)),\"seconds\":600}]" > /var/lib/erf/help.json
-as_erf systemctl --no-ask-password start erf-help.service || true
+ask start > /dev/null
 is_off || fail "on again after more than two days of it"
 [ -z "$(systemctl --failed --plain --no-legend)" ] || fail "a refused start counts as broken"
 ! out=$(erf-help start 2>&1) && grep -q "last 7 days" <<<"$out" && is_off || fail "erf-help starts it all the same: $out"
@@ -317,7 +345,7 @@ code=$(curl -s -o body -w "%{http_code}" --unix-socket /run/erf-dashboard/admin.
 [ "$code $(jq -r .code body)" = "409 help-used-up" ] || fail "the page does not say that: $code $(cat body)"
 rm /var/lib/erf/help.json
 '
-ok "the dashboard can ask root for start and stop only, and not for more than three days in seven"
+ok "the dashboard can ask root for start and stop only, runs nothing as root, and not for more than three days in seven"
 
 # --- how it ends ---
 

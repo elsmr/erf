@@ -154,7 +154,7 @@ in
 
     # Their names only, for the page where people ask for help.
     environment.etc."erf/help-keys.json".text = builtins.toJSON (
-      map (key: lib.last (builtins.match "(.* )?[a-z0-9@.-]+ AAAA[^ ]* *(.*)" key)) (
+      map (key: lib.last (builtins.match "(.* )?[a-z0-9@.-]+ +AAAA[^ ]* *(.*)" key)) (
         lib.filter (key: builtins.match ".* AAAA.*" key != null) (
           lib.concatMap (
             { openssh, ... }:
@@ -165,14 +165,34 @@ in
       )
     );
 
-    # The dashboard asks for someone's password before a start; how often there can be one is up to the unit.
-    security.polkit.extraConfig = ''
-      polkit.addRule(function(action, subject) {
-        if (action.id == "org.freedesktop.systemd1.manage-units" && subject.isInGroup("erf")
-          && action.lookup("unit") == "erf-help.service" && /^(start|stop)$/.test(action.lookup("verb")))
-          return polkit.Result.YES;
-      });
-    '';
+    # For the dashboard, which asks for someone's password before a start; how often there can be one is up to the unit.
+    # Not a polkit rule: that would also let it run anything as root, in a transient unit with this name, if the unit's
+    # own file is ever missing.
+    systemd.sockets.erf-help-ask = {
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = "/run/erf-help-ask.sock";
+        SocketUser = "erf";
+        SocketMode = "0600";
+        Accept = true;
+        MaxConnections = 4;
+      };
+    };
+    systemd.services."erf-help-ask@" = {
+      description = "Start or stop help from outside";
+      restartIfChanged = false;
+      script = ''
+        IFS= read -r -t 10 -n 6 asked || exit 0
+        case "$asked" in
+          start | stop) if systemctl "$asked" erf-help.service; then echo done; fi ;;
+        esac
+      '';
+      serviceConfig = {
+        StandardInput = "socket";
+        StandardOutput = "socket";
+        StandardError = "journal";
+      };
+    };
 
     # Nothing wants it, so it is off after every start of the box. No Restart, and not restarted by an update either:
     # each start would begin a new day.

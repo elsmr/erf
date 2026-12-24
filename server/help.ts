@@ -1,8 +1,10 @@
 // Help from outside, see modules/help.nix. As root, before and after it is on: `help.ts begin <seconds>` decides whether it
 // may start, whoever asked for it, and `help.ts end` writes down how long it was on. The dashboard only reads.
 import * as fs from "node:fs";
+import { connect } from "node:net";
 import { uptime } from "node:os";
-import { exec, readJson, write } from "./lib.ts";
+import { text } from "node:stream/consumers";
+import { readJson, write } from "./lib.ts";
 import type { BoxInfo, HelpInfo } from "./request.ts";
 
 const USES = "/var/lib/erf/help.json";
@@ -28,6 +30,10 @@ function readIfThere<T>(path: string): T | null {
 /** Also none from a clock that was far ahead. */
 const recent = (uses: Use[], now: number) => uses.filter(({ start }) => Math.abs(now - start) < 7 * DAY);
 
+/** After a power cut nothing wrote down how long it was on: until the box started again, at most. */
+export const cutShort = (uses: Use[], bootedAt: number) =>
+  uses.map((use) => (use.start < bootedAt ? { ...use, seconds: Math.min(use.seconds, Math.max(SHORTEST, bootedAt - use.start)) } : use));
+
 /**
  * From when it may start: not after more than two days of the last seven, so three at most. Or whoever broke into the
  * dashboard could keep it on for good. Nothing on the box can stop someone who is in over SSH: they are root.
@@ -40,11 +46,14 @@ export function mayStartAt(uses: Use[], now: number) {
 }
 
 const now = () => Math.floor(Date.now() / 1000);
+const usesUntilNow = () => cutShort(readIfThere<Use[]>(USES) ?? [], now() - Math.floor(uptime()));
+
+class TooMuch extends Error {}
 
 function begin(seconds: number) {
-  const uses = readIfThere<Use[]>(USES) ?? [];
+  const uses = usesUntilNow();
   const from = mayStartAt(uses, now());
-  if (from > now()) throw new Error(`it was on for more than 2 of the last 7 days; it can start again from ${new Date(from * 1000).toString()}`);
+  if (from > now()) throw new TooMuch(`it was on for more than 2 of the last 7 days; it can start again from ${new Date(from * 1000).toString()}`);
   write(USES, [...recent(uses, now()), { start: now(), seconds: Math.max(SHORTEST, seconds) }]);
   write(CURRENT, { started: uptime(), seconds } satisfies Current);
 }
@@ -68,7 +77,7 @@ export function helpNow(): NonNullable<BoxInfo["help"]> | null {
 }
 
 export function helpInfo(): HelpInfo {
-  const from = mayStartAt(readIfThere<Use[]>(USES) ?? [], now());
+  const from = mayStartAt(usesUntilNow(), now());
   return {
     // Only its name can be seen: what is in there is for its own user.
     isPrepared: fs.existsSync("/var/lib/erf-help"),
@@ -77,7 +86,12 @@ export function helpInfo(): HelpInfo {
   };
 }
 
-export const switchHelp = (verb: "start" | "stop") => exec("systemctl", ["--no-ask-password", verb, "erf-help.service"]);
+/** Also resolves when it may not start yet, as after `mayStartAt`. */
+export async function switchHelp(asked: "start" | "stop") {
+  const socket = connect("/run/erf-help-ask.sock");
+  socket.write(`${asked}\n`);
+  if ((await text(socket)).trim() !== "done") throw new Error(`help from outside: could not ${asked}`);
+}
 
 // Not import.meta.main: this is also in the dashboard's one file.
 try {
@@ -85,5 +99,6 @@ try {
   if (process.argv[2] === "end") end();
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
+  // For ExecCondition: 1 is "no", 255 is a failure, which whoever asked gets to hear.
+  process.exit(error instanceof TooMuch ? 1 : 255);
 }
