@@ -53,7 +53,7 @@ import {
   type Permission,
 } from "./request.ts";
 
-type App = Pick<AppInfo, "name" | "description" | "icon" | "port" | "path" | "enabled" | "running"> & {
+type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "enabled" | "running"> & {
   target: string;
   slice: string;
   uid: number;
@@ -202,6 +202,7 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
       name: app.name,
       description: app.description,
       icon: app.icon,
+      isOwn: app.isOwn,
       port: app.port,
       path: app.path,
       enabled: app.enabled,

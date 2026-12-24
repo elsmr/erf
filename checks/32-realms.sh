@@ -39,11 +39,13 @@ platform() {
   settled; nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: $1" || true
   nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "switch: $1"; }
 }
-# app <id> <port> <attributes of default.nix> < compose.yml
+# app <id> <port> <more for app.json> < compose.yml
 app() {
   mkdir -p $src/apps/$1; cat > $src/apps/$1/compose.yml; cp $src/apps/jackett/icon.png $src/apps/$1/
-  echo "{ meta = { name = \"$1\"; description = \"\"; icon = ./icon.png; port = $2; }; startTimeout = 60; $3 }" > $src/apps/$1/default.nix
+  echo "{ \"meta\": { \"name\": \"$1\", \"description\": \"\", \"port\": $2 }, \"startTimeout\": 60 $3 }" > $src/apps/$1/app.json
 }
+# alter <jq filter>: the app.json of checka
+alter() { jq "$1" $src/apps/checka/app.json > /tmp/altered.json; cp /tmp/altered.json $src/apps/checka/app.json; }
 '
 box() { on_box bash -c "$lib$(cat)"; }
 wants() { [[ " $sections " == *" $1 "* ]]; }
@@ -69,7 +71,7 @@ cleanup
 
 box <<'EOF'
 # On a compose network, may talk to nobody. Busybox does not stop when asked to.
-app checka 9991 'limits.memory = "300M"; secrets.TOKEN = "hex";' <<YML
+app checka 9991 ', "limits": { "memory": "300M" }, "secrets": { "TOKEN": "hex" }' <<YML
 name: checka
 services:
   web:
@@ -90,7 +92,7 @@ services:
     command: ["sh", "-c", "until [ -e /tmp/go ]; do sleep 0.2; done; rm /tmp/go; exec tail /dev/zero"]
 YML
 # On the box's network, may talk to nobody either.
-app checkb 9992 'hostNetwork = true;' <<YML
+app checkb 9992 ', "hostNetwork": true' <<YML
 name: checkb
 services:
   web:
@@ -100,11 +102,11 @@ services:
     network_mode: host
     command: ["httpd", "-f", "-p", "9992", "-h", "/etc"]
 YML
-app checkn 9993 'egress = {
-  internet = { mode = "listed"; names = [ "example.com" ]; };
-  lan = { mode = "listed"; devices = [ { id = "10.66.0.2"; } ]; };
-  apps = [ "checka" ];
-};' <<YML
+app checkn 9993 ', "egress": {
+  "internet": { "mode": "listed", "names": ["example.com"] },
+  "lan": { "mode": "listed", "devices": [{ "id": "10.66.0.2" }] },
+  "apps": ["checka"]
+}' <<YML
 name: checkn
 services:
   web:
@@ -112,6 +114,11 @@ services:
     restart: unless-stopped
     command: ["httpd", "-f", "-p", "9993", "-h", "/etc"]
     ports: ["9993:9993"]
+YML
+# Only its rules are tried, so it is not installed.
+app checkhome 9996 ', "egress": { "internet": { "mode": "open" }, "lan": { "mode": "all" }, "apps": ["jackett"] }' <<YML
+name: checkhome
+services: { web: { image: "$(image busybox)" } }
 YML
 app checkcut 9994 "" <<YML
 name: checkcut
@@ -201,18 +208,18 @@ connects checkn 10.66.0.2:80 || fail "an app does not reach a device it may use"
 ! d jackett exec jackett-jackett-1 curl -s -m 5 -o /dev/null http://203.0.113.2/ || fail "the internet includes a home network with unusual addresses"
 ! d jackett exec jackett-jackett-1 curl -s -m 5 -o /dev/null http://$me/ || fail "the internet includes the box"
 d jackett exec jackett-jackett-1 curl -s -m 10 -o /dev/null http://example.org/ || fail "jackett does not reach the internet"
-# The home network is not the box itself, which is on it. As skoop, which may use all of it.
+# The home network is not the box itself, which is on it. As checkhome, which may use all of it.
 as() { setpriv --reuid $(id -u erf-$1) --regid $(id -g erf-$1) --clear-groups bash -c "$2" 2>/dev/null; }
 opens() { as $1 "timeout 3 bash -c '</dev/tcp/$2/$3'"; }
-opens skoop 10.66.0.2 80 && opens skoop fd66::2 81 || fail "skoop does not reach the home network"
-opens skoop $me 9117 || fail "skoop does not reach jackett"
+opens checkhome 10.66.0.2 80 && opens checkhome fd66::2 81 || fail "checkhome does not reach the home network"
+opens checkhome $me 9117 || fail "checkhome does not reach jackett"
 linklocal=$(ip -6 -br addr show dev checklan scope link | grep -om1 'fe80[^/ ]*' | head -n 1)%checklan
 for host in $me 127.0.0.1 10.66.0.1 203.0.113.1 ::1 fd66::1 $linklocal; do
-  for port in 80 22 9991 5999; do ! opens skoop $host $port || fail "an app with the home network reaches the box on $host, port $port"; done
+  for port in 80 22 9991 5999; do ! opens checkhome $host $port || fail "an app with the home network reaches the box on $host, port $port"; done
 done
 # Nor do others get to shout there.
 for group in 224.0.0.251/5353 239.255.255.250/1900; do
-  as skoop "echo x > /dev/udp/$group" || fail "control: skoop can't send to $group"
+  as checkhome "echo x > /dev/udp/$group" || fail "control: checkhome can't send to $group"
   ! as checkb "echo x > /dev/udp/$group" || fail "an app without the home network sends to $group"
 done
 nft add element inet erf $(names checkn) '{ 239.255.255.250 }'
@@ -460,7 +467,7 @@ ok "a version that wants too much: only that app is off, until a next version"
 
 # However long it may take to start: once Docker says that it is not healthy, it is over.
 sed 's|"wget", .*\]|"false"]|' /tmp/yml > $yml
-sed -i 's/startTimeout = 60/startTimeout = 600/' $src/apps/checka/default.nix
+alter '.startTimeout = 600'
 start=$(date +%s); update reverted; reason "checka: the app keeps crashing"
 same
 unhealthy=$(grep -m 1 "is unhealthy" < <(journalctl -u erf-app-checka --since "@$start" -o short-unix --no-pager) | cut -d. -f1)
@@ -470,8 +477,8 @@ echo "a version that never gets healthy: undone, and the old one healthy again, 
 ok "a version that never gets healthy: undone at once"
 
 # Rules that do not load: systemd goes on with the old ones and calls that active.
-cp /tmp/yml $yml; cp $src/apps/checka/default.nix /tmp/default.nix
-sed -i 's/startTimeout/egress.internet.mode = "open"; &/' $src/apps/checka/default.nix
+cp /tmp/yml $yml; cp $src/apps/checka/app.json /tmp/app.json
+alter '.egress.internet.mode = "open"'
 mkdir -p /run/systemd/system/erf-egress.service.d
 printf '[Service]\nExecReload=\nExecReload=/run/current-system/sw/bin/false\n' > /run/systemd/system/erf-egress.service.d/x.conf; systemctl daemon-reload
 touch /var/lib/erf/update
@@ -479,13 +486,13 @@ until grep -q '"undoing"' /var/lib/erf/inflight.json 2>/dev/null; do sleep 0.5; 
 rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
 settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted
 reason "the rules for what apps can reach do not load"
-same; cp /tmp/default.nix $src/apps/checka/default.nix
+same; cp /tmp/app.json $src/apps/checka/app.json
 ok "rules that don't load: undone"
 
 # Undoing that can't load the old rules at first: done is only when it did, or the app keeps what the new version gave it.
 isOpen() { nft list chain inet erf app_checka | grep -qE '^\s*jump internet'; }
 sed 's|"wget", .*\]|"false"]|' /tmp/yml > $yml
-sed -i 's/startTimeout/egress.internet.mode = "open"; &/' $src/apps/checka/default.nix
+alter '.egress.internet.mode = "open"'
 touch /var/lib/erf/update
 until isOpen; do sleep 0.1; done
 mkdir -p /run/systemd/system/erf-egress.service.d
@@ -495,7 +502,7 @@ isOpen || fail "control: the old rules loaded, so this proves nothing"
 rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
 settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted
 same; ! isOpen || fail "undone, but the rules are still those of the new version"
-cp /tmp/default.nix $src/apps/checka/default.nix
+cp /tmp/app.json $src/apps/checka/app.json
 ok "an undo is only done with the old rules"
 
 cp /tmp/yml $yml; update applied

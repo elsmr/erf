@@ -109,8 +109,8 @@ services:
     environment: { TOKEN: "\${TOKEN}" }
     command: ["sh", "-c", "httpd -p 9990 -h /etc; n=0; while :; do n=\$\$((n + 1)); for to in a b; do echo \$\$n > /files/.x; mv /files/.x /files/\$\$to; done; sleep 0.01; done"]
 YML
-echo '{ meta = { name = "checkbak"; description = ""; icon = ./icon.png; port = 9990; }; secrets.TOKEN = "hex";
-  backup."files/big".policy = "optional"; }' > /var/lib/erf-src/apps/checkbak/default.nix
+echo '{ "meta": { "name": "checkbak", "description": "", "port": 9990 }, "secrets": { "TOKEN": "hex" },
+  "backup": { "files/big": { "policy": "optional" } } }' > /var/lib/erf-src/apps/checkbak/app.json
 nix flake update erf --flake /etc/nixos 2>/dev/null
 jq '.apps = { jackett: { enabled: true }, checkbak: { enabled: true } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git add -A; git commit -qm "box: check 24"

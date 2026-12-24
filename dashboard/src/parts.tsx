@@ -59,7 +59,7 @@ export function Rows({ children }: { children: React.ReactNode }) {
   return <ul className="divide-y border-y">{children}</ul>
 }
 
-export function AppIcon({ src, isOff, className }: { src: string; isOff?: boolean; className?: string }) {
+export function AppIcon({ src, isOff, className }: { src?: string; isOff?: boolean; className?: string }) {
   return (
     <img
       src={src}

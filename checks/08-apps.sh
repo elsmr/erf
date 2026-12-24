@@ -123,6 +123,6 @@ echo "ok: a change to another app does not wait for the next try"
 EOF
 
 box "
-{ nix eval --impure --expr '(((builtins.getFlake \"/etc/nixos\").nixosConfigurations.box.extendModules { modules = [ { erf.apps.foo-bar.meta = { name = \"x\"; description = \"x\"; icon = /etc/nixos/flake.nix; port = 1; }; } ]; }).config.system.build.toplevel.drvPath)' || true; } 2>&1 | grep -q \"erf: app id 'foo-bar'\" || { echo 'FAIL: app id with - was accepted'; exit 1; }
+{ nix eval --impure --expr '(((builtins.getFlake \"/etc/nixos\").nixosConfigurations.box.extendModules { modules = [ { erf.apps.foo-bar.meta = { name = \"x\"; description = \"x\"; port = 1; }; } ]; }).config.system.build.toplevel.drvPath)' || true; } 2>&1 | grep -q \"erf: app id 'foo-bar'\" || { echo 'FAIL: app id with - was accepted'; exit 1; }
 "
 echo PASS

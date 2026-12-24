@@ -15,6 +15,7 @@ in
       (box + "/host.nix")
       {
         erf.stateFile = box + "/state.json";
+        erf.ownApps = box + "/apps";
         # What is in the machine: drivers, firmware, its architecture. `erf install` makes it.
         hardware.facter.reportPath = lib.mkIf (builtins.pathExists facter) facter;
       }

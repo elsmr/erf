@@ -1,4 +1,5 @@
 name: norish
+# Recipes come from any website: so app.json lets it reach the whole internet.
 services:
   norish:
     image: norishapp/norish:latest@sha256:ad4fe4dce32c028353563adcdf1933814bada0596d5cbde7c01bae1466497d8c

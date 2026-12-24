@@ -11,10 +11,10 @@ box() { on_box bash -c "set -euo pipefail; $realm_lib$(cat)"; }
 
 box <<'EOF'
 src=$(mktemp -d); trap "rm -rf $src" EXIT
-# expect <message|ok> <state.json apps> [sed expression for jackett's default.nix]
+# expect <message|ok> <state.json apps> [jq filter for jackett's app.json]
 expect() {
   rm -rf $src/erf; cp -r /var/lib/erf-src $src/erf
-  sed -i "${3:-}" $src/erf/apps/jackett/default.nix
+  jq "${3:-.}" /var/lib/erf-src/apps/jackett/app.json > $src/erf/apps/jackett/app.json
   echo "{\"version\":1,\"apps\":$2}" > $src/erf/templates/box/state.json
   out=$(nix eval --raw "path:$src/erf?dir=dev#nixosConfigurations.example.config.system.build.toplevel.drvPath" 2>&1) && out="$out ok"
   grep -qF -- "$1" <<<"$out" || { echo "FAIL: expected \"$1\" for $2 ${3:-}"; tail -n 5 <<<"$out"; exit 1; }
@@ -24,20 +24,24 @@ expect " ok" "$on"
 expect "ignoring unknown app 'gone'" '{"gone":{"enabled":false}}'
 expect " ok" '{"gone":{"enabled":false}}'
 expect "enables unknown app 'gone'" '{"gone":{"enabled":true}}'
-expect "share a uid" "$on" "s/port = 9117/port = 5700/"
-expect "use the same port" "$on" "s/^  meta = /  ports = [ 5700 ]; meta = /"
-expect "use the same port" "$on" "s/^  meta = /  ports = [ 80 ]; meta = /"
-expect "use the same port" "$on" "s/^  meta = /  ports = [ 22 ]; meta = /"
-expect "has uid 62400, outside 31000-59999" "$on" "s/port = 9117/port = 32400/"
-expect "has uid 30080, outside 31000-59999" "$on" "s/port = 9117/port = 80/"
-expect " ok" "$on" "s/port = 9117/port = 32400/; s/^  meta = /  uid = 40000; meta = /"
+both='{"jackett":{"enabled":true},"norish":{"enabled":true}}'
+expect "share a uid" "$on" .meta.port=3000
+expect "use the same port" "$both" ".ports = [3000]"
+# Of one that is not installed.
+expect " ok" "$on" ".ports = [3000]"
+expect "use the same port" "$on" ".ports = [80]"
+expect "use the same port" "$on" ".ports = [22]"
+expect "has uid 62400, outside 31000-49999" "$on" .meta.port=32400
+expect "has uid 30080, outside 31000-49999" "$on" .meta.port=80
+expect " ok" "$on" ".meta.port = 32400 | .uid = 40000"
+expect "nope" "$on" .nope=1
 
-for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do expect "has a secret whose name is not a plain word" "$on" "s/^  meta = /  secrets.\"$name\" = \"hex\"; meta = /"; done
-expect " ok" "$on" "s/^  meta = /  secrets.LDAP_ENV = \"hex\"; meta = /"
+for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do expect "has a secret whose name is not a plain word" "$on" ".secrets[\"$name\"] = \"hex\""; done
+expect " ok" "$on" ".secrets.LDAP_ENV = \"hex\""
 
 # egress <JSON>: chosen on the box
 egress() { echo '{"jackett":{"enabled":true,"egress":'"$1"'}}'; }
-expect " ok" "$(egress '{"internet":{"mode":"listed","names":["example.com"]},"lan":{"mode":"listed","devices":[{"id":"192.168.1.20","name":"TV"}]},"apps":["skoop"]}')"
+expect " ok" "$(egress '{"internet":{"mode":"listed","names":["example.com"]},"lan":{"mode":"listed","devices":[{"id":"192.168.1.20","name":"TV"}]},"apps":["norish"]}')"
 expect "is not of type" "$(egress '{"internet":{"mode":"listed","names":["example.com/#/1.1.1.1"]}}')"
 expect "is not of type" "$(egress '{"lan":{"mode":"listed","devices":[{"id":"0.0.0.0/0"}]}}')"
 expect "is not of type" "$(egress '{"apps":["gone"]}')"

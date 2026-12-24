@@ -73,7 +73,10 @@ let
         ct direction reply ct state established,related accept
         fib daddr type local tcp dport { ${
           lib.concatMapStringsSep ", " toString (
-            [ app.meta.port ] ++ app.ports ++ map (other: apps.${other}.meta.port) app.egress.apps
+            [ app.meta.port ] ++ app.ports ++ map (other: apps.${other}.meta.port) (
+              # The port of one that is not installed can be another app's.
+              lib.filter (other: apps.${other}.enable) app.egress.apps
+            )
           )
         } } accept
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
@@ -270,7 +273,8 @@ in
   config = {
     assertions =
       let
-        ports = lib.concatMap (app: [ app.meta.port ] ++ app.ports) (lib.attrValues apps);
+        # Not all there are: a new one in the catalog must not get in the way of an own app.
+        ports = lib.concatMap (app: lib.optionals app.enable ([ app.meta.port ] ++ app.ports)) (lib.attrValues apps);
       in
       [
         {
@@ -279,10 +283,10 @@ in
         }
       ];
 
-    # Each part that people chose replaces the catalog's as a whole.
+    # Each part that people chose replaces that of app.json as a whole.
     erf.apps = lib.mapAttrs (
       _: chosen: lib.mapAttrs (_: lib.mapAttrs (_: lib.mkForce)) (lib.intersectAttrs { ingress = null; egress = null; } chosen)
-    ) (lib.filterAttrs (id: _: builtins.pathExists (../apps + "/${id}")) cfg.state.apps);
+    ) (lib.intersectAttrs cfg.catalog cfg.state.apps);
 
     networking.firewall.allowedTCPPorts = lib.concatLists (
       lib.mapAttrsToList (_: app: [ app.meta.port ] ++ app.ports) (

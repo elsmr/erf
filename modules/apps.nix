@@ -1,4 +1,5 @@
-# Apps from the catalog (apps/<id>), switched on and off by state.json: what is the same for every app, whatever runs it.
+# Apps from the catalog (apps/<id>) and the box's own, switched on and off by state.json: what is the same for every app,
+# whatever runs it.
 # What runs them is realms.nix. It gives the app
 #   erf-app-<id>.target   the handle: start, stop, restart
 #   erf-app-<id>.service  active only while every part of the app is healthy
@@ -13,10 +14,11 @@ let
   cfg = config.erf;
   inherit (lib) mkOption types;
 
-  catalog = lib.mapAttrs (id: _: import ../apps/${id} // { source = ../apps + "/${id}"; }) (
-    lib.filterAttrs (_: type: type == "directory") (builtins.readDir ../apps)
-  );
-  # The catalog only says what an app starts with: host.nix can change every value, and state.json wins from both.
+  appsIn = import ../lib/apps.nix { inherit lib; };
+  published = appsIn ../apps;
+  own = lib.optionalAttrs (cfg.ownApps != null) (appsIn cfg.ownApps);
+  inherit (cfg) catalog;
+  # app.json only says what an app starts with: host.nix can change every value, and state.json wins from both.
   defaults = lib.mapAttrs (
     _: value: if lib.isAttrs value then lib.mapAttrs (_: lib.mkDefault) value else lib.mkDefault value
   );
@@ -28,7 +30,11 @@ let
         meta = {
           name = mkOption { type = types.str; };
           description = mkOption { type = types.str; };
-          icon = mkOption { type = types.path; };
+          icon = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "A file in its directory.";
+          };
           port = mkOption { type = types.port; };
           path = mkOption {
             type = types.str;
@@ -38,6 +44,12 @@ let
         source = mkOption {
           type = types.path;
           description = "The app's directory, with compose.yml.";
+        };
+        isOwn = mkOption {
+          type = types.bool;
+          readOnly = true;
+          default = own ? ${name};
+          description = "From the box's own repo, not from the catalog.";
         };
         enable = mkOption {
           type = types.bool;
@@ -114,10 +126,24 @@ let
     };
 in
 {
-  options.erf.apps = mkOption {
-    type = types.attrsOf (types.submodule appOptions);
-    default = { };
-    description = "The app catalog; enable/running come from state.json.";
+  options.erf = {
+    ownApps = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = "A folder of apps like the catalog's, in the box's repo.";
+    };
+    catalog = mkOption {
+      type = types.attrsOf types.raw;
+      readOnly = true;
+      # An own app with the id of a published one takes its place: also how a box keeps an old version of that one.
+      default = published // own;
+      description = "What each app starts with.";
+    };
+    apps = mkOption {
+      type = types.attrsOf (types.submodule appOptions);
+      default = { };
+      description = "All apps that the box can have; enable/running come from state.json.";
+    };
   };
 
   config = {
@@ -156,16 +182,22 @@ in
             message = "erf: app id '${id}' must match [a-z0-9]+";
           }
           {
-            # Below: people (1000-29999), nixbld (30001-30032). Above: systemd's dynamic users, nobody.
-            assertion = app.uid >= 31000 && app.uid <= 59999;
-            message = "erf: app '${id}' has uid ${toString app.uid}, outside 31000-59999; set `uid` in its default.nix";
+            # Below: people (1000-29999), nixbld (30001-30032). Above: systemd's dynamic users, nobody. The last part is
+            # for own apps, so that a new one in the catalog never meets them.
+            assertion = app.uid >= 31000 && app.uid <= (if app.isOwn then 59999 else 49999);
+            message = "erf: app '${id}' has uid ${toString app.uid}, outside 31000-${if app.isOwn then "59999" else "49999"}; set `uid` in its app.json";
+          }
+          {
+            # From its port it could be the one of another app, now or after an update, and so own that one's data.
+            assertion = app.isOwn -> own.${id} ? uid;
+            message = "erf: own app '${id}' needs a `uid` in its app.json, from 50000-59999; a copy of a catalog app keeps that one's, 30000 + its port";
           }
         ]) cfg.apps
       )
       ++ [
         {
           assertion = lib.allUnique (lib.mapAttrsToList (_: app: app.uid) cfg.apps);
-          message = "erf: two apps in the catalog share a uid";
+          message = "erf: two apps share a uid";
         }
       ];
 

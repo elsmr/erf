@@ -1,0 +1,8 @@
+{
+  "meta": {
+    "name": "Jackett",
+    "description": "Searches torrent sites for Skoop.",
+    "port": 9117
+  },
+  "egress": { "internet": { "mode": "open" } }
+}

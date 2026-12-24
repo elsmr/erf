@@ -45,7 +45,8 @@ export type Category = "documents" | "food" | "home" | "media" | "money" | "phot
 export type AppInfo = {
   name: string;
   description: string;
-  icon: string;
+  /** Missing for an app without one. */
+  icon?: string;
   /** Where it answers, on whatever name or address the dashboard was opened with. */
   port: number;
   path: string;
