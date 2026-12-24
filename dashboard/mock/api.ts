@@ -621,7 +621,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   if (resource === "password") {
     if (body.current !== PASSWORD) return json({ error: "wrong", code: "wrong-password" }, 403)
     save({ devices: state.devices.filter((device) => device.current || device.person !== me.id) })
-    return json({})
+    return prove()
   }
   const addPerson = ({ name: called, role = "member", expiresAt = null }: NewPerson) => {
     const added = { id: `p${Date.now()}`, name: called, role, expiresAt, isMe: false, hasPassword: false, invite: ago(-24 * 7) }
