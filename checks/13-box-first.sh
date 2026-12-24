@@ -267,6 +267,16 @@ t_no_git_directory_from_the_box() {
   [ ! -e "$dir/.git" ] || no "the box's .git is in the fleet"
   [ -e "$dir/host.nix" ] || no "the fleet's copy is gone"
 }
+t_no_hook_from_the_box() {
+  in_fleet config core.hooksPath hooks
+  mkdir "$BOX/etc/nixos/hooks"
+  for hook in post-index-change post-checkout pre-commit reference-transaction; do
+    printf '#!/bin/sh\necho %s >> "%s/ran"\n' "$hook" "$HOME" > "$BOX/etc/nixos/hooks/$hook"; chmod +x "$BOX/etc/nixos/hooks/$hook"
+  done
+  box_commit; erf pull || no "pull failed"
+  echo x > "$dir/x"; erf deploy || no "deploy failed"
+  [ ! -e "$HOME/ran" ] || no "a hook from the box ran here: $(sort -u "$HOME/ran")"
+}
 t_messages_cannot_redraw_the_screen() {
   echo x > "$BOX/etc/nixos/x"; box_commit "$(printf 'fine\033[2K\033[1A')"
   erf pull || no "pull failed"

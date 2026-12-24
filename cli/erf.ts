@@ -581,7 +581,8 @@ function writtenOut<T>(tree: string, look: (dir: string) => T): T {
   fs.rmSync(scratch, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   try {
-    must("git", ["-C", FLEET, `--work-tree=${dir}`, "read-tree", "--reset", "-u", tree], { env: { ...ENV, GIT_INDEX_FILE: join(scratch, "index") } });
+    // The fleet's hooksPath is relative, so here it would be a directory of the box's.
+    must("git", ["-C", FLEET, "-c", "core.hooksPath=/dev/null", `--work-tree=${dir}`, "read-tree", "--reset", "-u", tree], { env: { ...ENV, GIT_INDEX_FILE: join(scratch, "index") } });
     return look(dir);
   } finally {
     fs.rmSync(scratch, { recursive: true });
