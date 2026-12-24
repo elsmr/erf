@@ -353,7 +353,7 @@ set -e
 mark=$mark
 erf people add \$mark > /dev/null
 echo \$mark > /var/lib/erf/secrets/testbox-backup-\$mark
-printf 'network={\n ssid="%s"\n psk="%s-password"\n}\n' \$mark \$mark >> /etc/wpa_supplicant/imperative.conf
+printf 'network={\n ssid="%s"\n psk="%s-password"\n}\n' \$mark \$mark | tee -a /etc/wpa_supplicant/imperative.conf > /etc/wpa_supplicant/imperative.conf.tmp
 echo \$mark > /var/lib/dhcpcd/wlan0-\$mark.lease
 for home in /root /home/admin; do echo "ssh \$mark" >> \$home/.bash_history; done
 echo \$mark | tee /tmp/\$mark /var/tmp/\$mark /data/apps/jackett/config/\$mark /data/realms/jackett/\$mark > /dev/null
@@ -408,7 +408,12 @@ BOX
 ! echo testbox | erf handover $at > "$out" 2>&1 || fail "handover did not wait for the app to stop, or does not notice a power cut"
 grep -q "run it again" "$out" || fail "wrong reason: $(cat "$out")"
 [ "$(root cat /var/lib/erf/handover)" = started ] || fail "the power cut was not halfway: $(cat "$out")"
+# As if it stopped later, at an app that did not come up, and someone went in to solve that.
+for _ in $(seq 60); do ! root erf people add "$mark-later" > /dev/null 2>&1 || break; sleep 2; done
+root erf people | grep "$mark-later" > /dev/null || fail "nobody came in between the two"
+echo erased | root tee /var/lib/erf/handover > /dev/null
 echo testbox | erf handover $at > "$out"
+grep -q "^Done: testbox" "$out" || fail "does not say that it is done: $(cat "$out")"
 
 found=$(left)
 [ -z "$found" ] || fail "handover left something behind: $found"

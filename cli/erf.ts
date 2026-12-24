@@ -790,7 +790,7 @@ async function undo(box: string, target: Target, direct: boolean, reason: string
 
 // --- handover ---
 
-/** On the box, from before the first thing goes until after the last: "started", then "erased" when only Wi-Fi and logs are left. */
+/** On the box, from before the first thing goes until after the last: "started", then "erased" until Wi-Fi and logs are gone too. */
 const HANDOVER = "/var/lib/erf/handover";
 
 /**
@@ -827,6 +827,7 @@ function prepareEmpty(box: string, target: Target, dir: string, isNew: boolean) 
     box,
     target,
     `mountpoint -q /data || { echo "the data disk is not there" >&2; exit 1; }
+    ! findmnt -rno TARGET | grep -E '^/(data|root|home/admin|var/cache|var/lib/erf)/' >&2 || { echo "these are other disks or shares, and would be erased as well: take them out of host.nix, then erf deploy" >&2; exit 1; }
     ${isNew ? asPulled(dir) : ""}
     cd /var/lib/erf; rm -rf new-repo; git clone -q /etc/nixos new-repo; rm -rf new-repo/.git; cat > new-repo/state.json
     git init -q -b master new-repo; git -C new-repo add -Af
@@ -863,17 +864,20 @@ const erase = (kept: string[]) => `cd /var/lib/erf; system=$(realpath new-system
 /** Last, as the box may be on that Wi-Fi: from here on it is out of reach. The logs name the networks too. */
 const FORGET_WIFI = `trap 'systemctl reboot' EXIT
   systemctl stop erf-wifi wpa_supplicant dhcpcd
-  rm -f /etc/wpa_supplicant/imperative.conf /var/lib/dhcpcd/*.lease*
+  rm -f /etc/wpa_supplicant/imperative.conf* /var/lib/dhcpcd/*.lease*
   rmdir /mnt/backup-* 2>/dev/null || true
-  journalctl --sync; find /var/log -ignore_readdir_race -type f -delete
+  # Of a log that is still open, fstrim would skip the space.
+  journalctl --sync; journalctl --rotate; journalctl --namespace=erf-names --rotate || true
+  find /var/log -ignore_readdir_race -type f -delete
   # On an SSD, what was deleted can be read until this.
   sync; fstrim --all --quiet-unsupported || true
   rm ${HANDOVER}; sync`;
 
 async function handover(box: string, target: Target, direct: boolean) {
   const dir = dirOf(box);
-  const look = onBox(box, target, `cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *) 2>/dev/null | tr '\\t' ' ' || true`);
-  if (!look.ok) stop(`cannot reach ${box}`);
+  const look = onBox(box, target, `! systemctl is-active -q handover || { echo "it is still erasing, and restarts after that" >&2; exit 1; }
+    cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *) 2>/dev/null | tr '\\t' ' ' || true`);
+  if (!look.ok) stop(`cannot start on ${box} now; run this again in a few minutes`);
   const [stage, ...stored] = look.out.split("\n");
   confirm(
     `${stage === "new" ? "" : `The handover of ${box} was interrupted; this goes on with it.\n`}This ERASES from ${box}, for good:
@@ -884,15 +888,14 @@ ${plain(stored.join("\n")) || "(nothing)"}
 - the apps' passwords, the Wi-Fi networks it knows, its history and logs`,
     box,
   );
-  if (stage !== "erased") {
-    if (stage === "new") pull(box, target);
-    const { apps } = prepareEmpty(box, target, dir, stage === "new");
-    // Whether these go as well is still open (ERF-154, question 2). For that, make this [].
-    const kept = Object.values(apps).flatMap(({ login }) => (login ? [login.passwordFile] : []));
-    console.log("Erasing");
-    await untilRestarted(box, target, erase(kept));
-    if (onBox(box, target, `cat ${HANDOVER}`).out !== "erased") stop(`${box} was interrupted while erasing; run it again`);
-  }
+  // Also when it says "erased": since then someone may have signed in, or used an app.
+  if (stage === "new") pull(box, target);
+  const { apps } = prepareEmpty(box, target, dir, stage === "new");
+  // Whether these go as well is still open (ERF-154, question 2). For that, make this [].
+  const kept = Object.values(apps).flatMap(({ login }) => (login ? [login.passwordFile] : []));
+  console.log("Erasing");
+  await untilRestarted(box, target, erase(kept));
+  if (onBox(box, target, `cat ${HANDOVER}`).out !== "erased") stop(`${box} was interrupted while erasing; run it again`);
 
   // Older systems have the backup places in them. Now, as the one that the box started with can't be removed.
   if (!onBox(box, target, "nix-collect-garbage -d > /dev/null 2>&1").ok) stop(`could not remove the older systems of ${box}; run it again`);
@@ -902,8 +905,13 @@ ${plain(stored.join("\n")) || "(nothing)"}
     commitFleet(`${box}: starts again`, dir);
   }
   pull(box, target, "handed over");
-  console.log("Erased. Its apps are downloaded again, which can take a while");
-  await check(box, target, direct, 30 * 60);
+  console.log("Erased, but for its Wi-Fi networks and logs. Its apps are downloaded again, which can take a while");
+  const found = await problem(box, target, direct, 30 * 60);
+  if (found) {
+    stop(`${box}: ${found}
+The handover is not done: ${box} still has its Wi-Fi networks and logs. Solve this first, for example by removing that app in the
+dashboard (erf claim ${box}), then run it again. That erases everything once more, also whoever signed in meanwhile`);
+  }
 
   const code = onBox(box, target, "erf claim-code 720");
   const more = onBox(box, target, `cat /var/lib/erf/setup-code
@@ -922,16 +930,21 @@ ${stickerOf(box, setupCode!)}
 They still have to choose where its backups go: until then there are none. And without a cable, its Wi-Fi.
 
 Still on the box:
-- your SSH key, from host.nix: you can get in${signIns.map((file) => `\n- ${file}, to download that app: whoever has the box can read it`).join("")}
+- your SSH key, from host.nix: you can get in, and the new people should know that
+- its name, which apps it has, and the rest of host.nix. Services you added there keep what they stored, such as a VPN's
+  sign-in: take those out first${signIns.map((file) => `\n- ${file}, to download that app: whoever has the box can read it`).join("")}
 If one of its backup places was a disk, take that out: the backups on it are not erased.
+With special tools, some of what was erased may still be read from the disk. If that matters, put in a new one.
 `));
   if (network === "wifi") {
     console.log(`Last, it forgets its Wi-Fi, so ${box} goes off this network now. If it is still there after 5 minutes, run this again`);
     return untilRestarted(box, target, FORGET_WIFI, false);
   }
+  console.log("Last, it forgets its Wi-Fi networks and logs. Leave it on until this says that it is done");
   await untilRestarted(box, target, FORGET_WIFI);
-  if (onBox(box, target, `test ! -e ${HANDOVER}`).ok) return check(box, target, direct, 300);
-  stop(`${box} did not forget its Wi-Fi and logs; run it again`);
+  if (!onBox(box, target, `test ! -e ${HANDOVER}`).ok) stop(`${box} did not forget its Wi-Fi and logs; run it again`);
+  await check(box, target, direct, 300);
+  console.log(`Done: ${box} can go to its new people`);
 }
 
 function claim(box: string, target: Target) {
