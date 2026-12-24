@@ -20,7 +20,7 @@ for one; do case $one in --follow) follow=1;; --after-cursor=*) after=\${one#*=}
 [ -z "$follow" ] || [ ! -e ${dir}/late ] || sleep 3
 [ -z "$follow" ] || [ ! -e ${dir}/half ] || { rm ${dir}/half; tail -n 1 ${journal}; sleep 0.5; printf '{"__CURS'; exit 1; }
 [ -z "$follow" ] || exec tail -n 1 -f ${journal}
-if [ -n "$after" ]; then tail -n +$((after + 1)) ${journal} | head -n 200; else tail -n 202 ${journal} | tail -r; fi
+if [ -n "$after" ]; then tail -n +$((after + 1)) ${journal} | head -n 200; else tail -n 202 ${journal} | awk '{ all[NR] = $0 } END { for (i = NR; i > 0; i--) print all[i] }'; fi
 `,
   { mode: 0o755 },
 );
