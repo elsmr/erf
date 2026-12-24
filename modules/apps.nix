@@ -8,6 +8,7 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -15,9 +16,18 @@ let
   inherit (lib) mkOption types;
 
   inherit (import ../lib/app-file.nix { inherit lib; }) fields;
-  appsIn = import ../lib/apps.nix { inherit lib; };
-  published = appsIn ../apps;
-  own = lib.optionalAttrs (cfg.ownApps != null) (appsIn cfg.ownApps);
+  published = import ../lib/apps.nix { inherit lib; } ../apps;
+  inOwnRepo = lib.optionalAttrs (cfg.ownApps != null) (
+    import ../lib/apps.nix {
+      inherit lib;
+      mayBreak = true;
+    } cfg.ownApps
+  );
+  broken = lib.filterAttrs (_: app: app.isBroken or false) inOwnRepo;
+  # Not with a uid of ours: NixOS never changes that of a user, so it would keep it when the file is right again.
+  leftOut = lib.filterAttrs (_: app: !(app ? uid)) broken;
+  own = removeAttrs inOwnRepo (lib.attrNames leftOut);
+  mistake = "there is a mistake in its app.toml, or it is made for another version";
   ownUids = lib.mapAttrsToList (_: app: app.uid or null) own;
   inherit (cfg) catalog;
   # app.toml only says what an app starts with: host.nix can change every value, and state.json wins from both.
@@ -44,6 +54,17 @@ let
           readOnly = true;
           default = own ? ${name};
           description = "From the box's own repo, not from the catalog.";
+        };
+        isBroken = mkOption {
+          type = types.bool;
+          internal = true;
+          default = false;
+          description = "Its app.toml has a mistake: it stays off, with its data, and most of these options are not what the file says.";
+        };
+        # Made in realms.nix. As with a compose.yml that is refused: nothing of the app runs, and the dashboard says why.
+        compose = mkOption {
+          apply =
+            made: if config.isBroken then pkgs.writeTextDir "refused" "${name} can't run: ${mistake}" else made;
         };
         enable = mkOption {
           type = types.bool;
@@ -102,11 +123,12 @@ in
       type = types.attrsOf types.raw;
       readOnly = true;
       # An own app with the id of a published one takes its place: also how a box keeps an old version of that one.
+      # Also when it is left out, or the published one would run on its data.
       # One that isn't installed makes way for an own app with its uid, or a new one in the catalog would stop the update.
       default =
         lib.filterAttrs (
           id: app: cfg.state.apps.${id}.enabled or false || !lib.elem (app.uid or (30000 + app.port)) ownUids
-        ) published
+        ) (removeAttrs published (lib.attrNames leftOut))
         // own;
       description = "What each app starts with.";
     };
@@ -142,7 +164,7 @@ in
 
     assertions =
       lib.mapAttrsToList (id: app: {
-        assertion = catalog ? ${id} || !(app.enabled or false);
+        assertion = catalog ? ${id} || leftOut ? ${id} || !(app.enabled or false);
         message = "erf: state.json enables unknown app '${id}'";
       }) cfg.state.apps
       ++ lib.concatLists (
@@ -180,13 +202,15 @@ in
       ];
 
     # Not an assertion: a platform update that drops an app must not break boxes that once had it.
-    warnings = lib.concatLists (
-      lib.mapAttrsToList (
-        id: app:
-        lib.optional (
-          !(catalog ? ${id}) && !(app.enabled or false)
-        ) "erf: ignoring unknown app '${id}' in state.json"
-      ) cfg.state.apps
-    );
+    warnings =
+      lib.concatLists (
+        lib.mapAttrsToList (
+          id: app:
+          lib.optional (
+            !(catalog ? ${id}) && !(app.enabled or false)
+          ) "erf: ignoring unknown app '${id}' in state.json"
+        ) cfg.state.apps
+      )
+      ++ lib.mapAttrsToList (id: _: "erf: app '${id}' is off: ${mistake}") broken;
   };
 }

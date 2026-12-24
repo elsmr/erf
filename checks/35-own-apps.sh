@@ -68,6 +68,33 @@ before="$(running) $(started)"
 curl -sf -o /dev/null localhost:3000/hostname && [ "$(started)" = "${before##* }" ] || fail "installing another one on its port took it down"
 ok "not in the way of others, nor they of it"
 
+# A mistake in one app's file: that one goes off, and nothing else notices.
+lock() { git rev-parse HEAD:flake.lock; }
+refusal() { jq -r .reason /var/lib/erf/apply/refused-checkown.json; }
+back() { for _ in $(seq 60); do ! curl -sf -o /dev/null localhost:3000/hostname || break; sleep 1; done; [ "$(app checkown .healthy)" = true ] && [ "$(d checkown exec checkown-web-1 cat /files/x)" = kept ] || fail "not back as it was: $1"; }
+d checkown exec checkown-web-1 sh -c "echo kept > /files/x"; images=$(d checkown image ls -q)
+own checkrival $'uid = 50002\nname = "Rival"' 3001; platform "the rival on its own port"
+own checkown $'uid = 50001\nname = "Own"\ncolor = "red"' 3000; git add -A; git commit -qm "box: a mistake"
+[ "$(change checkrival '"enabled": true')" = applied ] && curl -sf -o /dev/null localhost:3001/hostname || fail "another app does not install"
+! curl -sf -o /dev/null localhost:3000/hostname || fail "it runs with a mistake in its file"
+echo > /var/lib/erf-src/check-35; before=$(lock); touch /var/lib/erf/update; while [ -e /var/lib/erf/update ]; do sleep 0.2; done; settled
+[ "$(jq -r .state "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)")" = applied ] && [ "$(lock)" != "$before" ] || fail "the box does not update"
+settled; [ "$(refusal)" = "checkown can't run: there is a mistake in its app.toml, or it is made for another version" ] || fail "reason: $(refusal)"
+[ "$(app checkown '[.name, .enabled, .healthy, .failure.reason]')" = "$(jq -nc --arg reason "$(refusal)" '["Own", true, false, $reason]')" ] || fail "the dashboard says: $(app checkown .)"
+[ "$(app checkrival .healthy)$(app jackett .healthy)" = truetrue ] || fail "another app is down as well"
+[ "$(cat /data/apps/checkown/files/x)" = kept ] || fail "its data is gone"
+own checkown $'uid = 50001\nname = "Own"' 3000; platform "right again"; back "after a wrong field"
+settled; [ ! -e /var/lib/erf/apply/refused-checkown.json ] || fail "still says that there is a mistake"
+[ "$(d checkown image ls -q)" = "$images" ] || fail "lost its images"
+
+own checkown $'uid = 50001\nname = "Own"' 3000; sed -i "/^port/d" apps/checkown/app.toml; git commit -qam "box: no port"
+[ "$(change jackett '"running": false')$(change jackett '"running": true')" = appliedapplied ] || fail "another app does not stop and start"
+settled; [ "$(app checkown .failure.reason)" != null ] && ! curl -sf -o /dev/null localhost:3000/hostname || fail "runs without a port: $(app checkown .)"
+own checkown $'uid = "50001"\nname = "Own"' 3000; platform "a wrong uid"
+! curl -sf -o /dev/null localhost:3000/hostname && [ "$(cat /data/apps/checkown/files/x)" = kept ] || fail "runs without a uid, or its data is gone"
+own checkown $'uid = 50001\nname = "Own"' 3000; platform "right again"; settled; back "after a wrong uid"
+ok "a mistake in its file turns off only that app, which keeps its data"
+
 # As an old version that the box keeps, or one that someone changed.
 cp -r /var/lib/erf-src/apps/jackett apps/; sed -i 's/^name = .*/name = "Kept"\nuid = 39117/' apps/jackett/app.toml
 platform "a jackett of its own"
