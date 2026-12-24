@@ -867,7 +867,7 @@ const FORGET_WIFI = `trap 'systemctl reboot' EXIT
   rm -f /etc/wpa_supplicant/imperative.conf* /var/lib/dhcpcd/*.lease*
   rmdir /mnt/backup-* 2>/dev/null || true
   # Of a log that is still open, fstrim would skip the space.
-  journalctl --sync; journalctl --rotate; journalctl --namespace=erf-names --rotate || true
+  journalctl --sync; journalctl --rotate; for one in erf-names erf-apps; do journalctl --namespace=$one --rotate || true; done
   find /var/log -ignore_readdir_race -type f -delete
   # On an SSD, what was deleted can be read until this.
   sync; fstrim --all --quiet-unsupported || true
