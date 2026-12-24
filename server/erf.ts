@@ -1,9 +1,11 @@
 // `erf` on the box, for root: over SSH, and the claim code also from the console's login. Goes through the dashboard's
 // socket, so the same rules and log apply.
 
+import { hostname } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { ADMIN_SOCKET } from "./lib.ts";
 import { type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session } from "./request.ts";
+import { currentVersion, findVersions, install, isNewer, isOld } from "./versions.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
 const USAGE = `erf people                              list people and the devices they are signed in on
@@ -15,7 +17,9 @@ erf people role <name> <${ROLE_NAMES}>
 erf people last-day <name> <yyyy-mm-dd>|none    from the day after, they can't sign in and are signed out
 erf people remove <name>|--all          and sign them out
 erf people sign-out <device>            by its id
-erf claim-code [hours]                  a code that makes a new Admin, by default within an hour`;
+erf claim-code [hours]                  a code that makes a new Admin, by default within an hour
+erf update                              the newer versions of erf, and what changes in them
+erf update <version>                    install that one; undone if the box or an app doesn't work with it`;
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const init = { unix: ADMIN_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
@@ -112,9 +116,36 @@ async function people([action, name, value, ...rest]: string[]) {
   else throw new Error(USAGE);
 }
 
+async function listVersions() {
+  const index = await findVersions();
+  const { channels, versions } = index.erf;
+  const current = currentVersion();
+  const isWithdrawn = versions.some(({ version, withdrawn }) => version === current && withdrawn);
+  const newer = versions.filter(({ version, withdrawn }) => !withdrawn && isNewer(version, current));
+  const blocks = newer.map(({ version, date, kind, notes, restart }) => {
+    const about = [date, kind, ...(version === channels.beta && version !== channels.stable ? ["beta"] : []), ...(restart ? ["needs a restart"] : [])];
+    return [`${version}  (${about.join(", ")})`, ...notes.map((note) => `  - ${note.replaceAll("{box}", hostname())}`)].join("\n");
+  });
+  const runs = current ? `version ${current}${isWithdrawn ? ", which was withdrawn" : ""}` : "a version without a number";
+  console.log([`This box runs ${runs}.`, ...blocks, newer.length > 0 ? "To install one: erf update <version>" : "There is nothing newer."].join("\n\n"));
+  if (isOld(index)) console.log(`\nThis list is from ${index.signed.slice(0, 10)}. Maybe nothing came out since; if you know of something newer, this box is kept from seeing it.`);
+}
+
+async function update([version, ...rest]: string[]) {
+  if (rest.length > 0) throw new Error(USAGE);
+  if (process.getuid!() !== 0) throw new Error("Only root can do this: sudo erf update");
+  if (version === undefined) return listVersions();
+  const { ended } = install(await findVersions(), version);
+  console.log(`Installing version ${version}. It goes on when you leave; journalctl -fu erf-apply shows what it does.`);
+  const result = await ended;
+  if (result?.state !== "applied") throw new Error(`Version ${version} is not installed: ${result?.reason ?? "see journalctl -u erf-apply"}`);
+  console.log(`This box runs version ${version}.`);
+}
+
 async function main([command, ...args]: string[]) {
   if (command === "people") await people(args);
   else if (command === "claim-code" && args[0] === "--console") await atConsole();
+  else if (command === "update") await update(args);
   else if (command === "claim-code" && args.length <= 1) await claimCode(Number(args[0] ?? 1));
   else throw new Error(USAGE);
 }

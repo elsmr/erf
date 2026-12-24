@@ -11,6 +11,8 @@ let
   conf = pkgs.writeText "erf-apply.json" (
     builtins.toJSON {
       inherit (cfg) dashboardPort;
+      # Only a release has a number.
+      version = if builtins.pathExists ../VERSION then lib.fileContents ../VERSION else null;
       # Unit that must be active -> what its absence means to a user.
       platformUnits = {
         "${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";

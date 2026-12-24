@@ -23,6 +23,7 @@ import {
   STATUS,
   stepFailed,
   syncDir,
+  UPDATE,
   wait,
   write,
 } from "./lib.ts";
@@ -66,8 +67,6 @@ type Job = {
 const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
 const LOCK = "flake.lock";
-/** `version`, `url` and `narHash` of where to go, as in the index of releases. Made by the admin, and one day by a timer. */
-const UPDATE = "/var/lib/erf/update";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
 const PROFILES = "/nix/var/nix/profiles";

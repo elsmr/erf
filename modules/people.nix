@@ -10,6 +10,7 @@ let
   erf = pkgs.writeShellScriptBin "erf" ''
     # Bun runs what a bunfig.toml in the current folder says, and an app can write one in its own.
     cd /
+    PATH=$PATH:${lib.makeBinPath [ pkgs.cosign ]}
     exec ${lib.getExe pkgs.bun} --no-install ${../server}/erf.ts "$@"
   '';
 

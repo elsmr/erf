@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Tells the test box to go to one version of erf, through erf-apply: good ones, a file with another hash, versions that
 # break the dashboard or an app, and power cuts on the way. The versions are made on the box, from its own copy of erf.
+# list is `erf update`, with 12-github.mts instead of GitHub; not on Lima, whose flake.nix no release has.
 #
-#   checks/12-update.sh [section...]    sections: versions cuts
+#   checks/12-update.sh [section...]    sections: versions list cuts
 #
 # Cuts the box's power.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
-sections=${*:-versions cuts}
+sections=${*:-versions list cuts}
 
 lib="set -Eeuo pipefail; $realm_lib"'
 trap "echo \"FAIL: line \$LINENO: \$BASH_COMMAND\"" ERR
@@ -28,6 +29,7 @@ make() {
   sed -i "s|image: .*|image: $(image $2)|" $dir/apps/checka/compose.yml
   echo "{ lib, ... }: { environment.etc.check-version.text = \"$1\"; ${3:-} }" > $dir/modules/check.nix
   sed -i "s|^    ./apply.nix|&\n    ./check.nix|" $dir/modules/erf.nix
+  [[ $1 != [0-9]* ]] || echo $1 > $dir/VERSION
 }
 pack() {
   mkdir -p $made; nix hash path /tmp/erf-$1 > $made/$1.hash
@@ -48,7 +50,7 @@ ended() {
 # runs <version>: that and nothing else: in git, now, at the next start, and in the app.
 runs() {
   [ "$(cat /etc/check-version)" = $1 ] || fail "runs $(cat /etc/check-version), not $1"
-  grep -q "/$1.tar.gz" <<<"$(git show HEAD:flake.lock)" || fail "git does not have $1"
+  grep -Eq "/(v$1/erf|$1).tar.gz" <<<"$(git show HEAD:flake.lock)" || fail "git does not have $1"
   git diff --quiet HEAD || fail "the repo has changes that are not in git"
   local want; want=$(nix build --no-link --print-out-paths "git+file:///etc/nixos?rev=$(git rev-parse HEAD)#nixosConfigurations.box.config.system.build.toplevel" 2>/dev/null)
   [ "$(system)" = "$want" ] || fail "the running system is not what is in git"
@@ -66,13 +68,14 @@ cleanup() {
   box <<'EOF'
 [ -e /etc/nixos/state.json ] || exit 0
 settled
+systemctl stop check-github 2>/dev/null || true
 jq 'del(.apps.checka)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git commit -qam "box: drop check apps" || true
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
   box <<'EOF'
 for dir in /data/{apps,realms}/checka; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
-rm -rf $made /tmp/erf-*
+rm -rf $made /tmp/erf-* /var/lib/erf/seen-serial
 nix-env -p /nix/var/nix/profiles/system --delete-generations +3
 /run/current-system/bin/switch-to-configuration boot >/dev/null 2>&1
 nix-collect-garbage 2>&1 | tail -n 1
@@ -169,6 +172,110 @@ git commit -q --allow-empty -m "by the admin"
 systemctl start erf-apply.path
 ended applied; runs two
 ok "a commit by the admin is not taken for the new version"
+go one; ended applied; runs one
+EOF
+
+! wants list || [[ $target = lima:* ]] || box <<'EOF'
+PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#{bun,cosign,openssl.bin} | sed "s|$|/bin|" | paste -sd:)
+github="bun --no-install $src/checks/12-github.mts" mode=$made/mode
+mkdir -p $made; $github make $made
+for version in 0.1.0 0.2.0 0.2.1 0.3.0; do
+  make $version older 'networking.hosts."127.0.0.1" = [ "raw.githubusercontent.com" "github.com" "release-assets.githubusercontent.com" ]; security.pki.certificateFiles = [ ./web.crt ];'
+  cp $made/web.crt /tmp/erf-$version/modules/; pack $version
+done
+update() { NODE_EXTRA_CA_CERTS=$made/web.crt PATH=$made/bin:$PATH erf update "$@" 2>&1; }
+# list <serial> [jq]: publishes that, with a change.
+list() {
+  jq -n --argjson serial $1 --arg now "$(date -u +%FT%TZ)" --rawfile a $made/0.1.0.hash --rawfile b $made/0.2.0.hash --rawfile d $made/0.3.0.hash '
+    def version($version; $hash): { $version, date: "2027-01-11", kind: "fixes", notes: ["{box} is faster than \($version)."], sha256: "", narHash: ($hash | rtrimstr("\n")),
+      size: 1, restart: false, kernel: "", url: "https://github.com/elsmr/erf/releases/download/v\($version)/erf.tar.gz" };
+    { $serial, signed: $now, erf: { channels: { stable: "0.2.0", beta: "0.3.0" }, versions: [
+      version("0.3.0"; $d) + { withdrawn: true }, version("0.2.1"; $a), version("0.2.0"; $b), version("0.1.0"; $a)] } } | '"${2:-.}" > $made/list
+  $github sign $made $made/list
+}
+now() { echo "$(git rev-parse HEAD) $(readlink /nix/var/nix/profiles/system) $(system) $(d checka inspect -f '{{.State.StartedAt}}' checka-web-1)"; }
+asked() { ls /var/lib/erf/apply/update-*.json | wc -l; }
+# refuses <what> <reason> [version]: the reason is the last line, and erf-apply is not even asked.
+refuses() {
+  local before asked out; before=$(now) asked=$(asked)
+  ! out=$(update "${3-0.2.0}") || fail "$1: accepted"
+  [[ $(tail -n 1 <<<"$out") = *"$2"* ]] || fail "$1: wrong reason: $out"
+  [ ! -e /var/lib/erf/update ] && [ "$(asked)" = "$asked" ] && [ "$(now)" = "$before" ] || fail "$1: something changed"
+  ok "$1: $(tail -n 1 <<<"$out")"
+}
+go 0.1.0; ended applied; runs 0.1.0
+
+refuses "no internet" "can't reach GitHub"
+systemd-run -q --unit=check-github --collect -E PATH="$PATH" $github serve $made
+list 5
+until_true curl -s --cacert $made/web.crt -o /dev/null https://github.com
+for bad in "down doesn't have the list" "redirect points somewhere else" "endless far too long" "slow can't reach GitHub" "no-sigstore can't reach sigstore.dev" "clock clock is wrong"; do
+  echo ${bad%% *} > $mode; refuses "${bad%% *}" "${bad#* }"
+done
+rm $mode
+
+[ ! -e /var/lib/erf/seen-serial ] || fail "remembers a list that it did not accept"
+out=$(update) || fail "no list: $out"
+[[ $out = *"runs version 0.1.0."*"0.2.1  (2027-01-11, fixes)"*"0.2.0  (2027-01-11, fixes)"*"- erf is faster than 0.2.0."*"To install one"* ]] || fail "the list is $out"
+[[ $out != *0.3.0* && $out != *"This list is from"* ]] || fail "the list is $out"
+[ "$(cat /var/lib/erf/seen-serial)" = 5 ] || fail "doesn't remember the list"
+ok "the list: what is newer, and what changes"
+
+yml=.github/workflows/release.yml@refs/heads/master
+REPO_NAME=other/erf list 6; refuses "another repository" "not made by the release workflow"
+WORKFLOW=elsmr/erf/${yml/release/checks} list 6; refuses "another workflow" "not made by the release workflow"
+WORKFLOW=elsmr/erf/${yml/master/other} list 6; refuses "another branch" "not made by the release workflow"
+ENVIRONMENT=other list 6; refuses "a list without approval" "nobody approved"
+list 6; sed -i "s/faster/slower/" $made/index.json; refuses "a changed list" "not made by the release workflow"
+jq -c '.bundle = {}' $made/index.json > $made/x; mv $made/x $made/index.json; refuses "a list without a signature" "not made by the release workflow"
+echo "<html>" > $made/index.json; refuses "something else" "not a list of versions"
+list 4; refuses "an older list" "an old one"
+[ "$(cat /var/lib/erf/seen-serial)" = 5 ] || fail "remembers a list that it did not accept"
+list 6 '.erf.versions[2].url = "https://github.com/other/erf/releases/download/v0.2.0/erf.tar.gz"'; refuses "another address in the list" "is not where"
+list 7
+refuses "a withdrawn version" "was withdrawn" 0.3.0
+refuses "an unknown version" "there is no version 0.9.0" 0.9.0
+refuses "an address instead of a version" "there is no version https" https://example.org/erf.tar.gz
+
+systemctl stop erf-apply.path; touch /var/lib/erf/update
+! out=$(update 0.2.0) || fail "a second update at the same time"
+[[ $out = *"being updated right now"* ]] && [ ! -s /var/lib/erf/update ] || fail "a second update: $out"
+rm /var/lib/erf/update; systemctl start erf-apply.path
+ok "a second update at the same time: refused"
+
+# The certificates are from today.
+systemctl stop systemd-timesyncd
+at=$(date +%s) up=$(cut -d. -f1 /proc/uptime)
+for days in -2000 60; do
+  date -s @$((at + days * 86400)) >/dev/null
+  out=$(update 0.2.0 || true)
+  date -s @$((at + $(cut -d. -f1 /proc/uptime) - up)) >/dev/null
+  [[ $out = *"clock is wrong"* ]] && [ ! -e /var/lib/erf/update ] || fail "a clock that is $days days off: $out"
+  ok "a clock that is $days days off: ${out##*$'\n'}"
+done
+systemctl start systemd-timesyncd
+
+before=$(now)
+! out=$(update 0.2.1) || fail "a changed file: accepted"
+[[ $out = *"version 0.2.1 is not the one that was published"* ]] || fail "a changed file: $out"
+[ "$(now)" = "$before" ] || fail "a changed file: something changed"
+ended failed "version 0.2.1 is not the one that was published"
+ok "a changed file: refused, nothing changed"
+
+out=$(update 0.2.0) || fail "0.2.0: $out"
+[[ $out = *"This box runs version 0.2.0." ]] || fail "0.2.0: $out"
+ended applied; runs 0.2.0
+locked=$(git show HEAD:flake.lock | jq -c '.nodes.erf.locked | del(.lastModified, .narHash)')
+[ "$locked" = '{"type":"tarball","url":"https://github.com/elsmr/erf/releases/download/v0.2.0/erf.tar.gz"}' ] || fail "erf pull would not take $locked"
+ok "a good version, over https"
+
+refuses "an older version" "is older than 0.2.0" 0.1.0
+refuses "the version that runs" "already runs" 0.2.0
+list 8 '.signed = "2026-01-01T00:00:00Z" | .erf.versions |= map(select(.version != "0.2.1") | if .version == "0.2.0" then .withdrawn = true else . end)'
+out=$(update) || fail "no list: $out"
+[[ $out = *"runs version 0.2.0, which was withdrawn."*"nothing newer"*"This list is from 2026-01-01"* ]] || fail "the list is $out"
+ok "the version that runs is withdrawn, and the list is old: says so"
+systemctl stop check-github
 go one; ended applied; runs one
 EOF
 

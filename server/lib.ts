@@ -7,6 +7,8 @@ import { promisify } from "node:util";
 export const REQUESTS = "/run/erf/requests";
 export const STATUS = "/var/lib/erf/apply";
 export const INFLIGHT = "/var/lib/erf/inflight.json";
+/** `version`, `url` and `narHash` of where to go, as in the index of releases. Only root can write it: versions.ts. */
+export const UPDATE = "/var/lib/erf/update";
 
 /** The API without signing in, for root: the directory is closed to everyone else. */
 export const ADMIN_SOCKET = "/run/erf-dashboard/admin.sock";
