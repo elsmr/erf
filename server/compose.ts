@@ -4,7 +4,7 @@
 // Usage: compose.ts <resolved.json> <policy as JSON> <output directory>. Runs while the system is built (realms.nix).
 
 import * as fs from "node:fs";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import type { Image } from "./realm.ts";
 
 type Policy = { id: string; dataDir: string; hostNetwork: boolean; dockerSocket: boolean; devices: string[]; ports: number[] };
@@ -17,7 +17,7 @@ type Service = Record<string, unknown> & {
   devices?: (string | { source: string })[];
   security_opt?: string[];
 };
-type Network = { external?: boolean; driver?: string } | null;
+type Network = { name?: string; external?: boolean; driver?: string } | null;
 type Compose = { services: Record<string, Service>; networks?: Record<string, Network> };
 
 /** What was thought about; anything else in the format, now or in a later version of it, is refused. */
@@ -46,7 +46,7 @@ function refusals(service: Service, policy: Policy): string[] {
   const on = (key: string) => service[key] !== undefined && service[key] !== false;
   const shares = (key: string) => /^host$|\$/.test(String(service[key] ?? ""));
   const devices = (service.devices ?? []).map((device) => (typeof device === "string" ? device.split(":")[0]! : device.source));
-  const within = (source: string) => source.startsWith(`${policy.dataDir}/`) && !source.includes("$") && !source.split("/").includes("..");
+  const within = (source: string) => source.startsWith(`${policy.dataDir}/`) && !source.includes("$") && normalize(`${source}/`) === `${source}/`;
   const group = Number(/^\d+:(\d+)$/.exec(service.user ?? "")?.[1] ?? ENGINE_GID);
   const binds = (service.volumes ?? []).filter(({ type }) => type === "bind").map(({ source }) => source!);
   const list = (key: string) => (service[key] ?? []) as string[];
@@ -69,6 +69,7 @@ function refusals(service: Service, policy: Policy): string[] {
     on("env_file") && "a file with settings (env_file); use `secrets` in default.nix",
     // It would need the internet for all of the app, and what comes out is another thing every time.
     on("build") && "to be built on the box (build); use an image",
+    (service.network_mode ?? "").includes("$") && "a network that is not fixed (network_mode)",
     shares("network_mode") && !policy.hostNetwork && "the box's own network (network_mode: host)",
     isOnBox(service, policy) && on("cap_add") && "extra rights on the box's own network (cap_add)",
     isOnBox(service, policy) && on("group_add") && "extra groups on the box's own network (group_add)",
@@ -104,7 +105,7 @@ const nested = [...new Set(sources)].filter((source) => sources.some((other) => 
 const whole = [
   ...Object.keys(compose).filter((key) => !KNOWN_TOP.has(key) && !key.startsWith("x-")).map((key) => `something erf does not know (${key})`),
   ...Object.entries(compose.networks ?? {})
-    .filter(([, network]) => network?.external || !["bridge", undefined].includes(network?.driver))
+    .filter(([, network]) => network?.external || !["bridge", undefined].includes(network?.driver) || !network?.name?.startsWith(`${policy.id}_`))
     .map(([name]) => `a network that is not its own (${name})`),
   ...nested.map((source) => `a directory inside another one of its volumes (${source})`),
 ].map((reason) => `it wants ${reason}`);

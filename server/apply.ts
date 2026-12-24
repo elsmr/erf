@@ -225,8 +225,8 @@ async function build() {
 async function platformProblem() {
   const down = Object.entries(CONF.platformUnits).find(([unit]) => unitState(unit) !== "active");
   if (down) return down[1];
-  // systemd keeps it active, with the old rules. Tried again, or undoing a change could not work either.
-  if (unitProperty(EGRESS, "ReloadResult") !== "success" && !(await run("systemctl", "reload", EGRESS)).ok) return NO_RULES;
+  // Always: when a reload fails systemd keeps it active, with the old rules, and a next switch forgets that it failed.
+  if (!(await run("systemctl", "reload", EGRESS)).ok) return NO_RULES;
   // Over the network everything but this needs someone who is signed in.
   const reachable = await answers(CONF.dashboardPort, "/api/session");
   const works = reachable && (await answers(CONF.dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
@@ -384,7 +384,7 @@ async function undoUpdate(job: Job, healthy: string[], { message }: Failed) {
   if (failing.length > 0) await run("systemctl", "stop", ...failing);
   git("checkout", "-q", job.commit, "--", LOCK);
   if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "box: update"\n\n${message}`, "--", LOCK);
-  if (fs.realpathSync(CURRENT) !== job.system) await switchTo(job.system);
+  if (fs.realpathSync(CURRENT) !== job.system || (await platformProblem())) await switchTo(job.system);
   const failures = await Promise.all(healthy.map((app) => appFailure(specOf(app), ACTIONS.install, now()).catch(asFailed)));
   for (const failure of failures) if (failure) console.log(`after undoing the update: ${failure.message}`);
 }

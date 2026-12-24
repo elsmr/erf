@@ -224,16 +224,17 @@ runuser -u admin -- nix store info --store daemon >/dev/null 2>&1 || fail "contr
 ! setpriv --reuid 45000 --regid 45000 --clear-groups curl -s -m 3 -o /dev/null http://10.66.0.2/ || fail "an app that the rules don't know reaches the home network"
 ok "what is granted, and no more"
 
-# What people take away ends at once, also in the middle of it.
-ip netns exec check-lan $bb nc -l -p 82 > /tmp/got & listener=$!
-d checkn exec -d checkn-web-1 sh -c 'while :; do echo x; sleep 0.1; done | nc 10.66.0.2 82'
-size() { stat -c %s /tmp/got; }
-sleep 2; [ $(size) -gt 0 ] || fail "the connection was not set up"
+# What people take away ends at once, also in the middle of it: TCP, UDP, and to another app.
+ip netns exec check-lan $bb nc -l -p 82 > /tmp/got-tcp & ip netns exec check-lan $bb nc -u -l -p 83 > /tmp/got-udp &
+talks() { d checkn exec -d checkn-web-1 sh -c "while :; do printf x; sleep 0.1; done | nc $*"; }
+talks 10.66.0.2 82; talks -u 10.66.0.2 83; talks $me 9991
+got() { stat -c %s /tmp/got-tcp /tmp/got-udp; d checkn exec checkn-web-1 pgrep -f "^nc $me 9991" || true; }
+sleep 2; [ "$(got | awk '$1 > 0' | wc -l)" = 3 ] || fail "the connections were not set up: $(got)"
 started=$(d checkn inspect -f '{{.State.StartedAt}}' checkn-web-1)
-choose '.apps.checkn.egress = { lan: { mode: "none" } }'
+choose '.apps.checkn.egress = { lan: { mode: "none" }, apps: [] }'
 [ "$(d checkn inspect -f '{{.State.StartedAt}}' checkn-web-1)" = "$started" ] || fail "the app was restarted, so this proves nothing"
-before=$(size); sleep 2; [ $(size) = $before ] || fail "an open connection outlives its grant"
-kill $listener 2>/dev/null || true
+before=$(got); sleep 2; [ "$(got)" = "$before" ] && [ $(wc -l <<<"$before") = 2 ] || fail "an open connection outlives its grant: $before, then $(got)"
+ip netns pids check-lan | xargs -r ps -o pid=,args= -p | awk '/ nc /{ print $1 }' | xargs -r kill || true
 choose 'del(.apps.checkn.egress)'
 ok "what is taken away ends at once"
 
@@ -250,9 +251,11 @@ systemctl reload erf-egress
 ! connects checka $me:9117 || fail "a reload does not bring the rules back"
 
 # A set that can't become what it is now: the rules replace all there is.
-nft delete table inet erf; nft add table inet erf; nft 'add set inet erf home { type inet_service; }'
+d checkn exec checkn-web-1 wget -T 8 -qO /dev/null http://example.com/ || fail "control: a listed site is not reachable"
+nft delete table inet erf; nft add table inet erf; nft 'add set inet erf home { type inet_service; }'; nft 'add element inet erf home { 80, 443 }'
 systemctl reload erf-egress || fail "rules of an older version keep the new ones out"
 ! connects checka $me:9117 && connects checkn 10.66.0.2:80 || fail "not the right rules after replacing older ones"
+d checkn exec checkn-web-1 wget -T 8 -qO /dev/null http://example.com/ || fail "a listed site is not reachable after replacing older rules"
 
 # No rules, no apps.
 systemctl stop erf-apply.timer erf-apply.path; while systemctl is-active -q erf-apply; do sleep 1; done
@@ -313,6 +316,10 @@ log() { journalctl --namespace=erf-names -u erf-names-checkn -o cat --no-pager; 
 for name in example.com example.org; do grep -q "query\[A\] $name" < <(log) || fail "$name is not in the log"; done
 ! journalctl -b -o cat --no-pager | grep -q "query\[A\]" || fail "names are in the box's own log as well, which keeps them longer"
 [ "$(systemd-analyze cat-config systemd/journald@erf-names.conf | grep -c '^MaxRetentionSec=30day')" = 1 ] || fail "the log of names has no end"
+dig=$(nix build --no-link --print-out-paths nixpkgs#dnsutils)/bin/dig
+as() { setpriv --reuid $(id -u erf-checkn) --regid $(id -g erf-checkn) --clear-groups "$@"; }
+for by in +notcp +tcp; do as $dig $by +short example.com @1.1.1.1 | grep -q . || fail "no answer to a look-up ($by)"; done
+[ "$(systemctl show -p NRestarts --value 'erf-names-*' | sort -u | tr -d '\n')" = 0 ] || fail "a resolver crashed: $(systemctl show -p Id,NRestarts 'erf-names-*')"
 ok "names: the listed ones, and a log of all"
 
 # A site that goes from the list closes at once, whatever the app still knows.
@@ -457,6 +464,22 @@ settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .
 reason "the rules for what apps can reach do not load"
 same; cp /tmp/default.nix $src/apps/checka/default.nix
 ok "rules that don't load: undone"
+
+# Undoing that can't load the old rules at first: done is only when it did, or the app keeps what the new version gave it.
+isOpen() { nft list chain inet erf app_checka | grep -qE '^\s*jump internet'; }
+sed 's|"wget", .*\]|"false"]|' /tmp/yml > $yml
+sed -i 's/startTimeout/egress.internet.mode = "open"; &/' $src/apps/checka/default.nix
+touch /var/lib/erf/update
+until isOpen; do sleep 0.1; done
+mkdir -p /run/systemd/system/erf-egress.service.d
+printf '[Service]\nExecReload=\nExecReload=/run/current-system/sw/bin/false\n' > /run/systemd/system/erf-egress.service.d/x.conf; systemctl daemon-reload
+until grep -q '"undoing"' /var/lib/erf/inflight.json 2>/dev/null; do sleep 0.5; done
+isOpen || fail "control: the old rules loaded, so this proves nothing"
+rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
+settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted; reason "checka: the app keeps crashing"
+same; ! isOpen || fail "undone, but the rules are still those of the new version"
+cp /tmp/default.nix $src/apps/checka/default.nix
+ok "an undo is only done with the old rules"
 
 cp /tmp/yml $yml; update applied
 grep -q "^1.37" <<<"$(version)" || fail "version $(version) at the end"

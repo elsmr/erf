@@ -77,6 +77,10 @@ for cap in SYS_ADMIN NET_ADMIN CAP_SYS_PTRACE ALL '${X}'; do refused "(cap_add: 
 for option in seccomp=unconfined systempaths=unconfined apparmor=unconfined no-new-privileges=false; do refused "(security_opt: $option)" '{"security_opt":["'$option'"]}'; done
 refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"external":true,"name":"host"}}}'
 refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"driver":"macvlan"}}}'
+refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"name":"host"}}}'
+refused "not fixed (network_mode)" '{"network_mode":"${NET:-host}"}' '{"hostNetwork":true}'
+# Other ways to write a path, which would hide that one is inside another.
+for dir in "" . media/ ./media /media media/../db; do refused "outside of its own" "$(volume "/data/apps/x/$dir")"; done
 refused "inside another one" '{"volumes":[{"type":"bind","source":"/data/apps/x/media","target":"/a"},{"type":"bind","source":"/data/apps/x/media/downloads","target":"/b"}]}'
 accepted '{"devices":[{"source":"/dev/dri","target":"/dev/dri"}]}' '{"devices":["/dev/dri"]}'
 refused "the device /dev/dri" '{"devices":[{"source":"/dev/dri","target":"/dev/dri"}]}'

@@ -161,15 +161,19 @@ let
         pkgs.gnused
         pkgs.iproute2
         pkgs.nftables
+        pkgs.systemd
       ]
     }
     servers=$(sed -nE 's/^nameserver ([0-9.]+)$/add element inet erf dns { \1 }/p' /etc/resolv.conf || true)
     networks=$(ip -4 -o route show scope link | sed -nE 's|^([0-9.]+(/[0-9]+)?) .*|add element inet erf home { \1 }|p')
-    new=$(cat ${rules}; echo "$servers"; echo "$networks")
+    new=$(cat ${rules} && echo "$servers" && echo "$networks")
     # A set of an older version that can't become one of this version: then without what resolvers opened.
-    nft -f - <<<"$new" || nft -f - <<<"table inet erf
-    delete table inet erf
-    $new"
+    # Not `<<<`: above 64 KB it takes a temporary file, and a full disk would keep new rules out.
+    printf '%s\n' "$new" | nft -f - || {
+      printf '%s\n' "table inet erf" "delete table inet erf" "$new" | nft -f -
+      # They only open what they look up, not what they still know.
+      systemctl kill --signal=HUP 'erf-names-*'
+    }
   '';
 
   name = types.strMatching "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]";
