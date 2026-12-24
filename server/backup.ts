@@ -59,8 +59,8 @@ const KNOWN_HOSTS = `${STATE}/known_hosts`;
 const DEPLOY = "/var/lib/erf/deploy";
 /** Has the secrets in it for as long as a restore of the settings takes. */
 const RESTORED = "/var/lib/erf/restored";
-/** In REPO: what `erf install` found in the machine. */
-const HARDWARE = "facter.json";
+/** In REPO: what `erf install` found in the machine, and the erf that it installed. The one of the backup can be years old. */
+const INSTALLED = ["facter.json", "flake.nix", "flake.lock"];
 
 // On the apps' filesystem, because folders get moved between them.
 const WORK = join(readConf().dataDir, ".backup");
@@ -1041,7 +1041,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     // Keeps the history of both.
     await git("merge", "-q", "-s", "ours", "--no-commit", "--allow-unrelated-histories", "FETCH_HEAD");
     const saved = (await git("ls-tree", "-rz", "--name-only", "FETCH_HEAD")).split("\0").filter(Boolean);
-    const isOurs = (file: string) => file === HARDWARE && fs.existsSync(join(DEPLOY, HARDWARE));
+    const isOurs = (file: string) => INSTALLED.includes(file) && fs.existsSync(join(DEPLOY, file));
     await git("checkout", "FETCH_HEAD", "--", ...saved.filter((file) => !isOurs(file)));
 
     // A box that made these backups itself still has its apps' data.

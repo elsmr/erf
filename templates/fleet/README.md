@@ -2,8 +2,9 @@
 
 One directory per box in `boxes/`, managed with the `erf` CLI: copies, as each box has its own repo in `/etc/nixos`, which
 also changes when someone uses its dashboard. `erf pull <box>` brings those changes here. `erf deploy <box>` does that
-first, then puts yours on the box; when both changed the same lines, it stops and lets you choose. `state.json` is always
-the box's, so change apps on its dashboard.
+first, then puts yours on the box; when both changed the same lines, it stops and lets you choose. `state.json` and
+`flake.lock` are always the box's: change apps on its dashboard, and give it another erf with
+`erf deploy <box> --version <version>`.
 
 `known_hosts` holds the boxes' public host keys: push after an install, or losing this computer means losing them.
 

@@ -16,7 +16,8 @@ erf install <box> --target <host>       ERASE the machine running the installer 
 erf wifi <box> <name>                   teach the box a Wi-Fi network, next to those it knows
 erf check <box>                         is it reachable, are its apps up
 erf pull <box>                          bring what changed on the box into the fleet
-erf deploy <box>                        the same, then apply the fleet's changes on the box
+erf deploy <box> [--version <version>]  the same, then apply the fleet's changes on the box; --version gives it another erf: a
+                                        release (0.4.1), or a branch or commit
 erf claim <box>                         a claim code: whoever uses it within an hour becomes an Admin
 erf backup status|now <box>             is everything backed up; make a backup now
 erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here;
@@ -44,6 +45,8 @@ const MIN_DISK = 80e9;
 const UNDO_MINUTES = Number(process.env.ERF_UNDO_MINUTES ?? 10);
 /** In a box's directory: the box's commit that the fleet's copy goes on from. Not one of the box's files. */
 const PULLED = ".pulled";
+/** What only the box writes: what people chose, and which erf it has. The rest is merged. */
+const THE_BOXS = ["state.json", "flake.lock"];
 const PROFILE = "/nix/var/nix/profiles/system";
 
 type Target = { host: string; port: string };
@@ -569,7 +572,7 @@ const sourcesOf = (tree: string): string[] => {
 
 /**
  * The box is the truth, and changes by itself when someone uses the dashboard; the fleet has a copy. Brings the box's
- * whole repo here, with what the admin changed since the last time on top, like git merges two branches. state.json is
+ * whole repo here, with what the admin changed since the last time on top, like git merges two branches. THE_BOXS are
  * always the box's.
  */
 function pull(box: string, target: Target, message = "from the box") {
@@ -581,8 +584,9 @@ function pull(box: string, target: Target, message = "from the box") {
   });
   const theirs = git(FLEET, "rev-parse", `refs/erf/${box}`);
   const known = pulledOf(dir);
-  const stateHere = git(FLEET, "ls-tree", "--format=%(objectname)", "HEAD", `${path}/state.json`);
-  if (known === theirs && stateHere === git(FLEET, "rev-parse", `${theirs}:state.json`)) return;
+  const isSame = (file: string) =>
+    git(FLEET, "ls-tree", "--format=%(objectname)", `HEAD:${path}`, file) === git(FLEET, "rev-parse", `${theirs}:${file}`);
+  if (known === theirs && THE_BOXS.every(isSame)) return;
   // Links and other repos could lead out of the fleet.
   const odd = git(FLEET, "ls-tree", "-rz", theirs).split("\0").filter((entry) => entry && !entry.startsWith("100"));
   if (odd.length > 0) stop(`${box}'s repo has something else than files: ${plain(odd.map((entry) => entry.split("\t")[1]).join(", "))}`);
@@ -593,7 +597,7 @@ function pull(box: string, target: Target, message = "from the box") {
   }
 
   // This computer fetches them, with its own files and GitHub token in reach, and deploy sends them to the box.
-  const trusted = [...sourcesOf(base), ...sourcesOf(`HEAD:${path}`)];
+  const trusted = [...sourcesOf(base), ...sourcesOf(git(FLEET, "rev-parse", `HEAD:${path}`))];
   if (sourcesOf(theirs).some((source) => !trusted.includes(source))) {
     stop(`${box} changed where its software comes from. Look at it: git -C ${FLEET} diff ${base.slice(0, 7)} refs/erf/${box} -- flake.nix flake.lock
 If that is right, put the box's version of both in ${path}, commit, then run this again`);
@@ -604,7 +608,7 @@ If that is right, put the box's version of both in ${path}, commit, then run thi
   fs.rmSync(index, { force: true });
   inIndex("read-tree", `HEAD:${path}`);
   inIndex("update-index", "--force-remove", PULLED);
-  inIndex("update-index", "--add", "--cacheinfo", `100644,${git(FLEET, "rev-parse", `${theirs}:state.json`)},state.json`);
+  for (const file of THE_BOXS) inIndex("update-index", "--add", "--cacheinfo", `100644,${git(FLEET, "rev-parse", `${theirs}:${file}`)},${file}`);
   const ours = inIndex("write-tree");
   const merge = run("git", ["-C", FLEET, "merge-tree", "--write-tree", "--name-only", `--merge-base=${base}`, ours, theirs]);
   const [tree, ...conflicts] = merge.out.split("\n\n")[0]!.split("\n");
@@ -624,15 +628,25 @@ If that is right, put the box's version of both in ${path}, commit, then run thi
   commitFleet(`${box}: ${message}`, dir);
 }
 
-async function deploy(box: string, target: Target, direct: boolean) {
+/** Where an erf comes from: a release, or a branch or commit. By its own address, as Nix keeps that of "the latest" but not which one it was. */
+const sourceOf = (version: string) => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(version)) stop(`not a version: ${version}`);
+  return /^\d+\.\d+\.\d+$/.test(version)
+    ? `https://github.com/elsmr/erf/releases/download/v${version}/erf.tar.gz`
+    : `github:elsmr/erf?ref=${version}`;
+};
+
+async function deploy(box: string, target: Target, direct: boolean, version?: string) {
   const dir = dirOf(box);
   const undecided = filesOf(dir).filter((file) => /^<{7} /m.test(fs.readFileSync(join(dir, file), "utf8")));
   if (undecided.length > 0) stop(`${plain(undecided.join(", "))} still has both versions in it; choose first`);
   // Not every conflict leaves marks: a file that one side removed, or that is not text.
   if (git(FLEET, "status", "--porcelain", "--", join(dir, PULLED))) stop(`what came from ${box} is not committed in the fleet repo yet; look at it and commit it first`);
-  nix(["flake", "lock", `path:${dir}`]);
+  const override = version === undefined ? [] : ["--override-input", "erf", sourceOf(version)];
   commitFleet(`${box}: changes to deploy`, dir, ...(fs.existsSync(KNOWN_HOSTS) ? [KNOWN_HOSTS] : []));
   pull(box, target);
+  nix(["flake", "lock", `path:${dir}`, ...override]);
+  commitFleet(version === undefined ? `${box}: new inputs` : `${box}: erf ${version}`, dir);
   // The box cannot fetch the platform itself: its repo is private.
   nix(["flake", "archive", "--to", `ssh-ng://admin@${target.host}`, `path:${dir}`], {
     env: { ...nixEnv(), NIX_SSHOPTS: boxOptions(box, target).join(" ") },
@@ -858,6 +872,7 @@ async function main() {
     options: {
       apps: { type: "string" },
       target: { type: "string" },
+      version: { type: "string" },
       wifi: { type: "string" },
       system: { type: "string" },
       app: { type: "string" },
@@ -894,7 +909,7 @@ async function main() {
       dirOf(box);
       return wifi(box, target, rest[0]!);
     case "deploy":
-      return deploy(box, target, direct);
+      return deploy(box, target, direct, values.version);
     case "claim":
       return claim(box, target);
     case "backup":

@@ -22,14 +22,20 @@ exec bash -c "${script//\/var\/lib\/erf/$BOX/var/lib/erf}"
 SH
 printf '#!/bin/bash\nexec "$@"\n' > "$work/bin/sudo"
 printf '#!/bin/bash\nexit 1\n' > "$work/bin/gh"
-printf '#!/bin/bash\n[ "$1" != build ] || ln -sfn "$PWD" "$3"\n' > "$work/bin/nix"
+cat > "$work/bin/nix" <<'SH'
+#!/bin/bash
+case "$1 $2 ${4:-}" in
+  build*) ln -sfn "$PWD" "$3" ;;
+  "flake lock --override-input") printf '{"nodes":{"erf":{"locked":{"url":"%s"}},"root":{}}}\n' "$6" > "${3#path:}/flake.lock" ;;
+esac
+SH
 chmod +x "$work/bin/"*
 sed -e "s|PATH: \`/usr/bin:|PATH: \`$work/bin:/usr/bin:|" \
   -e 's|^  await tryOut(box, target, direct);$|  must("git", ["-C", `${process.env.BOX}/etc/nixos`, "pull", "-q", "--ff-only", `${process.env.BOX}/var/lib/erf/deploy`, "HEAD"]);|' \
   "$root/cli/erf.ts" > "$cli"
 grep -q "$work/bin" "$cli" && grep -q 'process.env.BOX' "$cli" || { echo "FAIL: erf.ts changed, the stand-ins do not fit any more" >&2; exit 1; }
 
-erf() { bun "$cli" "$1" b --target box < /dev/null > "$work/out" 2>&1; }
+erf() { bun "$cli" "$1" b --target box "${@:2}" < /dev/null > "$work/out" 2>&1; }
 on_box() { git -C "$BOX/etc/nixos" "$@"; }
 in_fleet() { git -C "$ERF_FLEET" "$@"; }
 box_commit() { on_box add -Af && on_box commit -qm "${1:-on the box}"; }
@@ -76,11 +82,20 @@ t_newer_lock_stays() {
   erf deploy || no "deploy failed"
   [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 2)" ] || no "the box went back to the old version"
 }
-t_lock_changed_on_both_sides_stops() {
-  lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit; lock 3 > "$dir/flake.lock"
-  ! erf deploy || no "deployed"
-  ! erf deploy || no "deployed the second time"
-  [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 2)" ] || no "changed the box"
+t_the_lock_is_the_boxs() {
+  lock 3 > "$dir/flake.lock"; erf deploy || no "deploy failed"
+  [ "$(cat "$BOX/etc/nixos/flake.lock" "$dir/flake.lock")" = "$(lock 1; lock 1)" ] || no "an old lock in the fleet changed the box"
+  lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit; lock 3 > "$dir/flake.lock"; erf deploy || no "deploy failed when both changed it"
+  [ "$(cat "$BOX/etc/nixos/flake.lock" "$dir/flake.lock")" = "$(lock 2; lock 2)" ] || no "the box lost its lock"
+}
+t_another_version_only_when_asked() {
+  erf deploy --version 0.4.1 || no "deploy failed"
+  grep -q '"https://github.com/elsmr/erf/releases/download/v0.4.1/erf.tar.gz"' "$BOX/etc/nixos/flake.lock" || no "the box has another version: $(cat "$BOX/etc/nixos/flake.lock")"
+  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  grep -q v0.4.1 "$BOX/etc/nixos/flake.lock" || no "a next deploy changed the version"
+  erf deploy --version feat/x || no "deploying a branch failed"
+  grep -q '"github:elsmr/erf?ref=feat/x"' "$BOX/etc/nixos/flake.lock" || no "not the branch: $(cat "$BOX/etc/nixos/flake.lock")"
+  ! erf deploy --version '../../x y' || no "takes anything for a version"
 }
 t_state_is_the_boxs_when_the_box_did_not_change() {
   echo '{"version":1,"apps":{"mine":{}}}' > "$dir/state.json"
