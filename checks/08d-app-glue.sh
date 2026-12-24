@@ -32,7 +32,8 @@ expect "has uid 62400, outside 31000-59999" "$on" "s/port = 9117/port = 32400/"
 expect "has uid 30080, outside 31000-59999" "$on" "s/port = 9117/port = 80/"
 expect " ok" "$on" "s/port = 9117/port = 32400/; s/^  meta = /  uid = 40000; meta = /"
 
-expect "has a secret whose name is not a plain word" "$on" "s/^  meta = /  secrets.\"A; touch x\" = \"hex\"; meta = /"
+for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do expect "has a secret whose name is not a plain word" "$on" "s/^  meta = /  secrets.\"$name\" = \"hex\"; meta = /"; done
+expect " ok" "$on" "s/^  meta = /  secrets.LDAP_ENV = \"hex\"; meta = /"
 
 # egress <JSON>: chosen on the box
 egress() { echo '{"jackett":{"enabled":true,"egress":'"$1"'}}'; }
@@ -70,6 +71,9 @@ accepted "$(volume /data/apps/x/db)"
 accepted "$(volume /var/run/docker.sock)" '{"dockerSocket":true}'
 refused "(docker.sock)" "$(volume /var/run/docker.sock)"
 accepted '{"ports":[{"target":80,"published":"9000"}],"cap_add":["CHOWN"],"security_opt":["no-new-privileges:true"],"x-note":1,"networks":{"default":null}}' "$none" '{"networks":{"default":{"name":"x_default"}},"x-note":1}'
+for nothing in '{"name":"x"}' '{"name":"x","services":{}}'; do
+  echo "$nothing" > $out/in.json; ! text=$($bun /var/lib/erf-src/server/compose.ts $out/in.json '{"id":"x"}' $out 2>&1) && [[ $text == "erf: x can't be installed:"*"nothing to run"* ]] || { echo "FAIL: $nothing: $text"; exit 1; }
+done
 refused "port 9117" '{"ports":[{"target":80,"published":"9117"}]}'
 refused "port of Docker's choice" '{"ports":[{"target":80}]}'
 # Not thought about, so not allowed.

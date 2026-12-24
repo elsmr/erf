@@ -18,7 +18,7 @@ type Service = Record<string, unknown> & {
   security_opt?: string[];
 };
 type Network = { name?: string; external?: boolean; driver?: string } | null;
-type Compose = { services: Record<string, Service>; networks?: Record<string, Network> };
+type Compose = { services?: Record<string, Service>; networks?: Record<string, Network> };
 
 /** What was thought about; anything else in the format, now or in a later version of it, is refused. */
 const KNOWN = new Set(
@@ -97,7 +97,7 @@ const resolved = ({ devices: _, ...service }: Service, policy: Policy): Service 
 const [input, policyJson, out] = process.argv.slice(2) as [string, string, string];
 const policy: Policy = JSON.parse(policyJson);
 const compose: Compose = JSON.parse(fs.readFileSync(input, "utf8"));
-const services = Object.entries(compose.services);
+const services = Object.entries(compose.services ?? {});
 
 // A directory that another part can write in could be a link to elsewhere by the time Docker opens it.
 const sources = services.flatMap(([, { volumes = [] }]) => volumes.filter(({ type }) => type === "bind").map(({ source }) => source!));
@@ -110,8 +110,8 @@ const whole = [
   ...nested.map((source) => `a directory inside another one of its volumes (${source})`),
 ].map((reason) => `it wants ${reason}`);
 const refused = whole.concat(services.flatMap(([name, service]) => refusals(service, policy).map((reason) => `its part "${name}" wants ${reason}`)));
-if (refused.length > 0) {
-  console.error(`erf: ${policy.id} can't be installed: ${refused.join("; ")}`);
+if (refused.length > 0 || services.length === 0) {
+  console.error(`erf: ${policy.id} can't be installed: ${refused.join("; ") || "its compose.yml has nothing to run"}`);
   process.exit(1);
 }
 

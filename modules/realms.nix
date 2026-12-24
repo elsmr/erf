@@ -41,9 +41,14 @@ let
       ''
         export HOME=$TMPDIR
         mkdir $out
-        if ! docker-compose --project-name ${id} --project-directory ${app.dataDir} -f ${app.source}/compose.yml \
-          config --no-interpolate --format json > compose.json 2> log; then
+        code=0
+        docker-compose --project-name ${id} --project-directory ${app.dataDir} -f ${app.source}/compose.yml \
+          config --no-interpolate --format json > compose.json 2> log || code=$?
+        if [ $code = 1 ]; then
           echo "${id} can't be installed: its compose.yml is not valid ($(tail -n 1 log))" > $out/refused
+        elif [ $code != 0 ]; then
+          # Killed or crashed, which says nothing about compose.yml. As a refusal it would stay: Nix builds this only once.
+          cat log >&2; exit 1
         elif ! bun ${../server/compose.ts} compose.json "$policy" $out 2> log; then
           # Anything else is a mistake of ours.
           sed -n 's/^erf: //p' log > $out/refused; [ -s $out/refused ] || { cat log >&2; exit 1; }
@@ -97,12 +102,13 @@ let
         # When it was last used; see clearUnused in server/apply.ts.
         touch $dir
       done
+      ${lib.optionalString (app.secrets != { }) (makeSecrets app)}
       limit=${app.limits.disk}
       case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * ''${limit%\%})) ;; esac
       btrfs qgroup limit $limit $group ${cfg.dataDir}
     '';
 
-  # As root, before the containers start.
+  # As root, so not in erf-app-<id>: that has the secrets in its environment, and bash runs what BASH_ENV says.
   makeSecrets =
     app:
     pkgs.writeShellScript "erf-secrets" ''
@@ -228,8 +234,13 @@ in
 
   config = {
     assertions = lib.mapAttrsToList (id: app: {
-      assertion = lib.all (name: builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null) (lib.attrNames app.secrets);
-      message = "erf: app '${id}' has a secret whose name is not a plain word";
+      # They are also in the environment of what starts the app, for some of which that would mean something.
+      assertion = lib.all (
+        name:
+        builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null
+        && builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL" name == null
+      ) (lib.attrNames app.secrets);
+      message = "erf: app '${id}' has a secret whose name is not a plain word, or means something to programs";
     }) apps;
 
     # An engine at rest is mostly memory nobody touches.
@@ -357,9 +368,8 @@ in
             RemainAfterExit = true;
             User = "erf-${id}";
             Slice = app.slice;
-            ExecStartPre = lib.optional (app.secrets != { }) "+${makeSecrets app}" ++ [ (makeDirectories app) ];
-            # Not there yet for what makes it.
-            EnvironmentFile = lib.optional (app.secrets != { }) "-${app.secretsFile}";
+            ExecStartPre = makeDirectories app;
+            EnvironmentFile = lib.optional (app.secrets != { }) app.secretsFile;
             ExecStart = up app;
             TimeoutStartSec = app.startTimeout + 60;
             Restart = "on-failure";

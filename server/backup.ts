@@ -591,14 +591,20 @@ async function backUpConfig() {
 }
 
 async function backUpData() {
-  await undoUnfinished();
+  // One app that can't get back what it had, for instance after its disk broke, must not keep the others from backups.
+  const stuck = await undoUnfinished().then(() => null, (error: unknown) => {
+    if (!(error instanceof Problem) || !fs.existsSync(JOURNAL)) throw error;
+    return { id: readJson<Journal>(JOURNAL).app, error };
+  });
   await finishReplacing().catch((error: unknown) => console.error(`replacing the recovery code: ${messageOf(error)}`));
   const report = reporter("data");
   const reachable = await opened(report);
   report.save();
   const conf = readConf();
   const waiting = waitingApps(conf);
+  if (stuck) report.app(stuck.id, warningOf(stuck.error));
   for (const [id, app] of Object.entries(conf.apps)) {
+    if (id === stuck?.id) continue;
     // restic refuses to back up nothing.
     if (!fs.existsSync(app.dataDir) || fs.readdirSync(app.dataDir).length === 0 || waiting.includes(id)) continue;
     const on = Object.keys(app.folders).filter((folder) => app.folders[folder]!.on);
@@ -885,7 +891,7 @@ export function move(moves: Move[]) {
 /** From any point: only what was moved is moved back. */
 export function undo(moves: Move[]) {
   const lost = moves.find((pair) => !pair.some((path) => fs.existsSync(path)));
-  if (lost) throw new Problem("unknown", "cannot undo a restore that was cut off", `neither ${lost.join(" nor ")} exists`);
+  if (lost) throw new Problem("unknown", "cannot undo a restore that was cut off", `neither ${lost.join(" nor ")} exists; if the data disk was replaced, remove ${JOURNAL}`);
   for (const [from, to] of moves.toReversed()) {
     // Not if what was there never left, or is back already.
     const before = moves.find(([source]) => source === to)?.[1];

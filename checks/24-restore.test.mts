@@ -29,7 +29,7 @@ export const fs: typeof real = { ...real, ...Object.fromEntries(changing.map((na
   fsyncSync: (fd: number) => { log("sync " + opened.get(fd)); real.fsyncSync(fd); } } as any;
 `;
 
-function makeBox({ port = web.port, folders = { ".": true, cache: false } as Record<string, boolean>, restic = "" } = {}) {
+function makeBox({ port = web.port, folders = { ".": true, cache: false } as Record<string, boolean>, restic = "", others = false } = {}) {
   const T = fs.mkdtempSync("/private/tmp/erf-24.");
   boxes.push(T);
   const at = (path: string) => join(T, path);
@@ -46,7 +46,7 @@ function makeBox({ port = web.port, folders = { ".": true, cache: false } as Rec
     secretsFile: at("var/lib/erf/secrets/apps/app.env"), shouldRun: true,
     folders: Object.fromEntries(Object.entries(folders).map(([name, on]) => [name, { name: null, policy: "optional", on }])) };
   const place = { repository: at("repo"), kind: "disk", chosen: false, hasPreset: true, disk: null, secretFile: null, mount: null, device: null };
-  put("etc/erf/backup.json", JSON.stringify({ hostName: "t", dataDir: at("data"), uploadLimit: null, places: { usb: place }, apps: { app } }));
+  put("etc/erf/backup.json", JSON.stringify({ hostName: "t", dataDir: at("data"), uploadLimit: null, places: { usb: place }, apps: { app, ...(others ? { other: { ...app, name: "Other", dataDir: at("data/apps/other"), secretsFile: at("var/lib/erf/secrets/apps/other.env") } } : {}) } }));
   put("data/apps/app/db", "old"); put("data/apps/app/cache/c", "kept");
   put("var/lib/erf/secrets/apps/app.env", "TOKEN=old\n", 0o600);
   put("var/lib/erf/secrets/recovery-code", "code\n", 0o600);
@@ -192,3 +192,34 @@ test("control: links, hardlinks and pipes in a folder that is not backed up are 
   expect(fs.lstatSync(join(cache, "pipe")).isFIFO()).toBe(true); expect(fs.statSync(join(cache, "c")).ino).toBe(fs.statSync(join(cache, "c2")).ino);
   expect(box.read("outside")).toBe("of the box");
 });
+
+test("a restore that can't be undone doesn't stop the backups of the other apps, and is not forgotten", () => {
+  const box = makeBox({ others: true }); box.put("data/apps/other/db", "x");
+  const control = makeBox({ others: true }); control.put("data/apps/other/db", "x"); control.run(["data"]);
+  const saved = (b: typeof box) => b.ops().filter((l) => l.startsWith("btrfs subvolume snapshot")).map((l) => l.split("/").at(-1 - 1));
+  expect(saved(control)).toEqual(["app", "other"]);
+  box.put("var/lib/erf/backup/moving.json", JSON.stringify({ app: "app", moves: [[box.at("gone/app"), box.at("gone/old")]] }));
+  const { status, stderr } = box.run(["data"]);
+  console.log(status, stderr.slice(0, 300), box.read("var/lib/erf/backup/data.json")?.slice(0, 600));
+  expect(box.read("var/lib/erf/backup/moving.json")).not.toBeNull(); expect(saved(box)).toEqual(["other"]);
+});
+
+// Killed during the restore, then again during the undo, with the app started before each undo. Takes 10 minutes, so only
+// with SLOW=1.
+for (const isStarted of [false, true]) test.if(!!process.env.SLOW)(`undo killed as well, started=${isStarted}`, () => {
+  const whole = makeBox({ port: 1 }); whole.run(["restore", "app"]);
+  const lines = whole.ops().filter((line) => /^\w+Sync /.test(line));
+  const journal = lines.findIndex((line) => line.startsWith("renameSync /var/lib/erf/backup/.moving"));
+  const last = lines.findIndex((line) => line.startsWith("rmSync /var/lib/erf/backup/moving.json"));
+  const wrong: string[] = []; let runs = 0;
+  for (let first = journal + 2; first <= last + 1; first++) for (let second = 1; second < 40; second++) {
+    const box = makeBox({ port: 1 }); box.run(["restore", "app"], { CRASH_AT: String(first) });
+    if (isStarted) box.start();
+    if (box.run(["undo"], { CRASH_AT: String(second) }).signal !== "SIGKILL") break;
+    runs++;
+    if (isStarted) box.start();
+    const undone = box.run(["undo"]);
+    if (undone.status !== 0 || box.state() !== OLD) wrong.push(`${first}/${second}: ${box.state()} ${undone.stderr.slice(0, 200)}`);
+  }
+  console.log(`runs ${runs}`); expect(wrong).toEqual([]);
+}, 1_800_000);

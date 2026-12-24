@@ -288,6 +288,13 @@ systemctl restart erf-app-checka.target; systemctl start erf-app-checka.service
 [ "$(token)" = "$before" ] || fail "the app's secret changed"
 [ "$(stat -c %U:%a /var/lib/erf/secrets/apps/checka.env)" = root:600 ] || fail "others can read the app's secrets"
 [ "$(d checka exec checka-web-1 printenv APP_URL)" = "http://$(hostname).local:9991" ] || fail "the app does not know its address"
+# Whatever a secret is called: none of it means anything to what runs as root.
+file=/var/lib/erf/secrets/apps/checka.env; cp -p $file /tmp/env; echo ': > /data/apps/checka/ran.$$' > /data/apps/checka/evil; echo BASH_ENV=/data/apps/checka/evil >> $file
+systemctl restart erf-app-checka.target; systemctl start erf-app-checka.service
+# By owner: in its own namespace the app is 0 as well.
+[ -n "$(find /data/apps/checka -name 'ran.*' -user erf-checka)" ] || fail "control: nothing ran it"
+[ -z "$(find /data/apps/checka -name 'ran.*' -user root)" ] || fail "an app's secret runs code as root"
+cp -p /tmp/env $file; rm /tmp/env /data/apps/checka/{ran.*,evil}; systemctl restart erf-app-checka.target; systemctl start erf-app-checka.service
 ok "generated secrets; a link does not get an app someone else's directory"
 
 # The group that the firewall lets through during a download. compose.ts keeps it from apps; see checks/08d.

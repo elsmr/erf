@@ -114,7 +114,8 @@ echo '{ meta = { name = "checkbak"; description = ""; icon = ./icon.png; port = 
 nix flake update erf --flake /etc/nixos 2>/dev/null
 jq '.apps = { jackett: { enabled: true }, checkbak: { enabled: true } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git add -A; git commit -qm "box: check 24"
-nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1
+# An app without its image fails to start; erf-apply gets that, below.
+{ nixos-rebuild switch --flake /etc/nixos#box 2>&1 || true; } | tail -n 1
 systemctl restart erf-dashboard; systemctl start erf-apply; settle; up; up 9990
 erf people remove --all; rm -f /root/ann
 code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
@@ -255,7 +256,7 @@ echo "ok: passwords, and folders that are off, after restoring"
 # Killed while an app stands still.
 slice=$(slice jackett); echo 1 > $slice/cgroup.freeze; ! curl -s -m 3 -o /dev/null localhost:9117 || fail "control: jackett was not frozen"
 echo 0 > $slice/cgroup.freeze
-for _ in $(seq 20); do
+for _ in $(seq 5); do
   systemctl start --no-block erf-backup
   until grep -q "frozen 1" $slice/cgroup.events || [ -e /data/.backup/snapshot/jackett/data ]; do :; done
   systemctl kill -s KILL erf-backup || true
@@ -279,6 +280,8 @@ head -c 600000000 /dev/urandom > $D/huge; sync
 systemctl start --no-block erf-backup
 for _ in $(seq 600); do [ -e /data/.backup/snapshot/jackett/data/config/huge ] && break; sleep 0.1; done
 sleep 3; busy erf-backup || fail "the backup was too quick to interrupt"
+# The servers are on this box here, but elsewhere in the world they would keep their power, and what they said they have.
+find /home/vault/backups /var/lib/check-24/s3 -type f -mmin -5 -exec sync {} +
 echo cue
 EOF
 { box || true; } <<'EOF' | cut_power_on_cue

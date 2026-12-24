@@ -17,7 +17,7 @@ let
     text = ''
       # Only what is useful on another computer, so not the containers' interfaces. IPv4 is enough to type.
       addresses() {
-        ip -4 -brief address show up | awk '$1 !~ /^(lo|podman|veth)/ {
+        ip -4 -brief address show up | awk '$1 !~ /^(lo|veth)/ {
           for (i = 3; i <= NF; i++) if ($i ~ "/") { sub("/.*", "", $i); print $i }
         }'
       }

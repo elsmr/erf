@@ -154,7 +154,7 @@ in
     apps = mkOption {
       type = types.attrsOf (
         types.submodule (
-          { name, ... }:
+          { ... }:
           {
             options.backup = mkOption {
               type = types.attrsOf (
@@ -180,7 +180,7 @@ in
                   };
                 }
               );
-              default = (import ../apps/${name}).backup or { };
+              default = { };
               # Too much is safer than too little.
               apply =
                 folders:
