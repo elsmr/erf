@@ -209,7 +209,7 @@ update() { NODE_EXTRA_CA_CERTS=$made/web.crt PATH=$made/bin:$PATH erf update "$@
 list() {
   jq -n --argjson serial $1 --arg now "$(date -u +%FT%TZ)" --rawfile a $made/0.1.0.hash --rawfile b $made/0.2.0.hash --rawfile d $made/0.3.0.hash --rawfile e $made/0.2.2.hash '
     def version($version; $hash): { $version, date: "2027-01-11", kind: "fixes", notes: ["{box} is faster than \($version)."], sha256: "", narHash: ($hash | rtrimstr("\n")),
-      size: 1, restart: false, kernel: "", url: "https://github.com/elsmr/erf/releases/download/v\($version)/erf.tar.gz" };
+      size: 1, restart: false, boot: [], url: "https://github.com/elsmr/erf/releases/download/v\($version)/erf.tar.gz" };
     { $serial, signed: $now, erf: { channels: { stable: "0.2.0", beta: "0.3.0" }, versions: [
       version("0.3.0"; $d) + { withdrawn: true }, version("0.2.1"; $a), version("0.2.0"; $b), version("0.1.0"; $a)] } } | '"${2:-.}" > $made/list
   $github sign $made $made/list

@@ -11,7 +11,7 @@ kind: fixes
 ```
 
 - `kind`: `security`, `features`, `fixes`, or `internal` when people won't notice; nobody gets to see that one.
-- `restart: true` if the box has to restart for it. A new kernel is noticed without it.
+- `restart: true` if the box has to restart for it. A new kernel or first boot stage is noticed without it.
 - 1–3 sentences for people who use a box, not for developers. `{box}` is its name; never "erf".
 
 `features` makes the next version 0.5.0 after 0.4.2, anything else 0.4.3.

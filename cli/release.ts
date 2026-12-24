@@ -12,6 +12,7 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { checkFile, type Index, KINDS, type Kind, openIndex, Refused, RELEASE, type Signer, type Version } from "../server/release.ts";
 
 const CHANGES = ".changes";
@@ -83,7 +84,7 @@ export function release(index: Index | null, added: Version, now = new Date()): 
   const { channels, versions } = index?.erf ?? { channels: { stable: null, beta: null }, versions: [] };
   const [latest] = versions;
   if (latest && !isNewer(added.version, latest.version)) throw new Error(`${added.version} is not newer than ${latest.version}`);
-  const restart = added.restart || (latest !== undefined && latest.kernel !== added.kernel);
+  const restart = added.restart || (latest !== undefined && !isDeepStrictEqual(latest.boot, added.boot));
   return next(index, { channels: { ...channels, beta: added.version }, versions: [{ ...added, restart }, ...versions] }, now);
 }
 

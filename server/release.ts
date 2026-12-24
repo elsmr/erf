@@ -28,8 +28,8 @@ export type Version = {
   size: number;
   /** Compared with the version before it. A box that skips versions needs one if any of them does. */
   restart: boolean;
-  /** Store path of the x86 kernel. */
-  kernel: string;
+  /** Store paths on x86 of what a box restarts for: the kernel, the first boot stage, the drivers. As in needsRestart in apply.ts. */
+  boot: string[];
   withdrawn?: true;
 };
 export type Channel = "stable" | "beta";

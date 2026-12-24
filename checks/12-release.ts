@@ -25,13 +25,14 @@ for (const [bad, why] of [
 ] as const) assert.throws(bad, why);
 
 const version = (number: string, change: Partial<Version> = {}): Version => ({
-  version: number, date: "2027-01-11", kind: "fixes", notes: ["It works."], url: "", sha256: "", narHash: "", size: 1, restart: false, kernel: "a", ...change,
+  version: number, date: "2027-01-11", kind: "fixes", notes: ["It works."], url: "", sha256: "", narHash: "", size: 1, restart: false, boot: ["kernel", "initrd", "drivers"], ...change,
 });
 const first = release(null, version("0.1.0"));
-const second = release(first, version("0.1.1", { kernel: "b" }));
+const boot = ["kernel", "another initrd", "drivers"];
+const second = release(first, version("0.1.1", { boot }));
 assert.deepEqual([first.serial, second.serial], [1, 2]);
 assert.deepEqual(second.erf.channels, { stable: null, beta: "0.1.1" });
-assert.deepEqual(second.erf.versions.map(({ version, restart }) => [version, restart]), [["0.1.1", true], ["0.1.0", false]], "a new kernel is a restart");
+assert.deepEqual(second.erf.versions.map(({ version, restart }) => [version, restart]), [["0.1.1", true], ["0.1.0", false]], "only another first boot stage is a restart too");
 assert.throws(() => release(second, version("0.1.1")), /not newer/);
 
 const plan = (notes: Note[], index = second as typeof second | null, wanted?: string) =>
@@ -51,14 +52,14 @@ assert.equal(offered(stable.erf, "stable")?.version, "0.1.1");
 assert.throws(() => promote(stable, "0.1.0"), /stable already/);
 assert.throws(() => promote(stable, "0.1.2"), /there is no/);
 
-const third = release(stable, version("0.2.0", { kind: "security", notes: ["{box} is safer."], kernel: "b" }));
+const third = release(stable, version("0.2.0", { kind: "security", notes: ["{box} is safer."], boot }));
 assert.equal(newest(third.erf, "0.1.1"), null, "not before it is stable");
-const promoted = promote(release(third, version("0.2.1", { notes: ["It is blue."], kernel: "b" })), "0.2.1").erf;
+const promoted = promote(release(third, version("0.2.1", { notes: ["It is blue."], boot })), "0.2.1").erf;
 assert.deepEqual(newest(promoted, "0.1.0"), { version: "0.2.1", kind: "security", notes: ["It is blue.", "{box} is safer.", "It works."], restart: true }, "all that is new since");
 assert.deepEqual(newest(promoted, "0.1.1"), { version: "0.2.1", kind: "security", notes: ["It is blue.", "{box} is safer."], restart: false });
 for (const current of ["0.2.1", "0.3.0", null]) assert.equal(newest(promoted, current), null, `nothing for ${current}`);
 assert.equal(newest(stable.erf, "0.2.0"), null, "never back");
-const strange = promote(release(stable, { ...version("0.2.0", { kernel: "b" }), kind: "later" as "fixes", notes: ["Same.", "Same.", ...Array.from({ length: 99 }, (_, i) => `${i}${"x".repeat(999)}`)] }), "0.2.0").erf;
+const strange = promote(release(stable, { ...version("0.2.0", { boot }), kind: "later" as "fixes", notes: ["Same.", "Same.", ...Array.from({ length: 99 }, (_, i) => `${i}${"x".repeat(999)}`)] }), "0.2.0").erf;
 const { kind, notes } = newest(strange, "0.1.1")!;
 assert.deepEqual([kind, notes.length, notes[1]!.length], ["fixes", 50, 500], "a kind that it doesn't know, and a lot of text");
 

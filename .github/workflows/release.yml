@@ -77,16 +77,16 @@ jobs:
           sed "s|github:elsmr/erf|$file?narHash=$narHash|" templates/box/flake.nix > box/flake.nix
           sed -i '/authorizedKeys/s/\[ \]/[ "ssh-ed25519 AAAA example" ]/; s/^  system.stateVersion/  nixpkgs.hostPlatform = "x86_64-linux";\n&/' box/host.nix
           box="path:$PWD/box#nixosConfigurations.box"
-          kernel=$(nix eval --raw "$box.config.boot.kernelPackages.kernel.outPath")
+          boot=$(nix eval --json "$box.config" --apply 'box: map toString [ box.boot.kernelPackages.kernel box.system.build.initialRamdisk box.system.modulesTree ]')
           system=$(nix eval --raw "$box.config.system.build.toplevel.drvPath")
           if nix-store --query --requisites "$system" | grep -E '^/nix/store/[^-]+-(erf-dashboard|erf-server)-'; then
             echo "::error::a box would build these itself"
             exit 1
           fi
           jq --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$(jq -r .version out/plan.json)/erf.tar.gz" \
-            --arg date "$(date -u +%F)" --arg narHash "$narHash" --arg kernel "$kernel" \
+            --arg date "$(date -u +%F)" --arg narHash "$narHash" --argjson boot "$boot" \
             --arg sha256 "$(sha256sum out/erf.tar.gz | cut -d ' ' -f 1)" --argjson size "$(stat -c %s out/erf.tar.gz)" \
-            '{ version, $date, kind, notes, $url, $sha256, $narHash, $size, restart, $kernel }' out/plan.json > out/version.json
+            '{ version, $date, kind, notes, $url, $sha256, $narHash, $size, restart, $boot }' out/plan.json > out/version.json
           {
             jq -r '"# \(.version) (\(.kind))", (.notes[] | "- \(.)")' out/version.json
             echo '```json'; cat out/version.json; echo '```'
