@@ -17,7 +17,8 @@ let
   apps = cfg.apps;
   installed = lib.filterAttrs (_: app: app.enable) apps;
 
-  # compose.yml checked and resolved, once, at build time; see server/compose.ts.
+  # compose.yml checked and resolved, once, at build time; see server/compose.ts. For an app that is refused only `refused`,
+  # with the reason: that must not keep the box and its other apps from changes and updates.
   resolve =
     id: app:
     pkgs.runCommand "erf-compose-${id}"
@@ -39,10 +40,14 @@ let
       }
       ''
         export HOME=$TMPDIR
-        docker-compose --project-name ${id} --project-directory ${app.dataDir} -f ${app.source}/compose.yml \
-          config --no-interpolate --format json > compose.json
         mkdir $out
-        bun ${../server/compose.ts} compose.json "$policy" $out
+        if ! docker-compose --project-name ${id} --project-directory ${app.dataDir} -f ${app.source}/compose.yml \
+          config --no-interpolate --format json > compose.json 2> log; then
+          echo "${id} can't be installed: its compose.yml is not valid ($(tail -n 1 log))" > $out/refused
+        elif ! bun ${../server/compose.ts} compose.json "$policy" $out 2> log; then
+          # Anything else is a mistake of ours.
+          sed -n 's/^erf: //p' log > $out/refused; [ -s $out/refused ] || { cat log >&2; exit 1; }
+        fi
       '';
 
   # Container root is the app's user on the box; the other ids get a range of their own, computed from the uid so that
@@ -79,12 +84,16 @@ let
           pkgs.coreutils
         ]
       }
+      # Nothing of it may run, also not what its Docker would start again.
+      ! cat ${app.compose}/refused >&2 2>/dev/null || exit 1
       group=1/${toString app.uid}
       btrfs qgroup create $group ${cfg.dataDir} 2>/dev/null || true
       for dir in ${app.dataDir} ${app.realmDir}; do
         [ "$(stat -c %i $dir 2>/dev/null)" = 256 ] || btrfs subvolume create -i $group $dir
         chown ${toString app.uid}:${toString app.uid} $dir
         chmod 0700 $dir
+        # Not yet the case after restoring a backup.
+        btrfs qgroup assign 0/$(btrfs inspect-internal rootid $dir) $group ${cfg.dataDir} 2>/dev/null || true
         # When it was last used; see clearUnused in server/apply.ts.
         touch $dir
       done
@@ -106,9 +115,9 @@ let
       existing=$'\n'$(cat ${app.secretsFile})
       ${lib.concatStrings (
         lib.mapAttrsToList (name: format: ''
-          if [[ $existing != *$'\n'${name}=* ]]; then
+          if [[ $existing != *$'\n'${lib.escapeShellArg name}=* ]]; then
             value=$(head -c 32 /dev/urandom | basenc --${if format == "hex" then "base16" else "base64"} -w0)
-            printf '%s=%s\n' ${name} "$value" >> ${app.secretsFile}
+            printf '%s=%s\n' ${lib.escapeShellArg name} "$value" >> ${app.secretsFile}
           fi
         '') app.secrets
       )}
@@ -218,6 +227,11 @@ in
   };
 
   config = {
+    assertions = lib.mapAttrsToList (id: app: {
+      assertion = lib.all (name: builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null) (lib.attrNames app.secrets);
+      message = "erf: app '${id}' has a secret whose name is not a plain word";
+    }) apps;
+
     # An engine at rest is mostly memory nobody touches.
     zramSwap.enable = lib.mkDefault true;
 

@@ -422,6 +422,7 @@ grep -q "^1.36" <<<"$(version)" || fail "still version $(version)"
 [ "$(d checka image ls -q | sort -u | wc -l)" = 1 ] || fail "the previous version's images are still there"
 ok "a good update"
 
+cp $yml $yml.older
 good=$(system); lock=$(git rev-parse HEAD:flake.lock)
 same() {
   [ "$(system)" = "$good" ] || fail "not back on the previous system"
@@ -437,9 +438,18 @@ update reverted; reason "checka: couldn't download the app"
 same; [ "$(d checka inspect -f '{{.State.StartedAt}}' checka-web-1)" = "$web" ] || fail "the app stopped for a version that could not be downloaded"
 ok "a broken digest: undone, the app never stopped"
 
-sed 's/restart: unless-stopped/&\n    pid: host/' /tmp/yml > $yml
-update reverted; reason "checka can't be installed: its part \"hog\" wants to see all programs on the box (pid: host); its part \"web\" wants to see all programs on the box (pid: host)"
-same; ok "a version that wants too much: undone"
+# One that is refused is off and says why. The box, and its other apps, get the update.
+sed 's/restart: unless-stopped/&\n    pid: host/' $yml.older > $yml
+update applied
+! answers 9991 && answers 9992 || fail "not just the refused app is off"
+[ "$(status refused-checka reason)" = "checka can't be installed: its part \"hog\" wants to see all programs on the box (pid: host); its part \"web\" wants to see all programs on the box (pid: host)" ] || fail "reason: $(status refused-checka reason)"
+systemctl start user@$(id -u erf-checka) 2>/dev/null && fail "its Docker runs"
+request again '{"app":"checka","running":true}'; await again failed
+cp $yml.older $yml; update applied; systemctl start erf-apply
+for _ in $(seq 60); do ! answers 9991 || break; sleep 1; done
+good=$(system); lock=$(git rev-parse HEAD:flake.lock); same
+[ ! -e /var/lib/erf/apply/refused-checka.json ] || fail "still says that it is refused"
+ok "a version that wants too much: only that app is off, until a next version"
 
 # However long it may take to start: once Docker says that it is not healthy, it is over.
 sed 's|"wget", .*\]|"false"]|' /tmp/yml > $yml

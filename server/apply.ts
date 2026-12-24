@@ -26,7 +26,7 @@ import {
   wait,
   write,
 } from "./lib.ts";
-import { type App, clear, download, leave, missingImages, prune, restarts, TROUBLE } from "./realm.ts";
+import { type App, clear, download, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import {
   ACTIONS,
   type AppPatch,
@@ -217,8 +217,7 @@ async function build() {
   const source = `git+file://${REPO}?rev=${git("rev-parse", "HEAD")}`;
   const attribute = "nixosConfigurations.box.config.system.build.toplevel";
   const { ok, log } = await run("nix", "build", "--out-link", NEXT, `${source}#${attribute}`);
-  // From compose.ts, about one app.
-  if (!ok) throw stepFailed(/\berf: (\S+ can't be installed: .*)/.exec(log)?.[1] ?? TROUBLE, log);
+  if (!ok) throw stepFailed(TROUBLE, log);
   return fs.realpathSync(NEXT);
 }
 
@@ -365,7 +364,8 @@ async function update(job: Job, healthy: string[]) {
   }
   const system = await build();
   const next = readJson<Conf>(join(system, "etc/erf/apply.json"));
-  const apps = healthy.filter((app) => Object.hasOwn(next.apps, app));
+  // Without those that the new version refuses, which it leaves off: a security update must not wait for them.
+  const apps = healthy.filter((app) => Object.hasOwn(next.apps, app) && !refusal(specOf(app, next)));
   const check = async (failureOf: (app: App) => Promise<Failed | null>) => {
     const failures = await Promise.all(apps.map((app) => failureOf(specOf(app, next)).catch(asFailed)));
     const index = failures.findIndex(Boolean);
@@ -376,6 +376,18 @@ async function update(job: Job, healthy: string[]) {
   await switchTo(system);
   await check((app) => appFailure(app, ACTIONS.install, since));
   for (const app of apps) await prune(specOf(app, next));
+  for (const app of healthy) if (Object.hasOwn(next.apps, app)) tellRefusal(app, specOf(app, next));
+}
+
+/** Shows with the app. Resolves to whether there was something to tell. */
+function tellRefusal(app: string, spec: App) {
+  const reason = refusal(spec)?.message;
+  const id = `refused-${app}`;
+  const file = join(STATUS, `${id}.json`);
+  const isTold = fs.existsSync(file) && readJson<ApplyStatus>(file).reason === reason;
+  if (reason && !isTold) setStatus({ id, state: "failed", app, patch: ACTIONS.start, reason });
+  if (!reason) fs.rmSync(file, { force: true });
+  return reason !== undefined;
 }
 
 async function undoUpdate(job: Job, healthy: string[], { message }: Failed) {
@@ -464,7 +476,7 @@ async function downloadMissing() {
   const { apps } = readJson<State>("/etc/erf/apps.json");
   for (const [app, spec] of Object.entries(CONF.apps)) {
     // An engine that does not start shows as an app that is down; here it must not stop the other apps.
-    if (!shouldRun(apps[app]) || (await missingImages(spec).catch(() => [])).length === 0) continue;
+    if (!shouldRun(apps[app]) || tellRefusal(app, spec) || (await missingImages(spec).catch(() => [])).length === 0) continue;
     // Not `applying`, which would lock the app's controls for good if the power went out now.
     const status = { id: `download-${app}`, state: "failed", app, patch: ACTIONS.start } as const;
     setStatus({ ...status, reason: "it has to be downloaded again, which is happening now" });

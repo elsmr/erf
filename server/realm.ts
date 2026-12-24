@@ -49,6 +49,12 @@ async function startEngine(app: App) {
   if (!ok) throw new Failed(TROUBLE, log);
 }
 
+/** Why compose.ts does not let it run, if so. Another version of erf may be stricter. */
+export function refusal({ compose }: App) {
+  const reason = join(compose, "refused");
+  return fs.existsSync(reason) ? new Failed(fs.readFileSync(reason, "utf8").trim()) : null;
+}
+
 export async function missingImages(app: App): Promise<Image[]> {
   await startEngine(app);
   const images = readJson<Image[]>(join(app.compose, "images.json"));
@@ -72,6 +78,8 @@ const downloadFailed = ({ login }: App, log: string) =>
 
 /** Resolves to why it did not work; throws `Failed` when it could not even start. */
 export async function download(app: App): Promise<Failed | null> {
+  const refused = refusal(app);
+  if (refused) return refused;
   const missing = await missingImages(app);
   if (missing.length === 0) return null;
   // Readable by the app, and only now: the sign-in never gets into its realm.

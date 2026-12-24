@@ -32,6 +32,8 @@ expect "has uid 62400, outside 31000-59999" "$on" "s/port = 9117/port = 32400/"
 expect "has uid 30080, outside 31000-59999" "$on" "s/port = 9117/port = 80/"
 expect " ok" "$on" "s/port = 9117/port = 32400/; s/^  meta = /  uid = 40000; meta = /"
 
+expect "has a secret whose name is not a plain word" "$on" "s/^  meta = /  secrets.\"A; touch x\" = \"hex\"; meta = /"
+
 # egress <JSON>: chosen on the box
 egress() { echo '{"jackett":{"enabled":true,"egress":'"$1"'}}'; }
 expect " ok" "$(egress '{"internet":{"mode":"listed","names":["example.com"]},"lan":{"mode":"listed","devices":[{"id":"192.168.1.20","name":"TV"}]},"apps":["skoop"]}')"

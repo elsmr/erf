@@ -31,7 +31,8 @@ case $target in
     # Every VM has a new host key; the way there is through lab, whose key is known.
     target_ssh=(-p "$target_port" -o "ProxyCommand=$(quoted "${lab_ssh[@]}" -W "127.0.0.1:$target_port" "$lab_host")")
     on_box() {
-      "${ssh_keyed[@]}" "${target_ssh[@]}" -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      "${ssh_keyed[@]}" "${target_ssh[@]}" -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         "admin@$target_host" "$(quoted sudo "$@")"
     }
     ;;
