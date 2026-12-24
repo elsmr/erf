@@ -232,6 +232,8 @@ echo "<html>" > $made/index.json; refuses "something else" "not a list of versio
 list 4; refuses "an older list" "an old one"
 [ "$(cat /var/lib/erf/seen-serial)" = 5 ] || fail "remembers a list that it did not accept"
 list 6 '.erf.versions[2].url = "https://github.com/other/erf/releases/download/v0.2.0/erf.tar.gz"'; refuses "another address in the list" "is not where"
+list 7 '.erf.versions |= map(select(.version != "0.1.0"))'; refuses "a list from before the version that runs" "doesn't have 0.1.0"
+[ "$(cat /var/lib/erf/seen-serial)" = 6 ] || fail "remembers a list that it did not accept"
 list 7
 refuses "a withdrawn version" "was withdrawn" 0.3.0
 refuses "an unknown version" "there is no version 0.9.0" 0.9.0

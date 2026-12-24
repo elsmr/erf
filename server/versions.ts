@@ -46,10 +46,17 @@ async function fetchList() {
   return read(response.body!).catch(unreachable);
 }
 
+const highestSeen = () => (fs.existsSync(SEEN) ? readJson<number>(SEEN) : 0);
+
 export async function findVersions(): Promise<Index> {
   const text = await fetchList();
-  const index = openIndex(text, fs.existsSync(SEEN) ? readJson<number>(SEEN) : 0);
-  write(SEEN, index.serial);
+  const index = openIndex(text, highestSeen());
+  // Versions are never taken out of the list. Without this, a box that never saw one would say that there is nothing newer.
+  const current = currentVersion();
+  if (current !== null && !index.erf.versions.some(({ version }) => version === current))
+    throw new Refused(`this list of versions is an old one: it doesn't have ${current}, which this box runs`);
+  // Read again: checking takes seconds, and another look can have seen a newer one meanwhile.
+  write(SEEN, Math.max(index.serial, highestSeen()));
   return index;
 }
 
