@@ -135,9 +135,16 @@ untouched "whatever is newest"
 go two; ended applied; runs two
 [ "$(git log -1 --format=%s)" = "box: erf two" ] || fail "the commit is \"$(git log -1 --format=%s)\""
 [ "$(git show --format= --name-only)" = flake.lock ] || fail "the commit has more than the version"
+[ "$(status $id version)" = two ] || fail "the result doesn't say of which version"
 ok "a good version"
-go one; ended applied; runs one
-ok "and another"
+
+systemctl stop erf-apply.path; rm -f /var/lib/erf/apply/checkfirst.json
+runuser -u erf -- sh -c 'echo "{\"app\":\"checka\",\"running\":true}" > /run/erf/requests/checkfirst.json'
+go one
+systemctl start erf-apply.path
+until_true grep -qs '"applied"' /var/lib/erf/apply/checkfirst.json; ended applied; runs one
+[ "$(status $id time)" -lt "$(status checkfirst time)" ] || fail "an app change went before the update"
+ok "and another, before an app change that was already waiting"
 
 go nodashboard; ended reverted "the dashboard stopped answering"; runs one
 ok "a version that breaks the dashboard: undone"

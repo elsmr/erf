@@ -29,6 +29,8 @@ export type ApplyStatus = {
   app?: string;
   patch?: AppPatch;
   by?: string;
+  /** Of an update: where to. */
+  version?: string;
 };
 
 export const ACTIONS = {

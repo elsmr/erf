@@ -438,8 +438,8 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
 }
 
 async function processUpdate(job: Job, wanted: Update) {
-  const { id } = wanted;
-  setStatus({ id, state: "applying" });
+  const { id, version } = wanted;
+  setStatus({ id, version, state: "applying" });
   const { undoing } = job;
   const attempt = undoing ? Promise.reject(new Failed(undoing.reason, undoing.log)) : update(job, wanted);
   const failure = await attempt.then(() => null, asFailed);
@@ -454,7 +454,7 @@ async function processUpdate(job: Job, wanted: Update) {
     });
   }
   const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message, log: failure.log } as const);
-  setStatus({ id, ...(result ?? { state: "applied" }) });
+  setStatus({ id, version, ...(result ?? { state: "applied" }) });
   fs.rmSync(INFLIGHT);
   syncDir(dirname(INFLIGHT));
 }
@@ -539,7 +539,8 @@ async function clearUnused() {
 }
 
 for (;;) {
-  const job = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : (claim() ?? (await claimUpdate()));
+  // The update first: app changes come from the dashboard, and one that was broken into could keep them coming.
+  const job = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : ((await claimUpdate()) ?? claim());
   if (!job) break;
   await processJob(job);
   // CONF is of the previous version. erf-apply.path starts the new one if there is more to do.
