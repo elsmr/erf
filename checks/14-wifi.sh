@@ -151,8 +151,8 @@ cat > /run/erf-check-14-ask <<'ASK'
 /run/current-system/sw/bin/curl -s -m 20 --unix-socket /run/erf-wifi/socket ${2:+-d "$2"} "http://box/$1"
 ASK
 chmod 755 /run/erf-check-14-ask
-confined=$(systemctl show erf-dashboard -p ProtectSystem -p ReadWritePaths -p NoNewPrivileges -p PrivateDevices -p PrivateTmp -p RestrictNamespaces | sed 's/^/--property=/')
-dashboard() { systemd-run -q --collect --pipe --wait --uid=erf --gid=erf $confined /run/erf-check-14-ask "$@"; }
+mapfile -t confined < <(systemctl show erf-dashboard -p ProtectSystem -p ReadWritePaths -p NoNewPrivileges -p PrivateDevices -p PrivateTmp -p RestrictNamespaces | sed 's/^/--property=/')
+dashboard() { systemd-run -q --collect --pipe --wait --uid=erf --gid=erf "${confined[@]}" /run/erf-check-14-ask "$@"; }
 wrong() { jq -r '.error // "none"'; }
 ! setpriv --reuid erf --regid erf --init-groups wpa_cli -p /run/wpa_supplicant/control -s /tmp -i wlan0 status >/dev/null 2>&1 || fail "the dashboard's user gets at wpa_supplicant itself"
 ! setpriv --reuid 35700 --regid 35700 --clear-groups /run/erf-check-14-ask info >/dev/null 2>&1 || fail "an app's user can change the Wi-Fi"
