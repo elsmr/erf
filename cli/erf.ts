@@ -327,8 +327,8 @@ const planOf = (dir: string): Plan & { system: string } =>
 const tokensFor = ({ secrets }: Plan) =>
   Object.entries(secrets).flatMap(([app, { enable, secret }]) => {
     if (!secret) return [];
-    // A box can change its own host.nix, and here are those of all boxes.
-    if (/-(recovery-code|help-key)$/.test(secret)) stop(`${app} asks for ${secret}, which is no sign-in`);
+    // A box can change its own host.nix, and here are those of all boxes. A Mac finds a file in any case.
+    if (/-(recovery-code|help-key)$/i.test(secret)) stop(`${app} asks for ${secret}, which is no sign-in`);
     const file = join(SECRETS, secret);
     if (fs.existsSync(file)) return [{ name: secret, value: fs.readFileSync(file) }];
     if (enable) stop(`${app} needs a token in ${file}`);

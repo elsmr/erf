@@ -14,15 +14,22 @@ PATH=$PATH:/nix/var/nix/profiles/default/bin
 export NIX_CONFIG="extra-experimental-features = nix-command flakes"
 
 work=$(mktemp -d "$(cd "${TMPDIR:-/tmp}" && pwd -P)/erf-check-19.XXXX")
-forwards=()
-cleanup() { [ ${#forwards[@]} = 0 ] || kill "${forwards[@]}" 2>/dev/null || true; rm -rf "$work"; }
+forward=
+cleanup() { [ -z "$forward" ] || kill "$forward" 2>/dev/null || true; rm -rf "$work"; }
 trap cleanup EXIT
 root() { on_box bash -euo pipefail -c ". /var/lib/erf-check/help/lib.sh; $1"; }
 
 # --- the box, in a fleet of its own ---
 
-to_box=("${ssh_keyed[@]}" "${target_ssh[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes)
-"${to_box[@]}" -N -L 127.0.0.1:2219:127.0.0.1:22 -L 127.0.0.1:2220:198.51.100.1:2222 "admin@$target_host" & forwards+=($!)
+to_box=("${ssh_keyed[@]}" "${target_ssh[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=5)
+# Again after each restart of the box.
+(
+  trap 'kill $!; exit' TERM
+  while :; do
+    "${to_box[@]}" -N -L 127.0.0.1:2219:127.0.0.1:22 -L 127.0.0.1:2220:198.51.100.1:2222 "admin@$target_host" 2>/dev/null & wait $! || true
+    sleep 2 & wait $!
+  done
+) & forward=$!
 name=$(on_box hostname)
 direct="--target 127.0.0.1:2219"
 outside="--target 127.0.0.1:2220"
@@ -252,10 +259,13 @@ edit 's|^  erf.help.server|  erf.help.minutes = 1;\n$&|'
 erf deploy $direct > "$work/out" 2>&1 || fail "deploy: $(tail -n 5 "$work/out")"
 root '
 systemctl stop systemd-timesyncd
+booted=$(($(date +%s) - $(uptime_now)))
 # On the box: the computer that helps may take a while to notice.
 signed_in() { ss -Htn state established "sport = :22 and src 127.0.0.1" | grep -q .; }
 ends() {
   local since; since=$(uptime_now)
+  # Right again, or certificates are not valid.
+  date -s "@$((booted + since))" > /dev/null
   erf-help start > /dev/null; systemctl is-active -q erf-help || fail "does not start"
   help_ssh admin@$(box_ip) sleep 300 > /dev/null 2>&1 & session=$!
   sleep 20; signed_in || fail "nobody was in"
@@ -275,7 +285,8 @@ systemctl reset-failed erf-help
 erf-help start > /dev/null; kill -KILL $(pgrep -u erf-help -x tailscaled || pgrep -u erf-help -f bin/tailscaled | tail -n 1); sleep 5
 is_off failed || fail "comes back after a crash, for another day"
 systemctl reset-failed erf-help
-erf-help start > /dev/null; systemctl start sleep.target; sleep 6
+# What a machine that goes to sleep starts first, and in the same way.
+erf-help start > /dev/null; systemd-run -q --wait --job-mode=replace-irreversibly -p Requires=sleep.target true; sleep 6
 is_off || fail "goes on while the box sleeps"
 '
 ok "ends in time, also when the clock jumps, it hangs or it crashes"

@@ -19,9 +19,10 @@ let
   user = "erf-help";
   seconds = cfg.minutes * 60;
 
+  # Off whatever the account says: files that its devices send would fill the box's disk, and its SSH takes no key.
   tailscaled =
     state:
-    "${lib.getExe' pkgs.tailscale "tailscaled"} --tun=userspace-networking --port=0 --statedir=${state} --socket=/run/erf-help/socket --no-logs-no-support";
+    "${lib.getExe' pkgs.coreutils "env"} TS_DISABLE_TAILDROP=true TS_DISABLE_SSH_SERVER=true ${lib.getExe' pkgs.tailscale "tailscaled"} --tun=userspace-networking --port=0 --statedir=${state} --socket=/run/erf-help/socket --no-logs-no-support";
 
   rules = pkgs.writeText "erf-help.nft" ''
     table inet erf_help
