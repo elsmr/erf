@@ -33,10 +33,11 @@ pack() {
   mkdir -p $made; nix hash path /tmp/erf-$1 > $made/$1.hash
   tar -czf $made/$1.tar.gz -C /tmp erf-$1; rm -r /tmp/erf-$1; sync
 }
+url() { echo "file://$made/$1.tar.gz$(grep -o "?dir=dev" /etc/nixos/flake.nix || true)"; }
 # go <version> [narHash]: the box is told to; does not wait.
 go() {
   settled
-  ask_update $1 "file://$made/$1.tar.gz$(grep -o "?dir=dev" /etc/nixos/flake.nix || true)" "${2-$(cat $made/$1.hash)}"
+  ask_update $1 "$(url $1)" "${2-$(cat $made/$1.hash)}"
 }
 # ended <state> [reason]
 ended() {
@@ -108,7 +109,7 @@ go one; ended applied
 runuser -u erf -- sh -c 'echo "{\"app\":\"checka\",\"enabled\":true}" > /run/erf/requests/.c && mv /run/erf/requests/.c /run/erf/requests/checkinstall.json'
 installed() { case $(status checkinstall state) in ""|applying) false ;; esac; }
 until_true installed; [ "$(status checkinstall state)" = applied ] || fail "checka: $(status checkinstall reason)"
-d checka exec checka-web-1 sh -c "echo kept > /data/x"
+d checka exec checka-web-1 sh -c "echo kept > /data/x"; sync
 runs one
 ok "the version that was asked for"
 EOF
@@ -140,8 +141,28 @@ ok "and another"
 
 go nodashboard; ended reverted "the dashboard stopped answering"; runs one
 ok "a version that breaks the dashboard: undone"
-go noapp; ended reverted "checka: the app keeps crashing"; runs one
-ok "a version that breaks a working app: undone"
+go noapp; seen=
+until_true grep -qs '"undoing"' /var/lib/erf/inflight.json
+while [ -e /var/lib/erf/inflight.json ]; do
+  stuck=$(curl -s -m 5 --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq .stuck || true)
+  [ "$stuck" != true ] || fail "the dashboard says that an undo is stuck that is not"
+  seen+=$stuck
+done
+[ -n "$seen" ] || fail "the dashboard did not answer during the undo, so this proves nothing"
+ended reverted "checka: the app keeps crashing"; runs one
+ok "a version that breaks a working app: undone, and never called stuck"
+
+# As after a power cut during the download, in which the admin also committed something.
+systemctl stop erf-apply.path; systemctl stop erf-apply
+jq -n --arg commit "$(git rev-parse HEAD)" --arg system "$(system)" --arg source "$(url two)" --arg hash "$(cat $made/two.hash)" '
+  ($source + (if $source | contains("?") then "&" else "?" end) + "narHash=" + ($hash | @uri)) as $source
+  | { attempt: 1, commit: $commit, system: $system, requests: [], update: { id: "update-\(now | floor)", healthy: ["checka"], version: "two", $source } }' > /var/lib/erf/.inflight
+mv /var/lib/erf/.inflight /var/lib/erf/inflight.json
+git commit -q --allow-empty -m "by the admin"
+systemctl start erf-apply.path
+ended applied; runs two
+ok "a commit by the admin is not taken for the new version"
+go one; ended applied; runs one
 EOF
 
 if wants cuts; then
@@ -169,7 +190,8 @@ interrupted=$(grep -c "resuming an interrupted apply" < <(journalctl -b -u erf-a
 command git -C /etc/nixos fsck --no-dangling >/dev/null 2>&1 || fail "the repo is damaged"
 nix store verify --no-trust --recursive /run/current-system 2>/dev/null || fail "the running system is damaged"
 if [ $when = undoing ]; then ended reverted "checka: the app keeps crashing"; runs $from; else ended applied; runs $to; fi
-[ "$when" = claimed ] || [ $interrupted = 1 ] || fail "the power cut did not interrupt anything"
+# The first and the last of an update may be over before the power is.
+[[ $when = claimed || $when = switched || $interrupted = 1 ]] || fail "the power cut did not interrupt anything"
 ok "power cut ($moment), interrupted: $interrupted, runs $(cat /etc/check-version)"
 EOF
     [ $when = undoing ] || from=$to

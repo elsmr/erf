@@ -118,7 +118,7 @@ function isFull() {
 
 function isStuck() {
   try {
-    return readJson<{ undoing?: unknown }>(INFLIGHT).undoing !== undefined;
+    return readJson<{ undoing?: { isStuck: boolean } }>(INFLIGHT).undoing?.isStuck ?? false;
   } catch {
     // Not there unless erf-apply is working on something.
     return false;

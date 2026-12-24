@@ -59,8 +59,8 @@ type Job = {
   requests: Claimed[];
   /** Instead of requests. */
   update?: Update;
-  /** Why the change is being undone: from then on only that is retried. For requests, once undoing failed too. */
-  undoing?: { reason: string; log: string };
+  /** Why the change is being undone: from then on only that is retried. `isStuck`: undoing it failed too, see api.ts. */
+  undoing?: { reason: string; log: string; isStuck: boolean };
 };
 
 const CONF = readJson<Conf>(process.argv[2]!);
@@ -138,7 +138,8 @@ function readWanted(): Wanted | null {
     const { version, url, narHash } = readJson<Pick<Version, "version" | "url" | "narHash">>(UPDATE);
     const source = new URL(url);
     source.searchParams.set("narHash", narHash);
-    return typeof version === "string" && /^sha256-[\w+/]{43}=$/.test(narHash) ? { version, source: source.href } : null;
+    const isNamed = typeof version === "string" && /^[\w.-]+$/.test(version);
+    return isNamed && /^sha256-[\w+/]{43}=$/.test(narHash) ? { version, source: source.href } : null;
   } catch {
     return null;
   }
@@ -146,6 +147,12 @@ function readWanted(): Wanted | null {
 
 async function claimUpdate(): Promise<Job | null> {
   if (!fs.existsSync(UPDATE)) return null;
+  const { apps } = stateAt("HEAD");
+  const works = async ([app, { port, path }]: [string, App]) => shouldRun(apps[app]) && (await answers(port, path));
+  const all = Object.entries(CONF.apps);
+  const working = await Promise.all(all.map(works));
+  const healthy = all.filter((_, index) => working[index]).map(([app]) => app);
+  // Only now: another one can come in while the apps answer.
   const id = `update-${now()}`;
   const wanted = readWanted();
   if (!wanted) {
@@ -153,11 +160,6 @@ async function claimUpdate(): Promise<Job | null> {
     fs.rmSync(UPDATE);
     return null;
   }
-  const { apps } = stateAt("HEAD");
-  const works = async ([app, { port, path }]: [string, App]) => shouldRun(apps[app]) && (await answers(port, path));
-  const all = Object.entries(CONF.apps);
-  const working = await Promise.all(all.map(works));
-  const healthy = all.filter((_, index) => working[index]).map(([app]) => app);
   const job = { ...newJob([]), update: { id, healthy, ...wanted } };
   write(INFLIGHT, job);
   fs.rmSync(UPDATE);
@@ -360,7 +362,7 @@ async function rollBack(changes: Change[], job: Job, cause: Failed): Promise<Map
   await undo(changes, failures)
     .then(() => switchTo(job.system))
     .catch((error: unknown) => {
-      write(INFLIGHT, { ...job, undoing: { reason: cause.message, log: cause.log } });
+      write(INFLIGHT, { ...job, undoing: { reason: cause.message, log: cause.log, isStuck: true } });
       const reason = `${cause.message}. Undoing it didn't work either: switch the box off and on again`;
       for (const request of job.requests) setStatus({ ...request, state: "failed", reason, log: cause.log });
       throw error;
@@ -378,13 +380,17 @@ async function recover() {
 }
 
 const subjectOf = (version: string) => `box: erf ${version}`;
+/** Not just whether there is a new commit: the admin can make one as well. */
+const isCommitted = ({ commit }: Job, { version }: Wanted) =>
+  git("log", "--format=%s", `${commit}..HEAD`).split("\n").includes(subjectOf(version));
 
 /** All or nothing: a version of the platform has one version of every app. */
-async function update(job: Job, { version, source, healthy }: Update) {
+async function update(job: Job, wanted: Update) {
+  const { version, source, healthy } = wanted;
   // Nix doesn't write it in one go, so a power cut can leave half of it.
   git("checkout", "-q", "HEAD", "--", LOCK);
   if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
-  if (git("rev-parse", "HEAD") === job.commit) {
+  if (!isCommitted(job, wanted)) {
     const { ok, log } = await run("nix", "flake", "lock", "--override-input", "erf", source, REPO);
     if (!ok) throw stepFailed(/hash mismatch/i.test(log) ? `version ${version} is not the one that was published` : `couldn't download version ${version}`, log);
     if (git("status", "--porcelain", "--", LOCK) === "") return;
@@ -424,7 +430,9 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
   if (failing.length > 0) await run("systemctl", "stop", ...failing);
   git("checkout", "-q", job.commit, "--", LOCK);
   if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "${subjectOf(version)}"\n\n${message}`, "--", LOCK);
-  if (fs.realpathSync(CURRENT) !== job.system || (await platformProblem())) await switchTo(job.system);
+  // A switch can fail after it set the profile, which is where `erf deploy` goes back to.
+  const isBack = [CURRENT, join(PROFILES, "system")].every((path) => fs.realpathSync(path) === job.system);
+  if (!isBack || (await platformProblem())) await switchTo(job.system);
   const failures = await Promise.all(healthy.map((app) => appFailure(specOf(app), ACTIONS.install, now()).catch(asFailed)));
   for (const failure of failures) if (failure) console.log(`after undoing the update: ${failure.message}`);
 }
@@ -435,11 +443,15 @@ async function processUpdate(job: Job, wanted: Update) {
   const { undoing } = job;
   const attempt = undoing ? Promise.reject(new Failed(undoing.reason, undoing.log)) : update(job, wanted);
   const failure = await attempt.then(() => null, asFailed);
-  const hasChanged = git("rev-parse", "HEAD") !== job.commit;
+  const hasChanged = isCommitted(job, wanted);
   if (failure && hasChanged) {
     // First: once git has the old version again, an interrupted undo looks like an update that worked.
-    write(INFLIGHT, { ...job, undoing: { reason: failure.message, log: failure.log } });
-    await undoUpdate(job, wanted, failure);
+    const why = { reason: failure.message, log: failure.log };
+    write(INFLIGHT, { ...job, undoing: undoing ?? { ...why, isStuck: false } });
+    await undoUpdate(job, wanted, failure).catch((error: unknown) => {
+      write(INFLIGHT, { ...job, undoing: { ...why, isStuck: true } });
+      throw error;
+    });
   }
   const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message, log: failure.log } as const);
   setStatus({ id, ...(result ?? { state: "applied" }) });
