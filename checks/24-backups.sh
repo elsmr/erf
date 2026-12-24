@@ -6,9 +6,8 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
-lib='
-set -euo pipefail
-PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#jq.bin)/bin:$(nix build --no-link --print-out-paths nixpkgs#sqlite.bin)/bin
+lib="set -euo pipefail; $realm_lib"'
+PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#sqlite.bin)/bin
 S=/var/lib/erf/secrets D=/data/apps/jackett/config
 fail() { echo "FAIL: $1"; journalctl -u "erf-backup*" -u erf-apply -n 40 --no-pager -o cat; exit 1; }
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "$@"; }
@@ -24,7 +23,10 @@ busy() { [ "$(systemctl show -p ActiveState --value $1)" = activating ]; }
 settle() { idle; sleep 2; while busy erf-backup-config; do sleep 1; done; }
 backed_up() { while [ "$(api .running)" = true ]; do sleep 1; done; }
 act() { [ "$(post apps/$1/$2 "{}")" = 202 ] || fail "$2 $1: $(cat /tmp/body)"; settle; }
-up() { for _ in $(seq 60); do curl -sf -o /dev/null localhost:9117 && return; sleep 2; done; fail "jackett is not up"; }
+# up [port]
+up() { for _ in $(seq 60); do curl -s -o /dev/null localhost:${1:-9117} && return; sleep 2; done; fail ":${1:-9117} is not up"; }
+token() { d checkbak exec checkbak-web-1 printenv TOKEN; }
+started() { d jackett inspect -f "{{.State.StartedAt}}" jackett-jackett-1; d checkbak inspect -f "{{.State.StartedAt}}" checkbak-web-1; }
 # r <place> <restic arguments>: restic as someone with only the recovery sheet and the sign-in would use it
 r() {
   local to=$1; shift
@@ -40,12 +42,18 @@ box() { on_box bash -c "$lib$(cat)"; }
 start=$(date +%s)
 ok() { echo "ok: $1 ($((($(date +%s) - start) / 60)) min)"; }
 
+# Its app would be unknown to a new copy of the platform.
+box <<'EOF'
+idle; [ ! -e /etc/nixos/state.json ] || ! jq -e .apps.checkbak /etc/nixos/state.json >/dev/null || {
+  jq 'del(.apps.checkbak)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; git commit -qam "box: drop the app of checks/24"
+}
+EOF
 out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; exit 1; }
 
 # As a box that was never backed up, with new backup places.
 box <<'EOF'
 idle
-systemctl stop 'erf-app-*.target' erf-app.slice erf-backup.service erf-backup-config.service 2>/dev/null || true
+systemctl stop 'erf-app-*.target' 'user@[345]????.service' erf-backup.service erf-backup-config.service 2>/dev/null || true
 umount -l /mnt/backup-usb 2>/dev/null || true
 for loop in $(losetup -j /var/lib/check-24/usb.img -O NAME -n); do losetup -d $loop; done
 rm -rf /var/lib/check-24 /home/vault/* /var/lib/erf/backup/* $S/recovery-code* $S/.recovery* $S/*-backup-* /data/.backup /data/apps/* /var/cache/erf-backup
@@ -82,10 +90,27 @@ cat > /etc/nixos/host.nix <<NIX
 }
 NIX
 rm $S/*.pub
-jq '.apps = { jackett: { enabled: true } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+# Always writes a before b, and has a password that the box made and a folder that is not backed up.
+mkdir -p /var/lib/erf-src/apps/checkbak; cp /var/lib/erf-src/apps/jackett/icon.png /var/lib/erf-src/apps/checkbak/
+cat > /var/lib/erf-src/apps/checkbak/compose.yml <<YML
+name: checkbak
+services:
+  web:
+    image: $(image busybox)
+    restart: unless-stopped
+    stop_grace_period: 1s
+    ports: ["9990:9990"]
+    volumes: ["./files:/files"]
+    environment: { TOKEN: "\${TOKEN}" }
+    command: ["sh", "-c", "httpd -p 9990 -h /etc; n=0; while :; do n=\$\$((n + 1)); for to in a b; do echo \$\$n > /files/.x; mv /files/.x /files/\$\$to; done; sleep 0.01; done"]
+YML
+echo '{ meta = { name = "checkbak"; description = ""; icon = ./icon.png; port = 9990; }; secrets.TOKEN = "hex";
+  backup."files/big".policy = "optional"; }' > /var/lib/erf-src/apps/checkbak/default.nix
+nix flake update erf --flake /etc/nixos 2>/dev/null
+jq '.apps = { jackett: { enabled: true }, checkbak: { enabled: true } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git add -A; git commit -qm "box: check 24"
 nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1
-systemctl restart erf-dashboard; systemctl start erf-apply; settle; up
+systemctl restart erf-dashboard; systemctl start erf-apply; settle; up; up 9990
 erf people remove --all; rm -f /root/ann
 code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
 [ "$(ann codes/use "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"name\":\"Ann\",\"device\":\"checks/24\"}")" = 200 ] || fail "cannot sign in"
@@ -124,7 +149,7 @@ ok settings
 
 box <<'EOF'
 sqlite3 $D/check.db "create table t (n); insert into t values (1)"
-head -c 20000000 /dev/urandom > $D/big; chown -R 39117:39117 $D; stat -c '%u:%g %a' $D/check.db > /tmp/owner
+head -c 20000000 /dev/urandom > $D/big; chown -R 39117:39117 $D; mkdir /data/apps/checkbak/files/big; echo kept > /data/apps/checkbak/files/big/x; before=$(started); stat -c '%u:%g %a' $D/check.db > /tmp/owner
 [ "$(post backups "{}")" = 202 ] || fail "cannot start a backup: $(cat /tmp/body)"
 is .running
 backed_up
@@ -133,16 +158,22 @@ is '[.apps.jackett, .config] | all((.backups | length) >= 3 and .warning == null
 is '.apps.jackett.backups[0].size > 20000000 and .apps.jackett.folders["."].size > 20000000 and .next > now and (.running | not)'
 is '.places | all(.warning == null and .used > 20000000)'
 for to in offsite s3 usb; do [ $(count $to app=jackett) = 1 ] || fail "jackett is not at $to"; done
-[ ! -e /data/.backup/copy/jackett ] || fail "left its copy behind"
+[ -z "$(ls -A /data/.backup/snapshot)" ] || fail "left its snapshot behind"
+[ "$(started)" = "$before" ] || fail "an app was restarted for its backup"
+journalctl -b -u erf-backup -o cat --no-pager | grep "stood still for"
+rm -rf /tmp/r; mkdir /tmp/r; r s3 restore latest --tag app=checkbak --target /tmp/r --quiet
+a=$(cat /tmp/r/data/files/a) b=$(cat /tmp/r/data/files/b); [ $a = $b ] || [ $a = $((b + 1)) ] || fail "not from one moment: $a, $b"
+[ ! -e /tmp/r/data/files/big ] || fail "a folder that is off was backed up"
+cmp /tmp/r/secrets.env $S/apps/checkbak.env || fail "its password is not with its data"; rm -r /tmp/r
 erf-backup status || fail "status says something is wrong"
 [ "$(post backups/apps/jackett/off '{"folder":"."}')" = 409 ] && grep -q "gone for good" /tmp/body || fail "no warning: $(cat /tmp/body)"
 [ "$(post backups/apps/jackett/off '{"folder":"nope","understood":true}')" = 404 ] || fail "took an unknown folder"
-server=$(systemctl show -p InvocationID --value podman-jackett)
+server=$(systemctl show -p InvocationID --value erf-app-jackett)
 [ "$(post backups/apps/jackett/off '{"folder":".","understood":true}')" = 202 ] || fail "cannot switch it off: $(cat /tmp/body)"
 is .apps.jackett.busy
 settle
 is '.apps.jackett.warning.code == "off" and (.apps.jackett.folders["."].on | not)'
-[ "$(systemctl show -p InvocationID --value podman-jackett)" = "$server" ] || fail "that restarted jackett"
+[ "$(systemctl show -p InvocationID --value erf-app-jackett)" = "$server" ] || fail "that restarted jackett"
 [ "$(curl -s $SOCK localhost/api/apps | jq -r .apps.jackett.failure)" = null ] || fail "shows up as a failure of the app"
 [ "$(post backups/apps/jackett/on '{"folder":"."}')" = 202 ]; settle
 is '.apps.jackett.folders["."].on and .apps.jackett.warning == null'
@@ -193,18 +224,26 @@ up
 [ "$(stat -c '%u:%g %a' $D/check.db)" = "$(cat /tmp/owner)" ] && [ ! -e $D/new ] || fail "not as it was"
 [ -e /data/.backup/replaced/jackett-*/config/new ] || fail "what was replaced is gone"
 # Data that the app cannot live with.
-cp -a $D /tmp/good; systemctl stop erf-app-jackett.target erf-app-jackett.slice
+cp -a $D /tmp/good; systemctl stop erf-app-jackett.target user@39117
 rm -rf $D; echo "not a directory" > $D; systemctl start erf-backup; rm $D; cp -a /tmp/good $D; rm -rf /tmp/good
-systemctl stop erf-app-jackett.target; systemctl reset-failed podman-jackett; systemctl start erf-app-jackett.target; up
+systemctl stop erf-app-jackett.target; systemctl reset-failed erf-app-jackett; systemctl start erf-app-jackett.target; up
 ! erf-backup restore jackett > /tmp/out 2>&1 || fail "kept data that jackett does not work with"
 up; [ "$(sqlite3 $D/check.db "select count(*) from t")" = 1 ] || fail "did not go back: $(cat /tmp/out)"
 systemctl start erf-backup
 echo "ok: restored data"
-# Killed while the app is stopped, and halfway through a restore.
-systemctl start --no-block erf-backup
-for _ in $(seq 300); do [ -e /run/erf-backup-stopped/jackett ] && break; sleep 0.1; done
-[ -e /run/erf-backup-stopped/jackett ] || fail "jackett was not stopped for its copy"
-systemctl kill -s KILL erf-backup; up
+before=$(token); echo new > /data/apps/checkbak/files/big/y; echo TOKEN=other > $S/apps/checkbak.env
+erf-backup restore checkbak; up 9990
+[ "$(token)" = "$before" ] || fail "the app has another password than its data"
+[ "$(cat /data/apps/checkbak/files/big/{x,y} | paste -sd" ")" = "kept new" ] || fail "restoring emptied a folder that is not backed up"
+[ "$(ls -A $S/apps | grep -cE "new|old")" = 0 ] && [ "$(stat -c %U:%a $S/apps/checkbak.env)" = root:600 ] || fail "secrets: $(ls -lA $S/apps)"
+btrfs qgroup show -p /data | grep -qE "^0/$(btrfs inspect-internal rootid /data/apps/checkbak) .* 1/$(id -u erf-checkbak)( |$)" || fail "restored data does not count for the app: $(btrfs qgroup show -p /data)"
+echo "ok: passwords, and folders that are off, after restoring"
+# Killed while an app stands still.
+slice=$(slice jackett); echo 1 > $slice/cgroup.freeze; ! curl -s -m 3 -o /dev/null localhost:9117 || fail "control: jackett was not frozen"
+mkdir -p /data/.backup/snapshot/jackett; btrfs subvolume snapshot -r /data/apps/jackett /data/.backup/snapshot/jackett/data >/dev/null
+[ "$(systemctl show -p ExecStopPost erf-backup | grep -o "erf-backup undo" | head -n 1)" = "erf-backup undo" ] || fail "nothing undoes a killed backup"
+erf-backup undo; up; grep -q "frozen 0" $slice/cgroup.events || fail "still frozen"
+[ -z "$(ls -A /data/.backup/snapshot)" ] || fail "a killed backup leaves its snapshot"
 # And during a check, whose lock keeps everyone else out.
 systemctl start --no-block erf-backup-check
 for _ in $(seq 600); do ls /home/vault/backups/locks | grep -vq tmp && busy erf-backup-check && break; sleep 0.1; done
@@ -218,7 +257,7 @@ ok "restoring data"
 { box || true; } <<'EOF' | cut_power_on_cue
 head -c 600000000 /dev/urandom > $D/huge; sync
 systemctl start --no-block erf-backup
-for _ in $(seq 600); do [ -e /data/.backup/copy/jackett/config/huge ] && [ ! -e /run/erf-backup-stopped/jackett ] && break; sleep 0.1; done
+for _ in $(seq 600); do [ -e /data/.backup/snapshot/jackett/data/config/huge ] && break; sleep 0.1; done
 sleep 3; busy erf-backup || fail "the backup was too quick to interrupt"
 echo cue
 EOF
@@ -232,8 +271,8 @@ systemctl start erf-backup
 # As if the power went out between the two renames.
 mkdir -p /data/.backup/restore/jackett
 echo '{"app":"jackett","moves":[["/data/apps/jackett","/data/.backup/restore/jackett/old"],["/data/.backup/restore/jackett/next","/data/apps/jackett"]]}' > /var/lib/erf/backup/moving.json
-systemctl stop erf-app-jackett.target erf-app-jackett.slice
-mkdir /data/.backup/restore/jackett/next; mv /data/apps/jackett /data/.backup/restore/jackett/old; sync
+systemctl stop erf-app-jackett.target user@39117
+btrfs subvolume create /data/.backup/restore/jackett/next; mv /data/apps/jackett /data/.backup/restore/jackett/old; sync
 echo cue
 EOF
 box <<'EOF'
@@ -275,9 +314,11 @@ ok "a new recovery code, failing places, old backups"
 # The machine is replaced: a new installation knows the places and their sign-ins, nothing else.
 box <<'EOF'
 settle; cp $S/recovery-code /root/sheet; git log -1 --format=%H > /root/head
-systemctl stop 'erf-app-*.target' erf-app.slice
+systemctl stop 'erf-app-*.target' 'user@[345]????.service'
 systemctl stop erf-dashboard; rm -rf /var/lib/erf/people
 rm -rf /etc/nixos/.git /var/lib/erf/backup/* $S/recovery-code /data/apps/* /data/.backup /var/cache/erf-backup
+# As if the app had already run here.
+cp $S/apps/checkbak.env /root/token; echo TOKEN=other > $S/apps/checkbak.env
 echo '{ "version": 1, "apps": {} }' > /etc/nixos/state.json
 git init -q; git add -A; git commit -qm "box: install"
 nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1; settle
@@ -311,8 +352,10 @@ erf-backup restore jackett; up
 [ "$(sqlite3 $D/check.db "select group_concat(n) from t")" = 1 ] || fail "not its data"
 is '.apps.jackett.waiting | not'
 [ "$(git show HEAD:state.json | jq .apps.jackett.running)" = true ] || fail "jackett will not start again after a reboot"
-systemctl start erf-backup; is '.apps.jackett.warning == null'
-rm /root/sheet /root/head /root/ann; erf people remove --all
+erf-backup restore checkbak; up 9990; [ "TOKEN=$(token)" = "$(cat /root/token)" ] || fail "not the password that its data has"
+systemctl start erf-backup; is '[.apps.jackett, .apps.checkbak] | all(.warning == null)'
+act checkbak remove
+rm /root/sheet /root/head /root/token /root/ann; erf people remove --all
 EOF
 ok "a new box: settings first, then data"
 echo PASS

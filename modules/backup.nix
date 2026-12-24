@@ -72,12 +72,12 @@ let
     name = "erf-backup";
     runtimeInputs = [
       config.nix.package
+      pkgs.btrfs-progs
       pkgs.bun
       pkgs.coreutils
       pkgs.gitMinimal
       pkgs.openssh
       pkgs.restic
-      pkgs.rsync
       pkgs.sqlite
       pkgs.util-linux
       config.systemd.package
@@ -249,7 +249,13 @@ in
       }) places;
       apps = lib.mapAttrs (id: app: {
         inherit (app.meta) name port path;
-        inherit (app) target slice dataDir;
+        inherit (app)
+          target
+          slice
+          uid
+          dataDir
+          secretsFile
+          ;
         shouldRun = app.enable && app.running;
         folders = lib.mapAttrs (folder: { policy, name }: {
           inherit policy name;

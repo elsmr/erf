@@ -66,7 +66,10 @@ export type App = {
   path: string;
   target: string;
   slice: string;
+  uid: number;
   dataDir: string;
+  /** Passwords that the box made for it. */
+  secretsFile: string;
   shouldRun: boolean;
   folders: Record<string, { name: string | null; policy: BackupPolicy; on: boolean }>;
 };
