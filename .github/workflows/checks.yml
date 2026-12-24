@@ -39,4 +39,10 @@ jobs:
       - run: pnpm exec tsc -b && pnpm lint
         working-directory: dashboard
       - run: for check in checks/*.ts; do echo "$check"; bun "$check"; done
+      - name: Pull and deploy, on a disk where names that differ only in capitals are one file, as on the admin's Mac
+        run: |
+          truncate -s 1G "$RUNNER_TEMP/disk" && mkfs.ext4 -q -O casefold "$RUNNER_TEMP/disk"
+          sudo mount "$RUNNER_TEMP/disk" /mnt && sudo install -d -o "$USER" /mnt/tmp && chattr +F /mnt/tmp
+          TMPDIR=/mnt/tmp checks/13-box-first.sh
+      - run: RESTIC_BIN=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#restic^out')/bin bun test ./checks/24-restore.test.mts
       - run: nix flake check --no-build && nix flake check --no-build ./dev

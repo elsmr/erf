@@ -78,7 +78,7 @@ check() {
 no() { echo "$*"; [ ! -s "$work/out" ] || sed 's/^/        | /' "$work/out" | head -5 | cat -v; exit 1; }
 
 t_both_sides_merge() {
-  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; sed -i '' 's/^h$/box/' "$BOX/etc/nixos/host.nix"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; perl -pi -e 's/^h$/box/' "$BOX/etc/nixos/host.nix"
   echo '{"version":1,"apps":{"x":{"enabled":true}}}' > "$BOX/etc/nixos/state.json"; box_commit
   erf deploy || no "deploy failed"
   grep -q fleet "$BOX/etc/nixos/host.nix" && grep -q box "$BOX/etc/nixos/host.nix" || no "a change got lost"
@@ -86,7 +86,7 @@ t_both_sides_merge() {
 }
 t_newer_lock_stays() {
   lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit
-  sed -i '' 's/^a$/fleet/' "$dir/host.nix"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"
   erf deploy || no "deploy failed"
   [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 2)" ] || no "the box went back to the old version"
 }
@@ -99,7 +99,7 @@ t_the_lock_is_the_boxs() {
 t_another_version_only_when_asked() {
   erf deploy --version 0.4.1 || no "deploy failed"
   grep -q '"https://github.com/elsmr/erf/releases/download/v0.4.1/erf.tar.gz"' "$BOX/etc/nixos/flake.lock" || no "the box has another version: $(cat "$BOX/etc/nixos/flake.lock")"
-  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
   grep -q v0.4.1 "$BOX/etc/nixos/flake.lock" || no "a next deploy changed the version"
   erf deploy --version feat/x || no "deploying a branch failed"
   grep -q '"github:elsmr/erf?ref=feat/x"' "$BOX/etc/nixos/flake.lock" || no "not the branch: $(cat "$BOX/etc/nixos/flake.lock")"
@@ -108,7 +108,7 @@ t_another_version_only_when_asked() {
 t_a_version_that_does_not_build_is_forgotten() {
   touch "$HOME/build-fails"; ! erf deploy --version 0.4.1 || no "says that it worked"
   [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 1)" ] || no "the box has the version that does not build"
-  rm "$HOME/build-fails"; sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  rm "$HOME/build-fails"; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
   [ "$(cat "$BOX/etc/nixos/flake.lock" "$dir/flake.lock")" = "$(lock 1; lock 1)" ] || no "a next deploy still brings that version"
 }
 t_a_version_is_only_for_deploy_and_install() {
@@ -133,7 +133,7 @@ t_binary_changed_on_both_sides_stops() {
   ! erf deploy || no "the second deploy goes on, though nobody chose"
 }
 t_a_choice_deploys() {
-  sed -i '' 's/^a$/box/' "$BOX/etc/nixos/host.nix"; box_commit; sed -i '' 's/^a$/fleet/' "$dir/host.nix"
+  perl -pi -e 's/^a$/box/' "$BOX/etc/nixos/host.nix"; box_commit; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"
   ! erf deploy || no "deployed over a conflict"
   perl -0pi -e 's/<<<<<<<.*?\n(.*?)=======\n.*?>>>>>>>.*?\n/$1/s' "$dir/host.nix"; in_fleet commit -qam chose
   erf deploy || no "does not deploy the choice"
@@ -142,12 +142,12 @@ t_a_choice_deploys() {
 t_a_file_git_ignores_here_stays_on_the_box() {
   echo keep > "$BOX/etc/nixos/notes.local"; box_commit
   erf pull || no "pull failed"
-  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
   [ -e "$BOX/etc/nixos/notes.local" ] || no "deploy removed the box's file"
 }
 t_export_ignore_does_not_remove_files() {
   echo 'extra.nix export-ignore' > "$dir/.gitattributes"; erf deploy || no "refuses the admin's .gitattributes"
-  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
   [ -e "$BOX/etc/nixos/extra.nix" ] || no "deploy removed the box's file"
 }
 # A box must not get further than its own directory in the fleet.
@@ -171,7 +171,7 @@ t_a_box_that_updated_itself_is_pulled() {
     erf pull || no "refuses $version"
     cmp -s "$dir/flake.lock" "$BOX/etc/nixos/flake.lock" || no "the fleet does not have $version"
   done
-  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
   grep -q v1.10.0 "$BOX/etc/nixos/flake.lock" || no "deploy changed the version"
 }
 t_only_releases_of_erf_are_trusted() {
@@ -222,8 +222,9 @@ t_nix_reads_here_what_was_checked() {
   on_box rm -q flake.nix; on_box commit -qm "no flake.nix"; refuses "no flake.nix" "changed where its software comes from"
   twice flake.lock "$evil"; refuses "a second flake.lock" "fsck error"
   twice flake.nix '{ inputs.x.url = "path:/private"; }'; refuses "a second flake.nix" "fsck error"
-  # One that is in the fleet's repo already, from an erf that did not look: git only looks at what comes in.
-  twice flake.lock "$evil"; in_fleet fetch -q "$BOX/etc/nixos" HEAD; refuses "a second flake.lock from before" "changed where its software comes from"
+  # One that is in the fleet's repo already, from an erf that did not look: git only looks at what comes in,
+  # and a newer git when it merges.
+  twice flake.lock "$evil"; in_fleet fetch -q "$BOX/etc/nixos" HEAD; refuses "a second flake.lock from before" "changed where its software comes from\|cannot merge the box's changes"
   # In this encoding a yen sign is a backslash, so that Nix would read a second "locked".
   for file in .gitattributes .GitAttributes $'.gitattribute\xc5\xbf' apps/x/.gitattributes; do
     mkdir -p "$BOX/etc/nixos/apps/x"; echo '* working-tree-encoding=SHIFT_JIS' > "$BOX/etc/nixos/$file"; box_commit
@@ -289,7 +290,7 @@ t_a_pull_that_cannot_unpack_changes_nothing() {
   [ -z "$(in_fleet status --short)" ] || no "left half a pull behind: $(in_fleet status --short)"
 }
 t_changes_nobody_committed_on_the_box_stop() {
-  sed -i '' 's/^h$/by hand/' "$BOX/etc/nixos/host.nix"; echo new > "$dir/new.nix"
+  perl -pi -e 's/^h$/by hand/' "$BOX/etc/nixos/host.nix"; echo new > "$dir/new.nix"
   ! erf deploy || no "deploys past a change that nobody committed"
   grep -q "without committing" "$work/out" || no "does not say why"
 }
@@ -302,7 +303,7 @@ t_secrets_are_refused() {
   echo "a secret of this computer" > "$HOME/secrets/token"; cp "$HOME/secrets/token" "$BOX/etc/nixos/oops"; box_commit
   ! erf pull || no "committed a known secret"
   ! in_fleet grep -q "a secret of this computer" HEAD || no "committed a known secret"
-  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; ! erf deploy || no "deploy committed it"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; ! erf deploy || no "deploy committed it"
 }
 
 for name in $(declare -F | sed -n 's/^declare -f t_//p'); do check "$name"; done
