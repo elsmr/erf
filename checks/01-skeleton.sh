@@ -28,6 +28,8 @@ fi
 sed 's|github:elsmr/erf|path:/var/lib/erf-src$flake_dir|' /var/lib/erf-src/templates/box/flake.nix > /etc/nixos/flake.nix
 cp /var/lib/erf-src/$host_config /etc/nixos/host.nix; cp /var/lib/erf-src/dev/test-registry.nix /etc/nixos/
 cd /etc/nixos
+# Nix only sees what git knows.
+git add -A
 nix flake update erf 2>&1 | tail -n 2
 git add -A && { git diff --cached --quiet || git commit -qm 'box: update erf'; }
 # The first switch replaces the image's GRUB, whose kernels would leave no room for a second one on the small ESP.
