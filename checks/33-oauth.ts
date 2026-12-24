@@ -442,6 +442,10 @@ step("apps hear who is an Admin for good, and get a name that nobody had before"
   same((await known("Admin"))[0], `admin-${eve.slice(0, 8)}`, "a name that apps have themselves");
   await change(eve, { name: "Eve" });
   same((await known("Eve"))[0], "eve", "one's own name from before");
+  // What an app gets when both are taken.
+  await change(eve, { name: bob });
+  same((await known(bob))[0], `${bob}-${eve.slice(0, 8)}`, "someone's id");
+  await change(eve, { name: "Eve" });
   same(heard, [], "signed out for a new name");
   const kim = await add(`Bob-${eve.slice(0, 8)}`);
   same((await known(`Bob-${eve.slice(0, 8)}`))[0], `bob-${eve.slice(0, 8)}-${kim.slice(0, 8)}`, "a name that was made for someone");
@@ -458,14 +462,34 @@ step("a new password puts out who copied this device's cookies", async () => {
     paramsOf(await fetch(new URL(authorize(), BOX), { redirect: "manual", headers: { cookie: `erf-apps=${copies[1]}` } })).has("code"),
   ];
   same(await work(), [true, true], "control: the copies before");
+  heard.length = 0;
   same((await mine.api("password", { current: PASSWORD, password: PASSWORD })).status, 200, "a new password");
   same(await work(), [false, false], "the copies after");
+  await until(() => heard.length > 0, "photos wasn't told, and who copied a cookie may be signed in there");
   same((await refresh(got.refresh_token)).error, "invalid_grant", "an app that stays connected");
   same((await mine.api("session")).body.state, "signed-in", "the device itself");
-  isTrue(await code(mine), "the device itself, for apps");
+  same((await exchange(await code(mine))).status, 200, "the device itself, for apps");
   heard.length = 0;
   await mine.api("sign-out", {});
   await until(() => heard.length > 0, "photos wasn't told when that device signed out");
+  await restart();
+  for (let round = 0; round < 6; round++) {
+    await mine.signIn("Ann");
+    const cookie = `erf-apps=${mine.cookies.get("erf-apps /auth")!.value}`;
+    const codes: string[] = [];
+    let isDone = false;
+    const asking = Array.from({ length: 3 }, async () => {
+      while (!isDone) {
+        const got = paramsOf(await fetch(new URL(authorize(offline), BOX), { redirect: "manual", headers: { cookie } })).get("code");
+        if (got) codes.push(got);
+      }
+    });
+    same((await mine.api("password", { current: PASSWORD, password: PASSWORD })).status, 200, "a new password");
+    isDone = true;
+    await Promise.all(asking);
+    isTrue(codes.length > 0, "control: no codes before it");
+    for (const one of codes.slice(-6)) same((await exchange(one)).access_token, undefined, "a code from during the change");
+  }
   await ann.signIn("Ann");
 });
 

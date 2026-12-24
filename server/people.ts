@@ -124,18 +124,19 @@ function logSome(...details: unknown[]) {
   console.error("Better Auth:", ...details);
 }
 
-// Names that apps heard, and whose they were. As hashes: removed people don't stay readable.
+// Names that apps heard, and whose they were. As hashes, so that removed people are not simply listed: they can be guessed.
 db.run("create table if not exists erf_app_name (hash text primary key, person text not null)");
 /** Many apps have an account like that themselves. */
 const NOT_IN_APPS = ["admin", "administrator", "root"];
+const IS_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-/** Their own name, unless an app may know someone else by it. */
+/** Their own name, unless an app may know someone else by it; or their id, when nothing else is left. */
 function usernameFor({ id, username }: { id: string; username: string }) {
   const isTheirs = (name: string) => {
     db.query("insert or ignore into erf_app_name values (?, ?)").run(hashOf(name), id);
     return db.query<{ person: string }, [string]>("select person from erf_app_name where hash = ?").get(hashOf(name))!.person === id;
   };
-  return [username, `${username}-${id.slice(0, 8)}`].find((name) => !NOT_IN_APPS.includes(name) && isTheirs(name)) ?? id;
+  return [username, `${username}-${id.slice(0, 8)}`].find((name) => !NOT_IN_APPS.includes(name) && !IS_ID.test(name) && isTheirs(name)) ?? id;
 }
 
 const field = (type: "string" | "number", required = false) => ({ type, required, input: false }) as const;
@@ -407,6 +408,14 @@ async function finish(token: string, person: Person, deviceName: string, { reque
   };
 }
 
+/** With a password they just chose. */
+async function signInWith(id: string, password: string, deviceName: string, place: Place) {
+  const person = personById(id);
+  const token = person && (await check(person.name, password));
+  if (!token) throw new Error(`the new password of ${id} does not work`);
+  return finish(token, person, deviceName, place);
+}
+
 export async function signIn(body: Record<string, unknown>, place: Place): Promise<SignedIn> {
   const [typed, password, deviceName] = [textOf(body.name), textOf(body.password), parseName(body.device)];
   const person = personNamed(typed);
@@ -455,27 +464,21 @@ async function endSessions(devices: Pick<Device, "id">[]) {
   }
 }
 
-/**
- * What apps got to act for someone, also when they only have a code for it yet. Not what they did with it. Access tokens
- * stay, as Better Auth goes by them when it tells apps that someone signed out; so they can't go along with a refresh token.
- */
-function endTokens(person: string, except = "") {
-  const old = "userId = $person and sessionId is not $except";
+/** What apps got to act for someone, also when they only have a code for it yet. Not what they did with it. */
+function endTokens(person: string) {
   db.transaction(() => {
-    db.query(`update oauthAccessToken set revoked = $now, refreshId = null where ${old}`).run({ person, except, now: new Date().toISOString() });
-    db.query(`delete from oauthRefreshToken where ${old}`).run({ person, except });
-    db.query("delete from oauthConsent where userId = ?").run(person);
+    for (const table of ["oauthAccessToken", "oauthRefreshToken", "oauthConsent"]) db.query(`delete from ${table} where userId = ?`).run(person);
     db.query("delete from verification where json_valid(value) and json_extract(value, '$.userId') = ?").run(person);
   })();
 }
 
-/** The one way to end what someone has open, on all devices or all but one, and in apps. */
-async function endAccess(person: string, except = "") {
+/** The one way to end what someone has open, on all devices and in apps. */
+async function endAccess(person: string) {
   endInvite(person);
   try {
-    await endSessions(devicesOf(person).filter(({ id }) => id !== except));
+    await endSessions(devicesOf(person));
   } finally {
-    endTokens(person, except);
+    endTokens(person);
   }
 }
 
@@ -509,7 +512,8 @@ setInterval(() => void inTurn(endPassed).catch((error) => console.error("ending 
 
 /**
  * Better Auth leaves these. The refresh tokens of an app that keeps using them would work forever. Of each app's access
- * tokens the last one of a session stays: see `endTokens`.
+ * tokens the last one of a session stays, and doesn't go along with a refresh token: Better Auth goes by them when it tells
+ * apps that someone signed out.
  */
 function cleanUp() {
   const at = (days: number) => new Date(Date.now() - days * DAY * 1000).toISOString();
@@ -566,8 +570,8 @@ function refuseIfEnded(caller: Caller, permission?: Permission) {
   if (permission && !permissionsOf(person).includes(permission)) throw new Refused(403, "You can’t do that here. Ask an Admin");
 }
 
-/** Also puts out whoever has a copy of this device's cookies, or a token that an app got with them. */
-export async function changePassword(caller: Visitor, body: Record<string, unknown>, secure: boolean): Promise<Pick<SignedIn, "cookies">> {
+/** Signs this device in anew, too: someone may have a copy of its cookies, and be signed in to apps with them. */
+export async function changePassword(caller: Visitor, body: Record<string, unknown>, place: Place): Promise<SignedIn> {
   const { person, device } = caller;
   const password = parsePassword(body.password);
   const wasRight = countOwn(caller);
@@ -576,12 +580,9 @@ export async function changePassword(caller: Visitor, body: Record<string, unkno
     const hash = await hashing.hash(password);
     refuseIfEnded(caller);
     await internalAdapter.updatePassword(person.id, hash);
-    const token = newToken();
-    db.query("update session set hash = ?, previous = null, missed = 0 where id = ?").run(hashOf(hashOf(token)), device.id);
-    endTokens(person.id);
-    await endAccess(person.id, device.id);
+    await endAccess(person.id);
     console.log(`${nameOf(caller)} changed their password`);
-    return { cookies: cookiesFor(token, secure) };
+    return signInWith(person.id, password, device.name, place);
   });
 }
 
@@ -747,9 +748,7 @@ export async function useCode(body: Record<string, unknown>, place: Place): Prom
     // Whoever knew the old one is out as well.
     await endAccess(id);
     console.log(`${name} chose a password with a code`);
-    const token = await check(name, password);
-    if (!token) throw new Error(`the new password of ${id} does not work`);
-    return finish(token, personById(id)!, deviceName, place);
+    return signInWith(id, password, deviceName, place);
   });
 }
 

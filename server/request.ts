@@ -441,7 +441,7 @@ export type SignIn = { name: string; password: string; device: string };
 export type CodeInfo = { person: string | null };
 /** `POST /api/codes/use`: chooses a password and signs in. `name`: only with a claim code, which makes a new Admin. */
 export type UseCode = { code: string; password: string; device: string; name?: string };
-/** `POST /api/password`. Signs out one's other devices. */
+/** `POST /api/password`. Signs out one's other devices. Answers a Proof, as this one is signed in anew. */
 export type NewPassword = { current: string; password: string };
 /** `POST /api/me/name`, also `password-needed`. The name is what they sign in with; nobody is signed out. */
 export type NewName = { name: string };

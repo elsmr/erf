@@ -423,6 +423,8 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
         return json(lookAtCode(body.code, place.address));
       case "POST /api/codes/use":
         return signedIn(await useCode(body, place));
+      case "POST /api/password":
+        return !caller || caller === "root" ? json({ error: "not found" }, 404) : signedIn(await changePassword(caller, body, place));
       case "POST /api/continue": {
         if (!caller || caller === "root" || !provider()) return json({ error: "not found" }, 404);
         const { to, cookie } = continueToApp(caller, body.query, request, secure);
@@ -465,7 +467,6 @@ async function answerTo(
     }
   } else {
     if (name === "POST /api/sign-out") return withCookies(json({}), (await signOut(caller, secure)).cookies);
-    if (name === "POST /api/password") return withCookies(json({}), (await changePassword(caller, body, secure)).cookies);
     if (name === "POST /api/password/confirm") return json(await confirm(caller, body));
     if (name === "POST /api/me/name") {
       refuseUnconfirmed(caller, request);
