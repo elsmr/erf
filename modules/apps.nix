@@ -17,6 +17,7 @@ let
   appsIn = import ../lib/apps.nix { inherit lib; };
   published = appsIn ../apps;
   own = lib.optionalAttrs (cfg.ownApps != null) (appsIn cfg.ownApps);
+  ownUids = lib.mapAttrsToList (_: app: app.uid or null) own;
   inherit (cfg) catalog;
   # app.json only says what an app starts with: host.nix can change every value, and state.json wins from both.
   defaults = lib.mapAttrs (
@@ -37,7 +38,8 @@ let
           };
           port = mkOption { type = types.port; };
           path = mkOption {
-            type = types.str;
+            # It follows the port in an address, where anything but a slash could make it another host.
+            type = types.strMatching "/[!-~]*";
             default = "/";
           };
         };
@@ -110,7 +112,7 @@ let
         };
         limits = {
           memory = mkOption {
-            type = types.str;
+            type = types.strMatching "[0-9]+[KMGT%]";
             default = "25%";
             description = "Ceiling for all of the app together, not a reservation.";
           };
@@ -128,15 +130,22 @@ in
 {
   options.erf = {
     ownApps = mkOption {
+      internal = true;
       type = types.nullOr types.path;
       default = null;
       description = "A folder of apps like the catalog's, in the box's repo.";
     };
     catalog = mkOption {
+      internal = true;
       type = types.attrsOf types.raw;
       readOnly = true;
       # An own app with the id of a published one takes its place: also how a box keeps an old version of that one.
-      default = published // own;
+      # One that isn't installed makes way for an own app with its uid, or a new one in the catalog would stop the update.
+      default =
+        lib.filterAttrs (
+          id: app: cfg.state.apps.${id}.enabled or false || !lib.elem (app.uid or (30000 + app.meta.port)) ownUids
+        ) published
+        // own;
       description = "What each app starts with.";
     };
     apps = mkOption {
@@ -177,15 +186,22 @@ in
       ++ lib.concatLists (
         lib.mapAttrsToList (id: app: [
           {
-            assertion = builtins.match "[a-z0-9]+" id != null;
-            # What the polkit rule in apply.nix lets the dashboard restart.
-            message = "erf: app id '${id}' must match [a-z0-9]+";
+            # What the polkit rule in apply.nix lets the dashboard restart. erf-realms is the group of all apps.
+            assertion = builtins.match "[a-z0-9]+" id != null && id != "realms";
+            message = "erf: app id '${id}' must match [a-z0-9]+, and not be realms";
           }
           {
             # Below: people (1000-29999), nixbld (30001-30032). Above: systemd's dynamic users, nobody. The last part is
             # for own apps, so that a new one in the catalog never meets them.
             assertion = app.uid >= 31000 && app.uid <= (if app.isOwn then 59999 else 49999);
             message = "erf: app '${id}' has uid ${toString app.uid}, outside 31000-${if app.isOwn then "59999" else "49999"}; set `uid` in its app.json";
+          }
+          {
+            # The registry gets to see it, and in the same folder are the backups' sign-ins and the recovery code.
+            assertion =
+              app.login == null
+              || app.login.secret == id && !lib.any (place: place.secret == id) (lib.attrValues cfg.backup.active);
+            message = "erf: app '${id}' can only sign in with the secret '${id}'";
           }
           {
             # From its port it could be the one of another app, now or after an update, and so own that one's data.

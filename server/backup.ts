@@ -1052,7 +1052,11 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
       apps: Record<string, { enabled?: boolean; running?: boolean }>;
       backup?: { places?: Record<string, PlaceSetting> };
     };
-    const state = readJson<State>(stateFile);
+    const old = readJson<State>(stateFile);
+    // This erf can be newer than the backup, and refuses a state.json that wants an app it doesn't have.
+    const isGone = (id: string) => !(id in readConf().apps) && !fs.existsSync(join(DEPLOY, "apps", id));
+    const gone = Object.keys(old.apps).filter((id) => old.apps[id]!.enabled && isGone(id));
+    const state = { ...old, apps: Object.fromEntries(Object.entries(old.apps).map(([id, entry]) => [id, gone.includes(id) ? { ...entry, enabled: false } : entry])) };
     // Someone may have had to enter the way to the backups on this box.
     const { places } = readJson<State>(join(REPO, "state.json")).backup ?? {};
     const choices = { ...state.backup, places: { ...state.backup?.places, ...places } };
@@ -1081,6 +1085,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     // Only for a new box, and once the rest works: on this one it would let in whoever was removed since.
     fs.rmSync(dirname(RESTORED_PEOPLE), { recursive: true, force: true });
     if (isNew && fs.existsSync(join(dir, PEOPLE_COPY))) await exec("cp", ["-a", dirname(join(dir, PEOPLE_COPY)), dirname(RESTORED_PEOPLE)]);
+    if (gone.length > 0) console.log(`not installed, as this version doesn't have them; what they stored stays in the backups: ${gone.join(", ")}`);
     console.log(waiting.length > 0 ? `waiting for their data: ${waiting.join(", ")}` : "no app is waiting for its data");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

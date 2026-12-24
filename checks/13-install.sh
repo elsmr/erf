@@ -359,14 +359,16 @@ sign_in "$out" || fail "the code from the handover does not work"
 ok "handover"
 
 # Last, as what runs from here on is not this worktree.
-version=${VERSION:-master}
+version=${VERSION:-master} old_lock=$(git -C "$ERF_FLEET" rev-parse HEAD)
+# It cut the box off, above.
+edit '$_ = "" if /openssh.enable/'
 before=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
 erf deploy $at --version "$version"
 after=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
 [ "$after" != "$before" ] && [ "$after" = "$(git -C "$repo" ls-remote https://github.com/elsmr/erf.git "refs/heads/$version" | cut -f1)" ] || fail "asked for $version, and got $after"
 settled; in_step; healthy 5
 # Not back by itself: neither with the next deploy nor with an old lock in the fleet repo.
-git -C "$ERF_FLEET" show HEAD~2:boxes/testbox/flake.lock > "$box/flake.lock"; add 'environment.etc.check-13-last.text = "x";'
+git -C "$ERF_FLEET" show "$old_lock:boxes/testbox/flake.lock" > "$box/flake.lock"; add 'environment.etc.check-13-last.text = "x";'
 erf deploy $at
 [ "$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)" = "$after" ] && root test -e /etc/check-13-last || fail "a deploy changed which erf the box has"
 ok "another version of erf, only when asked"

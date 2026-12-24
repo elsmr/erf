@@ -54,6 +54,9 @@ assert.throws(() => promote(without, "0.1.1"), /withdrawn/);
 assert.equal(offered(promote(without, "0.1.0").erf, "stable")?.version, "0.1.0", "back to the one before");
 assert.equal(release({ ...without, catalog: 1 } as typeof without, version("0.2.0")).serial, 5);
 assert("catalog" in release({ ...without, catalog: 1 } as typeof without, version("0.2.0")), "keeps what it doesn't know");
+
+// The dashboard still writes what it read, so a box would mix two versions. Goes when an update writes state.json anew.
+assert.match(fs.readFileSync(join(import.meta.dirname, "../modules/erf.nix"), "utf8"), /lib\/state\.nix \{ inherit lib; \}/, "state.json gets a new version");
 console.log("ok: notes, versions, index");
 
 const [dir] = process.argv.slice(2);

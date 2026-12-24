@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 const USAGE = `erf new <box> [--apps a,b]              add a box to the fleet
 erf iso [--system aarch64-linux]        build the installer for a USB stick
 erf install <box> --target <host>       ERASE the machine running the installer and install the box on it; with
-                                        --wifi <name> the box works without a cable afterwards
+                                        --wifi <name> the box works without a cable afterwards; --version as for deploy
 erf wifi <box> <name>                   teach the box a Wi-Fi network, next to those it knows
 erf check <box>                         is it reachable, are its apps up
 erf pull <box>                          bring what changed on the box into the fleet
@@ -323,6 +323,8 @@ const planOf = (dir: string): Plan & { system: string } =>
 const tokensFor = ({ secrets }: Plan) =>
   Object.entries(secrets).flatMap(([app, { enable, secret }]) => {
     if (!secret) return [];
+    // A box can change its own host.nix, and here are those of all boxes.
+    if (secret.endsWith("-recovery-code")) stop(`${app} asks for ${secret}: a recovery code is no sign-in`);
     const file = join(SECRETS, secret);
     if (fs.existsSync(file)) return [{ name: secret, value: fs.readFileSync(file) }];
     if (enable) stop(`${app} needs a token in ${file}`);
@@ -330,16 +332,16 @@ const tokensFor = ({ secrets }: Plan) =>
     return [];
   });
 
-async function install(box: string, target: Target, wifiName: string | undefined) {
+async function install(box: string, target: Target, wifiName: string | undefined, version: string | undefined) {
   const dir = dirOf(box);
   // Not through a symlink, which Nix refuses. Nothing secret ends up here.
   const work = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), "erf-install-"));
   // Not `finally`: Ctrl-C while waiting ends this process without it.
   process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
-  await installFrom(work, box, dir, target, wifiName ? wifiNetwork(wifiName) : null);
+  await installFrom(work, box, dir, target, wifiName ? wifiNetwork(wifiName) : null, version);
 }
 
-async function installFrom(work: string, box: string, dir: string, target: Target, firstWifi: string | null) {
+async function installFrom(work: string, box: string, dir: string, target: Target, firstWifi: string | null, version: string | undefined) {
   // The installer has a new key on every boot: whatever answers first is what we stay with, and its screen shows the same.
   const installerKey = join(work, "known_hosts");
   const options = sshOptions(target, [`UserKnownHostsFile=${installerKey}`, "StrictHostKeyChecking=accept-new"]);
@@ -375,7 +377,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   must("tar", ["-x", "-C", source], { input: tar(dir, filesOf(dir)), stdio: ["pipe", "pipe", "inherit"] });
   fs.writeFileSync(join(source, "facter.json"), `${JSON.stringify(JSON.parse(onInstaller("nixos-facter")), null, 2)}\n`);
   console.log("Checking the configuration");
-  nix(["flake", "lock", `path:${source}`]);
+  nix(["flake", "lock", `path:${source}`, ...overrideFor(version)]);
 
   const { blockdevices } = JSON.parse(onInstaller("lsblk -bJ -o NAME,SIZE,MODEL,TYPE,TRAN,FSTYPE,LABEL")) as { blockdevices: Block[] };
   const stick = onInstaller("stick=$(findmnt -no SOURCE /iso) && lsblk -no PKNAME,NAME $stick | head -n 1").split(/\s+/);
@@ -636,16 +638,17 @@ const sourceOf = (version: string) => {
     : `github:elsmr/erf?ref=${version}`;
 };
 
+const overrideFor = (version: string | undefined) => (version === undefined ? [] : ["--override-input", "erf", sourceOf(version)]);
+
 async function deploy(box: string, target: Target, direct: boolean, version?: string) {
   const dir = dirOf(box);
   const undecided = filesOf(dir).filter((file) => /^<{7} /m.test(fs.readFileSync(join(dir, file), "utf8")));
   if (undecided.length > 0) stop(`${plain(undecided.join(", "))} still has both versions in it; choose first`);
   // Not every conflict leaves marks: a file that one side removed, or that is not text.
   if (git(FLEET, "status", "--porcelain", "--", join(dir, PULLED))) stop(`what came from ${box} is not committed in the fleet repo yet; look at it and commit it first`);
-  const override = version === undefined ? [] : ["--override-input", "erf", sourceOf(version)];
   commitFleet(`${box}: changes to deploy`, dir, ...(fs.existsSync(KNOWN_HOSTS) ? [KNOWN_HOSTS] : []));
   pull(box, target);
-  nix(["flake", "lock", `path:${dir}`, ...override]);
+  nix(["flake", "lock", `path:${dir}`, ...overrideFor(version)]);
   commitFleet(version === undefined ? `${box}: new inputs` : `${box}: erf ${version}`, dir);
   // The box cannot fetch the platform itself: its repo is private.
   nix(["flake", "archive", "--to", `ssh-ng://admin@${target.host}`, `path:${dir}`], {
@@ -886,6 +889,7 @@ async function main() {
   const action = positionals[0] === "backup" ? positionals[1] : undefined;
   const [command, box = "", ...rest] = action === undefined ? positionals : ["backup", ...positionals.slice(2)];
   if (rest.length !== (command === "wifi" ? 1 : 0) || (command !== "iso" && !box)) stop(USAGE);
+  if (values.version !== undefined && command !== "deploy" && command !== "install") stop(USAGE);
   if (command === "new") {
     checkName(box);
     await claimName(box, false);
@@ -899,7 +903,7 @@ async function main() {
       if (!values.target) stop("which machine? --target erf-installer.local, or its address");
       dirOf(box);
       await claimName(box, true);
-      return install(box, target, values.wifi);
+      return install(box, target, values.wifi, values.version);
     case "check":
       dirOf(box);
       return check(box, target, direct, 60);

@@ -40,6 +40,7 @@ in
 
   options.erf = {
     stateFile = lib.mkOption {
+      internal = true;
       type = lib.types.path;
       description = "state.json, the apps' desired state; only erf-apply writes it.";
     };

@@ -52,7 +52,8 @@ egress() { echo '{"jackett":{"enabled":true,"egress":'"$1"'}}'; }
 expect " ok" "$(egress '{"internet":{"mode":"listed","names":["example.com"]},"lan":{"mode":"listed","devices":[{"id":"192.168.1.20","name":"TV"}]},"apps":["norish"]}')"
 expect "is not of type" "$(egress '{"internet":{"mode":"listed","names":["example.com/#/1.1.1.1"]}}')"
 expect "is not of type" "$(egress '{"lan":{"mode":"listed","devices":[{"id":"0.0.0.0/0"}]}}')"
-expect "is not of type" "$(egress '{"apps":["gone"]}')"
+expect " ok" "$(egress '{"apps":["gone"]}')"
+expect "is not of type" "$(egress '{"apps":["80 }"]}')"
 expect "is not of type" '{"jackett":{"enabled":true,"ingress":{"from":"public"}}}'
 
 inputs=$(nix eval --json --impure --expr 'builtins.attrNames (builtins.getFlake "path:/var/lib/erf-src").inputs')

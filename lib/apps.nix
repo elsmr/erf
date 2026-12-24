@@ -9,7 +9,8 @@ let
     let
       folder = dir + "/${id}";
       app = lib.importJSON (folder + "/app.json");
-      icons = lib.filter (name: builtins.pathExists (folder + "/${name}")) [
+      # Not a link: the dashboard reads it, and would show whatever it leads to.
+      icons = lib.filter (name: (builtins.readDir folder).${name} or null == "regular") [
         "icon.svg"
         "icon.png"
       ];
@@ -22,7 +23,7 @@ let
         name = "erf-app-${id}";
         path = folder;
       };
-      meta = app.meta // lib.optionalAttrs (icons != [ ]) { icon = lib.head icons; };
+      meta = removeAttrs app.meta [ "icon" ] // lib.optionalAttrs (icons != [ ]) { icon = lib.head icons; };
     };
 in
 lib.optionalAttrs (builtins.pathExists dir) (lib.genAttrs ids read)

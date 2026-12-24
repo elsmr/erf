@@ -354,13 +354,22 @@ ok "a new recovery code, failing places, old backups"
 
 # The machine is replaced: a new installation knows the places and their sign-ins, nothing else.
 box <<'EOF'
-settle; cp $S/recovery-code /root/sheet; git log -1 --format=%H > /root/head
+settle
+# With an app that the catalog drops afterwards.
+cp -r /var/lib/erf-src/apps/checkbak /var/lib/erf-src/apps/checkgone; sed -i 's/"port": 9990/"port": 9989/' /var/lib/erf-src/apps/checkgone/app.json; sed -i 's/checkbak/checkgone/; s/9990/9989/g' /var/lib/erf-src/apps/checkgone/compose.yml
+nix flake update erf --flake /etc/nixos 2>/dev/null; jq '.apps.checkgone = { enabled: true, running: false }' state.json > /tmp/state.json; cp /tmp/state.json state.json
+git commit -qam "box: an app that will go"; nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1; settle; systemctl start erf-backup-config
+is '.config.warning == null'
+rm -r /var/lib/erf-src/apps/checkgone
+cp $S/recovery-code /root/sheet; git log -1 --format=%H > /root/head
 systemctl stop 'erf-app-*.target' 'user@[345]????.service'
 systemctl stop erf-dashboard; rm -rf /var/lib/erf/people
 rm -rf /etc/nixos/.git /var/lib/erf/backup/* $S/recovery-code /data/apps/* /data/.backup /var/cache/erf-backup
 # As if the app had already run here.
 cp $S/apps/checkbak.env /root/token; echo TOKEN=other > $S/apps/checkbak.env
 echo '{ "version": 1, "apps": {} }' > /etc/nixos/state.json
+sha256sum /etc/nixos/flake.lock > /root/lock-backup; nix flake update erf --flake /etc/nixos 2>/dev/null; ! sha256sum --status -c /root/lock-backup || fail "control: the new installation has the same erf"
+sha256sum /etc/nixos/flake.lock > /root/lock
 git init -q; git add -A; git commit -qm "box: install"
 nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1; settle
 is '.places | all(.warning.code == "wrong-code")'
@@ -374,8 +383,11 @@ is '.places | all(.warning.code == "wrong-code")'
 rm -r /var/lib/check-24/s3/box; mv /var/lib/check-24/box /var/lib/check-24/s3/box; systemctl restart check-s3; sleep 1
 before=$(CODE=$(cat /root/sheet) count offsite config)
 
-erf-backup restore-config < /root/sheet
+erf-backup restore-config < /root/sheet > /tmp/restored || fail "does not restore: $(cat /tmp/restored)"
+grep -q "doesn't have them.*: checkgone$" /tmp/restored || fail "does not say which app is gone: $(cat /tmp/restored)"
 cd /etc/nixos; git pull -q --ff-only /var/lib/erf/deploy HEAD
+sha256sum --status -c /root/lock || fail "restoring the settings brought back an old erf"
+[ "$(jq -c .apps.checkgone state.json)" = '{"enabled":false,"running":false}' ] || fail "the app that is gone: $(jq -c .apps state.json)"
 nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1
 [ "$(CODE=$(cat /root/sheet) count offsite config)" = $before ] || fail "the empty box added to the backups"
 systemctl start --no-block erf-backup-config; sleep 0.7; erf-backup finish-restore > /tmp/out; settle
@@ -396,7 +408,7 @@ is '.apps.jackett.waiting | not'
 erf-backup restore checkbak; up 9990; [ "TOKEN=$(token)" = "$(cat /root/token)" ] || fail "not the password that its data has"
 systemctl start erf-backup; is '[.apps.jackett, .apps.checkbak] | all(.warning == null)'
 act checkbak remove
-rm /root/sheet /root/head /root/token /root/ann; erf people remove --all
+rm /root/sheet /root/lock /root/lock-backup /root/head /root/token /root/ann; erf people remove --all
 EOF
 ok "a new box: settings first, then data"
 echo PASS

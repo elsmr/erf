@@ -53,7 +53,7 @@ jq "del(.apps.checkcrash, .apps.checkdeaf, .apps.checkplatform, .apps.checkpriva
 cp /tmp/state.json state.json
 git diff --quiet || git commit -qam "box: reset for checks/09"
 systemctl stop erf-check-registry erf-check-dashboard 2>/dev/null || true
-rm -rf /var/lib/erf/apply/*.json /tmp/erf-registry /var/lib/erf/secrets/check /etc/nixos/check-platform.nix
+rm -rf /var/lib/erf/apply/*.json /tmp/erf-registry /var/lib/erf/secrets/checkprivate /etc/nixos/check-platform.nix
 EOF
   # It replaces the box's copy of the platform, which drops the throwaway apps.
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
@@ -242,24 +242,24 @@ $skopeo --insecure-policy copy -q --all --src-tls-verify=false --dest-tls-verify
 dir=/var/lib/erf-src/apps/checkprivate; mkdir -p $dir; cp /var/lib/erf-src/apps/jackett/icon.png $dir/
 printf 'name: checkprivate\nservices: { web: { image: "localhost:5998/erf/private@%s", ports: ["9996:9996"], command: [httpd, -f, -p, "9996", -h, /bin] } }\n' $digest > $dir/compose.yml
 echo '{ "meta": { "name": "checkprivate", "description": "", "port": 9996 },
-  "login": { "registry": "localhost:5998", "username": "erf", "secret": "check" } }' > $dir/app.json
+  "login": { "registry": "localhost:5998", "username": "erf", "secret": "checkprivate" } }' > $dir/app.json
 platform "add an app behind a sign-in"
 before=$(git rev-parse HEAD)
 request nosecret '{"app":"checkprivate","enabled":true}'
 await nosecret reverted
 grep -q "^this app needs a sign-in" <<<"$(status nosecret reason)" || fail "wrong reason: $(status nosecret reason)"
-echo wrong > /var/lib/erf/secrets/check
+echo wrong > /var/lib/erf/secrets/checkprivate
 request wrongsecret '{"app":"checkprivate","enabled":true}'
 await wrongsecret reverted
 grep -q "^the sign-in to download this app no longer works" <<<"$(status wrongsecret reason)" || fail "wrong reason: $(status wrongsecret reason)"
 [ "$(git rev-parse HEAD)" = "$before" ] || fail "committed an app that could not be downloaded"
-echo right > /var/lib/erf/secrets/check
+echo right > /var/lib/erf/secrets/checkprivate
 request secret '{"app":"checkprivate","enabled":true}'
 until owners=$(stat -c %U:%G:%a /run/erf/auth-39996{,/config.json} 2>/dev/null) && [[ $owners != *root:root* ]]; do :; done
 await secret applied
 # In a directory of its own the app could put a link where root goes next.
 [ "$(paste -sd" " <<<"$owners")" = "root:erf-checkprivate:750 root:erf-checkprivate:640" ] || fail "the sign-in belongs to: $owners"
-! as_erf cat /var/lib/erf/secrets/check 2>/dev/null || fail "erf may read secrets"
+! as_erf cat /var/lib/erf/secrets/checkprivate 2>/dev/null || fail "erf may read secrets"
 ! ls /run/erf/auth-* 2>/dev/null || fail "left a sign-in behind"
 agree
 EOF

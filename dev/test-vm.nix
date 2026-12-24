@@ -1,7 +1,6 @@
 # Disposable x86 test box: a VM on lab (dev/lab-vm.sh) with the disk layout of a real one.
 {
   config,
-  lib,
   modulesPath,
   pkgs,
   ...
@@ -24,7 +23,7 @@
   disko.imageBuilder.imageFormat = "qcow2";
 
   # Its image is made on a machine that has none.
-  boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
+  boot.loader.efi.canTouchEfiVariables = false;
   # Ends up in the journal of the VM's unit on lab.
   boot.kernelParams = [ "console=ttyS0" ];
 

@@ -25,7 +25,7 @@ printf '#!/bin/bash\nexit 1\n' > "$work/bin/gh"
 cat > "$work/bin/nix" <<'SH'
 #!/bin/bash
 case "$1 $2 ${4:-}" in
-  build*) ln -sfn "$PWD" "$3" ;;
+  build*) [ ! -e "$HOME/build-fails" ] && ln -sfn "$PWD" "$3" ;;
   "flake lock --override-input") printf '{"nodes":{"erf":{"locked":{"url":"%s"}},"root":{}}}\n' "$6" > "${3#path:}/flake.lock" ;;
 esac
 SH
@@ -43,7 +43,7 @@ box_commit() { on_box add -Af && on_box commit -qm "${1:-on the box}"; }
 lock() { printf '{"nodes":{"erf":{"locked":{%s,"rev":"%s"}},"root":{}}}\n' "${2:-\"type\":\"github\",\"repo\":\"erf\"}" "$1"; }
 # Makes a box and a fleet that are in step.
 fresh() {
-  rm -rf "$work/box" "$work/fleet" "$HOME/ran"
+  rm -rf "$work/box" "$work/fleet" "$HOME/ran" "$HOME/build-fails"
   export BOX=$work/box ERF_FLEET=$work/fleet
   mkdir -p "$BOX/etc/nixos" "$BOX/var/lib/erf" "$ERF_FLEET/boxes"
   git init -q "$BOX/etc/nixos"
@@ -96,6 +96,17 @@ t_another_version_only_when_asked() {
   erf deploy --version feat/x || no "deploying a branch failed"
   grep -q '"github:elsmr/erf?ref=feat/x"' "$BOX/etc/nixos/flake.lock" || no "not the branch: $(cat "$BOX/etc/nixos/flake.lock")"
   ! erf deploy --version '../../x y' || no "takes anything for a version"
+}
+t_a_version_that_does_not_build_is_forgotten() {
+  touch "$HOME/build-fails"; ! erf deploy --version 0.4.1 || no "says that it worked"
+  [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 1)" ] || no "the box has the version that does not build"
+  rm "$HOME/build-fails"; sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  [ "$(cat "$BOX/etc/nixos/flake.lock" "$dir/flake.lock")" = "$(lock 1; lock 1)" ] || no "a next deploy still brings that version"
+}
+t_a_version_is_only_for_deploy_and_install() {
+  for command in pull check; do
+    erf $command --version 0.4.1; grep -q '^erf deploy <box>' "$work/out" || no "$command ignores --version"
+  done
 }
 t_state_is_the_boxs_when_the_box_did_not_change() {
   echo '{"version":1,"apps":{"mine":{}}}' > "$dir/state.json"

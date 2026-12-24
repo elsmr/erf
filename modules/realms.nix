@@ -196,7 +196,7 @@ in
               description = "What only its Docker talks to the network as: 65535 in the realm.";
             };
             devices = mkOption {
-              type = types.listOf types.str;
+              type = types.listOf (types.strMatching "/dev/[A-Za-z0-9/_:-]+");
               default = [ ];
               example = [ "/dev/dri" ];
               description = "Devices that compose.yml may ask for; left out on a box that doesn't have them.";

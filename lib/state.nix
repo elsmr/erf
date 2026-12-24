@@ -9,9 +9,11 @@ let
   upgrade =
     state:
     let
-      version = state.version or (throw "erf: state.json does not say its version");
+      version = state.version or null;
     in
-    if version == newest then
+    if !(builtins.isInt version && version >= 1) then
+      throw "erf: state.json has no version that an erf ever wrote: ${builtins.toJSON version}"
+    else if version == newest then
       state
     else if version > newest then
       throw "erf: state.json is from a newer erf: it has version ${toString version}, and this one knows ${toString newest}"

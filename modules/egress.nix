@@ -75,7 +75,7 @@ let
           lib.concatMapStringsSep ", " toString (
             [ app.meta.port ] ++ app.ports ++ map (other: apps.${other}.meta.port) (
               # The port of one that is not installed can be another app's.
-              lib.filter (other: apps.${other}.enable) app.egress.apps
+              lib.filter (other: apps.${other}.enable or false) app.egress.apps
             )
           )
         } } accept
@@ -260,7 +260,8 @@ in
               };
             };
             apps = mkOption {
-              type = types.listOf (types.enum (lib.attrNames cfg.apps));
+              # Also one that is gone: an update that drops an app must not break boxes where another one may use it.
+              type = types.listOf (types.strMatching "[a-z0-9]+");
               default = [ ];
               description = "Other apps on the box, each on the port it answers on.";
             };

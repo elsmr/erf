@@ -14,6 +14,9 @@ No secrets in here; `hooks/pre-commit` refuses the obvious ones. After cloning, 
     ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=known_hosts admin@<box>.local \
       'sudo sh -c "umask 077; cat > /var/lib/erf/secrets/<name>"' < ~/.config/erf/secrets/<name>
 
+In `host.nix`, `erf.admin`, `erf.apps.<id>`, `erf.backup`, `erf.disk` and `erf.extraNames` keep working in later versions, or say
+what to change. Everything else of NixOS can go in there too, at your own risk.
+
 ## Own apps
 
 An app that is not in erf's catalog is a folder `boxes/<box>/apps/<id>/` with a `compose.yml` and an `app.json`, like those in
