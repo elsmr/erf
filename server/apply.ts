@@ -3,7 +3,7 @@
 // INFLIGHT is on disk before anything changes and goes away last, and every step can be repeated. A crash or reboot at
 // any point therefore ends with the same requests being processed again (erf-apply.path starts this while it exists).
 //
-// Apart from requests, it brings a new version of the platform when UPDATE exists, the same way, and downloads what the
+// Apart from requests, it goes to the version of the platform that UPDATE names, the same way, and downloads what the
 // running apps are missing: at boot and every 10 minutes (erf-apply.timer).
 
 import { execFileSync } from "node:child_process";
@@ -27,6 +27,7 @@ import {
   write,
 } from "./lib.ts";
 import { type App, clear, download, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
+import type { Version } from "./release.ts";
 import {
   ACTIONS,
   type AppPatch,
@@ -48,21 +49,24 @@ type Conf = {
 type Entry = AppPatch | undefined;
 type State = { version: number; apps: Record<string, AppPatch>; backup?: { places?: Record<string, PlaceSetting> } };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string };
+/** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
+type Wanted = { version: string; source: string };
+type Update = Wanted & { id: string; /** The apps that worked before it. */ healthy: string[] };
 type Job = {
   attempt: number;
   commit: string;
   system: string;
   requests: Claimed[];
-  /** A new version of the platform instead of requests; with the apps that worked before it. */
-  update?: { id: string; healthy: string[] };
-  /** Why the change is being undone, when undoing it failed too: from then on only that is retried. */
+  /** Instead of requests. */
+  update?: Update;
+  /** Why the change is being undone: from then on only that is retried. For requests, once undoing failed too. */
   undoing?: { reason: string; log: string };
 };
 
 const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
 const LOCK = "flake.lock";
-/** Made by the admin, and one day by a timer. */
+/** `version`, `url` and `narHash` of where to go, as in the index of releases. Made by the admin, and one day by a timer. */
 const UPDATE = "/var/lib/erf/update";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
@@ -128,13 +132,33 @@ const newJob = (requests: Claimed[]): Job => ({
   requests,
 });
 
+/** Null without a hash: Nix would then install whatever is there. */
+function readWanted(): Wanted | null {
+  try {
+    const { version, url, narHash } = readJson<Pick<Version, "version" | "url" | "narHash">>(UPDATE);
+    const source = new URL(url);
+    source.searchParams.set("narHash", narHash);
+    return typeof version === "string" && /^sha256-[\w+/]{43}=$/.test(narHash) ? { version, source: source.href } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function claimUpdate(): Promise<Job | null> {
   if (!fs.existsSync(UPDATE)) return null;
+  const id = `update-${now()}`;
+  const wanted = readWanted();
+  if (!wanted) {
+    setStatus({ id, state: "rejected", reason: "this doesn't say which version to install" });
+    fs.rmSync(UPDATE);
+    return null;
+  }
   const { apps } = stateAt("HEAD");
   const works = async ([app, { port, path }]: [string, App]) => shouldRun(apps[app]) && (await answers(port, path));
   const all = Object.entries(CONF.apps);
   const working = await Promise.all(all.map(works));
-  const job = { ...newJob([]), update: { id: `update-${now()}`, healthy: all.filter((_, index) => working[index]).map(([app]) => app) } };
+  const healthy = all.filter((_, index) => working[index]).map(([app]) => app);
+  const job = { ...newJob([]), update: { id, healthy, ...wanted } };
   write(INFLIGHT, job);
   fs.rmSync(UPDATE);
   return job;
@@ -353,14 +377,18 @@ async function recover() {
   }
 }
 
+const subjectOf = (version: string) => `box: erf ${version}`;
+
 /** All or nothing: a version of the platform has one version of every app. */
-async function update(job: Job, healthy: string[]) {
+async function update(job: Job, { version, source, healthy }: Update) {
+  // Nix doesn't write it in one go, so a power cut can leave half of it.
+  git("checkout", "-q", "HEAD", "--", LOCK);
   if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
   if (git("rev-parse", "HEAD") === job.commit) {
-    const { ok, log } = await run("nix", "flake", "update", "erf", "--flake", REPO);
-    if (!ok) throw new Failed("couldn't look for a new version", log);
+    const { ok, log } = await run("nix", "flake", "lock", "--override-input", "erf", source, REPO);
+    if (!ok) throw stepFailed(/hash mismatch/i.test(log) ? `version ${version} is not the one that was published` : `couldn't download version ${version}`, log);
     if (git("status", "--porcelain", "--", LOCK) === "") return;
-    git("commit", "-q", "-m", "box: update", "--", LOCK);
+    git("commit", "-q", "-m", subjectOf(version), "--", LOCK);
   }
   const system = await build();
   const next = readJson<Conf>(join(system, "etc/erf/apply.json"));
@@ -390,29 +418,31 @@ function tellRefusal(app: string, spec: App) {
   return reason !== undefined;
 }
 
-async function undoUpdate(job: Job, healthy: string[], { message }: Failed) {
+async function undoUpdate(job: Job, { version, healthy }: Update, { message }: Failed) {
   // Their next try would come in between, and Compose does not like being interrupted.
   const failing = healthy.map((app) => serviceOf(specOf(app))).filter((unit) => unitState(unit) !== "active");
   if (failing.length > 0) await run("systemctl", "stop", ...failing);
   git("checkout", "-q", job.commit, "--", LOCK);
-  if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "box: update"\n\n${message}`, "--", LOCK);
+  if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "${subjectOf(version)}"\n\n${message}`, "--", LOCK);
   if (fs.realpathSync(CURRENT) !== job.system || (await platformProblem())) await switchTo(job.system);
   const failures = await Promise.all(healthy.map((app) => appFailure(specOf(app), ACTIONS.install, now()).catch(asFailed)));
   for (const failure of failures) if (failure) console.log(`after undoing the update: ${failure.message}`);
 }
 
-async function processUpdate(job: Job, { id, healthy }: NonNullable<Job["update"]>) {
+async function processUpdate(job: Job, wanted: Update) {
+  const { id } = wanted;
   setStatus({ id, state: "applying" });
   const { undoing } = job;
-  const attempt = undoing ? Promise.reject(new Failed(undoing.reason, undoing.log)) : update(job, healthy);
+  const attempt = undoing ? Promise.reject(new Failed(undoing.reason, undoing.log)) : update(job, wanted);
   const failure = await attempt.then(() => null, asFailed);
-  if (failure) {
-    await undoUpdate(job, healthy, failure).catch((error: unknown) => {
-      write(INFLIGHT, { ...job, undoing: { reason: failure.message, log: failure.log } });
-      throw error;
-    });
+  const hasChanged = git("rev-parse", "HEAD") !== job.commit;
+  if (failure && hasChanged) {
+    // First: once git has the old version again, an interrupted undo looks like an update that worked.
+    write(INFLIGHT, { ...job, undoing: { reason: failure.message, log: failure.log } });
+    await undoUpdate(job, wanted, failure);
   }
-  setStatus(failure ? { id, state: "reverted", reason: failure.message, log: failure.log } : { id, state: "applied" });
+  const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message, log: failure.log } as const);
+  setStatus({ id, ...(result ?? { state: "applied" }) });
   fs.rmSync(INFLIGHT);
   syncDir(dirname(INFLIGHT));
 }

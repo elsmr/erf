@@ -419,10 +419,13 @@ EOF
 
 ! wants updates || box <<'EOF'
 # An update is a new version of the platform, with everything the box had running.
+ask() { ask_update check "$(sed -n 's/.*erf.url = "\(.*\)".*/\1/p' /etc/nixos/flake.nix)" "$(nix hash path $src)"; }
 update() {
-  settled; touch /var/lib/erf/update; while [ -e /var/lib/erf/update ]; do sleep 0.2; done
+  settled; ask; while [ -e /var/lib/erf/update ]; do sleep 0.2; done
   settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id $1
 }
+# Then it waits half a minute before it tries again.
+undoFailed() { grep -q '"undoing"' /var/lib/erf/inflight.json && [ "$(systemctl show -p SubState --value erf-apply)" = auto-restart ]; } 2>/dev/null
 system() { readlink -f /run/current-system; }
 version() { d checka exec checka-web-1 busybox | sed -n '1s/.*v\([0-9.]*\).*/\1/p'; }
 yml=$src/apps/checka/compose.yml
@@ -482,8 +485,8 @@ cp /tmp/yml $yml; cp $src/apps/checka/app.toml /tmp/app.toml
 alter 'egress.internet.mode = "open"'
 mkdir -p /run/systemd/system/erf-egress.service.d
 printf '[Service]\nExecReload=\nExecReload=/run/current-system/sw/bin/false\n' > /run/systemd/system/erf-egress.service.d/x.conf; systemctl daemon-reload
-touch /var/lib/erf/update
-until grep -q '"undoing"' /var/lib/erf/inflight.json 2>/dev/null; do sleep 0.5; done
+ask
+until undoFailed; do sleep 0.5; done
 rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
 settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted
 reason "the rules for what apps can reach do not load"
@@ -494,11 +497,11 @@ ok "rules that don't load: undone"
 isOpen() { nft list chain inet erf app_checka | grep -qE '^\s*jump internet'; }
 sed 's|"wget", .*\]|"false"]|' /tmp/yml > $yml
 alter 'egress.internet.mode = "open"'
-touch /var/lib/erf/update
+ask
 until isOpen; do sleep 0.1; done
 mkdir -p /run/systemd/system/erf-egress.service.d
 printf '[Service]\nExecReload=\nExecReload=/run/current-system/sw/bin/false\n' > /run/systemd/system/erf-egress.service.d/x.conf; systemctl daemon-reload
-until grep -q '"undoing"' /var/lib/erf/inflight.json 2>/dev/null; do sleep 0.5; done
+until undoFailed; do sleep 0.5; done
 isOpen || fail "control: the old rules loaded, so this proves nothing"
 rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
 settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted

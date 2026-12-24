@@ -114,6 +114,11 @@ d() {
   local user=erf-$1 uid; uid=$(id -u $user); shift
   runuser -u $user -- env DOCKER_HOST=unix:///run/user/$uid/docker.sock DOCKER_CONFIG=/var/empty docker "$@"
 }
+# ask_update <version> <url> <narHash>: tells erf-apply to go there.
+ask_update() {
+  printf "{ \"version\": \"%s\", \"url\": \"%s\", \"narHash\": \"%s\" }" "$@" > /var/lib/erf/.update
+  mv /var/lib/erf/.update /var/lib/erf/update
+}
 slice() { echo /sys/fs/cgroup/user.slice/user-$(id -u erf-$1).slice; }
 # image <busybox|older|jackett>: from dev/test-registry.nix, which gets it from the internet the first time.
 image() {
