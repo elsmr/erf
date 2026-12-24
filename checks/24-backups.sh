@@ -42,6 +42,11 @@ box() { on_box bash -c "$lib$(cat)"; }
 start=$(date +%s)
 ok() { echo "ok: $1 ($((($(date +%s) - start) / 60)) min)"; }
 
+PATH=$PATH:/nix/var/nix/profiles/default/bin
+RESTIC_BIN=$(nix --extra-experimental-features "nix-command flakes" build --no-link --print-out-paths --inputs-from "$repo" 'nixpkgs#restic^out')/bin \
+  bun test "$repo/checks/24-restore.test.mts" 2>&1 | grep -E '^\(fail\)|error:|^ +[0-9]+ (pass|fail)' || { echo "FAIL: checks/24-restore.test.mts"; exit 1; }
+ok "restores that are killed at every step, on this Mac"
+
 # Its app would be unknown to a new copy of the platform.
 box <<'EOF'
 idle; [ ! -e /etc/nixos/state.json ] || ! jq -e .apps.checkbak /etc/nixos/state.json >/dev/null || {
@@ -231,19 +236,34 @@ systemctl stop erf-app-jackett.target; systemctl reset-failed erf-app-jackett; s
 up; [ "$(sqlite3 $D/check.db "select count(*) from t")" = 1 ] || fail "did not go back: $(cat /tmp/out)"
 systemctl start erf-backup
 echo "ok: restored data"
-before=$(token); echo new > /data/apps/checkbak/files/big/y; echo TOKEN=other > $S/apps/checkbak.env
+before=$(token); echo new > /data/apps/checkbak/files/big/y; touch /data/apps/checkbak/files/big/z; chattr +C /data/apps/checkbak/files/big/z; echo nocow > /data/apps/checkbak/files/big/z; echo TOKEN=other > $S/apps/checkbak.env
 erf-backup restore checkbak; up 9990
 [ "$(token)" = "$before" ] || fail "the app has another password than its data"
-[ "$(cat /data/apps/checkbak/files/big/{x,y} | paste -sd" ")" = "kept new" ] || fail "restoring emptied a folder that is not backed up"
+[ "$(cat /data/apps/checkbak/files/big/{x,y,z} | paste -sd" ")" = "kept new nocow" ] || fail "restoring emptied a folder that is not backed up"
 [ "$(ls -A $S/apps | grep -cE "new|old")" = 0 ] && [ "$(stat -c %U:%a $S/apps/checkbak.env)" = root:600 ] || fail "secrets: $(ls -lA $S/apps)"
-btrfs qgroup show -p /data | grep -qE "^0/$(btrfs inspect-internal rootid /data/apps/checkbak) .* 1/$(id -u erf-checkbak)( |$)" || fail "restored data does not count for the app: $(btrfs qgroup show -p /data)"
+# counts <app> <directory>: towards the limit of the app
+counts() { btrfs qgroup show -p /data > /tmp/groups; grep -qE "^0/$(btrfs inspect-internal rootid $2) .* 1/$(id -u erf-$1)( |$)" /tmp/groups; }
+counts checkbak /data/apps/checkbak && counts jackett /data/apps/jackett || fail "restored data does not count for the app: $(cat /tmp/groups)"
+! counts jackett "$(ls -d /data/.backup/replaced/jackett-* | tail -n 1)" || fail "what was replaced still counts for the app"
+# An app with more than half of what it may have.
+head -c 60000000 /dev/urandom > $D/half; systemctl start erf-backup; sync -f /data
+btrfs qgroup limit $(($(btrfs qgroup show --raw /data | awk '$1 == "1/39117" { print $2 }') + 30000000)) 1/39117 /data
+erf-backup restore jackett; up; [ $(stat -c %s $D/half) = 60000000 ] || fail "not restored within the limit"; rm $D/half
+btrfs subvolume create /data/apps/checkbak/own > /dev/null; systemctl start erf-backup; is '.apps.checkbak.warning.code == "incomplete"'
+btrfs subvolume delete /data/apps/checkbak/own > /dev/null; systemctl start erf-backup; is '.apps.checkbak.warning == null'
 echo "ok: passwords, and folders that are off, after restoring"
 # Killed while an app stands still.
 slice=$(slice jackett); echo 1 > $slice/cgroup.freeze; ! curl -s -m 3 -o /dev/null localhost:9117 || fail "control: jackett was not frozen"
-mkdir -p /data/.backup/snapshot/jackett; btrfs subvolume snapshot -r /data/apps/jackett /data/.backup/snapshot/jackett/data >/dev/null
-[ "$(systemctl show -p ExecStopPost erf-backup | grep -o "erf-backup undo" | head -n 1)" = "erf-backup undo" ] || fail "nothing undoes a killed backup"
-erf-backup undo; up; grep -q "frozen 0" $slice/cgroup.events || fail "still frozen"
-[ -z "$(ls -A /data/.backup/snapshot)" ] || fail "a killed backup leaves its snapshot"
+echo 0 > $slice/cgroup.freeze
+for _ in $(seq 20); do
+  systemctl start --no-block erf-backup
+  until grep -q "frozen 1" $slice/cgroup.events || [ -e /data/.backup/snapshot/jackett/data ]; do :; done
+  systemctl kill -s KILL erf-backup || true
+  while busy erf-backup || [ "$(systemctl show -p ActiveState --value erf-backup)" = deactivating ]; do sleep 0.1; done
+  systemctl reset-failed erf-backup 2>/dev/null || true
+  grep -q "frozen 0" $slice/cgroup.events && [ -z "$(ls -A /data/.backup/snapshot)" ] || fail "a killed backup leaves jackett frozen, or its snapshot"
+done
+up
 # And during a check, whose lock keeps everyone else out.
 systemctl start --no-block erf-backup-check
 for _ in $(seq 600); do ls /home/vault/backups/locks | grep -vq tmp && busy erf-backup-check && break; sleep 0.1; done
@@ -270,11 +290,29 @@ r s3 check --read-data --quiet || fail "damaged backups after a power cut"
 systemctl start erf-backup
 # As if the power went out between the two renames.
 mkdir -p /data/.backup/restore/jackett
-echo '{"app":"jackett","moves":[["/data/apps/jackett","/data/.backup/restore/jackett/old"],["/data/.backup/restore/jackett/next","/data/apps/jackett"]]}' > /var/lib/erf/backup/moving.json
+echo '{"app":"jackett","moves":[["/data/apps/jackett","/data/.backup/replaced/jackett-1"],["/data/.backup/restore/jackett/next","/data/apps/jackett"]]}' > /var/lib/erf/backup/moving.json
 systemctl stop erf-app-jackett.target user@39117
-btrfs subvolume create /data/.backup/restore/jackett/next; mv /data/apps/jackett /data/.backup/restore/jackett/old; sync
+btrfs subvolume create /data/.backup/restore/jackett/next; mv /data/apps/jackett /data/.backup/replaced/jackett-1; sync
 echo cue
 EOF
+# While a restore swaps, at different moments. Whatever it became, the app has the passwords that its data has.
+for moment in 0 0.05 0.2 1; do
+  { echo "moment=$moment"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
+up 9990; before=$(token)
+if [ $moment = 0 ]; then
+  echo made-by-the-backup > /data/apps/checkbak/files/token; echo "TOKEN=made-by-the-backup" > $S/apps/checkbak.env; systemctl restart erf-app-checkbak; up 9990; systemctl start erf-backup
+fi
+echo later > /data/apps/checkbak/files/token; echo TOKEN=later > $S/apps/checkbak.env; sync
+{ erf-backup restore checkbak > /tmp/out 2>&1; } &
+until [ -e /var/lib/erf/backup/moving.json ]; do :; done
+sleep $moment; echo cue; sleep 30
+EOF
+  box <<'EOF'
+up 9990; [ ! -e /var/lib/erf/backup/moving.json ] || fail "not undone, nor done"
+[ "$(cat /data/apps/checkbak/files/token)" = "$(token)" ] || fail "data of $(cat /data/apps/checkbak/files/token), password $(token)"
+echo "after the cut: $(token)"
+EOF
+done
 box <<'EOF'
 up; [ -e $D/check.db ] && [ ! -e /var/lib/erf/backup/moving.json ] || fail "a restore that was cut off is not undone"
 EOF

@@ -68,6 +68,8 @@ const JOURNAL = `${STATE}/moving.json`;
 const STOPPED = "/run/erf-backup-stopped";
 const KEEP_REPLACED_DAYS = 7;
 const APP_TIMEOUT = 180;
+/** Milliseconds. */
+const FROZEN_AT_MOST = 20_000;
 const SPARE = 2 ** 30;
 
 const KEEP_CONFIG = ["--keep-last=20", "--keep-daily=30", "--keep-monthly=24"];
@@ -162,7 +164,8 @@ async function attempt(name: string, args: string[], options: Options = {}): Pro
   } catch (error) {
     const failed = error as { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string };
     if (typeof failed.code !== "number" && !failed.signal) throw error;
-    const said = `${failed.stderr ?? ""}\n${failed.stdout ?? ""}`.trim();
+    // What `dump` puts out is secret.
+    const said = `${failed.stderr ?? ""}\n${args[0] === "dump" ? "" : (failed.stdout ?? "")}`.trim();
     const log = said.includes("unable to start the sftp session") ? `${await askSsh()}${said}` : said;
     console.error(`${name}: restic ${args[0]} failed (${failed.killed ? "took too long" : (failed.signal ?? failed.code)})\n${log}`);
     return { code: failed.killed ? TOO_LONG : Number(failed.code), out: failed.stdout ?? "", log };
@@ -642,6 +645,11 @@ async function backUpApp(id: string, app: App, on: string[], names: string[], re
   // Its passwords go along: what is in its databases does not open with those of another box.
   const secrets = on.includes(".") && fs.existsSync(app.secretsFile);
   try {
+    for (const folder of paths) checkParents(join(path, DATA_NAME), folder);
+    // They are not in a snapshot.
+    if ((await btrfs("subvolume", "list", "-o", app.dataDir)).stdout.trim()) {
+      report.app(id, { code: "incomplete", text: "some of its folders can't be backed up: the app made them in a special way" });
+    }
     if (secrets) fs.copyFileSync(app.secretsFile, join(path, SECRETS_NAME));
     const tags = ["data", ...(secrets ? ["secrets"] : []), ...paths.map((path) => `path=${path}`), ...without.map((path) => `without=${path}`)];
     const what = [...paths.map((folder) => join(DATA_NAME, folder)), ...(secrets ? [SECRETS_NAME] : [])];
@@ -687,10 +695,13 @@ async function snapshot(id: string, app: App) {
   // So that little is left to write while the app stands still.
   await btrfs("filesystem", "sync", app.dataDir);
   const start = performance.now();
+  // A snapshot can wait long for a busy disk. It is of one moment without standing still as well.
+  const deadline = setTimeout(() => thaw(app), FROZEN_AT_MOST);
   try {
     if (!(await freeze(app))) throw new Problem("app-stuck", `${app.name} did not stand still for its backup`);
     await btrfs("subvolume", "snapshot", "-r", app.dataDir, join(path, DATA_NAME));
   } finally {
+    clearTimeout(deadline);
     thaw(app);
   }
   console.log(`${id}: stood still for ${Math.round(performance.now() - start)} ms`);
@@ -768,10 +779,10 @@ async function undoUnfinished() {
       await exec("systemctl", ["stop", app.target, app.slice]);
     }
     undo(moves);
-    fs.rmSync(JOURNAL);
-    if (app) fs.rmSync(secretsBeside(app)[0], { force: true });
+    forgetMoves();
     console.log(`${id}: undid a restore that did not finish`);
   }
+  for (const app of Object.values(readConf().apps)) for (const path of secretsBeside(app)) fs.rmSync(path, { force: true });
   await startStopped();
   await dropOldWork();
 }
@@ -854,14 +865,43 @@ function realFolder(path: string) {
   return found;
 }
 
+/** So that a folder further down is not somewhere else. */
+export function checkParents(root: string, folder: string) {
+  const parent = dirname(folder);
+  if (parent === ".") return;
+  checkParents(root, parent);
+  realFolder(join(root, parent));
+}
+
+const syncAround = (moves: Move[]) => {
+  for (const dir of new Set(moves.flat().map((path) => dirname(path)))) if (fs.existsSync(dir)) syncDir(dir);
+};
+
 export function move(moves: Move[]) {
   for (const [from, to] of moves) fs.renameSync(from, to);
-  for (const dir of new Set(moves.flat().map((path) => dirname(path)))) if (fs.existsSync(dir)) syncDir(dir);
+  syncAround(moves);
 }
 
 /** From any point: only what was moved is moved back. */
 export function undo(moves: Move[]) {
-  for (const [from, to] of moves.toReversed()) if (!fs.existsSync(from) && fs.existsSync(to)) fs.renameSync(to, from);
+  const lost = moves.find((pair) => !pair.some((path) => fs.existsSync(path)));
+  if (lost) throw new Problem("unknown", "cannot undo a restore that was cut off", `neither ${lost.join(" nor ")} exists`);
+  for (const [from, to] of moves.toReversed()) {
+    // Not if what was there never left, or is back already.
+    const before = moves.find(([source]) => source === to)?.[1];
+    if (!fs.existsSync(to) || (before && !fs.existsSync(before))) continue;
+    // An app that was started in between made itself an empty one.
+    const isMadeSince = fs.existsSync(from) && moves.some(([, target]) => target === from);
+    if (isMadeSince) fs.renameSync(from, join(dirname(to), `stray-${basename(to)}`));
+    if (!fs.existsSync(from)) fs.renameSync(to, from);
+  }
+  syncAround(moves);
+}
+
+/** For good before anything else goes: undoing them again would then take away the only data there is. */
+function forgetMoves() {
+  fs.rmSync(JOURNAL);
+  syncDir(dirname(JOURNAL));
 }
 
 /** The newest one, of all places that can be reached, or the one asked for. */
@@ -901,9 +941,8 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   const next = join(dir, "next");
   fs.mkdirSync(dir, { recursive: true });
   needSpace(sizeIn(backup), `restore ${app.name} next to what it has now`);
-  // Counts for the app, like what it has; see prepareRealm in modules/realms.nix. Fails when it is there already.
-  await btrfs("qgroup", "create", `1/${app.uid}`, conf.dataDir).catch(() => {});
-  await btrfs("subvolume", "create", "-i", `1/${app.uid}`, next);
+  // Not counted for the app before it uses it, or its limit would have to fit both; see prepareRealm in realms.nix.
+  await btrfs("subvolume", "create", next);
   await restic(name, ["restore", `${backup.id}:/${DATA_NAME}`, `--target=${next}`, "--quiet"]);
   const secrets = backup.tags?.includes("secrets") ? await restic(name, ["dump", backup.id, `/${SECRETS_NAME}`]) : null;
   if (fs.existsSync(app.dataDir)) {
@@ -919,9 +958,13 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   ]);
   const isWaiting = waitingApps(conf).includes(id);
   await stopApp(id, app);
-  const old = join(dir, "old");
-  // Not moved: they are other subvolumes. These share what is in the files, so it is quick and takes no space.
-  for (const [from, to] of lacking(app.dataDir, next, covered)) await exec("cp", ["-a", "--reflink=always", "-T", "--", from, to]);
+  // Where it stays: from the first rename on, nothing that tidies up may take it for something unfinished.
+  const old = join(WORK, "replaced", `${id}-${now()}`);
+  fs.mkdirSync(dirname(old), { recursive: true });
+  // Not moved, as `next` is another subvolume. Where it can (not for files with `chattr +C`), a copy shares what is in the
+  // file, so it is quick and takes no space.
+  const kept = lacking(app.dataDir, next, covered);
+  for (const [from, to] of kept) await exec("cp", ["-a", "--reflink=auto", "-T", "--", from, to]);
   const replacing = (current: string, before: string, after: string): Move[] =>
     [...(fs.existsSync(current) ? [[current, before] as Move] : []), [after, current]];
   const [newSecrets, oldSecrets] = secretsBeside(app);
@@ -931,20 +974,25 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
     writeSecret(newSecrets, secrets);
   }
   const moves = [...replacing(app.dataDir, old, next), ...(secrets === null ? [] : replacing(app.secretsFile, oldSecrets, newSecrets))];
+  // Or a power cut could leave empty files.
+  await btrfs("filesystem", "sync", next);
+  if (await isActive(app.slice)) throw new Problem("busy", `${app.name} was started while its data was being restored`);
   write(JOURNAL, { app: id, moves } satisfies Journal);
   move(moves);
+  // Or it would count for the app twice, for as long as it is kept. Not when they share files: those count where they
+  // were made. An undo needs nothing: what the app has counts from its next start.
+  if (kept.length === 0 && fs.existsSync(old)) {
+    const id = (await btrfs("inspect-internal", "rootid", old)).stdout.trim();
+    await btrfs("qgroup", "remove", `0/${id}`, `1/${app.uid}`, conf.dataDir).catch((error: unknown) => console.error(messageOf(error)));
+  }
 
   if (app.shouldRun) {
     await startStopped();
     const down = await wait(async () => ((await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
     if (down) throw new Problem("unknown", `${app.name} does not work with that data, so it has what it had before again`);
   }
-  fs.rmSync(JOURNAL);
+  forgetMoves();
   fs.rmSync(oldSecrets, { force: true });
-  if (fs.existsSync(old)) {
-    fs.mkdirSync(join(WORK, "replaced"), { recursive: true });
-    fs.renameSync(old, join(WORK, "replaced", `${id}-${now()}`));
-  }
   await startStopped();
   if (!isWaiting) return;
   // Only now: from here on it counts as an app like any other.
@@ -1088,6 +1136,8 @@ erf-backup code | replace-code                            show the recovery shee
 
 async function main([command, ...args]: string[]) {
   const [first, second, third] = args.map((arg) => arg || undefined);
+  // Whoever has the lock does this first: `undo` itself does not wait for it. See modules/backup.nix.
+  if (["check", "restore-config", "replace-code"].includes(command ?? "")) await undoUnfinished();
   switch (command) {
     case "config":
       return backUpConfig();
