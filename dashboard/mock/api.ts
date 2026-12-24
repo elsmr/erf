@@ -492,13 +492,10 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     ]
     const address = box.network?.address ?? ""
     const isTaken = !isOld && address !== `${box.hostName}.local`
-    const known: Notice[] = [
-      ...(isTaken ? [{ kind: "address-taken", id: "address-taken", level: "warn", since: null, canDismiss: false, address } as const] : []),
-      ...noticesOf(box),
-    ]
-    const notices = [...known.filter(({ level }) => level !== "info"), ...backupNotices, ...known.filter(({ level }) => level === "info")]
-      .map((notice) => ({ ...notice, canDismiss: notice.canDismiss || (notice.kind === "change-failed" && notice.level === "info") }))
-      .filter((notice) => !dismissed.includes(notice.id))
+    const addressNotices: Notice[] = isTaken
+      ? [{ kind: "address-taken", id: "address-taken", level: "warn", since: null, canDismiss: false, address }]
+      : []
+    const notices = noticesOf(box, [...addressNotices, ...backupNotices]).filter(({ id }) => !dismissed.includes(id))
     const running = Object.entries(box.apps).map(([key, app]) => {
       const { cpu } = metrics(key, "hour", box)
       return [key, { ...app, cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const

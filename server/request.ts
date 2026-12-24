@@ -99,7 +99,7 @@ export type ReasonCode =
   | "sign-in-missing"
   | "sign-in-refused";
 
-/** `GET /api/apps`. Optional in here, and `code` in all of this file: server/api.ts does not send them yet. */
+/** `GET /api/apps`. Some of what is optional in here, and `code` in all of this file, server/api.ts does not send yet. */
 export type BoxInfo = {
   /** Whether apps can sign people in with the box. */
   canConnect?: true;
@@ -135,14 +135,14 @@ export type Notice = {
   level: "bad" | "warn" | "info";
   /** Unix seconds; null if unknown. */
   since: number | null;
-  /** `POST /api/notices/<id>/dismiss`, not built yet, hides it on all devices. */
+  /** `POST /api/notices/<id>/dismiss` hides it on all devices, for as long as it is there. */
   canDismiss: boolean;
 } & (
   | { kind: "undo-stuck" }
   | { kind: "box-full" }
   /** There is no backup place, and at least one app that has something to lose. */
   | { kind: "backup-none" }
-  /** `since`: the last one. `warn` after 2 days, `bad` after 7. */
+  /** `since`: the last one, of what waits longest; null if there never was one. `warn` after 2 days, `bad` after 7. */
   | { kind: "backup-late" }
   /** Another device has the name, so the box is at `address` for now. */
   | { kind: "address-taken"; address: string }
@@ -161,14 +161,17 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "undo-stuck": "settings.manage",
 };
 
-/** What follows from the rest of BoxInfo. One notice per app: if a change broke it, that says more than "it is down". */
-export function noticesOf({ stuck, full, apps }: Pick<BoxInfo, "stuck" | "full" | "apps">): Notice[] {
+/**
+ * What follows from the rest of BoxInfo, with `others` in between. One notice per app: if a change broke it, that says more
+ * than "it is down".
+ */
+export function noticesOf({ stuck, full, apps }: Pick<BoxInfo, "stuck" | "full" | "apps">, others: Notice[] = []): Notice[] {
   const ofApp = ([app, { healthy, busy, failure }]: [string, AppInfo]): Notice[] => {
     if (busy) return [];
     if (failure && (failure.reverted ? healthy !== false : healthy !== true)) {
       const level = healthy === false && failure.code !== "downloading-again" ? "bad" : "info";
       const id = `change-failed-${app}-${failure.time}`;
-      return [{ kind: "change-failed", id, level, since: failure.time, canDismiss: false, app, ...failure }];
+      return [{ kind: "change-failed", id, level, since: failure.time, canDismiss: level === "info", app, ...failure }];
     }
     if (healthy !== false) return [];
     return [{ kind: "app-down", id: `app-down-${app}`, level: "bad", since: null, canDismiss: false, app }];
@@ -178,10 +181,20 @@ export function noticesOf({ stuck, full, apps }: Pick<BoxInfo, "stuck" | "full" 
     ...(full ? [{ kind: "box-full", id: "box-full", level: "bad", since: null, canDismiss: false } as const] : []),
   ];
   const urgency = ["bad", "warn", "info"];
-  return [...ofBox, ...Object.entries(apps).flatMap(ofApp)].sort(
+  return [...ofBox, ...others, ...Object.entries(apps).flatMap(ofApp)].sort(
     (a, b) => urgency.indexOf(a.level) - urgency.indexOf(b.level),
   );
 }
+
+/** By id, only of the notices there are: one that was solved and comes back is a new one. */
+export type NoticeMemory = Record<string, { since: number | null; isAway?: true }>;
+/** `now`: null while the clock may be wrong. */
+export const remember = (memory: NoticeMemory, notices: Notice[], now: number | null): NoticeMemory =>
+  Object.fromEntries(notices.map(({ id, since }) => [id, { ...memory[id], since: memory[id]?.since ?? since ?? now }]));
+export const recall = (memory: NoticeMemory, notices: Notice[]): Notice[] =>
+  notices
+    .filter(({ id, canDismiss }) => !(canDismiss && memory[id]?.isAway))
+    .map((notice) => (notice.kind === "backup-late" ? notice : { ...notice, since: notice.since ?? memory[notice.id]?.since ?? null }));
 
 /** `GET /api/apps/<id>`, not built yet: what only the app's own page shows, for people who want to know how it is put together. */
 export type AppDetail = {

@@ -7,9 +7,19 @@ import * as fs from "node:fs";
 import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
-import { type Answer, backupInfo, backUpNow, chooseBackup, listDisks, removePlaceRequest, savePlaceRequest } from "./backup-api.ts";
+import {
+  type Answer,
+  backupInfo,
+  backupsAtAGlance,
+  backUpNow,
+  chooseBackup,
+  isClockSet,
+  listDisks,
+  removePlaceRequest,
+  savePlaceRequest,
+} from "./backup-api.ts";
 import { logOf } from "./journal.ts";
-import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait, WIFI_SOCKET } from "./lib.ts";
+import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait, WIFI_SOCKET, write } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
@@ -53,9 +63,14 @@ import {
   type ApplyStatus,
   type BoxInfo,
   isSetting,
+  type Notice,
+  type NoticeMemory,
+  noticesOf,
   parseRequest,
   type Permission,
   RANGES,
+  recall,
+  remember,
   SOME_PLACES,
 } from "./request.ts";
 
@@ -170,7 +185,45 @@ const failure = (last: ApplyStatus | undefined): AppInfo["failure"] =>
       }
     : null;
 
+// Since when there is each notice, and which ones someone put away. In the cache: it is no loss if they show once more.
+const NOTICES = join(process.env.CACHE_DIRECTORY!, "notices.json");
+
+function readNoticeMemory(): NoticeMemory {
+  try {
+    return readJson<NoticeMemory>(NOTICES);
+  } catch (error) {
+    if (fs.existsSync(NOTICES)) console.warn("starting without the notices of before:", error);
+    return {};
+  }
+}
+const noticed = { memory: readNoticeMemory() };
+
+function keepNotices(memory: NoticeMemory) {
+  if (JSON.stringify(memory) === JSON.stringify(noticed.memory)) return;
+  noticed.memory = memory;
+  try {
+    write(NOTICES, memory);
+  } catch (error) {
+    // On a full disk people still have to hear that it is full.
+    console.error("keeping the notices:", error);
+  }
+}
+
+function noticesNow(notices: Notice[]) {
+  keepNotices(remember(noticed.memory, notices, isClockSet() ? Math.floor(Date.now() / 1000) : null));
+  return recall(noticed.memory, notices);
+}
+
+function putAway(id: string) {
+  const notice = Object.hasOwn(noticed.memory, id) ? noticed.memory[id] : undefined;
+  if (!notice) return json({ error: "not found" }, 404);
+  keepNotices({ ...noticed.memory, [id]: { ...notice, isAway: true } });
+  return json({});
+}
+
 async function boxInfo(caller: Caller): Promise<BoxInfo> {
+  // Missing in checks on a Mac.
+  const backups = fs.existsSync("/etc/erf/backup.json") ? await backupsAtAGlance() : { notices: [], lastBackup: null };
   const observed = await observe();
   const now = observed.at(-1)!;
   const before = observed.length > 1 ? observed[0] : undefined;
@@ -207,18 +260,21 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
       failure: failure(last.get(id)),
     },
   ];
+  const seen = { full: isFull(), stuck: isStuck(), apps: Object.fromEntries(Object.entries(apps).map(info)) };
   return {
     version,
     hostName,
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
-    full: isFull(),
-    stuck: isStuck(),
+    notices: noticesNow(noticesOf(seen, backups.notices)),
+    lastBackup: backups.lastBackup,
     ...(caller !== "root" && { me: meOf(caller) }),
     ...(provider() && { canConnect: true }),
-    apps: Object.fromEntries(Object.entries(apps).map(info)),
+    ...seen,
   };
 }
+// Also when nobody looks, or something would be there only since someone did.
+setInterval(() => void boxInfo("root").catch((error: unknown) => console.error("looking for notices:", error)), 60_000);
 
 const metrics = startMetrics(
   process.env.CACHE_DIRECTORY!,
@@ -442,6 +498,7 @@ const ROUTES: Record<string, Route> = {
     run: ({ id, body }) => answered(savePlaceRequest(id, body)),
   },
   "POST backups/places/:id/remove": { needs: "backups.manage", run: ({ id, body }) => answered(removePlaceRequest(id, body)) },
+  "POST notices/:id/dismiss": { needs: "settings.manage", run: ({ id }) => putAway(id) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
   "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },

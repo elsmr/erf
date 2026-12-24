@@ -2,6 +2,7 @@
 
 import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import { exec, jsonFiles, readJson } from "./lib.ts";
 import {
@@ -14,6 +15,8 @@ import {
   type BackupState,
   type BackupTrouble,
   type BackupWarning,
+  type BoxInfo,
+  type Notice,
   PLACE_NAME,
   type PlaceSetting,
   isPlaceSetting,
@@ -136,12 +139,15 @@ function appWarning(app: App, backups: Backup[], problem: BackupWarning | undefi
 
 async function units() {
   const names = ["erf-backup.service", "erf-backup.timer", "erf-backup-setup.service"];
-  const { stdout } = await exec("systemctl", ["show", "--timestamp=unix", "-p", "ActiveState,Job,NextElapseUSecRealtime", ...names]);
+  const properties = "ActiveState,Job,NextElapseUSecRealtime,InactiveExitTimestampMonotonic";
+  const { stdout } = await exec("systemctl", ["show", "--timestamp=unix", "-p", properties, ...names]);
   const [service = "", timer = "", setup = ""] = stdout.split("\n\n");
   const next = Number(timer.match(/^NextElapseUSecRealtime=@(\d+)/m)?.[1]);
   // With a job, it is about to: the box's settings go first.
   const isRunning = (unit: string) => /^(ActiveState=activating|Job=[1-9]\d*)$/m.test(unit);
-  return { running: isRunning(service), next: next || null, isSettingUp: isRunning(setup) };
+  const started = /^ActiveState=activating$/m.test(service) ? Number(service.match(/^InactiveExitTimestampMonotonic=(\d+)/m)?.[1]) / 1e6 : uptime();
+  const runningFor = isRunning(service) ? uptime() - started : null;
+  return { running: runningFor !== null, runningFor, next: next || null, isSettingUp: isRunning(setup) };
 }
 
 function lastSetup(isSettingUp: boolean): BackupInfo["setup"] {
@@ -210,6 +216,71 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
     config: { backups, warning: hasPlace ? stale(backups) : NO_PLACE },
     apps: Object.fromEntries(apps),
   };
+}
+
+// --- for Home ---
+
+const DAY = 86_400;
+/** After a start, the backup that was missed begins within an hour. */
+const CATCHING_UP = 2 * 3600;
+
+type Known = { conf: Conf; config: Report | null; data: Report | null; waiting: string[] };
+/** `now`: Unix seconds. `uptime` and `runningFor`, of a backup that is being made: seconds. */
+export type Situation = { now: number; uptime: number; isClockSet: boolean; runningFor: number | null };
+
+/** What to tell people about their backups. Nothing yet when the box did not have a chance to make one. */
+export function aboutBackups({ conf, config, data, waiting }: Known, { now, uptime, isClockSet, runningFor }: Situation) {
+  const apps = Object.entries(conf.apps).flatMap(([id, { folders }]) => {
+    const on = Object.keys(folders).filter((folder) => folders[folder]!.on);
+    const [backups, sizes] = [backupsOf(data, id), data?.sizes[id]];
+    // Sizes are from the last night, so an app that is new or empty has none.
+    const hasData = sizes ? on.some((folder) => (sizes[folder] ?? 0) > 0) : backups.length > 0;
+    return on.length > 0 && hasData && !waiting.includes(id) ? [{ backups, report: data, problem: data?.apps[id] }] : [];
+  });
+  if (Object.keys(conf.places).length === 0) {
+    const none: Notice = { kind: "backup-none", id: "backup-none", level: "warn", since: null, canDismiss: true };
+    return { notices: apps.length > 0 ? [none] : [], lastBackup: null };
+  }
+
+  const all = [{ backups: backupsOf(config, "config"), report: config, problem: undefined }, ...apps].map(({ backups, report, problem }) => {
+    // One made while the clock was wrong says nothing; until the clock is set, it is not known which ones those are.
+    const newest = isClockSet ? backups.find(({ time }) => time < now + DAY) : backups[0];
+    // Without a problem, the first one is still being made, or comes tonight.
+    const wentWrong = problem !== undefined || Object.values(report?.places ?? {}).some((place) => place.problem !== null);
+    const hadChance = uptime > CATCHING_UP || (report !== null && now - report.time < STALE);
+    const age = newest ? (isClockSet ? now - newest.time : Math.min(now - newest.time, uptime)) : null;
+    return { last: newest?.time ?? null, age, isLate: age === null ? wentWrong : hadChance && age > STALE };
+  });
+  const dates = all.flatMap(({ last }) => last ?? []);
+  const lastBackup = dates.length === all.length ? Math.min(...dates) : null;
+
+  const late = all.filter(({ isLate }) => isLate);
+  if (late.length === 0 || (runningFor !== null && runningFor < STALE)) return { notices: [], lastBackup };
+  const since = late.flatMap(({ last }) => last ?? []);
+  const isLong = late.some(({ age }) => age !== null && age > 7 * DAY);
+  const notice: Notice = {
+    kind: "backup-late",
+    id: "backup-late",
+    level: isLong ? "bad" : "warn",
+    since: since.length > 0 ? Math.min(...since) : null,
+    canDismiss: false,
+  };
+  return { notices: [notice], lastBackup };
+}
+
+/** By systemd-timesyncd, since the box started. */
+export const isClockSet = () => fs.existsSync("/run/systemd/timesync/synchronized");
+
+export async function backupsAtAGlance(): Promise<Required<Pick<BoxInfo, "notices" | "lastBackup">>> {
+  const conf = readConf();
+  // The report still knows apps whose data was deleted.
+  const apps = Object.fromEntries(Object.entries(conf.apps).filter(([, { dataDir }]) => fs.existsSync(dataDir)));
+  const known = { conf: { ...conf, apps }, config: readReport("config", conf), data: readReport("data", conf), waiting: waitingApps(conf) };
+  const about = (runningFor: number | null) =>
+    aboutBackups(known, { now: Date.now() / 1000, uptime: uptime(), isClockSet: isClockSet(), runningFor });
+  const found = about(null);
+  // Asking systemd takes a process, every few seconds.
+  return found.notices.some(({ kind }) => kind === "backup-late") ? about((await units()).runningFor) : found;
 }
 
 export type Answer = { status: number; body: unknown };

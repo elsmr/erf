@@ -16,12 +16,11 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
     case "box-full":
       return { title: t("notice.full", names), text: t("notice.full.text") }
     case "backup-none":
-      return { title: t("notice.backupNone", names), text: t("notice.backupNone.text") }
+      return { title: t("notice.backupNone", names), text: t("notice.backupNone.text", names) }
     case "backup-late":
-      return {
-        title: notice.since === null ? t("notice.backupNever") : t("notice.backupLate", { when: formatWhen(notice.since) }),
-        text: t("notice.backupLate.text", names),
-      }
+      return notice.since === null
+        ? { title: t("notice.backupNever"), text: t("notice.backupNever.text", names) }
+        : { title: t("notice.backupLate", { when: formatWhen(notice.since) }), text: t("notice.backupLate.text", names) }
     case "address-taken":
       return {
         title: t("notice.address", { box: boxName, address: `http://${notice.address}` }),
@@ -90,7 +89,7 @@ export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: P
                     <div className="space-y-3 pr-4 pb-4 pl-11 text-sm">
                       <p className="max-w-prose break-words text-muted-foreground">
                         {text}
-                        {notice.since !== null && notice.kind !== "backup-late" && ` ${formatTime(notice.since)}.`}
+                        {notice.since !== null && !notice.kind.startsWith("backup-") && ` ${formatTime(notice.since)}.`}
                       </p>
                       {(step || notice.canDismiss) && (
                         <div className="flex flex-wrap gap-2">

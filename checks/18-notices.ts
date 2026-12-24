@@ -1,11 +1,12 @@
-// bun checks/18-notices.ts   What people get to hear about their box: noticesOf in server/request.ts.
+// bun checks/18-notices.ts   What people get to hear about their box, and what they are not bothered with.
 import assert from "node:assert/strict";
-import { type AppInfo, noticesOf } from "../server/request.ts";
+import { aboutBackups, type Conf, type Report, type Situation } from "../server/backup-api.ts";
+import { type AppInfo, type Backup, noticesOf, recall, remember } from "../server/request.ts";
 
 const app = { running: true, healthy: true, busy: null, failure: null } as AppInfo;
 const failure = { action: "start", reason: "", reverted: false, time: 7 } as const;
-const heard = (change: Partial<AppInfo>, box = {}) =>
-  noticesOf({ stuck: false, full: false, apps: { a: { ...app, ...change } }, ...box }).map(({ level, id }) => `${level} ${id}`);
+const heardAs = (change: Partial<AppInfo>, box = {}) => noticesOf({ stuck: false, full: false, apps: { a: { ...app, ...change } }, ...box });
+const heard = (change: Partial<AppInfo>, box = {}) => heardAs(change, box).map(({ level, id }) => `${level} ${id}`);
 
 assert.deepEqual(heard({}), [], "all well");
 assert.deepEqual(heard({ healthy: null }), [], "stopped on purpose");
@@ -17,4 +18,74 @@ assert.deepEqual(heard({ healthy: true, failure: { ...failure, reverted: true } 
 assert.deepEqual(heard({ healthy: false, failure: { ...failure, reverted: true } }), ["bad app-down-a"], "down for another reason");
 assert.deepEqual(heard({ healthy: false, failure: { ...failure, code: "downloading-again" } }), ["info change-failed-a-7"]);
 assert.deepEqual(heard({ healthy: false }, { stuck: true, full: true }), ["bad box-full", "bad app-down-a", "warn undo-stuck"]);
+// --- backups ---
+
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+const now = 1_800_000_000;
+const place = { repository: "sftp://a" };
+const folders = { ".": { name: null, policy: "required", on: true } } as const;
+const made = (...daysAgo: number[]) => daysAgo.map((days) => ({ place: "offsite", id: "", time: now - days * DAY, size: 1 }));
+const report = (daysAgo: number, backups: Record<string, Backup[]>, rest = {}) =>
+  ({ time: now - daysAgo * DAY, places: { offsite: { ...place, problem: null, backups, used: null } }, apps: {}, sizes: { a: { ".": 4096 }, b: { ".": 4096 } }, ...rest }) as Report;
+const conf = { places: { offsite: place }, apps: { a: { folders }, b: { folders } } } as unknown as Conf;
+const well = { conf, config: report(0.5, { config: made(0.5) }), data: report(0.5, { a: made(0.5), b: made(0.5) }), waiting: [] as string[] };
+const calm = { now, uptime: 30 * DAY, isClockSet: true, runningFor: null };
+const about = (known: Partial<typeof well> | { data: Report | null; config: Report | null }, situation: Partial<Situation> = {}) => {
+  const { notices, lastBackup } = aboutBackups({ ...well, ...known }, { ...calm, ...situation });
+  const ago = (time: number | null) => (time === null ? null : (now - time) / DAY);
+  return [...notices.map(({ level, id, since }) => `${level} ${id} ${ago(since)}`), `last ${ago(lastBackup)}`];
+};
+const failing = (daysAgo: number, attempt = 0.5) => ({ data: report(attempt, { a: made(0.5), b: made(daysAgo, daysAgo + 1) }) });
+
+assert.deepEqual(about({}), ["last 0.5"], "all backed up");
+assert.deepEqual(about(failing(1.9)), ["last 1.9"], "one night went wrong");
+assert.deepEqual(about(failing(3)), ["warn backup-late 3", "last 3"], "since the last one, also when another app is fine");
+assert.deepEqual(about(failing(8)), ["bad backup-late 8", "last 8"]);
+assert.deepEqual(about({ config: report(0.5, { config: made(4) }) }), ["warn backup-late 4", "last 4"], "the box itself");
+const problem = { code: "unreachable", text: "" } as const;
+const refused = { offsite: { ...place, problem, backups: { a: made(0.5) }, used: null } };
+assert.deepEqual(about({ data: report(0.5, {}, { places: refused }) }), ["warn backup-late null", "last null"], "the first one failed");
+assert.deepEqual(about({ data: report(0.5, { a: made(0.5) }, { apps: { b: problem } }) }), ["warn backup-late null", "last null"], "of one app");
+
+const noPlace = { conf: { ...conf, places: {} }, config: report(0.5, {}, { places: {} }), data: report(0.5, {}, { places: {} }) };
+assert.deepEqual(about(noPlace), ["warn backup-none null", "last null"]);
+assert.deepEqual(about({ ...noPlace, data: null }), ["last null"], "the first day: no night has passed");
+assert.deepEqual(about({ ...noPlace, data: report(0.5, {}, { places: {}, sizes: { a: { ".": 0 } } }) }), ["last null"], "nothing to lose yet");
+
+// Off for a week: the last attempt is as old as the last backup.
+assert.deepEqual(about(failing(7.5, 7.5), { uptime: 600 }), ["last 7.5"], "just back on");
+assert.deepEqual(about(failing(7.5, 7.5), { uptime: 3 * HOUR }), ["bad backup-late 7.5", "last 7.5"], "on again, and still nothing");
+assert.deepEqual(about(failing(7.5), { uptime: 600 }), ["bad backup-late 7.5", "last 7.5"], "a restart hides nothing that went wrong before it");
+assert.deepEqual(about(failing(7.5), { runningFor: 600 }), ["last 7.5"], "being made right now");
+assert.deepEqual(about(failing(7.5), { runningFor: 3 * DAY }), ["bad backup-late 7.5", "last 7.5"], "hangs");
+
+const notSet = { isClockSet: false, uptime: 3 * HOUR };
+assert.deepEqual(about({}, { ...notSet, now: now + 900 * DAY }), ["last 0.5"], "a clock that is ahead");
+assert.deepEqual(about({}, { ...notSet, now: now - 900 * DAY }), ["last 0.5"], "a clock that is behind");
+assert.deepEqual(about(failing(5), { ...notSet, uptime: 4 * DAY }), ["warn backup-late 5", "last 5"], "never set, but on for days");
+assert.deepEqual(about({ data: report(0.5, { a: made(0.5), b: made(-400, 3) }) }), ["warn backup-late 3", "last 3"], "one from when the clock was ahead");
+
+assert.deepEqual(about({ data: report(0.5, { a: made(0.5) }, { sizes: { a: { ".": 1 } } }) }).slice(0, -1), [], "installed today");
+assert.deepEqual(about({ data: report(0.5, { a: made(0.5), b: made(9) }, { sizes: { a: { ".": 1 }, b: { ".": 0 } } }) }), ["last 0.5"], "an app without data");
+assert.deepEqual(about({ data: report(0.5, {}, { places: {} }) }), ["last null"], "a place that was added just now");
+assert.deepEqual(about({ config: report(0, {}), data: report(0, {}) }), ["last null"], "its first backup is on its way");
+assert.deepEqual(about({ ...failing(9), waiting: ["b"] }), ["last 0.5"], "waits for its data to be restored");
+const off = { folders: { ".": { ...folders["."], on: false } } };
+assert.deepEqual(about({ ...failing(9), conf: { ...conf, apps: { ...conf.apps, b: off } } as Conf }), ["last 0.5"], "switched off by someone");
+
+// --- since when, and what was put away ---
+
+const down = heardAs({ healthy: false });
+const none = { kind: "backup-none", id: "backup-none", level: "warn", since: null, canDismiss: true } as const;
+const never = { kind: "backup-late", id: "backup-late", level: "warn", since: null, canDismiss: false } as const;
+const first = remember({}, [...down, none], 100);
+assert.deepEqual(recall(first, [...down, none]).map(({ since }) => since), [100, 100]);
+assert.deepEqual(remember(first, [...down, none], 160), first, "the same a minute later");
+assert.deepEqual(recall(remember({}, [never], 100), [never]), [never], "null there means that there never was one");
+const away = { ...first, "backup-none": { since: 100, isAway: true } } as const;
+assert.deepEqual(recall(remember(away, [...down, none], 160), [...down, none]).map(({ id }) => id), ["app-down-a"], "put away");
+assert.deepEqual(recall({ "app-down-a": { since: 1, isAway: true } }, down).length, 1, "only what may be put away");
+assert.deepEqual(remember(remember(away, down, 160), [none], 200), { "backup-none": { since: 200 } }, "solved, and there again later");
+assert.deepEqual(remember(remember({}, [none], null), [none], 200), { "backup-none": { since: 200 } }, "once the clock is set");
 console.log("ok");
