@@ -354,7 +354,7 @@ function parsePassword(value: unknown) {
   return password;
 }
 
-const signature = (text: string) => createHmac("sha256", SECRET).update(text).digest("base64url");
+export const signature = (text: string) => createHmac("sha256", SECRET).update(text).digest("base64url");
 
 /** Resolves to the part that is different on each browser, if this person signed in on this one before. */
 function knownAs(person: Person | null, request: Request) {
@@ -653,6 +653,9 @@ export async function answerAs({ device }: Visitor, path: string, original: Requ
   if (!answer.ok || typeof url !== "string") throw new Refused(400, "That took too long, or the app asked in a wrong way. Start again in the app", "app-request-refused");
   return { url };
 }
+
+/** Whether someone is signed in on this browser, for apps. */
+export const isVisitor = (request: Request) => findVisitor(cookiesOf(request, APP_COOKIE).map(hashOf)) !== undefined;
 
 /**
  * Better Auth's answer to a request at /auth, from who is signed in on this browser. Its own cookie for that stays in the

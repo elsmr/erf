@@ -15,7 +15,14 @@ const scopeText = (scope: string) => textOf(`scope.${scope}`, scope)
 
 /** Where an app is from for certain, or that nobody knows. */
 function Origin({ app }: { app: ConnectedApp }) {
-  if (app.site) return <p className="text-lg font-medium break-all">{app.site}</p>
+  if (app.site) {
+    return (
+      <div>
+        <p className="text-lg font-medium break-all">{app.site}</p>
+        <p className="text-xs break-all text-muted-foreground">{app.address}</p>
+      </div>
+    )
+  }
   if (app.isChecked) return null
   return (
     <p className="rounded-lg bg-destructive-soft px-4 py-3">
@@ -30,6 +37,12 @@ type AskProps = { ask: ConsentRequest; boxName: string; person?: string; onSigne
 export function AskToConnect({ ask: { app, goesTo, scopes, query }, boxName, person, onSignedOut }: AskProps) {
   const [isSending, setIsSending] = useState(false)
   const [problem, setProblem] = useState<string>()
+  // Or the second click of a double one, on the page before this, could be a yes.
+  const [isReady, setIsReady] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setIsReady(true), 500)
+    return () => clearTimeout(timer)
+  }, [])
   const answer = (accept: boolean) => {
     setIsSending(true)
     setProblem(undefined)
@@ -70,7 +83,7 @@ export function AskToConnect({ ask: { app, goesTo, scopes, query }, boxName, per
         <Button variant="outline" disabled={isSending} onClick={() => answer(false)}>
           {t("connect.no")}
         </Button>
-        <Button disabled={isSending} onClick={() => answer(true)}>
+        <Button disabled={isSending || !isReady} onClick={() => answer(true)}>
           {t("connect.yes")}
         </Button>
       </div>

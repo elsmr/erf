@@ -45,7 +45,8 @@ async function visit(page, url) {
       return form;
     }
     const password = page.getByLabel("Password", { exact: true });
-    const confirm = page.getByRole("button", { name: "Confirm logout" });
+    // Whether to sign out, or to connect the app.
+    const confirm = page.getByRole("button", { name: /^(Confirm logout|Connect)$/ });
     if (await password.isVisible().catch(() => false)) {
       form = await page.screenshot({ type: "png" });
       await page.getByLabel("Your name", { exact: true }).fill("Ann Smith");

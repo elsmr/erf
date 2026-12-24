@@ -3,27 +3,35 @@
 // known already; their rows say `skipConsent`.
 
 import { countInMinute, lastMinute, Refused, textOf } from "./codes.ts";
-import { answerAs, type Caller, continuing, db, dropLooseTokens, mayChange, maySee, personById, type Visitor } from "./people.ts";
+import { answerAs, type Caller, continuing, db, dropLooseTokens, mayChange, maySee, personById, signature, type Visitor } from "./people.ts";
 import type { AppConnection, ConnectedApp, ConsentRequest } from "./request.ts";
 
-type Client = { clientId: string; name: string | null; clientDiscoveryId: string | null; skipConsent: number | null };
+type Client = { clientId: string; name: string | null; clientDiscoveryId: string | null; skipConsent: number | null; redirectUris?: string };
 
 const clientWith = (id: string) =>
-  db.query<Client, [string]>("select clientId, name, clientDiscoveryId, skipConsent from oauthClient where clientId = ?").get(id);
+  db.query<Client, [string]>("select clientId, name, clientDiscoveryId, skipConsent, redirectUris from oauthClient where clientId = ?").get(id);
 
 function appOf({ clientId, name, clientDiscoveryId, skipConsent }: Client): ConnectedApp {
   // Only the box itself writes rows without either, for the catalog.
   const site = clientDiscoveryId === "cimd" ? new URL(clientId).hostname : null;
   // It chose that itself: nothing in it may change how the rest of the page looks.
   const shown = (name ?? "").normalize().replace(/\p{C}/gu, "").replace(/\s+/gu, " ").trim().slice(0, 60);
-  return { name: shown || (site ?? ""), site, isChecked: site !== null || skipConsent === 1 };
+  return { name: shown || (site ?? ""), site, address: site && clientId, isChecked: site !== null || skipConsent === 1 };
 }
 
 const hostOf = (address: string) => {
   const { protocol, hostname, host } = new URL(address);
-  const isHere = !/^https?:$/.test(protocol) || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname);
+  const isHere = !/^https?:$/.test(protocol) || /^((.+\.)?localhost|127\..+|\[::1\])$/.test(hostname);
   return isHere ? null : host;
 };
+
+const isElsewhere = (address: string) => URL.canParse(address) && address.startsWith("https:") && hostOf(address) !== null;
+
+/** Whether a yes to one of its addresses is one to all. A document's site vouches for those in it; of others nobody does. */
+function hasOneSite({ clientDiscoveryId, redirectUris }: Client) {
+  const all = JSON.parse(redirectUris ?? "[]") as string[];
+  return clientDiscoveryId === "cimd" || (all.every(isElsewhere) && new Set(all.map(hostOf)).size === 1);
+}
 
 /** What an app asks, as Better Auth should hear it. Changes `asked`. */
 export function prepare(asked: URLSearchParams) {
@@ -33,11 +41,32 @@ export function prepare(asked: URLSearchParams) {
   asked.delete("claims");
   // Only at an https address is it certain who gets the answer. Elsewhere any program can say that it is this app, so an
   // earlier yes doesn't count.
-  const isCertain = (asked.get("redirect_uri") ?? "https:").startsWith("https:");
   const prompt = (asked.get("prompt") ?? "").split(" ").filter((one) => one !== "");
-  const isKnown = clientWith(asked.get("client_id") ?? "")?.skipConsent === 1;
+  const client = clientWith(asked.get("client_id") ?? "");
+  const isKnown = client?.skipConsent === 1;
+  const isCertain = isElsewhere(asked.get("redirect_uri") ?? "") && (!client || hasOneSite(client));
   if (!isKnown && !isCertain && !prompt.includes("consent")) asked.set("prompt", [...prompt, "consent"].join(" "));
 }
+
+/**
+ * Of a request to sign out, for an app that the box doesn't know: Better Auth would go and look for it on the internet, and
+ * fail. Without this it asks the person. Changes `asked`.
+ */
+export function forgetStranger(asked: URLSearchParams) {
+  const [, claims = ""] = (asked.get("id_token_hint") ?? "").split(".");
+  const audience = () => {
+    try {
+      return [(JSON.parse(Buffer.from(claims, "base64url").toString()) as { aud?: unknown }).aud].flat();
+    } catch {
+      return [];
+    }
+  };
+  const named = [asked.get("client_id") ?? [], audience()].flat();
+  if (named.some((id) => !clientWith(textOf(id)))) for (const name of ["id_token_hint", "client_id"]) asked.delete(name);
+}
+
+/** Whether the box would have to fetch a document from the internet to know this app. */
+export const isStranger = (id: string) => /^https:/i.test(id) && !clientWith(id);
 
 /** Goes on with what an app asked. Answers where to, or what to ask first. */
 export async function continueToApp(visitor: Visitor, query: unknown, request: Request): Promise<{ to: string } | { ask: ConsentRequest }> {
@@ -49,7 +78,8 @@ export async function continueToApp(visitor: Visitor, query: unknown, request: R
   const asked = new URLSearchParams(signed);
   return {
     ask: {
-      query: signed,
+      // With whom the page asks: someone else may be signed in by the time of the answer.
+      query: `${signed}&for=${signature(`${visitor.person.id} ${signed}`)}`,
       app: appOf(clientWith(asked.get("client_id")!)!),
       goesTo: hostOf(asked.get("redirect_uri")!),
       scopes: asked.get("scope")!.split(" "),
@@ -60,8 +90,10 @@ export async function continueToApp(visitor: Visitor, query: unknown, request: R
 /** `query`: of a ConsentRequest; Better Auth checks that it made it, in the last ten minutes. */
 export async function answerConsent(visitor: Visitor, body: Record<string, unknown>, request: Request): Promise<{ to: string }> {
   const accept = body.accept === true;
-  const { url } = await answerAs(visitor, "/auth/oauth2/consent", request, { accept, oauth_query: textOf(body.query) });
-  const client = clientWith(new URLSearchParams(textOf(body.query)).get("client_id") ?? "");
+  const [query = "", asked] = textOf(body.query).split("&for=");
+  if (asked !== signature(`${visitor.person.id} ${query}`)) throw new Refused(400, "Someone else signed in. Start again in the app", "app-request-refused");
+  const { url } = await answerAs(visitor, "/auth/oauth2/consent", request, { accept, oauth_query: query });
+  const client = clientWith(new URLSearchParams(query).get("client_id") ?? "");
   // Back to our own page: it wants the password again first.
   if (accept && client && !url.startsWith("/")) {
     // Else it counts as one that was never connected: see `dropUnused`.
@@ -82,6 +114,12 @@ const ROWS = `select consent.id, consent.userId as person, consent.scopes, conse
   from oauthConsent consent join oauthClient using (clientId)`;
 const secondsOf = (date: string) => Math.floor(Date.parse(date) / 1000);
 
+/** Also what it got by an earlier yes and still has: the last one can be to less. */
+function scopesOf({ clientId, person, scopes }: Row) {
+  const tokens = db.query<{ scopes: string }, [string, string]>("select scopes from oauthRefreshToken where clientId = ? and userId = ? and revoked is null");
+  return [...new Set([{ scopes }, ...tokens.all(clientId, person)].flatMap((one) => JSON.parse(one.scopes) as string[]))];
+}
+
 export const listConnections = (caller: Caller): AppConnection[] =>
   db
     .query<Row, []>(`${ROWS} order by consent.rowid`)
@@ -92,7 +130,7 @@ export const listConnections = (caller: Caller): AppConnection[] =>
       app: appOf(row),
       person: row.person,
       personName: personById(row.person)?.name ?? "",
-      scopes: JSON.parse(row.scopes) as string[],
+      scopes: scopesOf(row),
       since: secondsOf(row.since),
       used: secondsOf(row.used || row.since),
       canChange: mayChange(caller, row),

@@ -466,8 +466,11 @@ export type Continue = { query: string };
 export type ConsentRequest = { query: string; app: ConnectedApp; goesTo: string | null; scopes: string[] };
 /** `POST /api/consent`. Answers where to go next, `to`, also after a no. */
 export type Consent = { query: string; accept: boolean };
-/** Nobody checked the name when `isChecked` is false: the app chose it. `site`: it is from there for certain. */
-export type ConnectedApp = { name: string; site: string | null; isChecked: boolean };
+/**
+ * Nobody checked the name when `isChecked` is false: the app chose it. `site`: it is from there for certain; `address`: of
+ * what the site says about it, as some sites have files of anyone.
+ */
+export type ConnectedApp = { name: string; site: string | null; address: string | null; isChecked: boolean };
 /**
  * `GET /api/connections`: apps that someone said yes to. One's own; who may sign out others' devices sees all. Unix
  * seconds. To end it: `POST /api/connections/<id>/remove`.

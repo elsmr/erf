@@ -176,8 +176,8 @@ const wifi: WifiInfo = {
   ],
 }
 
-const CLAUDE: ConnectedApp = { name: "Claude Code", site: "claude.ai", isChecked: true }
-const TOOL: ConnectedApp = { name: "Photos of Noor", site: null, isChecked: false }
+const CLAUDE: ConnectedApp = { name: "Claude Code", site: "claude.ai", address: "https://claude.ai/oauth/claude-code-client-metadata", isChecked: true }
+const TOOL: ConnectedApp = { name: "Photos of Noor", site: null, address: null, isChecked: false }
 const ASKING: Record<string, Omit<ConsentRequest, "query">> = {
   claude: { app: CLAUDE, goesTo: null, scopes: ["openid", "profile", "offline_access"] },
   tool: { app: TOOL, goesTo: "photos.example.com", scopes: ["openid", "profile", "email", "groups"] },
