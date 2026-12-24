@@ -7,20 +7,21 @@ let
   read =
     id:
     let
-      # Only this folder: with the path into the box's repo, each change of state.json would make a new version of the app.
-      source = builtins.path {
-        name = "erf-app-${id}";
-        path = dir + "/${id}";
-      };
-      app = lib.importJSON (source + "/app.json");
-      icons = lib.filter (name: builtins.pathExists (source + "/${name}")) [
+      folder = dir + "/${id}";
+      app = lib.importJSON (folder + "/app.json");
+      icons = lib.filter (name: builtins.pathExists (folder + "/${name}")) [
         "icon.svg"
         "icon.png"
       ];
     in
     app
     // {
-      inherit source;
+      # A copy of only this folder: with the path into the box's repo, each change of state.json would make a new version of
+      # the app.
+      source = builtins.path {
+        name = "erf-app-${id}";
+        path = folder;
+      };
       meta = app.meta // lib.optionalAttrs (icons != [ ]) { icon = lib.head icons; };
     };
 in
