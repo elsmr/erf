@@ -26,6 +26,14 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
         title: t("notice.address", { box: boxName, address: `http://${notice.address}` }),
         text: t("notice.address.text", { name: box.hostName }),
       }
+    case "update-available":
+      return { title: t("notice.update", names), text: t("notice.update.text", { version: notice.version }) }
+    case "updating":
+      return { title: t("notice.updating", names), text: t("notice.updating.text", names) }
+    case "update-failed":
+      return notice.reverted
+        ? { title: t("notice.updateUndone", names), text: t("updates.back", names) }
+        : { title: t("notice.updateFailed", names), text: t("updates.nothing", names) }
     case "app-down":
       return { title: t("notice.down", { app: nameOf(box, notice.app) }), text: t("notice.down.text", names) }
     case "change-failed": {
@@ -51,6 +59,11 @@ function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } 
     case "backup-none":
     case "backup-late":
       return { link: links.backups, label: t("notice.backup.look") }
+    case "update-available":
+      return { link: links.updates, label: t("notice.update.look") }
+    case "update-failed":
+      return { link: links.updates, label: t("notice.updateFailed.look") }
+    case "updating":
     case "undo-stuck":
       return null
   }

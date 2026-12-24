@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Note, parseNote, planVersion, promote, release, withdraw } from "../cli/release.ts";
+import { newest } from "../server/versions.ts";
 import { checkFile, offered, openIndex, Refused, RELEASE, type SignedIndex, type Version } from "../server/release.ts";
 
 const note = (kind: string, text = "It works.", more = "") => parseNote(`---\nkind: ${kind}\n${more}---\n${text}\n`);
@@ -49,7 +50,20 @@ const stable = promote(second, "0.1.1");
 assert.equal(offered(stable.erf, "stable")?.version, "0.1.1");
 assert.throws(() => promote(stable, "0.1.0"), /stable already/);
 assert.throws(() => promote(stable, "0.1.2"), /there is no/);
+
+const third = release(stable, version("0.2.0", { kind: "security", notes: ["{box} is safer."], kernel: "b" }));
+assert.equal(newest(third.erf, "0.1.1"), null, "not before it is stable");
+const promoted = promote(release(third, version("0.2.1", { notes: ["It is blue."], kernel: "b" })), "0.2.1").erf;
+assert.deepEqual(newest(promoted, "0.1.0"), { version: "0.2.1", kind: "security", notes: ["It is blue.", "{box} is safer.", "It works."], restart: true }, "all that is new since");
+assert.deepEqual(newest(promoted, "0.1.1"), { version: "0.2.1", kind: "security", notes: ["It is blue.", "{box} is safer."], restart: false });
+for (const current of ["0.2.1", "0.3.0", null]) assert.equal(newest(promoted, current), null, `nothing for ${current}`);
+assert.equal(newest(stable.erf, "0.2.0"), null, "never back");
+const strange = promote(release(stable, { ...version("0.2.0", { kernel: "b" }), kind: "later" as "fixes", notes: ["Same.", "Same.", ...Array.from({ length: 99 }, (_, i) => `${i}${"x".repeat(999)}`)] }), "0.2.0").erf;
+const { kind, notes } = newest(strange, "0.1.1")!;
+assert.deepEqual([kind, notes.length, notes[1]!.length], ["fixes", 50, 500], "a kind that it doesn't know, and a lot of text");
+
 const without = withdraw(stable, "0.1.1");
+assert.equal(newest(without.erf, "0.1.0"), null, "withdrawn");
 assert.equal(without.serial, 4);
 assert.equal(offered(without.erf, "stable"), null);
 assert.throws(() => promote(without, "0.1.1"), /withdrawn/);

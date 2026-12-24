@@ -106,7 +106,9 @@ export type BoxInfo = {
   /** Of state.json's format. */
   version: number;
   hostName: string;
-  platform?: { version: string; /** Unix seconds. */ updated: number };
+  /** Of a release; a system made another way has no number. `updated`: Unix seconds, null if unknown. */
+  platform?: { version: string; updated: number | null };
+  updates?: Updates;
   /** `address`: normally <hostName>.local, unless another device has that. `ips`: for devices that can't find names. */
   network?: { address: string; ips: string[] };
   /** Bytes. `disk` is where the apps keep their data. */
@@ -123,6 +125,25 @@ export type BoxInfo = {
   /** Who is looking, as in Session; here it follows changes. Missing for root. */
   me?: Me;
   apps: Record<string, AppInfo>;
+};
+
+/** `notes`: what changes, in plain words; `{box}` in them is the box's name. `restart`: the box restarts for it. */
+export type AvailableUpdate = { version: string; kind: "security" | "features" | "fixes"; notes: string[]; restart: boolean };
+/**
+ * New versions of the box itself. The box looks once a day, and with `POST /api/updates/look`. `POST /api/updates/install`
+ * `{ version }` installs the newest, if that is the version that the page showed.
+ */
+export type Updates = {
+  /** The last time that looking worked, in Unix seconds. */
+  checked: number | null;
+  /** Why it did not work since. `refused`: the list of versions is not one to trust; `old-list`: there was a newer one before. `newer`: looking worked, but what someone wanted to install is not the newest any more. */
+  problem: "unreachable" | "clock-wrong" | "old-list" | "refused" | "newer" | null;
+  isLooking: boolean;
+  available: AvailableUpdate | null;
+  /** `version`: null as long as the box is still looking which one is the newest. `isUndoing`: it did not work out. */
+  installing: { version: string | null; isUndoing?: boolean } | null;
+  /** How the last one went. `reverted`: it was installed, and undone. */
+  last: { version: string; time: number; failure: { reason: string; reverted: boolean } | null } | null;
 };
 
 /**
@@ -147,6 +168,9 @@ export type Notice = {
   /** Another device has the name, so the box is at `address` for now. */
   | { kind: "address-taken"; address: string }
   | { kind: "app-down"; app: string }
+  | { kind: "update-available"; version: string }
+  | { kind: "update-failed"; version: string; reverted: boolean }
+  | { kind: "updating" }
   | ({ kind: "change-failed"; app: string } & Failure)
 );
 
@@ -159,13 +183,29 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "box-full": "apps.remove",
   "change-failed": "apps.run",
   "undo-stuck": "settings.manage",
+  "update-available": "settings.manage",
+  "update-failed": "settings.manage",
+  updating: "status.read",
 };
+
+function aboutUpdates({ installing, last, available }: Updates, stuck: boolean): Notice[] {
+  // Then `undo-stuck` says it.
+  if (installing && stuck) return [];
+  if (installing) return [{ kind: "updating", id: "updating", level: "info", since: null, canDismiss: false }];
+  if (last?.failure && (!available || available.version === last.version)) {
+    const { version, time, failure } = last;
+    return [{ kind: "update-failed", id: `update-failed-${time}`, level: "info", since: time, canDismiss: true, version, reverted: failure.reverted }];
+  }
+  if (!available) return [];
+  const { version } = available;
+  return [{ kind: "update-available", id: `update-available-${version}`, level: "info", since: null, canDismiss: true, version }];
+}
 
 /**
  * What follows from the rest of BoxInfo, with `others` in between. One notice per app: if a change broke it, that says more
  * than "it is down".
  */
-export function noticesOf({ stuck, full, apps }: Pick<BoxInfo, "stuck" | "full" | "apps">, others: Notice[] = []): Notice[] {
+export function noticesOf({ stuck, full, apps, updates }: Pick<BoxInfo, "stuck" | "full" | "apps" | "updates">, others: Notice[] = []): Notice[] {
   const ofApp = ([app, { healthy, busy, failure }]: [string, AppInfo]): Notice[] => {
     if (busy) return [];
     if (failure && (failure.reverted ? healthy !== false : healthy !== true)) {
@@ -173,7 +213,8 @@ export function noticesOf({ stuck, full, apps }: Pick<BoxInfo, "stuck" | "full" 
       const id = `change-failed-${app}-${failure.time}`;
       return [{ kind: "change-failed", id, level, since: failure.time, canDismiss: level === "info", app, ...failure }];
     }
-    if (healthy !== false) return [];
+    // An update stops and starts them.
+    if (healthy !== false || (updates?.installing && !stuck)) return [];
     return [{ kind: "app-down", id: `app-down-${app}`, level: "bad", since: null, canDismiss: false, app }];
   };
   const ofBox: Notice[] = [
@@ -181,7 +222,7 @@ export function noticesOf({ stuck, full, apps }: Pick<BoxInfo, "stuck" | "full" 
     ...(full ? [{ kind: "box-full", id: "box-full", level: "bad", since: null, canDismiss: false } as const] : []),
   ];
   const urgency = ["bad", "warn", "info"];
-  return [...ofBox, ...others, ...Object.entries(apps).flatMap(ofApp)].sort(
+  return [...ofBox, ...others, ...(updates ? aboutUpdates(updates, stuck) : []), ...Object.entries(apps).flatMap(ofApp)].sort(
     (a, b) => urgency.indexOf(a.level) - urgency.indexOf(b.level),
   );
 }

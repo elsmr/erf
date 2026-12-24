@@ -99,11 +99,11 @@ export function AppState({ app }: { app: AppInfo }) {
   )
 }
 
-export function Offline({ boxName }: { boxName: string }) {
+export function Offline({ boxName, isUpdating = false }: { boxName: string; isUpdating?: boolean }) {
   return (
     <div className="space-y-1" role="alert">
       <Title>{t("offline.title", { box: boxName })}</Title>
-      <p className="text-muted-foreground">{t("offline.text", { box: boxName })}</p>
+      <p className="text-muted-foreground">{t(isUpdating ? "offline.updating" : "offline.text", { box: boxName })}</p>
     </div>
   )
 }

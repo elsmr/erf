@@ -25,6 +25,7 @@ import { RecoverySheetPage } from "./RecoverySheetPage.tsx"
 import { About, ModePage, SettingsFrame } from "./Settings.tsx"
 import { AccountPage, AppRefused, AskPassword, BackToApp, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
 import { Space } from "./Space.tsx"
+import { Updates } from "./Updates.tsx"
 import { UserMenu } from "./UserMenu.tsx"
 
 const PLACES = [
@@ -106,10 +107,15 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const boxName = boxNameOf({ ...session, ...box?.look })
 
   const lastShape = useRef<string>(undefined)
+  const lastVersion = useRef<string>(undefined)
   const refresh = useCallback(
     () =>
       get<BoxInfo>("apps").then(
         (loaded) => {
+          // This page is still that of the version before.
+          const { version } = loaded.platform ?? {}
+          if (lastVersion.current !== undefined && lastVersion.current !== version) location.reload()
+          lastVersion.current = version
           const shape = shapeOf(loaded)
           // What moves is drawn over everything else, also over a dialog.
           const isCovered = document.querySelector("[role=dialog], [role=alertdialog], [role=menu]") !== null
@@ -223,6 +229,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         if (third === "wifi") return <AddWifi boxName={boxName} wanted={fourth ? decodeURIComponent(fourth) : undefined} />
         if (third === "address") return <ChangeAddress box={box} boxName={boxName} />
         return <Network box={box} boxName={boxName} send={send} />
+      case "updates":
+        return box.updates && <Updates updates={box.updates} box={box} boxName={boxName} send={send} />
       case "space":
         return <Space box={box} boxName={boxName} act={act} />
       case "look": {
@@ -281,7 +289,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         {!isHome && box && isOffline && (
           <div className="mb-10 max-w-2xl rounded-lg bg-destructive-soft px-5 py-4" role="alert">
             <p className="font-medium">{t("offline.title", { box: boxName })}</p>
-            <p>{t("offline.text", { box: boxName })}</p>
+            <p>{t(box.updates?.installing ? "offline.updating" : "offline.text", { box: boxName })}</p>
           </div>
         )}
         <ViewTransition key={app ? second : place} default="none" enter="auto" exit="auto">

@@ -251,9 +251,11 @@ restart; sure sam
 # Ids that do not exist: 404 is allowed but not there, 403 is not allowed.
 expect 404 "restart by a member" as sam apps/nope/restart "{}"
 expect 403 "a member, GET people" as sam people
-for path in apps/nope/{install,remove,start,stop} people/x/{change,remove,invite}; do
+for path in apps/nope/{install,remove,start,stop} people/x/{change,remove,invite} updates/{look,install}; do
   expect 403 "a member, POST $path" as sam $path "{\"name\":\"x\"}"
 done
+for path in updates/{look,install}; do expect 202 "an Admin, POST $path" as first $path "{\"version\":\"0.4.2\"}"; done
+for version in "" ../0.4.2 0.4 "0.4.2\\n"; do expect 400 "installing \"$version\"" as first updates/install "{\"version\":\"$version\"}"; done
 sure first
 for path in apps/nope/{install,remove,start,stop} people/x/{change,remove,invite}; do
   expect 404 "an Admin, POST $path" as first $path "{\"name\":\"x\"}"

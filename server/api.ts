@@ -19,7 +19,7 @@ import {
   savePlaceRequest,
 } from "./backup-api.ts";
 import { logOf } from "./journal.ts";
-import { answers, exec, INFLIGHT, jsonFiles, readJson, REQUESTS, STATUS, wait, WIFI_SOCKET, write } from "./lib.ts";
+import { answers, exec, FOUND, INFLIGHT, INSTALL_ASKED, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
@@ -72,7 +72,10 @@ import {
   recall,
   remember,
   SOME_PLACES,
+  type Updates,
 } from "./request.ts";
+import type { Found } from "./updates.ts";
+import { currentVersion, isNewer } from "./versions.ts";
 
 type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "enabled" | "running"> & {
   target: string;
@@ -131,14 +134,65 @@ function isFull() {
   return bavail * bsize < MIN_FREE;
 }
 
-function isStuck() {
+function readIfThere<T>(path: string): T | null {
   try {
-    return readJson<{ undoing?: { isStuck: boolean } }>(INFLIGHT).undoing?.isStuck ?? false;
+    return readJson<T>(path);
   } catch {
-    // Not there unless erf-apply is working on something.
-    return false;
+    return null;
   }
 }
+
+/** What erf-apply is working on. */
+type Inflight = { undoing?: { isStuck: boolean }; update?: { version: string } };
+const isStuck = () => readIfThere<Inflight>(INFLIGHT)?.undoing?.isStuck ?? false;
+
+// --- updates ---
+
+const RELEASED = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
+
+/** Null in checks on a Mac, where there is no system. */
+function versionNow() {
+  try {
+    return { version: currentVersion() };
+  } catch {
+    return null;
+  }
+}
+
+function updatesInfo(all: ApplyStatus[], current: string | null, apps: Box["apps"]): Updates {
+  // In the order in which a request moves on, so that it is never in none of them.
+  const isAsked = fs.existsSync(INSTALL_ASKED);
+  const waiting = readIfThere<{ version: string }>(UPDATE);
+  const { update: running, undoing } = readIfThere<Inflight>(INFLIGHT) ?? {};
+  const { checked, problem, available } = readIfThere<Found>(FOUND) ?? { checked: null, problem: null, available: null };
+  // Root can write another name by hand, which has no order.
+  const last = all.findLast(({ version, state }) => version !== undefined && RELEASED.test(version) && state !== "applying");
+  // erf-apply starts with the app's id when it is about one.
+  const reason = (last?.reason ?? "unknown reason").replace(/^([\w-]+)(?=: )/, (id) => (Object.hasOwn(apps, id) ? apps[id]!.name : id));
+  // By `erf deploy` a box can get past a version that did not work.
+  const isPast = last !== undefined && current !== null && !isNewer(last.version!, current);
+  return {
+    checked,
+    problem,
+    isLooking: fs.existsSync(LOOK_ASKED),
+    // What was found before the last update.
+    available: available && current !== null && isNewer(available.version, current) ? available : null,
+    installing: running || waiting ? { version: (running ?? waiting)!.version, isUndoing: running !== undefined && undoing !== undefined } : isAsked ? { version: null } : null,
+    last: last ? { version: last.version!, time: last.time, failure: last.state === "applied" || isPast ? null : { reason, reverted: last.state === "reverted" } } : null,
+  };
+}
+
+/** Root looks, and decides what the newest is; see updates.ts. */
+function askRoot(path: string, text = "") {
+  const tmp = join(REQUESTS, `.${randomUUID()}.tmp`);
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, path);
+  return json({}, 202);
+}
+const askInstall = ({ version }: Record<string, unknown>) =>
+  typeof version === "string" && RELEASED.test(version)
+    ? askRoot(INSTALL_ASKED, version)
+    : json({ error: "say which version you saw" }, 400);
 
 const restarting = new Set<string>();
 
@@ -231,7 +285,8 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
   const disk = diskUsage();
   // In this order: a request moves from the queue to a status, so it is never in neither.
   const queued = new Map(pending(apps).filter(([, patch]) => !isSetting(patch)));
-  const last = new Map(statuses().filter(({ patch }) => !isSetting(patch ?? {})).map((status) => [status.app, status]));
+  const all = statuses();
+  const last = new Map(all.filter(({ patch }) => !isSetting(patch ?? {})).map((status) => [status.app, status]));
 
   const using = (id: string, app: App) => {
     const reading = now.readings.get(id);
@@ -260,7 +315,9 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
       failure: failure(last.get(id)),
     },
   ];
-  const seen = { full: isFull(), stuck: isStuck(), apps: Object.fromEntries(Object.entries(apps).map(info)) };
+  const running = versionNow();
+  const updates = running && updatesInfo(all, running.version, apps);
+  const seen = { full: isFull(), stuck: isStuck(), apps: Object.fromEntries(Object.entries(apps).map(info)), ...(updates && { updates }) };
   return {
     version,
     hostName,
@@ -270,6 +327,9 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
     lastBackup: backups.lastBackup,
     ...(caller !== "root" && { me: meOf(caller) }),
     ...(provider() && { canConnect: true }),
+    ...(running?.version && {
+      platform: { version: running.version, updated: all.findLast(({ version, state }) => version === running.version && state === "applied")?.time ?? null },
+    }),
     ...seen,
   };
 }
@@ -499,6 +559,8 @@ const ROUTES: Record<string, Route> = {
   },
   "POST backups/places/:id/remove": { needs: "backups.manage", run: ({ id, body }) => answered(removePlaceRequest(id, body)) },
   "POST notices/:id/dismiss": { needs: "settings.manage", run: ({ id }) => putAway(id) },
+  "POST updates/look": { needs: "settings.manage", run: () => askRoot(LOOK_ASKED) },
+  "POST updates/install": { needs: "settings.manage", run: ({ body }) => askInstall(body) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
   "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },

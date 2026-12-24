@@ -36,7 +36,10 @@ function make() {
   );
   const cosign = execFileSync("sh", ["-c", "command -v cosign"], { encoding: "utf8" }).trim();
   const script = `#!/bin/sh
-[ "$(cat ${at("mode")} 2>/dev/null)" != no-sigstore ] || exit 1
+mode=$(cat ${at("mode")} 2>/dev/null)
+[ "$mode" != no-sigstore ] || exit 1
+# With real-sigstore it asks sigstore.dev itself.
+[ "$1$mode" != initializereal-sigstore ] || exec ${cosign} "$@"
 [ "$1" != initialize ] || exit 0
 exec ${cosign} "$@" --trusted-root=${at("root.json")} --insecure-ignore-tlog --insecure-ignore-sct`;
   fs.writeFileSync(at("bin/cosign"), script, { mode: 0o755 });

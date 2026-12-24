@@ -46,6 +46,8 @@ export type Signer = { ref: string; environment: string | null };
 export const RELEASE: Signer = { ref: "refs/heads/master", environment: "release" };
 
 export class Refused extends Error {}
+/** Someone may hold back a newer one, but GitHub also gives out old ones for some minutes after a release. */
+export class OldList extends Refused {}
 
 /** An extension of Fulcio's certificates (1.3.6.1.4.1.57264.1.<id>, a UTF8String), as bytes: cosign can't check this one. */
 const extension = (id: number, value: string) => {
@@ -108,7 +110,7 @@ export function openIndex(text: string, seen = 0, { ref, environment }: Signer =
   const certificate = Buffer.from(bundle.verificationMaterial?.certificate?.rawBytes ?? "", "base64");
   if (environment && !certificate.includes(extension(ENVIRONMENT, environment))) throw new Refused("nobody approved this list of versions");
   const opened = JSON.parse(index) as Index;
-  if (opened.serial < seen) throw new Refused(`this list of versions is an old one: ${opened.serial}, seen ${seen}`);
+  if (opened.serial < seen) throw new OldList(`this list of versions is an old one: ${opened.serial}, seen ${seen}. Just after a release that passes in a few minutes`);
   return opened;
 }
 

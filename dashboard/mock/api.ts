@@ -34,6 +34,7 @@ import {
   permissionsOf,
   type SeenDevice,
   type Session,
+  type Updates,
   type WifiInfo,
 } from "../../server/request.ts"
 import { themeCss } from "../../server/look.ts"
@@ -83,19 +84,32 @@ const apps = {
   photoframe: app("Photo frame", "Shows our photos on the old tablet", 8090, { ...available, isOwn: true, category: "photos" }),
 } satisfies Record<string, AppInfo>
 
+const upToDate: Updates = { checked: ago(5), problem: null, isLooking: false, available: null, installing: null, last: { version: "0.4.1", time: ago(72), failure: null } }
+
 const box: BoxInfo = {
   canConnect: true,
   version: 1,
   hostName: "maple",
   network: { address: "maple.local", ips: ["192.168.1.24"] },
   look: { name: null, color: null },
-  platform: { version: "26.12", updated: ago(72) },
+  platform: { version: "0.4.1", updated: ago(72) },
   capacity: { disk: 930 * GB, diskFree: 518 * GB, memory: 16 * GB, memoryFree: 11 * GB },
   health: { bootedAt: ago(24 * 12), temperature: 48 },
   full: false,
   stuck: false,
   apps,
+  updates: upToDate,
 }
+const newer: Updates = {
+  ...upToDate,
+  available: {
+    version: "0.4.3",
+    kind: "security",
+    notes: ["Fixes a hole in Linux that let an app take over {box}.", "{box} finds its backup disk again after a restart.", "The graphs also show last week."],
+    restart: true,
+  },
+}
+const undone: Updates = { ...newer, last: { version: "0.4.3", time: ago(1), failure: { reason: "Mealie: the app keeps crashing", reverted: true } } }
 const failed = { action: "install", code: "download-failed", reason: "couldn't download the app", reverted: true } as const
 
 const night = (daysAgo: number) => Math.floor(new Date().setHours(3, 12, 0, 0) / 1000) - daysAgo * 24 * 3600
@@ -236,7 +250,7 @@ const attention: Scenario = {
     },
   },
 }
-const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, ...oldBox } = attention.box
+const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, updates: _updates, ...oldBox } = attention.box
 const oldApp = ({ category: _category, isOwn: _isOwn, canDeleteData: _canDeleteData, busy, ...rest }: AppInfo): AppInfo => ({
   ...rest,
   busy: busy && { action: busy.action, queued: busy.queued },
@@ -267,6 +281,16 @@ const SCENARIOS: Record<string, Scenario> = {
   old: { ...attention, box: { ...oldBox, apps: oldApps }, isOld: true },
   // The same on a box where nothing is installed.
   oldfirst: { ...fine, box: { ...oldBox, apps: Object.fromEntries(Object.entries(oldApps).map(([id, info]) => [id, { ...info, ...available, busy: null, failure: null }])), full: false, stuck: false }, isOld: true },
+  update: { ...fine, box: { ...box, updates: newer } },
+  // It is undone the first time, and works the second.
+  badupdate: { ...fine, box: { ...box, updates: { ...newer, last: null } } },
+  undone: { ...fine, box: { ...box, updates: undone } },
+  // A newer one comes out while the page is open.
+  newerupdate: { ...fine, box: { ...box, updates: newer } },
+  memberupdate: { ...fine, box: { ...box, updates: newer }, people: asMember(fine.people) },
+  noupdate: { ...fine, box: { ...box, updates: { ...upToDate, checked: ago(50), problem: "unreachable" } } },
+  untrusted: { ...fine, box: { ...box, updates: { ...upToDate, problem: "refused" } } },
+  nonumber: { ...fine, box: { ...box, platform: undefined, updates: { ...upToDate, last: null } } },
   colour: { ...fine, box: { ...box, look: { name: "Casa Janssens", color: "#f2b705" } } },
   onwifi: {
     ...fine,
@@ -403,6 +427,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     network: "network.manage",
     notices: "settings.manage",
     people: "people.manage",
+    updates: "settings.manage",
     wifi: "network.manage",
   }
   return others[resource ?? ""] ?? null
@@ -685,6 +710,30 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   if (resource === "network" && id === "rename") {
     if (body.hostName === "printer") return json({ error: "another device has that name", code: "address-in-use" }, 409)
     return json({}, 202)
+  }
+  if (resource === "updates" && state.box.updates) {
+    const { updates } = state.box
+    const saveUpdates = (change: Partial<Updates>, rest: Partial<BoxInfo> = {}) => {
+      const { box } = states.get(name) ?? state
+      save({ box: { ...box, ...rest, updates: { ...box.updates!, ...change } } })
+    }
+    if (id === "look") {
+      saveUpdates({ isLooking: true })
+      setTimeout(() => saveUpdates({ isLooking: false, ...(updates.problem ? {} : { checked: now() }) }), 1500)
+    }
+    if (id === "install" && updates.available && name.startsWith("newerupdate") && body.version === "0.4.3") {
+      saveUpdates({ problem: "newer", available: { ...updates.available, version: "0.4.4" } })
+    } else if (id === "install" && updates.available) {
+      const { version } = updates.available
+      const isBad = name.startsWith("badupdate") && !updates.last
+      saveUpdates({ installing: { version: null } })
+      setTimeout(() => saveUpdates({ installing: { version } }), 1500)
+      setTimeout(() => {
+        const last = { version, time: now(), failure: isBad ? { reason: "Mealie: the app keeps crashing", reverted: true } : null }
+        if (isBad) saveUpdates({ installing: null, last })
+        else saveUpdates({ installing: null, last, available: null }, { platform: { version, updated: now() } })
+      }, 8000)
+    }
   }
   if (resource === "look") save({ box: { ...state.box, look: { ...state.box.look!, ...(body as Partial<Look>) } } })
   if (resource === "notices" && id) save({ dismissed: [...state.dismissed, id] })

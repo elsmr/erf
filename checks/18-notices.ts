@@ -18,6 +18,19 @@ assert.deepEqual(heard({ healthy: true, failure: { ...failure, reverted: true } 
 assert.deepEqual(heard({ healthy: false, failure: { ...failure, reverted: true } }), ["bad app-down-a"], "down for another reason");
 assert.deepEqual(heard({ healthy: false, failure: { ...failure, code: "downloading-again" } }), ["info change-failed-a-7"]);
 assert.deepEqual(heard({ healthy: false }, { stuck: true, full: true }), ["bad box-full", "bad app-down-a", "warn undo-stuck"]);
+
+// --- updates ---
+
+const failedUpdate = { version: "0.4.3", time: 7, failure: { reason: "", reverted: true } };
+const updates = (change: object) => ({ updates: { checked: 1, problem: null, isLooking: false, available: null, installing: null, last: null, ...change } });
+const newer = (version: string) => ({ available: { version, kind: "fixes", notes: [], restart: false } });
+assert.deepEqual(heard({}, updates({ problem: "unreachable" })), [], "no internet is normal");
+assert.deepEqual(heard({}, updates(newer("0.4.3"))), ["info update-available-0.4.3"]);
+assert.deepEqual(heard({ healthy: false }, updates({ ...newer("0.4.3"), installing: { version: null } })), ["info updating"], "an update stops the apps");
+assert.deepEqual(heard({ healthy: false }, { stuck: true, ...updates({ installing: { version: "0.4.3" } }) }), ["bad app-down-a", "warn undo-stuck"], "that can last");
+assert.deepEqual(heard({}, updates({ ...newer("0.4.3"), last: failedUpdate })), ["info update-failed-7"], "not offered as if nothing happened");
+assert.deepEqual(heard({}, updates({ ...newer("0.4.4"), last: failedUpdate })), ["info update-available-0.4.4"], "the next one may work");
+
 // --- backups ---
 
 const HOUR = 3600;

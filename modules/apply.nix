@@ -105,6 +105,52 @@ in
     };
   };
 
+  # Looks for a new version, and hands it to erf-apply when someone asked for that; see server/updates.ts.
+  systemd.services.erf-updates = {
+    description = "Look for a new version of erf";
+    # Every request is a start, as with erf-apply.
+    startLimitIntervalSec = 0;
+    path = [ pkgs.cosign ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${lib.getExe pkgs.bun} --no-install ${../server}/updates.ts";
+      # The list is from the internet: only what this needs, though it is root.
+      CapabilityBoundingSet = "";
+      NoNewPrivileges = true;
+      PrivateDevices = true;
+      PrivateTmp = true;
+      ProtectControlGroups = true;
+      ProtectHome = true;
+      ProtectKernelModules = true;
+      ProtectKernelTunables = true;
+      ProtectSystem = "strict";
+      ReadWritePaths = [
+        "/run/erf/requests"
+        "/var/lib/erf"
+      ];
+      RestrictAddressFamilies = [
+        "AF_INET"
+        "AF_INET6"
+        "AF_UNIX"
+      ];
+    };
+  };
+  systemd.paths.erf-updates = {
+    wantedBy = [ "multi-user.target" ];
+    pathConfig.PathExists = [
+      "/run/erf/requests/look-for-updates"
+      "/run/erf/requests/install-newest"
+    ];
+  };
+  systemd.timers.erf-updates = {
+    wantedBy = [ "timers.target" ];
+    # It only looks when the last time is a day ago. Counted from the start of the box, so not all boxes at once.
+    timerConfig = {
+      OnActiveSec = "5min";
+      OnUnitInactiveSec = "1h";
+    };
+  };
+
   security.polkit.enable = true;
   # try-restart: a plain restart would also start an app that is meant to be stopped.
   security.polkit.extraConfig = ''

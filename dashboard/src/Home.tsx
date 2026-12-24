@@ -89,7 +89,7 @@ export function Home({ box, boxName, notices, needsAdmin, isOffline, dismiss, ad
   return (
     <div className="space-y-8 sm:space-y-10">
       {isOffline ? (
-        <Offline boxName={boxName} />
+        <Offline boxName={boxName} isUpdating={box.updates?.installing != null} />
       ) : (
         <div className="space-y-4">
           <div className="flex items-start justify-between gap-4">

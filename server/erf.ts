@@ -123,7 +123,7 @@ async function listVersions() {
   const isWithdrawn = versions.some(({ version, withdrawn }) => version === current && withdrawn);
   const newer = versions.filter(({ version, withdrawn }) => !withdrawn && isNewer(version, current));
   const blocks = newer.map(({ version, date, kind, notes, restart }) => {
-    const about = [date, kind, ...(version === channels.beta && version !== channels.stable ? ["beta"] : []), ...(restart ? ["needs a restart"] : [])];
+    const about = [date, kind, ...(isNewer(version, channels.stable) ? ["beta"] : []), ...(restart ? ["needs a restart"] : [])];
     return [`${version}  (${about.join(", ")})`, ...notes.map((note) => `  - ${note.replaceAll("{box}", hostname())}`)].join("\n");
   });
   const runs = current ? `version ${current}${isWithdrawn ? ", which was withdrawn" : ""}` : "a version without a number";
@@ -135,9 +135,9 @@ async function update([version, ...rest]: string[]) {
   if (rest.length > 0) throw new Error(USAGE);
   if (process.getuid!() !== 0) throw new Error("Only root can do this: sudo erf update");
   if (version === undefined) return listVersions();
-  const { ended } = install(await findVersions(), version);
+  const ended = install(await findVersions(), version);
   console.log(`Installing version ${version}. It goes on when you leave; journalctl -fu erf-apply shows what it does.`);
-  const result = await ended;
+  const result = await ended();
   if (result?.state !== "applied") throw new Error(`Version ${version} is not installed: ${result?.reason ?? "see journalctl -u erf-apply"}`);
   console.log(`This box runs version ${version}.`);
 }

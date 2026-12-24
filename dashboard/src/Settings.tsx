@@ -80,7 +80,11 @@ export function About({ box: { platform } }: { box: BoxInfo }) {
       <div className="space-y-3">
         <Title>{t("about.title")}</Title>
         <p>
-          {platform ? t("about.version", { version: platform.version, date: formatDate(platform.updated) }) : t("about.name")}
+          {!platform
+            ? t("about.name")
+            : platform.updated === null
+              ? t("about.versionOnly", { version: platform.version })
+              : t("about.version", { version: platform.version, date: formatDate(platform.updated) })}
         </p>
         <p className="text-muted-foreground">
           {t("about.license")}{" "}

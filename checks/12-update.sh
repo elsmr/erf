@@ -179,14 +179,15 @@ EOF
 PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#{bun,cosign,openssl.bin} | sed "s|$|/bin|" | paste -sd:)
 github="bun --no-install $src/checks/12-github.mts" mode=$made/mode
 mkdir -p $made; $github make $made
-for version in 0.1.0 0.2.0 0.2.1 0.3.0; do
-  make $version older 'networking.hosts."127.0.0.1" = [ "raw.githubusercontent.com" "github.com" "release-assets.githubusercontent.com" ]; security.pki.certificateFiles = [ ./web.crt ];'
+for version in 0.1.0 0.2.0 0.2.1 0.2.2 0.3.0; do
+  make $version older 'networking.hosts."127.0.0.1" = [ "raw.githubusercontent.com" "github.com" "release-assets.githubusercontent.com" ]; security.pki.certificateFiles = [ ./web.crt ];
+    systemd.services.erf-updates = { path = lib.mkBefore [ "/var/lib/check-update" ]; environment.NODE_EXTRA_CA_CERTS = "/var/lib/check-update/web.crt"; };'
   cp $made/web.crt /tmp/erf-$version/modules/; pack $version
 done
 update() { NODE_EXTRA_CA_CERTS=$made/web.crt PATH=$made/bin:$PATH erf update "$@" 2>&1; }
 # list <serial> [jq]: publishes that, with a change.
 list() {
-  jq -n --argjson serial $1 --arg now "$(date -u +%FT%TZ)" --rawfile a $made/0.1.0.hash --rawfile b $made/0.2.0.hash --rawfile d $made/0.3.0.hash '
+  jq -n --argjson serial $1 --arg now "$(date -u +%FT%TZ)" --rawfile a $made/0.1.0.hash --rawfile b $made/0.2.0.hash --rawfile d $made/0.3.0.hash --rawfile e $made/0.2.2.hash '
     def version($version; $hash): { $version, date: "2027-01-11", kind: "fixes", notes: ["{box} is faster than \($version)."], sha256: "", narHash: ($hash | rtrimstr("\n")),
       size: 1, restart: false, kernel: "", url: "https://github.com/elsmr/erf/releases/download/v\($version)/erf.tar.gz" };
     { $serial, signed: $now, erf: { channels: { stable: "0.2.0", beta: "0.3.0" }, versions: [
@@ -216,7 +217,7 @@ rm $mode
 
 [ ! -e /var/lib/erf/seen-serial ] || fail "remembers a list that it did not accept"
 out=$(update) || fail "no list: $out"
-[[ $out = *"runs version 0.1.0."*"0.2.1  (2027-01-11, fixes)"*"0.2.0  (2027-01-11, fixes)"*"- erf is faster than 0.2.0."*"To install one"* ]] || fail "the list is $out"
+[[ $out = *"runs version 0.1.0."*"0.2.1  (2027-01-11, fixes, beta)"*"0.2.0  (2027-01-11, fixes)"*"- erf is faster than 0.2.0."*"To install one"* ]] || fail "the list is $out"
 [[ $out != *0.3.0* && $out != *"This list is from"* ]] || fail "the list is $out"
 [ "$(cat /var/lib/erf/seen-serial)" = 5 ] || fail "doesn't remember the list"
 ok "the list: what is newer, and what changes"
@@ -256,6 +257,8 @@ for days in -2000 60; do
   ok "a clock that is $days days off: ${out##*$'\n'}"
 done
 systemctl start systemd-timesyncd
+# The stand-in works out its Date header once a second.
+sleep 2
 
 before=$(now)
 ! out=$(update 0.2.1) || fail "a changed file: accepted"
@@ -277,6 +280,45 @@ list 8 '.signed = "2026-01-01T00:00:00Z" | .erf.versions |= map(select(.version 
 out=$(update) || fail "no list: $out"
 [[ $out = *"runs version 0.2.0, which was withdrawn."*"nothing newer"*"This list is from 2026-01-01"* ]] || fail "the list is $out"
 ok "the version that runs is withdrawn, and the list is old: says so"
+
+# The same through the dashboard, which is not root.
+api() { curl -sf --unix-socket /run/erf-dashboard/admin.sock "$@"; }
+ask() { api -X POST -d "{\"version\":\"${2:-}\"}" localhost/api/updates/$1 >/dev/null; }
+known() { api localhost/api/apps | jq -r "[$1] | map(tostring) | join(\" \")"; }
+looked() { [ ! -e /run/erf/requests/look-for-updates ] && [ ! -e /run/erf/requests/install-newest ] && ! systemctl is-active -q erf-updates; }
+[ "$(known '.platform.version, (.platform.updated | type), .updates.available')" = "0.2.0 number null" ] || fail "the dashboard knows $(known .platform,.updates)"
+list 9 '.erf.channels.stable = "0.1.0"'; ask look; until_true looked
+[ "$(known '.updates.available, .updates.problem')" = "null null" ] || fail "offers an older one: $(known .updates)"
+ask install 0.1.0; until_true looked; ended applied
+[ "$(status $id version)" = 0.2.0 ] || fail "went to an older one"
+ok "through the dashboard: an older version is not offered, and asking for it does nothing"
+
+newer='.erf.channels.stable = "0.2.2" | .erf.versions |= [version("0.2.2"; $e) + { kind: "security", restart: true }] + .'
+REPO_NAME=other/erf list 10 "$newer"; echo real-sigstore > $mode; rm /var/lib/erf/updates.json; ask look; until_true looked; rm $mode
+[ "$(known '.updates.available, .updates.problem')" = "null refused" ] || fail "a list of someone else: $(known .updates)"
+echo down > $mode; ask install 0.2.2; until_true looked; rm $mode
+[ "$(known '.updates.available, .updates.problem, .updates.installing')" = "null unreachable null" ] || fail "GitHub down: $(known .updates)"
+runuser -u erf -- mkdir -p /run/erf/requests/look-for-updates/x; until_true looked
+rm -r /run/erf/requests/look-for-updates.*
+ok "through the dashboard: a list of someone else, and GitHub down"
+
+list 10 "$newer"; ask look; until_true looked
+[ "$(known '.updates.available | .version, .kind, .restart')" = "0.2.2 security true" ] || fail "offers $(known .updates)"
+[ "$(known '.notices[] | select(.kind == "update-available").version')" = 0.2.2 ] || fail "no message about it"
+before=$(now)
+ask install 0.2.1; until_true looked
+[ "$(known '.updates.problem, .updates.available.version, .updates.installing')" = "newer 0.2.2 null" ] || fail "asked for another one than the newest: $(known .updates)"
+runuser -u erf -- sh -c 'echo "{\"version\":\"0.1.0\",\"url\":\"https://example.org\"}" > /run/erf/requests/.x; mv /run/erf/requests/.x /run/erf/requests/install-newest'; until_true looked
+runuser -u erf -- ln -s $made/0.2.2.hash /run/erf/requests/install-newest; until_true looked
+[ "$(now)" = "$before" ] && [ ! -e /var/lib/erf/update ] || fail "installed something that nobody saw"
+ok "through the dashboard: another version than the newest is refused, whatever it writes in its request"
+
+ask install 0.2.2
+installing() { [ "$(known '.updates.installing != null')" = true ]; }
+until_true installing
+until_true looked; ended applied; runs 0.2.2
+[ "$(known '.platform.version, .updates.available, .updates.installing, .updates.last.version, .updates.last.failure')" = "0.2.2 null null 0.2.2 null" ] || fail "afterwards the dashboard knows $(known .platform,.updates)"
+ok "through the dashboard: the newest"
 systemctl stop check-github
 go one; ended applied; runs one
 EOF
