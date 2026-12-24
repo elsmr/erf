@@ -486,7 +486,7 @@ printf '[Service]\nExecReload=\nExecReload=/run/current-system/sw/bin/false\n' >
 until grep -q '"undoing"' /var/lib/erf/inflight.json 2>/dev/null; do sleep 0.5; done
 isOpen || fail "control: the old rules loaded, so this proves nothing"
 rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
-settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted; reason "checka: the app keeps crashing"
+settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted
 same; ! isOpen || fail "undone, but the rules are still those of the new version"
 cp /tmp/default.nix $src/apps/checka/default.nix
 ok "an undo is only done with the old rules"
