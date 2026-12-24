@@ -1,7 +1,9 @@
 // bun checks/12-release.ts [dir]   Change notes, version numbers and the index of releases: cli/release.ts.
 // With the files of a dry run (gh run download <run> -n signed -D dir) also what a box refuses, with the real signature
-// on them: server/release.ts. That needs cosign 3, and ERF_SIGNER=refs/heads/<branch of the dry run>.
+// on them: server/release.ts. That needs cosign 3, and ERF_SIGNER=refs/heads/<branch of the dry run>. With ERF_TARGET it
+// runs on that box, with what erf-apply has there.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +62,16 @@ assert.match(fs.readFileSync(join(import.meta.dirname, "../modules/erf.nix"), "u
 console.log("ok: notes, versions, index");
 
 const [dir] = process.argv.slice(2);
-if (dir) {
+if (dir && process.env.ERF_TARGET) {
+  const script = `set -euo pipefail
+    . "$0/target.sh"
+    sync_source
+    COPYFILE_DISABLE=1 tar --no-xattrs -C "$1" -cf - . | on_box bash -c "$unpack" /var/lib/erf-check-release
+    on_box bash -c 'export $(systemctl show -p Environment --value erf-apply) ERF_SIGNER=$0
+      bun=$(systemctl cat erf-apply | sed -n "s/^ExecStart=\\([^ ]*\\).*/\\1/p")
+      $bun /var/lib/erf-src/checks/12-release.ts /var/lib/erf-check-release' "$ERF_SIGNER"`;
+  execFileSync("bash", ["-c", script, import.meta.dirname, dir], { env: { ERF_SIGNER: "", ...process.env }, stdio: "inherit" });
+} else if (dir) {
   const signer = process.env.ERF_SIGNER ? { ref: process.env.ERF_SIGNER, environment: null } : RELEASE;
   const text = fs.readFileSync(join(dir, "index.json"), "utf8");
   const index = openIndex(text, 0, signer);
@@ -75,6 +86,22 @@ if (dir) {
   assert.throws(() => openIndex(changed, 0, signer), Refused, "a changed index");
   assert.throws(() => openIndex(JSON.stringify({ index: signed.index, bundle: {} }), 0, signer), Refused, "no signature");
   assert.throws(() => openIndex(text, 0, { ...signer, ref: "refs/heads/someone-else" }), Refused, "another branch");
+  for (const other of ["<html>", "null", "{}"]) assert.throws(() => openIndex(other), /not a list/);
+
+  const withEnv = (change: NodeJS.ProcessEnv, run: () => void) => {
+    const before = { ...process.env };
+    Object.assign(process.env, change);
+    try {
+      run();
+    } finally {
+      process.env = before;
+    }
+  };
+  // Neither may look like a refusal: the box would say that a good version is a bad one.
+  const failsWith = (message: RegExp) => (error: Error) => !(error instanceof Refused) && message.test(error.message);
+  withEnv({ HTTPS_PROXY: "http://127.0.0.1:1" }, () => assert.throws(() => openIndex(text, 0, signer), failsWith(/can't reach/)));
+  withEnv({ PATH: "/var/empty" }, () => assert.throws(() => openIndex(text, 0, signer), failsWith(/did not work/)));
+
   if (process.env.ERF_SIGNER) {
     assert.throws(() => openIndex(text), Refused, "a box doesn't take a dry run");
     assert.throws(() => openIndex(text, 0, { ...signer, environment: "release" }), /nobody approved/);

@@ -1,6 +1,6 @@
 // What the release workflow publishes, and how to know that it did: one index of all versions, signed with the
 // workflow's own identity (Sigstore, no key to keep), with the hash of every version's file in it.
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -55,33 +55,55 @@ const extension = (id: number, value: string) => {
 };
 const ENVIRONMENT = 23;
 
-/** The index, if `signer` signed it and it is not older than the newest one seen so far. Needs cosign 3 in PATH. */
+/** Whether cosign says yes. What it has to say itself goes to the log. */
+function cosign(dir: string, ...args: string[]) {
+  const { status, signal, error } = spawnSync("cosign", args, {
+    cwd: dir,
+    // Sigstore's keys change. Without a cache cosign begins at those it was built with and catches up, however old it is.
+    env: { ...process.env, TUF_ROOT: join(dir, "keys") },
+    stdio: ["ignore", "ignore", "inherit"],
+    timeout: 120_000,
+  });
+  if (status === null) throw new Error(`the program that checks new versions did not work: ${error?.message ?? signal}`);
+  return status === 0;
+}
+
+function parseSigned(text: string): SignedIndex {
+  try {
+    const { index, bundle } = JSON.parse(text);
+    if (typeof index === "string" && bundle) return { index, bundle };
+  } catch {}
+  throw new Refused("this is not a list of versions");
+}
+
+/**
+ * The index, if `signer` signed it and it is not older than the newest one seen so far. Needs cosign 3 in PATH, and the
+ * internet. Anything but `Refused` says nothing about the index: try again later.
+ */
 export function openIndex(text: string, seen = 0, { ref, environment }: Signer = RELEASE): Index {
-  const { index, bundle } = JSON.parse(text) as SignedIndex;
+  const { index, bundle } = parseSigned(text);
   const dir = fs.mkdtempSync(join(tmpdir(), "erf-index-"));
   try {
     fs.writeFileSync(join(dir, "index"), index);
     fs.writeFileSync(join(dir, "bundle"), JSON.stringify(bundle));
-    execFileSync(
-      "cosign",
-      [
-        "verify-blob",
-        "--bundle=bundle",
-        `--certificate-identity=${REPO}/.github/workflows/release.yml@${ref}`,
-        "--certificate-oidc-issuer=https://token.actions.githubusercontent.com",
-        "index",
-      ],
-      { cwd: dir, stdio: "pipe" },
+    const signed = cosign(
+      dir,
+      "verify-blob",
+      "--bundle=bundle",
+      `--certificate-identity=${REPO}/.github/workflows/release.yml@${ref}`,
+      "--certificate-oidc-issuer=https://token.actions.githubusercontent.com",
+      "index",
     );
-  } catch (error) {
-    throw new Refused(`the index is not signed by the release workflow: ${(error as { stderr?: Buffer }).stderr ?? error}`);
+    // verify-blob fails the same way without internet; this only fetches the keys.
+    if (!signed && !cosign(dir, "initialize")) throw new Error("can't reach sigstore.dev to check who made this list of versions");
+    if (!signed) throw new Refused("this list of versions was not made by the release workflow");
   } finally {
     fs.rmSync(dir, { recursive: true });
   }
   const certificate = Buffer.from(bundle.verificationMaterial?.certificate?.rawBytes ?? "", "base64");
-  if (environment && !certificate.includes(extension(ENVIRONMENT, environment))) throw new Refused("nobody approved this index");
+  if (environment && !certificate.includes(extension(ENVIRONMENT, environment))) throw new Refused("nobody approved this list of versions");
   const opened = JSON.parse(index) as Index;
-  if (opened.serial < seen) throw new Refused(`the index is an old one: ${opened.serial}, seen ${seen}`);
+  if (opened.serial < seen) throw new Refused(`this list of versions is an old one: ${opened.serial}, seen ${seen}`);
   return opened;
 }
 

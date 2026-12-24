@@ -64,6 +64,7 @@ in
       config.nix.package
       pkgs.gitMinimal
       pkgs.btrfs-progs
+      pkgs.cosign
       pkgs.docker-client
       pkgs.nftables
       pkgs.util-linux
