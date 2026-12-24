@@ -533,6 +533,13 @@ step("after a restore, without the box's secret, it makes new keys", async () =>
   await jwtVerify(got.id_token, await keys(), { issuer: ISSUER, audience: "photos" });
 });
 
+step("the backup knows every table", async () => {
+  const backup = await Bun.file(`${process.env.checks}/../server/backup.ts`).text();
+  const known = [...backup.matchAll(/^const (?:PEOPLE|EMPTY)_TABLES = (\[.*\]);$/gm)].flatMap(([, list]) => JSON.parse(list!));
+  const tables = sql<{ name: string }>("select name from sqlite_master where type = 'table' and name not like 'sqlite_%'").map(({ name }) => name);
+  same(tables.filter((table) => !known.includes(table)), [], "left out");
+});
+
 step("starting over leaves no app, key or token", async () => {
   await exchange(await code(ann, offline));
   await root("reset-people");

@@ -525,7 +525,7 @@ const version = async () => {
 const sqlite = async (file: string, sql: string, ...options: string[]) =>
   (await exec("sqlite3", ["-bail", "-cmd", ".timeout 10000", ...options, file, sql])).stdout;
 
-const PEOPLE_TABLES = ["user", "account", "verification", "erf_setting", "oauthClient", "oauthResource", "oauthClientResource", "oauthConsent"];
+const PEOPLE_TABLES = ["user", "account", "verification", "erf_setting", "erf_app_name", "oauthClient", "oauthResource", "oauthClientResource", "oauthConsent"];
 /** What lets a device or an app in, and keys that the dashboard makes again. Stay in the backup without their rows. */
 const EMPTY_TABLES = ["session", "erf_code", "jwks", "oauthAccessToken", "oauthRefreshToken", "oauthClientAssertion"];
 
