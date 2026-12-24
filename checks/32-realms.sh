@@ -308,10 +308,10 @@ get http://www.example.com/ || fail "a name below a listed one is not reachable"
 ! get http://example.org/ || fail "an unlisted name is reachable"
 ! d checkn exec checkn-web-1 nslookup example.org 1.1.1.1 >/dev/null 2>&1 || fail "asking another server helps"
 ! get http://1.1.1.1/ || fail "an address without a name is reachable"
-open() { nft list set inet erf $(names checkn) | grep -q expires; }
-open || fail "the resolver did not open the firewall"
+open() { opened=$(nft list set inet erf $(names checkn)); [[ $opened == *expires* ]]; }
+open || fail "the resolver did not open the firewall: $opened"
 systemctl reload erf-egress
-open || fail "a reload forgets open names"
+open || fail "a reload forgets open names: $opened"
 log() { journalctl --namespace=erf-names -u erf-names-checkn -o cat --no-pager; }
 for name in example.com example.org; do grep -q "query\[A\] $name" < <(log) || fail "$name is not in the log"; done
 ! journalctl -b -o cat --no-pager | grep -q "query\[A\]" || fail "names are in the box's own log as well, which keeps them longer"
