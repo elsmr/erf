@@ -335,7 +335,7 @@ step("whatever ends someone's access ends it in apps", async () => {
   same((await ann.signIn("Ann")).status, 200, "Ann signs in");
   const change = (body: unknown) => async () => same((await ann.api(`people/${id.sam}/change`, body)).status, 200, JSON.stringify(body));
   const ways: [string, () => Promise<unknown>, boolean][] = [
-    ["a new role", change({ role: "admin" }), false],
+    ["a new role", change({ role: "admin" }), true],
     ["a last day in the past", change({ expiresAt: 1 }), true],
     ["a last day that passes", async () => sql("update user set endsAt = ? where id = ?", Math.floor(Date.now() / 1000) - 1, id.sam!), false],
     ["a new password by an invite", async () => {
@@ -396,6 +396,51 @@ step("apps are told, also long after someone signed in", async () => {
   sql("update oauthAccessToken set expiresAt = ?, sessionId = null", past(1));
   await restart();
   same(sql("select 1 from oauthAccessToken"), [], "access tokens of sessions that ended");
+});
+
+step("apps hear who is an Admin for good, and get a name that nobody had before", async () => {
+  const known = async (name: string) => {
+    const browser = new Browser();
+    same((await browser.signIn(name)).status, 200, `signing in as ${name}`);
+    const got = await exchange(await code(browser));
+    const { payload } = await jwtVerify(got.id_token, await keys());
+    const { body } = await userInfo(got.access_token);
+    same([body.preferred_username, body.groups], [payload.preferred_username, payload.groups], "userinfo and id token");
+    return [payload.preferred_username, payload.groups] as [string, string[]];
+  };
+  await ann.api("password/confirm", { password: PASSWORD });
+  const add = async (name: string, more = {}) => {
+    const { body } = await ann.api("people/add", { name, ...more });
+    same((await new Browser().api("codes/use", { code: body.code, password: PASSWORD, device: "x" })).status, 200, `adding ${name}`);
+    return body.id as string;
+  };
+  const change = async (who: string, body: unknown) => same((await ann.api(`people/${who}/change`, body)).status, 200, JSON.stringify(body));
+  const later = Math.floor(Date.now() / 1000) + 3600;
+
+  const bob = await add("Bob", { role: "admin", expiresAt: later });
+  same(await known("Bob"), ["bob", ["member"]], "an Admin with a last day");
+  heard.length = 0;
+  await change(bob, { expiresAt: null });
+  await until(() => heard.length > 0, "photos wasn't told that the last day is gone");
+  same(await known("Bob"), ["bob", ["admin"]], "an Admin");
+  heard.length = 0;
+  await change(bob, { expiresAt: later });
+  await until(() => heard.length > 0, "photos wasn't told of a last day");
+  await ann.api(`people/${bob}/remove`, {});
+
+  const eve = await add("Eve");
+  same((await known("Eve"))[0], "eve", "a new name");
+  heard.length = 0;
+  await change(eve, { name: "Bob" });
+  same((await known("Bob"))[0], `bob-${eve.slice(0, 8)}`, "the name of someone who was removed");
+  await change(eve, { name: "Admin" });
+  same((await known("Admin"))[0], `admin-${eve.slice(0, 8)}`, "a name that apps have themselves");
+  await change(eve, { name: "Eve" });
+  same((await known("Eve"))[0], "eve", "one's own name from before");
+  same(heard, [], "signed out for a new name");
+  const kim = await add(`Bob-${eve.slice(0, 8)}`);
+  same((await known(`Bob-${eve.slice(0, 8)}`))[0], `bob-${eve.slice(0, 8)}-${kim.slice(0, 8)}`, "a name that was made for someone");
+  for (const who of [eve, kim]) await ann.api(`people/${who}/remove`, {});
 });
 
 step("a new password puts out who copied this device's cookies", async () => {
@@ -491,7 +536,7 @@ step("after a restore, without the box's secret, it makes new keys", async () =>
 step("starting over leaves no app, key or token", async () => {
   await exchange(await code(ann, offline));
   await root("reset-people");
-  for (const table of ["user", "session", "oauthClient", "oauthRefreshToken", "oauthAccessToken", "oauthConsent", "jwks", "verification"]) same(sql(`select 1 from ${table}`), [], table);
+  for (const table of ["user", "session", "oauthClient", "oauthRefreshToken", "oauthAccessToken", "oauthConsent", "jwks", "verification", "erf_app_name"]) same(sql(`select 1 from ${table}`), [], table);
 });
 
 for (const [what, run] of steps) {

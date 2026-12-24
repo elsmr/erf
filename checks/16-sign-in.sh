@@ -224,6 +224,7 @@ invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 expect 200 "a new role, with an invite open" as first people/$sam/change "{\"role\":\"admin\"}"
 refused code-refused 403 "an invite from before a new role" use thief $invite "$good"
 expect 200 "back to member" as first people/$sam/change "{\"role\":\"member\"}"
+in_as sam Sam >/dev/null
 invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 expect 200 "a new name, with an invite open" as first people/$sam/change "{\"name\":\"Sam\"}"
 expect 200 "which keeps the invite" as thief codes/look "{\"code\":\"$invite\"}"
@@ -237,6 +238,7 @@ expect 200 "which keeps the invite" as thief codes/look "{\"code\":\"$invite\"}"
 logged "^Sam (device .*) changed Sam (member) to Samuel (member)$" || fail "their own name is not in the log"
 expect 200 "other capitals" as sam me/name "{\"name\":\"SAMUEL\"}"
 erf people last-day Ann 2099-01-31; expect 200 "without an Admin who can manage people" as sam me/name "{\"name\":\"Sam\"}"; erf people last-day Ann none
+in_as first Ann >/dev/null
 proof=; expect 403 "withdrawing by a member" as sam people/$sam/invite/withdraw "{}"
 expect 200 "withdrawing the invite, without the password again" as first people/$sam/invite/withdraw "{}"
 refused code-refused 403 "an invite that was withdrawn" use thief $invite "$good"
@@ -268,9 +270,11 @@ expect 404 "a member signing out another" as sam devices/$anns/remove "{}"
 sam() { as first people/$sam/change "$1"; }
 sure first
 expect 200 "a new role" sam "{\"role\":\"admin\"}"
-expect 200 "a new role works at once" as sam people
+expect 401 "which signs out" as sam people
+expect 200 "signing in with a new role" in_as sam Sam; expect 200 "which works" as sam people
 expect 200 "back to member" sam "{\"role\":\"member\"}"
-expect 403 "the old role ends at once" as sam people
+expect 401 "the old role ends at once" as sam people
+expect 200 "signing in as a member" in_as sam Sam; expect 403 "without the old role" as sam people
 expect 200 "a new name" sam "{\"name\":\"Samuel\"}"
 expect 200 "signing in with the new name" in_as sam2 samuel
 refused wrong-password 403 "signing in with the old name" in_as sam3 Sam
@@ -304,6 +308,7 @@ expect 400 "an end beyond all days" sam "{\"expiresAt\":9000000000000}"
 [ "$(sql "select count(*) from user")" = 2 ] || fail "saved in spite of that: $(erf people)"
 
 restart; sure first; expect 200 "an Admin with a last day" sam "{\"role\":\"admin\",\"expiresAt\":$(($(date +%s) + 3600))}"
+in_as sam3 Sam >/dev/null
 # May do all else, but not make that last.
 sure sam3
 expect 403 "with a last day, GET people" as sam3 people
@@ -351,7 +356,7 @@ erf people | has "^Lee (admin)$" || fail "erf people: $(erf people)"
 erf people | has "^  $(device lee)  signed in .* lee$" || fail "erf people: $(erf people)"
 erf people rename lee "Lee Ann"; erf people | has "^Lee Ann (admin)$" || fail "renamed by root: $(erf people)"
 expect 200 "still signed in" as lee people; erf people rename "lee ann" Lee
-erf people role lee member; expect 403 "a role from root" as lee people
+erf people role lee member; in_as lee Lee >/dev/null; expect 403 "a role from root" as lee people
 erf people last-day Lee 2020-01-31; expect 401 "a last day from root" as lee apps
 erf people | has "^Lee (member, ended 2020-01-31)$" || fail "erf people: $(erf people)"
 [ -z "$(device lee)" ] || fail "still signed in after a last day in the past"

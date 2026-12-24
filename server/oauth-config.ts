@@ -17,13 +17,18 @@ export const provider = () => readJson<{ oauth?: { address: string } }>("/etc/er
 
 type User = { id: string; name: string; username?: string; role: string; endsAt: number | null };
 
-const claimsFor = (user: User, scopes: string[]) => ({
-  ...(scopes.includes("profile") && { preferred_username: user.username }),
-  ...(scopes.includes("groups") && { groups: [user.role] }),
+/** Who has a last day could make an account in an app that outlasts it. */
+export const roleInApps = ({ role, expiresAt }: { role: string; expiresAt: number | null }) => (expiresAt === null ? role : "member");
+
+type UsernameFor = (user: { id: string; username: string }) => string;
+
+const claimsFor = ({ id, username = id, role, endsAt }: User, scopes: string[], usernameFor: UsernameFor) => ({
+  ...(scopes.includes("profile") && { preferred_username: usernameFor({ id, username }) }),
+  ...(scopes.includes("groups") && { groups: [roleInApps({ role, expiresAt: endsAt })] }),
 });
 
-/** `isActive`: whether someone's last day hasn't passed. */
-export const oauthPlugins = (isActive: (user: { expiresAt: number | null }) => boolean) => [
+/** `isActive`: whether someone's last day hasn't passed. `usernameFor`: some apps go by it, though they should by the id. */
+export const oauthPlugins = (isActive: (user: { expiresAt: number | null }) => boolean, usernameFor: UsernameFor) => [
   jwt({
     // Sessions stay in the box: only id tokens are signed with these keys.
     disableSettingJwtHeader: true,
@@ -44,12 +49,12 @@ export const oauthPlugins = (isActive: (user: { expiresAt: number | null }) => b
     refreshTokenExpiresIn: 30 * DAY,
     // Apps on this network have no certificate. It is only asked about callbacks that are registered for an app.
     allowInsecureRedirectUri: () => true,
-    customIdTokenClaims: ({ user, scopes }) => claimsFor(user as unknown as User, scopes),
+    customIdTokenClaims: ({ user, scopes }) => claimsFor(user as unknown as User, scopes, usernameFor),
     customUserInfoClaims: ({ user, scopes }) => {
       if (!isActive({ expiresAt: (user as unknown as User).endsAt })) {
         throw new APIError("UNAUTHORIZED", { error: "invalid_token", error_description: "this person's access has ended" });
       }
-      return claimsFor(user as unknown as User, scopes);
+      return claimsFor(user as unknown as User, scopes, usernameFor);
     },
     // Each time an app gets tokens, before its code or refresh token is used up.
     customTokenResponseFields: ({ user }) => {

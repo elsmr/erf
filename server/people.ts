@@ -31,7 +31,7 @@ import {
   Refused,
   textOf,
 } from "./codes.ts";
-import { oauthPlugins, provider, REFRESH_DAYS } from "./oauth-config.ts";
+import { oauthPlugins, provider, REFRESH_DAYS, roleInApps } from "./oauth-config.ts";
 import {
   type DeviceInfo,
   type Invite,
@@ -124,6 +124,20 @@ function logSome(...details: unknown[]) {
   console.error("Better Auth:", ...details);
 }
 
+// Names that apps heard, and whose they were. As hashes: removed people don't stay readable.
+db.run("create table if not exists erf_app_name (hash text primary key, person text not null)");
+/** Many apps have an account like that themselves. */
+const NOT_IN_APPS = ["admin", "administrator", "root"];
+
+/** Their own name, unless an app may know someone else by it. */
+function usernameFor({ id, username }: { id: string; username: string }) {
+  const isTheirs = (name: string) => {
+    db.query("insert or ignore into erf_app_name values (?, ?)").run(hashOf(name), id);
+    return db.query<{ person: string }, [string]>("select person from erf_app_name where hash = ?").get(hashOf(name))!.person === id;
+  };
+  return [username, `${username}-${id.slice(0, 8)}`].find((name) => !NOT_IN_APPS.includes(name) && isTheirs(name)) ?? id;
+}
+
 const field = (type: "string" | "number", required = false) => ({ type, required, input: false }) as const;
 const auth = betterAuth({
   database: db,
@@ -178,7 +192,7 @@ const auth = betterAuth({
       usernameValidator: () => true,
       usernameNormalization: normalize,
     }),
-    ...oauthPlugins(isActive),
+    ...oauthPlugins(isActive, usernameFor),
   ],
 });
 
@@ -822,12 +836,9 @@ export async function changePerson(id: string, body: Record<string, unknown> | n
   );
   console.log(`${nameOf(by)} ${changed ? "changed" : "removed"} ${describe(person)}${changed ? ` to ${describe(changed)}` : ""}`);
   // Also when their time was over until now, and `endPassed` didn't get to it.
-  if (!changed || !isActive(changed) || !isActive(person)) await endAccess(id);
-  else if (changed.role !== person.role) {
-    endInvite(id);
-    // Given by who they were.
-    endTokens(id);
-  }
+  const isOver = !changed || !isActive(changed) || !isActive(person);
+  // Apps only hear about another role when people sign in again.
+  if (isOver || changed.role !== person.role || roleInApps(changed) !== roleInApps(person)) await endAccess(id);
   if (!changed) db.query("delete from user where id = ?").run(id);
 }
 
@@ -840,7 +851,7 @@ export async function removeAll() {
   for (const { id } of allPeople()) await endAccess(id);
   // For whoever gets the box next: no keys, and no apps that know it.
   db.transaction(() => {
-    for (const table of ["erf_code", "user", "oauthClient", "jwks", "verification"]) db.run(`delete from ${table}`);
+    for (const table of ["erf_code", "erf_app_name", "user", "oauthClient", "jwks", "verification"]) db.run(`delete from ${table}`);
   })();
   fs.rmSync(COPY, { force: true });
   forgetTries();

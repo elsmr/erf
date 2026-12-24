@@ -58,8 +58,8 @@ in
     };
     oauth = {
       enable = lib.mkEnableOption ''
-        signing in to apps with the box, as an OpenID Connect provider. Not with apps on ports of the box's own name: they
-        get to see the cookie for it, if they have something under /auth'';
+        signing in to apps with the box, as an OpenID Connect provider. Not together with apps on ports of the box's own
+        name, which is all of them for now: they would get the cookie for it, if they have something under /auth'';
       address = lib.mkOption {
         type = lib.types.str;
         default = "http://${config.networking.hostName}.local";
@@ -87,6 +87,11 @@ in
       {
         assertion = config.fileSystems ? ${cfg.dataDir};
         message = "erf: ${cfg.dataDir} must be its own filesystem so data stays separate from config";
+      }
+      {
+        # Until apps have names of their own.
+        assertion = !cfg.oauth.enable || !lib.any (app: app.enable) (lib.attrValues cfg.apps);
+        message = "erf: erf.oauth.enable doesn't work together with apps on ports of the box's own name: they could get the cookie for signing in to apps. Remove the apps, or turn it off";
       }
     ];
 
