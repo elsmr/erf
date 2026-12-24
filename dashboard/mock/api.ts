@@ -700,10 +700,11 @@ export function handle(method: string, url: string, referer = "", body: Record<s
           apps: pick(egress.apps, before.egress.apps, standard.egress.apps),
         },
       }
-      const set = (isChanging: boolean) => save({ networks: { ...(states.get(name) ?? state).networks, [id]: { now: chosen, isChanging } } })
-      set(true)
+      const set = (now: AppNetwork, isChanging: boolean) => save({ networks: { ...(states.get(name) ?? state).networks, [id]: { now, isChanging } } })
+      set(chosen, true)
       saveApp(id, { exposure: chosen.ingress.from })
-      setTimeout(set, 3000, false)
+      // By then there can be a newer choice.
+      setTimeout(() => set(networkOf(id, states.get(name) ?? state).now, false), 3000)
     }
     const change = (action === "network" ? body : (body.network ?? {})) as NetworkChange
     const { now: current, standard: catalog } = networkOf(id, state)
