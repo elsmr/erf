@@ -50,7 +50,7 @@ ok "restores that are killed at every step, on this Mac"
 # Its app would be unknown to a new copy of the platform.
 box <<'EOF'
 idle; [ ! -e /etc/nixos/state.json ] || ! jq -e .apps.checkbak /etc/nixos/state.json >/dev/null || {
-  jq 'del(.apps.checkbak)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; git commit -qam "box: drop the app of checks/24"
+  jq 'del(.apps.checkbak, .apps.checkgone)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; git commit -qam "box: drop the app of checks/24"
 }
 EOF
 out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; exit 1; }
@@ -354,7 +354,7 @@ ok "a new recovery code, failing places, old backups"
 
 # The machine is replaced: a new installation knows the places and their sign-ins, nothing else.
 box <<'EOF'
-settle
+settle; cd /etc/nixos
 # With an app that the catalog drops afterwards.
 cp -r /var/lib/erf-src/apps/checkbak /var/lib/erf-src/apps/checkgone; sed -i 's/"port": 9990/"port": 9989/' /var/lib/erf-src/apps/checkgone/app.json; sed -i 's/checkbak/checkgone/; s/9990/9989/g' /var/lib/erf-src/apps/checkgone/compose.yml
 nix flake update erf --flake /etc/nixos 2>/dev/null; jq '.apps.checkgone = { enabled: true, running: false }' state.json > /tmp/state.json; cp /tmp/state.json state.json
