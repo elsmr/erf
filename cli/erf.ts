@@ -562,13 +562,21 @@ async function check(box: string, target: Target, direct: boolean, patience: num
   console.log(`${box}: OK (SSH, dashboard, apps)${direct ? `  http://${target.host}` : ""}`);
 }
 
-/** Where Nix gets a box's inputs from, whatever their version. */
+const RELEASE = /^https:\/\/github\.com\/elsmr\/erf\/releases\/download\/v\d+\.\d+\.\d+\/erf\.tar\.gz$/;
+
+/** Each version has its own address, and a box that updates itself gets there without the fleet. */
+const isRelease = ({ type, url, narHash, lastModified, ...more }: Record<string, unknown>) =>
+  type === "tarball" && typeof url === "string" && RELEASE.test(url) && Object.keys(more).length === 0;
+
+/** Where Nix gets a box's inputs from, whatever their version. Without releases of erf: those are always right. */
 const sourcesOf = (tree: string): string[] => {
   const { ok, out } = run("git", ["-C", FLEET, "show", `${tree}:flake.lock`], { stdio: ["ignore", "pipe", "ignore"] });
-  const { nodes } = (ok ? JSON.parse(out) : { nodes: {} }) as { nodes: Record<string, { locked?: object }> };
+  const { nodes } = (ok ? JSON.parse(out) : { nodes: {} }) as { nodes: Record<string, { locked?: object; info?: object }> };
+  // Nix puts "info" over "locked".
+  const inputs = Object.values(nodes).flatMap(({ locked, info }) => (locked ? [{ ...locked, ...info }] : []));
   return [
     git(FLEET, "ls-tree", "--format=%(objectname)", tree, "flake.nix"),
-    ...Object.values(nodes).flatMap(({ locked }) => (locked ? [JSON.stringify({ ...locked, rev: 0, revCount: 0, narHash: 0, lastModified: 0 })] : [])),
+    ...inputs.filter((input) => !isRelease(input)).map((input) => JSON.stringify({ ...input, rev: 0, revCount: 0, narHash: 0, lastModified: 0 })),
   ];
 };
 

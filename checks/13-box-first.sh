@@ -41,6 +41,8 @@ in_fleet() { git -C "$ERF_FLEET" "$@"; }
 box_commit() { on_box add -Af && on_box commit -qm "${1:-on the box}"; }
 # lock <rev> [source]
 lock() { printf '{"nodes":{"erf":{"locked":{%s,"rev":"%s"}},"root":{}}}\n' "${2:-\"type\":\"github\",\"repo\":\"erf\"}" "$1"; }
+# As Nix writes it: released <url> [more in locked] [more beside it]
+released() { printf '{"nodes":{"erf":{"locked":{"lastModified":1,"narHash":"sha256-x","type":"tarball","url":"%s"%s}%s},"root":{}}}\n' "$1" "${2:-}" "${3:-}"; }
 # Makes a box and a fleet that are in step.
 fresh() {
   rm -rf "$work/box" "$work/fleet" "$HOME/ran" "$HOME/build-fails"
@@ -157,6 +159,38 @@ t_the_box_does_not_choose_what_is_fetched_here() {
   ! erf deploy || no "fetches a new input for the box"
   cp "$BOX/etc/nixos/flake.nix" "$dir"; in_fleet commit -qam "it is right"
   erf deploy || no "refuses what the admin has looked at"
+}
+t_a_box_that_updated_itself_is_pulled() {
+  for version in 0.4.1 0.4.2 1.10.0; do
+    released "https://github.com/elsmr/erf/releases/download/v$version/erf.tar.gz" > "$BOX/etc/nixos/flake.lock"; box_commit
+    erf pull || no "refuses $version"
+    cmp -s "$dir/flake.lock" "$BOX/etc/nixos/flake.lock" || no "the fleet does not have $version"
+  done
+  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  grep -q v1.10.0 "$BOX/etc/nixos/flake.lock" || no "deploy changed the version"
+}
+t_only_releases_of_erf_are_trusted() {
+  local releases=https://github.com/elsmr/erf/releases/download good
+  good=$releases/v0.4.2/erf.tar.gz
+  released "$releases/v0.4.1/erf.tar.gz" > "$BOX/etc/nixos/flake.lock"; box_commit; erf pull || no "refuses a release"
+  refuses() {
+    echo "$1" > "$BOX/etc/nixos/flake.lock"; box_commit
+    ! erf pull || no "takes $1"
+    grep -q "changed where its software comes from" "$work/out" || no "stops for another reason at $1"
+    on_box reset -q --hard HEAD^
+  }
+  for url in https://github.com/{other/erf,elsmr/other,elsmr/erf/../../other/erf,Elsmr/erf}/releases/download/v0.4.2/erf.tar.gz \
+    "$releases"/v0.4.2/{other.tar.gz,erf.tar.gz.zip,erf-tar.gz,x/erf.tar.gz,erf.tar.gz\?x=1,erf.tar.gz#x,erf.tar.gz\\n} \
+    "$releases"/{0.4.2,v0.4,v0.4.2.1,v0.4.2-rc1,v0..2,v,v../v0.4.2,v0.4.%32,latest}/erf.tar.gz \
+    http://github.com/elsmr/erf/releases/download/v0.4.2/erf.tar.gz {https://github.com.example.org,https://x@github.com,https://githubxcom,file://}/elsmr/erf/releases/download/v0.4.2/erf.tar.gz \
+    "https://example.org/?$good" " $good"; do
+    refuses "$(released "$url")"
+  done
+  refuses "$(released "$good" ',"dir":"x"')"
+  refuses "$(released "$good" ',"type":"git"')"
+  # Nix takes what is in "info" over what is in "locked".
+  refuses "$(released "$good" '' ',"info":{"url":"file:///private/x.tar.gz"}')"
+  refuses "$(released "$releases/v0.4.1/erf.tar.gz" '' ',"info":{"url":"file:///private/x.tar.gz"}')"
 }
 t_links_do_not_lead_out() {
   echo precious > "$HOME/file"; ln -s "$HOME/file" "$BOX/etc/nixos/.pulled"; box_commit
