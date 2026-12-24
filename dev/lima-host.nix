@@ -1,9 +1,5 @@
-{ erf, ... }:
 {
-  imports = [
-    erf.nixosModules.lima
-    "${erf}/dev/test-registry.nix"
-  ];
+  imports = [ ./test-registry.nix ];
 
   networking.hostName = "erf";
   erf.admin.authorizedKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFTfrmoPUlu9P8I5vviYOO3zHn4oYn3CCgXWgHePILI6 erf-admin" ];

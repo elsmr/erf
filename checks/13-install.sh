@@ -75,7 +75,8 @@ add() { edit "s|^  system.stateVersion|  $1\n\$&|"; }
 # The platform comes from a private repo that the box cannot read: only what the install copied can satisfy this lock file,
 # which names a commit that does not exist. A new one every time: Nix remembers what it saw in a commit.
 erf new --apps jackett,skoop
-edit 's/x86_64-linux/aarch64-linux/; $_ = "" if /intel/'
+# For what this script adds to it.
+edit 's/^\{$/{ lib, ... }:\n{\n  imports = [ ];/'
 mkdir "$work/erf"
 git -C "$repo" ls-files -z | (cd "$repo" && while IFS= read -r -d '' file; do [ ! -e "$file" ] || printf '%s\0' "$file"; done) |
   rsync -a --from0 --files-from=- "$repo/" "$work/erf/"
@@ -313,7 +314,7 @@ erf pull $at > /dev/null
 ! [ -e "$box/note.txt" ] || fail "pull keeps a file the box removed"
 in_step
 # A box from before this was written down: from its install on, so changes next to earlier ones would count as a conflict.
-git -C "$ERF_FLEET" rm -q "$box/.pulled"; edit 's/^\{ erf/# mine\n$&/'; git -C "$ERF_FLEET" commit -qam "as it was before"
+git -C "$ERF_FLEET" rm -q "$box/.pulled"; edit 's/^\{ lib/# mine\n$&/'; git -C "$ERF_FLEET" commit -qam "as it was before"
 erf pull $at > /dev/null
 in_step; grep -q "^# mine" "$box/host.nix" || fail "pull lost the admin's change"
 edit 's|= "fleet"|= "raced"|'; erf deploy $at > /dev/null 2>&1

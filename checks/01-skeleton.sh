@@ -5,6 +5,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
 sync_source
+# Lima is no machine that erf installs on, so it needs a flake of its own; the others have the one of a real box.
+flake_dir=$([[ $target != lima:* ]] || echo '?dir=dev')
 # Mounted at its path on the Mac; only Lima has it.
 mount=$([[ $target != lima:* ]] || dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")
 
@@ -19,12 +21,12 @@ if [ -e /dev/vdb ] && ! blkid -t TYPE=btrfs /dev/vdb >/dev/null; then
 fi
 
 if [ ! -d /etc/nixos/.git ]; then
-  mkdir -p /etc/nixos; cp /var/lib/erf-src/templates/box/{flake.nix,state.json} /etc/nixos/
-  sed -i 's|github:elsmr/erf|path:/var/lib/erf-src|' /etc/nixos/flake.nix
+  mkdir -p /etc/nixos; cp /var/lib/erf-src/templates/box/state.json /etc/nixos/
   git init -q && git add -A && git commit -qm 'box: bootstrap'
 fi
 
-cp /var/lib/erf-src/$host_config /etc/nixos/host.nix
+sed 's|github:elsmr/erf|path:/var/lib/erf-src$flake_dir|' /var/lib/erf-src/templates/box/flake.nix > /etc/nixos/flake.nix
+cp /var/lib/erf-src/$host_config /etc/nixos/host.nix; cp /var/lib/erf-src/dev/test-registry.nix /etc/nixos/
 cd /etc/nixos
 nix flake update erf 2>&1 | tail -n 2
 git add -A && { git diff --cached --quiet || git commit -qm 'box: update erf'; }

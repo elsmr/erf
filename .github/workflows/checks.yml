@@ -39,4 +39,4 @@ jobs:
       - run: pnpm exec tsc -b && pnpm lint
         working-directory: dashboard
       - run: for check in checks/*.ts; do echo "$check"; bun "$check"; done
-      - run: nix flake check --no-build
+      - run: nix flake check --no-build && nix flake check --no-build ./dev

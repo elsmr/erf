@@ -162,6 +162,6 @@ done
 echo "ok: a router's DNS has $name.internal as $v4 and $v6"
 EOF
 
-[ "$(box <<<'nix eval --json /var/lib/erf-src#nixosConfigurations.example.config.services.openssh.authorizedKeysFiles')" = '["/etc/ssh/authorized_keys.d/%u"]' ] || fail "sshd takes keys that are not from host.nix"
-box >/dev/null <<<'nix eval --raw /var/lib/erf-src#nixosConfigurations.example.config.system.build.toplevel.drvPath' || fail "the x86 example does not evaluate"
+[ "$(box <<<'nix eval --json "/var/lib/erf-src?dir=dev#nixosConfigurations.example.config.services.openssh.authorizedKeysFiles"')" = '["/etc/ssh/authorized_keys.d/%u"]' ] || fail "sshd takes keys that are not from host.nix"
+box >/dev/null <<<'nix eval --raw "/var/lib/erf-src?dir=dev#nixosConfigurations.example.config.system.build.toplevel.drvPath"' || fail "the x86 example does not evaluate"
 echo PASS

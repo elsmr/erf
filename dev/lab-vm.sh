@@ -16,7 +16,7 @@ case $command in
   create)
     lab test ! -e "/var/lib/erf-test/$name.port" || { echo "$name exists; destroy it first" >&2; exit 1; }
     # The image only has to have the right disk layout: checks/01 brings everything else up to date.
-    key=$(cat "$repo/modules/disk.nix" "$repo/dev/test-vm.nix" "$repo/flake.lock" | shasum | cut -c1-12)
+    key=$(cat "$repo/modules/disk.nix" "$repo/modules/machine.nix" "$repo/dev/test-vm.nix" "$repo/flake.lock" | shasum | cut -c1-12)
     if ! lab test -e "/var/lib/erf-test/.base-$key"; then
       echo "building the image $key on lab"
       source_tar | lab bash -c "$unpack" "/var/tmp/erf-test-src-$key"
@@ -34,7 +34,7 @@ exec 9> /run/erf-test.lock; flock 9
 if [ ! -e $base ]; then
   # root builds without the daemon, so inside this unit.
   systemd-run -q --collect --wait --pipe -p CPUWeight=20 -p IOWeight=20 -p Nice=19 \
-    /run/current-system/sw/bin/nix build --out-link $base "path:$src#nixosConfigurations.testvm.config.system.build.testVm" </dev/null
+    /run/current-system/sw/bin/nix build --out-link $base "path:$src?dir=dev#nixosConfigurations.testvm.config.system.build.testVm" </dev/null
 fi
 rm -rf $src
 

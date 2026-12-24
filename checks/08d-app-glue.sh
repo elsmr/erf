@@ -16,7 +16,7 @@ expect() {
   rm -rf $src/erf; cp -r /var/lib/erf-src $src/erf
   sed -i "${3:-}" $src/erf/apps/jackett/default.nix
   echo "{\"version\":1,\"apps\":$2}" > $src/erf/templates/box/state.json
-  out=$(nix eval --raw "path:$src/erf#nixosConfigurations.example.config.system.build.toplevel.drvPath" 2>&1) && out="$out ok"
+  out=$(nix eval --raw "path:$src/erf?dir=dev#nixosConfigurations.example.config.system.build.toplevel.drvPath" 2>&1) && out="$out ok"
   grep -qF -- "$1" <<<"$out" || { echo "FAIL: expected \"$1\" for $2 ${3:-}"; tail -n 5 <<<"$out"; exit 1; }
 }
 on='{"jackett":{"enabled":true}}'
@@ -43,9 +43,8 @@ expect "is not of type" "$(egress '{"lan":{"mode":"listed","devices":[{"id":"0.0
 expect "is not of type" "$(egress '{"apps":["gone"]}')"
 expect "is not of type" '{"jackett":{"enabled":true,"ingress":{"from":"public"}}}'
 
-nix eval --json path:/var/lib/erf-src#nixosConfigurations.example.config.system.extraDependencies --apply "map toString" > $src/deps
-lima=$(nix eval --raw --impure --expr '(builtins.getFlake "path:/var/lib/erf-src").inputs.nixos-lima.outPath')
-! grep -qF "$lima" $src/deps || { echo "FAIL: nixos-lima source on real boxes"; exit 1; }
+inputs=$(nix eval --json --impure --expr 'builtins.attrNames (builtins.getFlake "path:/var/lib/erf-src").inputs')
+[ "$inputs" = '["disko","nixpkgs"]' ] || { echo "FAIL: every box gets $inputs"; exit 1; }
 echo "ok: the catalog"
 EOF
 

@@ -72,7 +72,11 @@ jobs:
         run: |
           file=tarball+file://$PWD/out/erf.tar.gz
           narHash=$(nix flake prefetch --json "$file" | jq -r .hash)
-          box="$file?narHash=$narHash#nixosConfigurations.example"
+          mkdir box
+          cp templates/box/{host.nix,state.json} box
+          sed "s|github:elsmr/erf|$file?narHash=$narHash|" templates/box/flake.nix > box/flake.nix
+          sed -i '/authorizedKeys/s/\[ \]/[ "ssh-ed25519 AAAA example" ]/; s/^  system.stateVersion/  nixpkgs.hostPlatform = "x86_64-linux";\n&/' box/host.nix
+          box="path:$PWD/box#nixosConfigurations.box"
           kernel=$(nix eval --raw "$box.config.boot.kernelPackages.kernel.outPath")
           system=$(nix eval --raw "$box.config.system.build.toplevel.drvPath")
           if nix-store --query --requisites "$system" | grep -E '^/nix/store/[^-]+-(erf-dashboard|erf-server)-'; then
