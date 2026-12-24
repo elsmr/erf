@@ -1,5 +1,5 @@
 // An app that signs people in with the box, over plain http, and what someone could try with it. 33-oauth.sh starts the
-// server; `dir` is its directory. Each step is one line on what holds.
+// server; `dir` is its directory. Each step is one line on what holds. Not .ts: CI runs those by themselves.
 import { Database } from "bun:sqlite";
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 
