@@ -642,6 +642,8 @@ export type BackupTrouble =
   | "app-stuck"
   | "sign-in-missing"
   | "sign-in-refused"
+  /** Kept for another address than the place has now. */
+  | "sign-in-elsewhere"
   | "unreachable"
   | "unplugged"
   | "disk-broken"

@@ -6,7 +6,7 @@
 // generated passwords if they are tagged `secrets`.
 
 import * as fs from "node:fs";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -123,6 +123,35 @@ function needSpace(bytes: number, what: string) {
   if (bavail * bsize < bytes + SPARE) throw new Problem("box-full", `the box is too full to ${what}`);
 }
 
+// --- sign-ins ---
+
+/** Next to a sign-in that came through the dashboard: the only address it is for. */
+type GivenFor = { repository: string; hash: string };
+const givenFor = (secretFile: string) => `${secretFile}.for`;
+const hashOf = (secret: string) => createHash("sha256").update(secret.trim()).digest("hex");
+
+/**
+ * Whoever broke into the dashboard can choose any address, and would get the password that is kept here. Letter for letter:
+ * asking once too often is better than guessing what is the same server. Without a note about it, someone with root put the
+ * sign-in there, for the address in host.nix.
+ */
+function isFor({ repository, chosen }: Address, secretFile: string) {
+  const note = givenFor(secretFile);
+  const given = fs.existsSync(note) ? readJson<GivenFor>(note) : null;
+  return given?.hash === hashOf(readSecret(secretFile)) ? given.repository === repository : !chosen;
+}
+
+/** For each place its own: trusting another computer for one says nothing about the others. A new one starts with all. */
+function hostsOf(name: string) {
+  const hosts = `${KNOWN_HOSTS}-${name}`;
+  if (!fs.existsSync(hosts)) {
+    const all = fs.readdirSync(STATE).filter((file) => /^known_hosts(-|$)/.test(file));
+    const lines = all.flatMap((file) => fs.readFileSync(join(STATE, file), "utf8").split("\n").filter(Boolean));
+    fs.writeFileSync(hosts, [...new Set(lines)].map((line) => `${line}\n`).join(""), { mode: 0o600 });
+  }
+  return hosts;
+}
+
 // --- restic ---
 
 const TOO_LONG = -1;
@@ -130,10 +159,14 @@ type Result = { code: number; out: string; log: string };
 
 /** `at`: another place than the one in use under this name. */
 type Options = { cwd?: string; code?: string; timeout?: number; at?: Address };
-type Address = Pick<Place, "repository" | "kind" | "secretFile"> & { knownHosts?: string };
+type Address = Pick<Place, "repository" | "kind" | "secretFile" | "chosen"> & { knownHosts?: string };
 
 async function attempt(name: string, args: string[], options: Options = {}): Promise<Result> {
-  const { repository, kind, secretFile, knownHosts = KNOWN_HOSTS }: Address = options.at ?? readConf().places[name]!;
+  const address: Address = options.at ?? readConf().places[name]!;
+  const { repository, kind, secretFile, knownHosts = hostsOf(name) } = address;
+  if (secretFile && !isFor(address, secretFile)) {
+    throw new Problem("sign-in-elsewhere", "the sign-in was not given for this address; fill it in again", repository);
+  }
   const code = options.code ?? (fs.existsSync(CODE) ? readSecret(CODE) : "unknown");
   const [keyId, ...key] = kind === "s3" ? readSecret(secretFile!).split(":") : [];
   const env = {
@@ -466,15 +499,21 @@ async function savePlace({ name, setting, secret, trustNewHost }: SetupRequest, 
   const newSecret = `${SECRETS}/.${basename(secretFile)}.new`;
   // Nobody new is trusted unless signing in there works.
   const newHosts = `${KNOWN_HOSTS}.new`;
+  // Before it learns about another computer here.
+  for (const other of Object.keys(places)) hostsOf(other);
+  const hosts = hostsOf(name);
   let fingerprint: string | null = null;
   try {
-    if (secret !== undefined) writeSecret(newSecret, secret);
+    if (secret !== undefined && place) {
+      writeSecret(givenFor(newSecret), JSON.stringify({ repository: place.repository, hash: hashOf(secret) } satisfies GivenFor));
+      writeSecret(newSecret, secret);
+    }
     if (place) {
       const [, address, port] = /^sftp:\/\/[^@]+@([^:/]+):(\d+)/.exec(place.repository) ?? [];
       const host = port === "22" ? address : `[${address}]:${port}`;
       fs.rmSync(newHosts, { force: true });
-      if (fs.existsSync(KNOWN_HOSTS)) fs.copyFileSync(KNOWN_HOSTS, newHosts);
-      if (trustNewHost && address && fs.existsSync(newHosts)) await exec("ssh-keygen", ["-R", host!, "-f", newHosts]);
+      fs.copyFileSync(hosts, newHosts);
+      if (trustNewHost && address) await exec("ssh-keygen", ["-R", host!, "-f", newHosts]);
       const tried = await attempt(name, PROBE, {
         at: { ...place, secretFile: secret === undefined ? secretFile : newSecret, knownHosts: newHosts },
         // restic keeps trying S3, also when it says no; someone is waiting for the answer.
@@ -484,22 +523,25 @@ async function savePlace({ name, setting, secret, trustNewHost }: SetupRequest, 
       const works = tried.code === 0 || tried.code === 10 || (tried.code === 12 && !fs.existsSync(CODE));
       if (!works) throw new Problem(...explain(tried), tried.log);
       if (address) {
-        fs.renameSync(newHosts, KNOWN_HOSTS);
-        const { stdout } = await exec("ssh-keygen", ["-l", "-F", host!, "-f", KNOWN_HOSTS]);
+        const { stdout } = await exec("ssh-keygen", ["-l", "-F", host!, "-f", newHosts]);
         fingerprint = FINGERPRINT.exec(stdout)?.[0] ?? null;
       }
     }
     saving(fingerprint);
-    const before = fs.existsSync(secretFile) ? readSecret(secretFile) : null;
-    if (secret !== undefined) fs.renameSync(newSecret, secretFile);
+    // In this order: cut off in between, neither sign-in goes where the other one belongs.
+    const changes = [[givenFor(newSecret), givenFor(secretFile)], [newSecret, secretFile], [newHosts, hosts]] as const;
+    const before = changes.map(([, file]) => [file, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null] as const);
+    for (const [from, to] of changes) if (fs.existsSync(from)) fs.renameSync(from, to);
     const failure = setting && (await apply(`${PLACE}${name}`, { place: setting }));
     if (failure) {
-      if (before === null) fs.rmSync(secretFile, { force: true });
-      else writeSecret(secretFile, `${before}\n`);
+      for (const [file, text] of before) {
+        if (text === null) fs.rmSync(file, { force: true });
+        else writeSecret(file, text);
+      }
       throw new Problem("unknown", failure);
     }
   } finally {
-    for (const file of [newSecret, newHosts, `${newHosts}.old`]) fs.rmSync(file, { force: true });
+    for (const file of [newSecret, givenFor(newSecret), newHosts, `${newHosts}.old`]) fs.rmSync(file, { force: true });
   }
   await exec("systemctl", ["start", "--no-block", "erf-backup-config.service", "erf-backup.service"]);
   return fingerprint;
@@ -508,7 +550,7 @@ async function savePlace({ name, setting, secret, trustNewHost }: SetupRequest, 
 /** null for a disk, which only has to be there: it gets mounted once it is in the configuration. */
 async function placeToTry(setting: PlaceSetting | null, current: Place | null, secretFile: string): Promise<Address | null> {
   if (setting && "repository" in setting) {
-    return { repository: setting.repository, kind: setting.repository.startsWith("s3:") ? "s3" : "ssh", secretFile };
+    return { repository: setting.repository, kind: setting.repository.startsWith("s3:") ? "s3" : "ssh", secretFile, chosen: true };
   }
   if (setting && "disk" in setting) {
     // Or it could be the box's own disk, which breaks together with the box.
@@ -526,7 +568,7 @@ async function removePlace(name: string) {
   const { hasPreset, secretFile, repository } = places[name]!;
   const failure = await apply(`${PLACE}${name}`, { place: hasPreset ? { removed: true } : null });
   if (failure) throw new Problem("unknown", failure);
-  if (secretFile) fs.rmSync(secretFile, { force: true });
+  for (const file of secretFile ? [secretFile, givenFor(secretFile)] : []) fs.rmSync(file, { force: true });
   // Whoever adds it again later may have emptied it.
   if (fs.existsSync(KNOWN)) write(KNOWN, readJson<string[]>(KNOWN).filter((known) => known !== repository));
   return null;

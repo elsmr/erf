@@ -503,6 +503,7 @@ export const en = {
   "trouble.app-stuck": "The app didn’t stop or start for its backup.",
   "trouble.sign-in-missing": "The sign-in is missing.",
   "trouble.sign-in-refused": "The sign-in doesn’t work. Is the password right, or was it changed?",
+  "trouble.sign-in-elsewhere": "The sign-in was not given for this address. If the address is right, fill in the sign-in again.",
   "trouble.unreachable": "It can’t be reached. Is the address right, and does the internet work?",
   "trouble.unplugged": "The disk is not plugged in.",
   "trouble.disk-broken": "The disk can’t be read or written. It may be broken.",

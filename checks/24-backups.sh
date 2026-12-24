@@ -260,6 +260,45 @@ settle; backed_up; up
 is '.apps.jackett.backups | any(.place == "extra")'
 ! grep -rqF letmein /var/lib/erf/apply /var/lib/erf/backup /etc/nixos/state.json || fail "the password is where it does not belong"
 ! journalctl -b --no-pager -u "erf-*" | grep -qF letmein || fail "the password is in the logs"
+# What is kept goes nowhere else, also not when someone in the dashboard's process writes the requests.
+cat > /tmp/sshd <<SSHD
+Port 2222
+HostKey /tmp/hostkey
+UsePAM yes
+PasswordAuthentication yes
+Subsystem sftp internal-sftp
+PidFile none
+SSHD
+# Another computer, as far as ssh can tell.
+other_sshd() { systemctl stop check-sshd 2>/dev/null || true; rm -f /tmp/hostkey*; ssh-keygen -q -t ed25519 -N "" -f /tmp/hostkey; systemd-run -q --collect --unit=check-sshd "$(systemctl cat sshd | grep -oE '/nix/store/[^ ]*/bin/sshd' | head -n 1)" -D -f /tmp/sshd; sleep 1; }
+tried() { journalctl --sync; journalctl -b --no-pager -o cat -u check-sshd | grep -cE "^(Accepted|Failed) " || true; }
+# ask <request>: to root, past the checks of the dashboard
+ask() { runuser -u erf -- bash -c 'f=/run/erf/backup-setup/check; cat > $f.tmp; mv $f.tmp $f.json' <<< "$1"; sleep 2; done_setup; settle; }
+# go_to <address>: to erf-apply, which only changes the configuration
+go_to() { runuser -u erf -- bash -c 'f=/run/erf/requests/check; cat > $f.tmp; mv $f.tmp $f.json' <<< "{\"app\":\"backup:extra\",\"place\":{\"repository\":\"$1\"}}"; sleep 1; settle; systemctl start erf-backup-config; }
+other_sshd; before=$(tried)
+for to in {sftp://vault@LOCALHOST:22,sftp://vault@127.0.0.1:2222,sftp://ann@127.0.0.1:22}/extra/box sftp://vault@127.0.0.1:22/evil s3:http://127.0.0.1:9024/box; do
+  ask "{\"name\":\"extra\",\"setting\":{\"repository\":\"$to\"}}"
+  is '.setup.state == "failed" and .setup.warning.code == "sign-in-elsewhere"'
+done
+ask '{"name":"offsite","setting":{"repository":"sftp://vault@127.0.0.1:2222/backups"}}'
+is '.setup.state == "failed" and .setup.warning.code == "sign-in-elsewhere" and .places.offsite.preset'
+go_to sftp://vault@127.0.0.1:2222/extra/box
+is '.places.extra.warning.code == "sign-in-elsewhere" and .places.offsite.warning == null'
+[ "$(tried)" = "$before" ] || fail "sent the password that is kept to another server"
+go_to sftp://vault@127.0.0.1:22/extra/box; is '.places.extra.warning == null'
+there='{"kind":"ssh","host":"127.0.0.1","port":2222,"user":"vault","path":"extra/box"}'
+[ "$(post backups/places/extra/save "{\"place\":$there}")" = 400 ] || fail "does not ask for the password of another address"
+save "{\"place\":$there,\"secret\":\"letmein\"}"; settle; is '.setup.state == "done" and .places.extra.warning == null'
+[ "$(tried)" -gt "$before" ] || fail "control: does not see who signs in there"
+# Nor to another computer at the same address, when it is trusted for another place.
+other_sshd
+ask '{"name":"decoy","setting":{"repository":"sftp://vault@127.0.0.1:2222/decoy"},"secret":"letmein\n","trustNewHost":true}'
+is '.setup.state == "done" and .places.decoy.warning == null and .places.extra.warning.code == "other-host"'
+save '{"secret":"letmein","trustNewHost":true}'; settle; is '.setup.state == "done" and .places.extra.warning == null'
+[ "$(post backups/places/decoy/remove '{"understood":true}')" = 202 ]; sleep 2; done_setup; settle
+save "{\"place\":$place,\"secret\":\"letmein\"}"; settle; is '.setup.state == "done" and .places.extra.warning == null'
+systemctl stop check-sshd; rm /tmp/sshd /tmp/hostkey*
 [ "$(post backups/places/extra/remove '{}')" = 409 ] || fail "removed without asking"
 [ "$(post backups/places/extra/remove '{"understood":true}')" = 202 ]; sleep 2; done_setup; settle
 is '.setup.state == "done" and .places.extra == null'

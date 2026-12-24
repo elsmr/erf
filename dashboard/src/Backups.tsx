@@ -230,7 +230,7 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
             text={warning && t(troubleOf(warning))}
             action={
               warning &&
-              ["sign-in-missing", "sign-in-refused", "other-host"].includes(warning.code) && (
+              ["sign-in-missing", "sign-in-refused", "sign-in-elsewhere", "other-host"].includes(warning.code) && (
                 <a href={links.backupPlace(name)}>{t("backup.signIn")}</a>
               )
             }
