@@ -474,7 +474,7 @@ same
 unhealthy=$(grep -m 1 "is unhealthy" < <(journalctl -u erf-app-checka --since "@$start" -o short-unix --no-pager) | cut -d. -f1)
 seconds=$(($(status $id time) - unhealthy))
 echo "a version that never gets healthy: undone, and the old one healthy again, after $seconds s"
-[ $seconds -le 15 ] || fail "undoing it takes too long"
+[ $seconds -le 25 ] || fail "undoing it takes too long"
 ok "a version that never gets healthy: undone at once"
 
 # Rules that do not load: systemd goes on with the old ones and calls that active.

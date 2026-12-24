@@ -200,7 +200,7 @@ await stuck failed
 grep -q "switch the box off and on again" <<<"$(status stuck reason)" || fail "wrong reason: $(status stuck reason)"
 # This change broke the dashboard itself, so ask a second one from the previous system.
 read -r bun flag api _ site < <(sed -n "s/^ExecStart=//p" $system/etc/systemd/system/erf-dashboard.service)
-systemd-run -q --collect --unit erf-check-dashboard --uid erf -p RuntimeDirectory=erf-check -p StateDirectory=erf/check $bun $flag $api 8099 $site
+systemd-run -q --collect --unit erf-check-dashboard --uid erf -p RuntimeDirectory=erf-check -p StateDirectory=erf/check -p CacheDirectory=erf-check $bun $flag $api 8099 $site
 stuck() { curl -s --retry 5 --retry-all-errors --unix-socket /run/erf-check/admin.sock localhost/api/apps | jq .stuck; }
 [ "$(stuck)" = true ] || fail "the dashboard does not say that the box is stuck"
 [ -e /var/lib/erf/inflight.json ] || fail "gave up on the rollback"

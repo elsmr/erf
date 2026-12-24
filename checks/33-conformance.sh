@@ -16,7 +16,7 @@ work=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 cp -R "$repo/server" "$work/server"
 perl -pi -e "s#\"/etc/erf/#\"$dir/etc/#; s#\"/run/#\"$dir/run/#; s#\"/var/lib/erf/#\"$dir/lib/#" "$work"/server/*.ts
 bun build "$work/server/api.ts" --target=bun --outfile="$work/server/api.js" >/dev/null; rm -r "$work/server/node_modules"
-mkdir -p "$work"/{etc,run/erf/requests,run/erf-dashboard,state,lib/apply}; cp -R "$repo/dashboard/dist" "$work/site"
+mkdir -p "$work"/{etc,run/erf/requests,run/erf-dashboard,state,cache,lib/apply}; cp -R "$repo/dashboard/dist" "$work/site"
 echo '{ "version": 1, "hostName": "box", "names": ["box.test"], "apps": {}, "oauth": { "address": "https://box.test:9443" } }' > "$work/etc/apps.json"
 # The server itself knows nothing of this: whatever is in front of it will do the encryption.
 echo 'const { serve } = Bun; const read = (name: string) => Bun.file(`${import.meta.dir}/${name}`);
@@ -45,7 +45,7 @@ rule=(nixos-fw -i podman+ -p tcp --dport 9443 -j nixos-fw-accept)
 iptables -w -C "${rule[@]}" 2>/dev/null || iptables -w -I "${rule[@]}"
 systemctl stop erf-33 2>/dev/null || true
 # It has to reach the suite, which made up its own certificate too.
-systemd-run -q --collect --unit erf-33 -p WorkingDirectory=/ -E STATE_DIRECTORY=$dir/state -E RUNTIME_DIRECTORY=$dir/run/erf-dashboard -E NODE_TLS_REJECT_UNAUTHORIZED=0 \
+systemd-run -q --collect --unit erf-33 -p WorkingDirectory=/ -E STATE_DIRECTORY=$dir/state -E CACHE_DIRECTORY=$dir/cache -E RUNTIME_DIRECTORY=$dir/run/erf-dashboard -E NODE_TLS_REJECT_UNAUTHORIZED=0 \
   $bun --no-install --preload $dir/tls.ts $dir/server/api.js 9443 $dir/site
 box() { curl -sk --resolve box.test:9443:127.0.0.1 "$@"; }
 box --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null https://box.test:9443/api/session
