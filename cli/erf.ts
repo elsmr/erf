@@ -572,16 +572,43 @@ const isRelease = ({ type, url, narHash, lastModified, ...more }: Locked) =>
   type === "tarball" && typeof url === "string" && RELEASE.test(url) && Object.keys(more).length === 0;
 
 /**
+ * Has git write a tree to a directory, for what looks at it there. Nix reads files on this computer, and git can make others
+ * of a box's tree than it shows: names that are one file on a Mac, a name that is there twice, another encoding.
+ */
+function writtenOut<T>(tree: string, look: (dir: string) => T): T {
+  const scratch = join(git(FLEET, "rev-parse", "--absolute-git-dir"), "erf-scratch");
+  const dir = join(scratch, "files");
+  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    must("git", ["-C", FLEET, `--work-tree=${dir}`, "read-tree", "--reset", "-u", tree], { env: { ...ENV, GIT_INDEX_FILE: join(scratch, "index") } });
+    return look(dir);
+  } finally {
+    fs.rmSync(scratch, { recursive: true });
+  }
+}
+
+/** What of these is not a file of its own there. */
+const clashesIn = (dir: string, files: string[]) => {
+  const there = new Set(fs.readdirSync(dir, { recursive: true }) as string[]);
+  return [
+    ...files.filter((file, at) => !there.has(file) || files.indexOf(file) !== at),
+    // Ours, and in the box's place it would say what the box is trusted with.
+    ...(fs.existsSync(join(dir, PULLED)) ? [PULLED] : []),
+  ];
+};
+
+/**
  * Where Nix gets a box's inputs from, whatever their version. Without releases of erf: those are always right. What isn't
  * known here is in it as well, as Nix may know it: it puts a node's "info" over its "locked".
  */
-const sourcesOf = (tree: string): string[] => {
-  const { ok, out } = run("git", ["-C", FLEET, "show", `${tree}:flake.lock`], { stdio: ["ignore", "pipe", "ignore"] });
-  const { nodes, root, version, ...more } = (ok ? JSON.parse(out) : { nodes: {} }) as Lock;
+const sourcesIn = (dir: string): string[] => {
+  const read = (file: string) => (fs.existsSync(join(dir, file)) ? fs.readFileSync(join(dir, file), "utf8") : null);
+  const { nodes, root, version, ...more } = JSON.parse(read("flake.lock") ?? '{ "nodes": {} }') as Lock;
+  const directories = ["", ...(fs.readdirSync(dir, { recursive: true }) as string[])].filter((path) => fs.statSync(join(dir, path)).isDirectory());
   return [
-    git(FLEET, "ls-tree", "--format=%(objectname)", tree, "flake.nix"),
-    // Can have git write other text here than what is checked.
-    ...entriesOf(tree).filter((entry) => /[\t/]\.gitattributes$/i.test(entry)),
+    JSON.stringify(["flake.nix", read("flake.nix")]),
+    ...directories.map((path) => join(path, ".gitattributes")).flatMap((file) => (read(file) === null ? [] : [JSON.stringify([file, read(file)])])),
     JSON.stringify(more),
     ...Object.values(nodes)
       .filter((node) => Object.keys(node).some((key) => key !== "inputs"))
@@ -589,15 +616,6 @@ const sourcesOf = (tree: string): string[] => {
       .filter(({ locked, more }) => !isRelease(locked) || Object.keys(more).length > 0)
       .map(({ locked, more }) => JSON.stringify([{ ...locked, rev: 0, revCount: 0, narHash: 0, lastModified: 0 }, more])),
   ];
-};
-
-const entriesOf = (tree: string) => git(FLEET, "ls-tree", "-rz", tree).split("\0").filter(Boolean);
-
-/** Names that could be the same file on a Mac, or that only look like another. */
-const oddNames = (files: string[]) => {
-  const paths = [...new Set(files.flatMap((file) => file.split("/").map((_, end, parts) => parts.slice(0, end + 1).join("/"))))];
-  const spellings = Map.groupBy(paths, (path) => path.toLowerCase());
-  return paths.filter((path) => !/^[ -~]+$/.test(path) || spellings.get(path.toLowerCase())!.length > 1);
 };
 
 /**
@@ -609,7 +627,7 @@ function pull(box: string, target: Target, message = "from the box") {
   const dir = dirOf(box);
   const path = `boxes/${box}`;
   if (git(FLEET, "status", "--porcelain", "--", dir)) stop(`commit your changes to ${path} in the fleet repo first`);
-  must("git", ["-C", FLEET, "fetch", "-q", "--no-tags", "--upload-pack=sudo git-upload-pack", `admin@${target.host}:/etc/nixos`, `+HEAD:refs/erf/${box}`], {
+  must("git", ["-C", FLEET, "-c", "fetch.fsckObjects=true", "fetch", "-q", "--no-tags", "--upload-pack=sudo git-upload-pack", `admin@${target.host}:/etc/nixos`, `+HEAD:refs/erf/${box}`], {
     env: { ...ENV, GIT_SSH_COMMAND: ["ssh", ...boxOptions(box, target)].map(quote).join(" "), GIT_SSH_VARIANT: "ssh" },
   });
   const theirs = git(FLEET, "rev-parse", `refs/erf/${box}`);
@@ -617,25 +635,10 @@ function pull(box: string, target: Target, message = "from the box") {
   const isSame = (file: string) =>
     git(FLEET, "ls-tree", "--format=%(objectname)", `HEAD:${path}`, file) === git(FLEET, "rev-parse", `${theirs}:${file}`);
   if (known === theirs && THE_BOXS.every(isSame)) return;
-  // Links and other repos could lead out of the fleet.
-  const entries = entriesOf(theirs);
-  const nameOf = (entry: string) => entry.slice(entry.indexOf("\t") + 1);
-  const odd = entries.filter((entry) => !entry.startsWith("100"));
-  if (odd.length > 0) stop(`${box}'s repo has something else than files: ${plain(odd.map(nameOf).join(", "))}`);
-  const names = oddNames([PULLED, ...entries.map(nameOf)]);
-  if (names.length > 0) stop(`rename these on ${box}: two names that differ only in capitals, or a name with something else than plain letters, digits and signs: ${plain(names.join(", "))}`);
   // From before this was written down: the install, which the fleet had as well.
   const base = known ?? git(FLEET, "rev-list", "--max-parents=0", theirs).split("\n").at(-1)!;
   if (!run("git", ["-C", FLEET, "merge-base", "--is-ancestor", base, theirs], { stdio: "ignore" }).ok) {
     stop(`${box}'s repo does not go on from what was pulled last (${base.slice(0, 7)}). Was it installed again or changed by hand?`);
-  }
-
-  // This computer fetches them, with its own files and GitHub token in reach, and deploy sends them to the box.
-  // Without .pulled, where the box's history begins is only the box's word.
-  const trusted = [...(known ? sourcesOf(known) : []), ...sourcesOf(git(FLEET, "rev-parse", `HEAD:${path}`))];
-  if (sourcesOf(theirs).some((source) => !trusted.includes(source))) {
-    stop(`${box} changed where its software comes from. Look at it: git -C ${FLEET} diff HEAD:${path} refs/erf/${box} -- flake.nix flake.lock ':(glob)**/.gitattributes'
-If that is right, put the box's version of these in ${path}, commit, then run this again`);
   }
 
   const index = join(git(FLEET, "rev-parse", "--absolute-git-dir"), "erf-index");
@@ -649,7 +652,25 @@ If that is right, put the box's version of these in ${path}, commit, then run th
   const [tree, ...conflicts] = merge.out.split("\n\n")[0]!.split("\n");
   if (!tree || (!merge.ok && conflicts.length === 0)) stop("cannot merge the box's changes");
 
-  // Refuses names that git does not allow, while everything is still here.
+  // What the box may bring, while everything is still here: by what gets written, not by what the box's repo shows.
+  const entries = git(FLEET, "ls-tree", "-rz", tree!).split("\0").filter(Boolean);
+  const nameOf = (entry: string) => entry.slice(entry.indexOf("\t") + 1);
+  // Links and other repos could lead out of the fleet.
+  const odd = entries.filter((entry) => !entry.startsWith("100"));
+  if (odd.length > 0) stop(`${box}'s repo has something else than files: ${plain(odd.map(nameOf).join(", "))}`);
+  const { clashes, sources } = writtenOut(tree!, (files) => ({ clashes: clashesIn(files, entries.map(nameOf)), sources: sourcesIn(files) }));
+  if (clashes.length > 0) {
+    stop(`on this computer these would replace another file, as the names are the same to it: ${plain(clashes.join(", "))}. Rename them in ${path} or on ${box}, and commit`);
+  }
+  // This computer fetches them, with its own files and GitHub token in reach, and deploy sends them to the box.
+  // Without .pulled, where the box's history begins is only the box's word.
+  const trusted = [`HEAD:${path}`, ...(known ? [known] : [])].flatMap((from) => writtenOut(git(FLEET, "rev-parse", from), sourcesIn));
+  if (sources.some((source) => !trusted.includes(source))) {
+    stop(`${box} changed where its software comes from. Look at it: git -C ${FLEET} diff HEAD:${path} refs/erf/${box} -- flake.nix flake.lock ':(glob,icase)**/.gitattributes'
+If that is right, put the box's version of these in ${path}, commit, then run this again`);
+  }
+
+  // Refuses names that git does not allow.
   inIndex("read-tree", tree!);
   fs.rmSync(index);
 

@@ -64,6 +64,12 @@ plant() {
   local tree; tree=$({ on_box ls-tree HEAD; printf '%s %s %s\t%s\n' "$1" "$2" "$blob" "$3"; } | on_box mktree) || return 1
   on_box reset -q --soft "$(on_box commit-tree -p HEAD -m planted "$tree")"
 }
+# A second entry with the name of another, at the end, which git mktree would not make.
+twice() {
+  local blob; blob=$(printf %s "$2" | on_box hash-object -w --stdin)
+  local tree; tree=$({ on_box cat-file tree HEAD^{tree}; printf '100644 %s\0' "$1"; printf %s "$blob" | xxd -r -p; } | on_box hash-object -t tree -w --stdin --literally)
+  on_box reset -q --soft "$(on_box commit-tree -p HEAD -m twice "$tree")"
+}
 check() {
   [[ -z $only || $1 == "$only" ]] || return 0
   fresh
@@ -208,16 +214,28 @@ t_nix_reads_here_what_was_checked() {
     on_box reset -q --hard "$(cat "$dir/.pulled")"
   }
   # To macOS these are flake.lock and flake.nix: with the Kelvin sign, and fl as one letter.
-  plant 100644 blob $'flake.loc\xe2\x84\xaa' "$evil"; refuses "another flake.lock" "rename these on b"
-  plant 100644 blob $'\xef\xac\x82ake.nix' '{ inputs.x.url = "path:/private"; }'; refuses "another flake.nix" "rename these on b"
-  plant 100644 blob FLAKE.LOCK "$evil"; refuses "capitals" "rename these on b"
-  plant 100644 blob .PULLED x; refuses "another .pulled" "rename these on b"
+  plant 100644 blob $'flake.loc\xe2\x84\xaa' "$evil"; refuses "another flake.lock" "would replace another file"
+  plant 100644 blob $'\xef\xac\x82ake.nix' '{ inputs.x.url = "path:/private"; }'; refuses "another flake.nix" "would replace another file"
+  plant 100644 blob FLAKE.LOCK "$evil"; refuses "capitals" "would replace another file"
+  plant 100644 blob .PULLED x; refuses "another .pulled" "would replace another file"
+  mkdir "$BOX/etc/nixos/.pulled"; : > "$BOX/etc/nixos/.pulled/x"; box_commit; refuses "a directory .pulled" "would replace another file"
   on_box rm -q flake.nix; on_box commit -qm "no flake.nix"; refuses "no flake.nix" "changed where its software comes from"
+  twice flake.lock "$evil"; refuses "a second flake.lock" "fsck error"
+  twice flake.nix '{ inputs.x.url = "path:/private"; }'; refuses "a second flake.nix" "fsck error"
+  # One that is in the fleet's repo already, from an erf that did not look: git only looks at what comes in.
+  twice flake.lock "$evil"; in_fleet fetch -q "$BOX/etc/nixos" HEAD; refuses "a second flake.lock from before" "changed where its software comes from"
   # In this encoding a yen sign is a backslash, so that Nix would read a second "locked".
-  for file in .gitattributes .GitAttributes apps/x/.gitattributes; do
+  for file in .gitattributes .GitAttributes $'.gitattribute\xc5\xbf' apps/x/.gitattributes; do
     mkdir -p "$BOX/etc/nixos/apps/x"; echo '* working-tree-encoding=SHIFT_JIS' > "$BOX/etc/nixos/$file"; box_commit
     refuses "$file" "changed where its software comes from"
   done
+}
+t_only_names_that_clash_are_refused() {
+  echo '{ }' > "$dir/café.nix"; erf deploy || no "refuses an accent"
+  echo '{ }' > "$BOX/etc/nixos/größe.nix"; box_commit; erf pull && [ -e "$dir/größe.nix" ] || no "refuses an accent from the box"
+  echo fleet > "$dir/Notes.md"; echo box > "$BOX/etc/nixos/notes.md"; box_commit
+  ! erf deploy || no "takes two names that are one file here"
+  [ -z "$(in_fleet status --short)" ] && [ "$(cat "$dir/Notes.md")" = fleet ] || no "left half a pull behind"
 }
 t_a_new_history_is_not_trusted() {
   in_fleet rm -q boxes/b/.pulled; in_fleet commit -qm "from before .pulled"
