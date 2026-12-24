@@ -225,6 +225,11 @@ step("an app can have the password asked again, without signing out the others",
   await mine.signIn("Ann");
   const before = await exchange(await code(mine, offline));
   const old = (await jwtVerify(before.id_token, await keys())).payload;
+  for (let i = 0; i < 3; i++) {
+    await mine.signIn("Ann");
+    const page = (await mine.send(authorize({ prompt: "login" }))).headers.get("location")!;
+    same((await mine.page(page)).body.code, "password-needed", "signed in just before it asked");
+  }
   await Bun.sleep(1100);
   for (const more of [{ prompt: "login" }, { max_age: "0" }]) {
     const answer = await mine.send(authorize({ client_id: "docs", ...more }));

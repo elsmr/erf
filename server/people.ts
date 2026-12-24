@@ -654,8 +654,10 @@ export async function askBetterAuth(request: Request, original: Request, isStric
  */
 export function continueToApp({ device }: Visitor, query: unknown, request: Request, secure: boolean) {
   const params = new URLSearchParams(textOf(query));
-  const asked = Math.floor(Number(params.get("ba_iat")) / 1000);
-  const isFresh = asked > 0 && device.added >= asked;
+  const asked = Number(params.get("ba_iat"));
+  // Not `added`: in whole seconds, one from just before would do.
+  const signedIn = Date.parse(db.query<{ createdAt: string }, [string]>("select createdAt from session where id = ?").get(device.id)!.createdAt);
+  const isFresh = asked > 0 && signedIn >= asked;
   const prompt = (params.get("prompt") ?? "").split(" ").filter((one) => one !== "");
   const maxAge = params.get("max_age");
   const wantsPassword = prompt.includes("login") || (maxAge !== null && seconds() - device.added > Number(maxAge));
