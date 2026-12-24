@@ -27,7 +27,7 @@ box() { on_box bash -c "$lib$(cat)"; }
 
 cleanup() {
   box <<'EOF'
-settled; rm -rf apps; jq '.apps |= del(.checkown, .checkrival)' state.json > /tmp/state.json; cp /tmp/state.json state.json
+settled; rm -rf apps/{checkown,checkrival,jackett}; jq '.apps |= del(.checkown, .checkrival)' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git add -A; git diff --cached --quiet || git commit -qm "box: drop own apps"
 EOF
   "$repo/checks/01-skeleton.sh" | tail -n 1
