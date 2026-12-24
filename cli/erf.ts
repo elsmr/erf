@@ -94,12 +94,15 @@ function must(command: string, args: string[], options: SpawnSyncOptions = {}) {
   return ok ? out : stop(`${command} ${args[0]} failed`);
 }
 
+/** What a box says must not be able to redraw this screen. */
+const plain = (text: string) => text.replace(/[^\P{C}\n]/gu, "?");
+
 const git = (dir: string, ...args: string[]) => must("git", ["-C", dir, ...args]);
 
-/** Without what macOS would add to it. */
+/** Without what macOS would add to it. `./`: a box can name a file like one of tar's options. */
 function tar(dir: string, files: string[]) {
   const env = { ...ENV, COPYFILE_DISABLE: "1" };
-  const { status, stdout } = spawnSync("tar", ["-c", "--no-xattrs", "-C", dir, ...files], { env, maxBuffer: 2 ** 28 });
+  const { status, stdout } = spawnSync("tar", ["-c", "--no-xattrs", "-C", dir, ...files.map((file) => `./${file}`)], { env, maxBuffer: 2 ** 28 });
   return status === 0 ? stdout : stop(`cannot read ${dir}`);
 }
 
@@ -554,6 +557,16 @@ async function check(box: string, target: Target, direct: boolean, patience: num
   console.log(`${box}: OK (SSH, dashboard, apps)${direct ? `  http://${target.host}` : ""}`);
 }
 
+/** Where Nix gets a box's inputs from, whatever their version. */
+const sourcesOf = (tree: string): string[] => {
+  const { ok, out } = run("git", ["-C", FLEET, "show", `${tree}:flake.lock`], { stdio: ["ignore", "pipe", "ignore"] });
+  const { nodes } = (ok ? JSON.parse(out) : { nodes: {} }) as { nodes: Record<string, { locked?: object }> };
+  return [
+    git(FLEET, "ls-tree", "--format=%(objectname)", tree, "flake.nix"),
+    ...Object.values(nodes).flatMap(({ locked }) => (locked ? [JSON.stringify({ ...locked, rev: 0, revCount: 0, narHash: 0, lastModified: 0 })] : [])),
+  ];
+};
+
 /**
  * The box is the truth, and changes by itself when someone uses the dashboard; the fleet has a copy. Brings the box's
  * whole repo here, with what the admin changed since the last time on top, like git merges two branches. state.json is
@@ -568,11 +581,22 @@ function pull(box: string, target: Target, message = "from the box") {
   });
   const theirs = git(FLEET, "rev-parse", `refs/erf/${box}`);
   const known = pulledOf(dir);
-  if (known === theirs) return;
+  const stateHere = git(FLEET, "ls-tree", "--format=%(objectname)", "HEAD", `${path}/state.json`);
+  if (known === theirs && stateHere === git(FLEET, "rev-parse", `${theirs}:state.json`)) return;
+  // Links and other repos could lead out of the fleet.
+  const odd = git(FLEET, "ls-tree", "-rz", theirs).split("\0").filter((entry) => entry && !entry.startsWith("100"));
+  if (odd.length > 0) stop(`${box}'s repo has something else than files: ${plain(odd.map((entry) => entry.split("\t")[1]).join(", "))}`);
   // From before this was written down: the install, which the fleet had as well.
   const base = known ?? git(FLEET, "rev-list", "--max-parents=0", theirs).split("\n").at(-1)!;
   if (!run("git", ["-C", FLEET, "merge-base", "--is-ancestor", base, theirs], { stdio: "ignore" }).ok) {
     stop(`${box}'s repo does not go on from what was pulled last (${base.slice(0, 7)}). Was it installed again or changed by hand?`);
+  }
+
+  // This computer fetches them, with its own files and GitHub token in reach, and deploy sends them to the box.
+  const trusted = [...sourcesOf(base), ...sourcesOf(`HEAD:${path}`)];
+  if (sourcesOf(theirs).some((source) => !trusted.includes(source))) {
+    stop(`${box} changed where its software comes from. Look at it: git -C ${FLEET} diff ${base.slice(0, 7)} refs/erf/${box} -- flake.nix flake.lock
+If that is right, put the box's version of both in ${path}, commit, then run this again`);
   }
 
   const index = join(git(FLEET, "rev-parse", "--absolute-git-dir"), "erf-index");
@@ -582,24 +606,30 @@ function pull(box: string, target: Target, message = "from the box") {
   inIndex("update-index", "--force-remove", PULLED);
   inIndex("update-index", "--add", "--cacheinfo", `100644,${git(FLEET, "rev-parse", `${theirs}:state.json`)},state.json`);
   const ours = inIndex("write-tree");
-  fs.rmSync(index);
   const merge = run("git", ["-C", FLEET, "merge-tree", "--write-tree", "--name-only", `--merge-base=${base}`, ours, theirs]);
   const [tree, ...conflicts] = merge.out.split("\n\n")[0]!.split("\n");
   if (!tree || (!merge.ok && conflicts.length === 0)) stop("cannot merge the box's changes");
 
-  if (known) console.log(git(FLEET, "log", "--reverse", "--format=on the box, %ar: %s", `${base}..${theirs}`));
-  for (const file of filesOf(dir)) fs.rmSync(join(dir, file));
-  const { stdout } = spawnSync("git", ["-C", FLEET, "archive", tree!], { env: ENV, maxBuffer: 2 ** 28 });
-  must("tar", ["-x", "-C", dir], { input: stdout, stdio: ["pipe", "pipe", "inherit"] });
+  // Refuses names that git does not allow, while everything is still here.
+  inIndex("read-tree", tree!);
+  fs.rmSync(index);
+
+  if (known && known !== theirs) console.log(plain(git(FLEET, "log", "--reverse", "--format=on the box, %ar: %s", `${base}..${theirs}`)));
+  // Into the index as well: what git ignores here is still one of the box's files.
+  git(FLEET, "rm", "-rq", "--", path);
+  git(FLEET, "read-tree", "-u", `--prefix=${path}/`, tree!);
   fs.writeFileSync(join(dir, PULLED), `${theirs}\n`);
-  if (!merge.ok) stop(`you and ${box} both changed ${conflicts.join(", ")}. Both versions are in there now: choose, commit, then run this again`);
+  git(FLEET, "add", "--", join(dir, PULLED));
+  if (!merge.ok) stop(`you and ${box} both changed ${conflicts.join(", ")}. Both versions are in there now: choose, commit, then erf deploy ${box}`);
   commitFleet(`${box}: ${message}`, dir);
 }
 
 async function deploy(box: string, target: Target, direct: boolean) {
   const dir = dirOf(box);
   const undecided = filesOf(dir).filter((file) => /^<{7} /m.test(fs.readFileSync(join(dir, file), "utf8")));
-  if (undecided.length > 0) stop(`${undecided.join(", ")} still has both versions in it; choose first`);
+  if (undecided.length > 0) stop(`${plain(undecided.join(", "))} still has both versions in it; choose first`);
+  // Not every conflict leaves marks: a file that one side removed, or that is not text.
+  if (git(FLEET, "status", "--porcelain", "--", join(dir, PULLED))) stop(`what came from ${box} is not committed in the fleet repo yet; look at it and commit it first`);
   nix(["flake", "lock", `path:${dir}`]);
   commitFleet(`${box}: changes to deploy`, dir, ...(fs.existsSync(KNOWN_HOSTS) ? [KNOWN_HOSTS] : []));
   pull(box, target);
@@ -615,6 +645,7 @@ async function deploy(box: string, target: Target, direct: boolean) {
     `cd /var/lib/erf
     [ ! -e inflight.json ] || { echo "the box is busy with an app" >&2; exit 1; }
     [ "$(git -C /etc/nixos rev-parse HEAD)" = ${pulledOf(dir)} ] || { echo "the box changed just now; run this again" >&2; exit 1; }
+    git -C /etc/nixos diff --quiet HEAD || { echo "someone changed files in the box's /etc/nixos without committing them" >&2; exit 1; }
     rm -rf deploy; git clone -q /etc/nixos deploy
     find deploy -mindepth 1 -maxdepth 1 ! -name .git ! -name state.json -exec rm -rf {} +
     tar -x --no-same-owner -C deploy; git -C deploy add -A

@@ -28,3 +28,4 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 - `checks/08b` and `11` need skoop, so its token in the box's `/var/lib/erf/secrets/skoop`.
 - `checks/24` begins with `24-restore.test.mts` on the Mac, which needs GNU's cp and du: `brew install coreutils`.
 - `checks/13` starts its own machine on the Mac and ignores `ERF_TARGET`.
+- `checks/13-box-first.sh` tries pull and deploy between two git repos on the Mac: no box, takes seconds. Run it after every change to them.

@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# erf pull and erf deploy between two git repos on this computer: no box, no network, seconds instead of checks/13's
+# minutes. ssh, sudo and nix are stand-ins, and trying the new system out is left out: checks/13 has the real ones.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(cd "$(mktemp -d)" && pwd -P)
+cli=$root/cli/.box-first-$$.ts
+trap 'rm -rf "$work" "$cli"' EXIT
+only=${1:-}
+failed=0
+
+export HOME=$work/home ERF_KEY=$work/home/key ERF_SECRETS=$work/home/secrets GIT_CONFIG_GLOBAL=$work/home/gitconfig GIT_CONFIG_SYSTEM=/dev/null
+mkdir -p "$HOME/secrets" "$work/bin"
+git config --global user.name test; git config --global user.email test@localhost; git config --global init.defaultBranch master
+git config --global core.excludesFile "$HOME/ignore"; echo '*.local' > "$HOME/ignore"
+
+cat > "$work/bin/ssh" <<'SH'
+#!/bin/bash
+script=${*: -1}
+script=${script//\/etc\/nixos/$BOX/etc/nixos}
+exec bash -c "${script//\/var\/lib\/erf/$BOX/var/lib/erf}"
+SH
+printf '#!/bin/bash\nexec "$@"\n' > "$work/bin/sudo"
+printf '#!/bin/bash\nexit 1\n' > "$work/bin/gh"
+printf '#!/bin/bash\n[ "$1" != build ] || ln -sfn "$PWD" "$3"\n' > "$work/bin/nix"
+chmod +x "$work/bin/"*
+sed -e "s|PATH: \`/usr/bin:|PATH: \`$work/bin:/usr/bin:|" \
+  -e 's|^  await tryOut(box, target, direct);$|  must("git", ["-C", `${process.env.BOX}/etc/nixos`, "pull", "-q", "--ff-only", `${process.env.BOX}/var/lib/erf/deploy`, "HEAD"]);|' \
+  "$root/cli/erf.ts" > "$cli"
+grep -q "$work/bin" "$cli" && grep -q 'process.env.BOX' "$cli" || { echo "FAIL: erf.ts changed, the stand-ins do not fit any more" >&2; exit 1; }
+
+erf() { bun "$cli" "$1" b --target box < /dev/null > "$work/out" 2>&1; }
+on_box() { git -C "$BOX/etc/nixos" "$@"; }
+in_fleet() { git -C "$ERF_FLEET" "$@"; }
+box_commit() { on_box add -Af && on_box commit -qm "${1:-on the box}"; }
+# lock <rev> [source]
+lock() { printf '{"nodes":{"erf":{"locked":{%s,"rev":"%s"}},"root":{}}}\n' "${2:-\"type\":\"github\",\"repo\":\"erf\"}" "$1"; }
+# Makes a box and a fleet that are in step.
+fresh() {
+  rm -rf "$work/box" "$work/fleet" "$HOME/ran"
+  export BOX=$work/box ERF_FLEET=$work/fleet
+  mkdir -p "$BOX/etc/nixos" "$BOX/var/lib/erf" "$ERF_FLEET/boxes"
+  git init -q "$BOX/etc/nixos"
+  (cd "$BOX/etc/nixos" && echo '{ }' > flake.nix && printf '%s\n' a b c d e f g h > host.nix && lock 1 > flake.lock &&
+    echo old > extra.nix && echo '{"version":1,"apps":{}}' > state.json)
+  box_commit install
+  cp -R "$root/templates/fleet/." "$ERF_FLEET"
+  git init -q "$ERF_FLEET"; cp -R "$BOX/etc/nixos" "$ERF_FLEET/boxes/b"; rm -rf "$ERF_FLEET/boxes/b/.git"
+  dir=$ERF_FLEET/boxes/b
+  on_box rev-parse HEAD > "$dir/.pulled"
+  in_fleet add -A; in_fleet commit -qm start
+}
+# A tree that git add would not make: <mode> <type> <path in one directory> <content>
+plant() {
+  local blob; blob=$(printf %s "$4" | on_box hash-object -w --stdin)
+  local tree; tree=$({ on_box ls-tree HEAD; printf '%s %s %s\t%s\n' "$1" "$2" "$blob" "$3"; } | on_box mktree) || return 1
+  on_box reset -q --soft "$(on_box commit-tree -p HEAD -m planted "$tree")"
+}
+check() {
+  [[ -z $only || $1 == "$only" ]] || return 0
+  fresh
+  if why=$("t_$1" 2>&1); then echo "ok    $1"; else echo "FAIL  $1: $why"; failed=1; fi
+}
+no() { echo "$*"; [ ! -s "$work/out" ] || sed 's/^/        | /' "$work/out" | head -5 | cat -v; exit 1; }
+
+t_both_sides_merge() {
+  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; sed -i '' 's/^h$/box/' "$BOX/etc/nixos/host.nix"
+  echo '{"version":1,"apps":{"x":{"enabled":true}}}' > "$BOX/etc/nixos/state.json"; box_commit
+  erf deploy || no "deploy failed"
+  grep -q fleet "$BOX/etc/nixos/host.nix" && grep -q box "$BOX/etc/nixos/host.nix" || no "a change got lost"
+  grep -q '"x"' "$BOX/etc/nixos/state.json" && grep -q '"x"' "$dir/state.json" || no "the box's apps got lost"
+}
+t_newer_lock_stays() {
+  lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit
+  sed -i '' 's/^a$/fleet/' "$dir/host.nix"
+  erf deploy || no "deploy failed"
+  [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 2)" ] || no "the box went back to the old version"
+}
+t_lock_changed_on_both_sides_stops() {
+  lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit; lock 3 > "$dir/flake.lock"
+  ! erf deploy || no "deployed"
+  ! erf deploy || no "deployed the second time"
+  [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 2)" ] || no "changed the box"
+}
+t_state_is_the_boxs_when_the_box_did_not_change() {
+  echo '{"version":1,"apps":{"mine":{}}}' > "$dir/state.json"
+  erf deploy || no "deploy failed"
+  cmp -s "$dir/state.json" "$BOX/etc/nixos/state.json" || no "the fleet keeps its own state.json: $(cat "$dir/state.json")"
+}
+t_removed_on_the_box_changed_here_stops() {
+  on_box rm -q extra.nix; box_commit; echo mine > "$dir/extra.nix"
+  ! erf deploy || no "deployed over a conflict"
+  ! erf deploy || no "the second deploy goes on, though nobody chose"
+}
+t_binary_changed_on_both_sides_stops() {
+  printf 'a\0base' > "$BOX/etc/nixos/logo"; box_commit; erf pull || no "pull failed"
+  printf 'a\0box' > "$BOX/etc/nixos/logo"; box_commit; printf 'a\0fleet' > "$dir/logo"
+  ! erf deploy || no "deployed over a conflict"
+  ! erf deploy || no "the second deploy goes on, though nobody chose"
+}
+t_a_choice_deploys() {
+  sed -i '' 's/^a$/box/' "$BOX/etc/nixos/host.nix"; box_commit; sed -i '' 's/^a$/fleet/' "$dir/host.nix"
+  ! erf deploy || no "deployed over a conflict"
+  perl -0pi -e 's/<<<<<<<.*?\n(.*?)=======\n.*?>>>>>>>.*?\n/$1/s' "$dir/host.nix"; in_fleet commit -qam chose
+  erf deploy || no "does not deploy the choice"
+  grep -q fleet "$BOX/etc/nixos/host.nix" || no "the choice is not on the box"
+}
+t_a_file_git_ignores_here_stays_on_the_box() {
+  echo keep > "$BOX/etc/nixos/notes.local"; box_commit
+  erf pull || no "pull failed"
+  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  [ -e "$BOX/etc/nixos/notes.local" ] || no "deploy removed the box's file"
+}
+t_export_ignore_does_not_remove_files() {
+  echo 'extra.nix export-ignore' > "$BOX/etc/nixos/.gitattributes"; box_commit
+  erf pull || no "pull failed"
+  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  [ -e "$BOX/etc/nixos/extra.nix" ] || no "deploy removed the box's file"
+}
+# A box must not get further than its own directory in the fleet.
+t_file_names_are_not_options() {
+  mkdir -p "$BOX/etc/nixos/--use-compress-program=touch $HOME"; : > "$BOX/etc/nixos/--use-compress-program=touch $HOME/ran"; box_commit
+  erf pull; erf deploy
+  [ ! -e "$HOME/ran" ] || no "a file name from the box ran a command here"
+}
+t_the_box_does_not_choose_what_is_fetched_here() {
+  lock 1 '"type":"path","path":"/private"' > "$BOX/etc/nixos/flake.lock"; box_commit
+  ! erf deploy || no "fetches a directory of this computer for the box"
+  cmp -s "$dir/flake.lock" <(lock 1) || no "the box's lock is in the fleet"
+  on_box reset -q --hard HEAD^; echo '{ inputs.x.url = "path:/private"; }' > "$BOX/etc/nixos/flake.nix"; box_commit
+  ! erf deploy || no "fetches a new input for the box"
+  cp "$BOX/etc/nixos/flake.nix" "$dir"; in_fleet commit -qam "it is right"
+  erf deploy || no "refuses what the admin has looked at"
+}
+t_links_do_not_lead_out() {
+  echo precious > "$HOME/file"; ln -s "$HOME/file" "$BOX/etc/nixos/.pulled"; box_commit
+  erf pull
+  [ "$(cat "$HOME/file")" = precious ] || no "pull wrote to a file outside the fleet: $(cat "$HOME/file")"
+}
+t_no_git_directory_from_the_box() {
+  local config sub
+  config=$(printf '[core]\n\trepositoryformatversion = 0\n\tfsmonitor = "touch %s/ran; false"\n' "$HOME" | on_box hash-object -w --stdin)
+  head=$(printf 'ref: refs/heads/master\n' | on_box hash-object -w --stdin)
+  keep=$(printf '' | on_box hash-object -w --stdin)
+  empty=$(printf '100644 blob %s\tkeep\n' "$keep" | on_box mktree)
+  sub=$(printf '100644 blob %s\tconfig\n100644 blob %s\tHEAD\n040000 tree %s\tobjects\n040000 tree %s\trefs\n' "$config" "$head" "$empty" "$empty" | on_box mktree)
+  tree=$({ on_box ls-tree HEAD; printf '040000 tree %s\t.git\n' "$sub"; } | on_box mktree) || no "cannot make the tree"
+  on_box update-ref HEAD "$(on_box commit-tree -p HEAD -m planted "$tree")"
+  erf pull; erf deploy
+  [ ! -e "$HOME/ran" ] || no "a git config from the box ran a command here"
+  [ ! -e "$dir/.git" ] || no "the box's .git is in the fleet"
+  [ -e "$dir/host.nix" ] || no "the fleet's copy is gone"
+}
+t_messages_cannot_redraw_the_screen() {
+  echo x > "$BOX/etc/nixos/x"; box_commit "$(printf 'fine\033[2K\033[1A')"
+  erf pull || no "pull failed"
+  ! LC_ALL=C grep -q "$(printf '\033')" "$work/out" || no "control characters from the box reach the terminal"
+}
+t_a_pull_that_cannot_unpack_changes_nothing() {
+  plant 100644 blob .GIT x || no "cannot make the tree"
+  erf pull
+  [ -e "$dir/host.nix" ] || no "the fleet's copy is gone"
+  [ -z "$(in_fleet status --short)" ] || no "left half a pull behind: $(in_fleet status --short)"
+}
+t_changes_nobody_committed_on_the_box_stop() {
+  sed -i '' 's/^h$/by hand/' "$BOX/etc/nixos/host.nix"; echo new > "$dir/new.nix"
+  ! erf deploy || no "deploys past a change that nobody committed"
+  grep -q "without committing" "$work/out" || no "does not say why"
+}
+t_another_history_stops() {
+  rm -rf "$BOX/etc/nixos/.git"; git init -q "$BOX/etc/nixos"; box_commit "installed again"
+  ! erf pull || no "went on from another box's repo"
+  [ -z "$(in_fleet status --short)" ] || no "changed the fleet"
+}
+t_secrets_are_refused() {
+  echo "a secret of this computer" > "$HOME/secrets/token"; cp "$HOME/secrets/token" "$BOX/etc/nixos/oops"; box_commit
+  ! erf pull || no "committed a known secret"
+  ! in_fleet grep -q "a secret of this computer" HEAD || no "committed a known secret"
+  sed -i '' 's/^a$/fleet/' "$dir/host.nix"; ! erf deploy || no "deploy committed it"
+}
+
+for name in $(declare -F | sed -n 's/^declare -f t_//p'); do check "$name"; done
+[ $failed = 0 ] && echo PASS
+exit $failed

@@ -180,7 +180,7 @@ sed "s|^testbox.local,.*|testbox.local,testbox.internal $other|" "$work/known_ho
 ! erf install $at < /dev/null > "$out" 2>&1 && grep -q "gives another key for testbox" "$out" || fail "takes a new key for the box: $(cat "$out")"
 unchanged "a new key for the box"
 cp "$work/known_hosts" "$ERF_FLEET/known_hosts"
-erf install $at < /dev/null > "$work/again.log" 2>&1 || { touch "$work/done"; tail -n 20 "$work/again.log"; fail "the install failed"; }
+erf install $at < /dev/null > "$work/again.log" 2>&1 || { touch "$work/done"; grep -m 3 -A 12 "^error" "$work/again.log" || true; tail -n 5 "$work/again.log"; fail "the install failed"; }
 ! grep -q installing "$ERF_FLEET/known_hosts" || fail "the installer's key is still in the fleet repo"
 grep -q "is installing testbox already" "$work/again.log" || fail "started over instead of looking at what was going on"
 grep -q "connect a phone to testbox-setup, password [0-9A-Z]*-[0-9A-Z]*$" "$work/again.log" || fail "no text for a sticker"
