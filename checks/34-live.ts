@@ -16,7 +16,9 @@ fs.writeFileSync(journal, "");
 fs.writeFileSync(
   join(dir, "journalctl"),
   `#!/bin/bash
-for one; do case $one in --follow) follow=1;; --after-cursor=*) after=\${one#*=};; esac; done
+for one; do case $one in --follow) follow=1;; --after-cursor=*) after=\${one#*=};; --grep=slow) exec sleep 30;; esac; done
+[ -z "$follow" ] || [ ! -e ${dir}/late ] || sleep 3
+[ -z "$follow" ] || [ ! -e ${dir}/half ] || { rm ${dir}/half; tail -n 1 ${journal}; sleep 0.5; printf '{"__CURS'; exit 1; }
 [ -z "$follow" ] || exec tail -n 1 -f ${journal}
 if [ -n "$after" ]; then tail -n +$((after + 1)) ${journal} | head -n 200; else tail -n 202 ${journal} | tail -r; fi
 `,
@@ -42,9 +44,9 @@ const metering = {
 } as unknown as Metering;
 
 type Heard = { [E in keyof LiveEvents]: { event: E; data: LiveEvents[E]; id?: string } }[keyof LiveEvents];
-function listen(query: string, headers = {}) {
+function listen(query: string) {
   const stop = new AbortController();
-  const request = new Request("http://box/api/live", { signal: stop.signal, headers });
+  const request = new Request("http://box/api/live", { signal: stop.signal });
   const response = openLive({ caller: "root", query: new URLSearchParams(query), request, metering, sliceOf: (app) => (app === "a" ? "a.slice" : undefined) });
   const heard: Heard[] = [];
   const done = (async () => {
@@ -95,7 +97,7 @@ assert.equal(following(), 1, "one journalctl, however many look");
 first.stop();
 await first.done;
 write(50);
-const again = listen("app=a&log=1", { "last-event-id": "408" });
+const again = listen("app=a&log=1&after=408");
 await until("what it missed", () => again.ids().at(-1) === 458);
 assert.deepEqual([again.logs()[0]!.data.isStart, again.ids()], [false, range(409, 458)]);
 const quiet = listen("app=a&log=1&after=458");
@@ -112,6 +114,31 @@ assert.equal(web.heard.at(-1)!.event, "elsewhere", "the oldest of a device ends"
 for (const one of [found, again, quiet, late, more]) one.stop();
 await until("nobody looks, so nothing runs", () => following() === 0 && listeners.size === 0);
 assert.throws(() => listen("app=b&log=1"), /unknown app/);
+
+const slow = Array.from({ length: 4 }, () => listen("app=a&log=1&search=slow"));
+await Bun.sleep(500);
+for (const one of slow) one.stop();
+await Bun.sleep(200);
+const next = listen("app=a&log=1");
+await until("searches that nobody waits for make room", () => next.logs().length > 0);
+next.stop();
+await until("nothing follows", () => following() === 0);
+
+fs.writeFileSync(join(dir, "half"), "");
+const broken = listen("app=a&log=1");
+await broken.done;
+assert(broken.ids().length > 0, "half a line ends the connection, not the server");
+
+fs.writeFileSync(join(dir, "late"), "");
+const early = listen("app=a&log=1");
+await until("a page, though following has not started", () => early.logs().length > 0);
+write(3);
+await early.done;
+const goneOn = listen(`app=a&log=1&after=${early.ids().at(-1)}`);
+fs.rmSync(join(dir, "late"));
+await until("what was written meanwhile", () => goneOn.ids().at(-1) === written.count);
+assert.equal(goneOn.ids().length, 3);
+goneOn.stop();
 assert.throws(() => listen("range=year"), /unknown range/);
 
 const list = [1, 2, 3];

@@ -5,7 +5,7 @@ import { Refused } from "./codes.ts";
 import { fits, follow, logOf, PAGE } from "./journal.ts";
 import type { Metering } from "./metrics.ts";
 import { type Caller, mayDo, stillThere } from "./people.ts";
-import { type LiveEvents, type LogLine, type MetricsRange, RANGES } from "./request.ts";
+import { type LiveEvents, type LogLine, type LogPage, type MetricsRange, RANGES } from "./request.ts";
 
 const ALIVE_EVERY = 15_000;
 // A browser opens six connections to the box; the others are for what people do.
@@ -49,8 +49,10 @@ export function openLive({ caller, query, request, metering, sliceOf }: Ask): Re
     {
       start(controller) {
         const stops = new Set<() => void>();
+        const gone = new AbortController();
         const end = () => {
           if (!viewers.delete(viewer)) return;
+          gone.abort();
           for (const stop of stops) stop();
           try {
             controller.close();
@@ -71,10 +73,9 @@ export function openLive({ caller, query, request, metering, sliceOf }: Ask): Re
         own.end = end;
         request.signal.addEventListener("abort", end);
 
-        controller.enqueue(encoder.encode("retry: 2000\n\n"));
         if (range) sendNumbers(send, whenDone, metering, app, range);
         if (wantsLog && app !== null && slice !== undefined) {
-          sendLog(send, whenDone, app, slice, query, request.headers.get("last-event-id"), end).catch((error: unknown) => {
+          sendLog(send, whenDone, app, slice, query, gone.signal, end).catch((error: unknown) => {
             // It connects again by itself, and goes on after its last line.
             if (!(error instanceof Refused)) console.error(`the log of ${app}:`, error);
             end();
@@ -101,27 +102,27 @@ async function sendLog(
   app: string,
   slice: string,
   query: URLSearchParams,
-  lastId: string | null,
+  signal: AbortSignal,
   end: () => void,
 ) {
   // What comes in while the page before it is being read.
   const early: LogLine[] = [];
-  const pass = (lines: LogLine[], isStart = false, hasOlder = false) => {
+  const pass = ({ lines, ...page }: LogPage, isStart = false) => {
     const wanted = isStart ? lines : lines.filter((line) => fits(line, query));
-    if (wanted.length > 0 || isStart) send("log", { lines: wanted, hasOlder, isStart }, wanted.at(-1)?.id);
+    if (wanted.length > 0 || isStart) send("log", { ...page, lines: wanted, isStart }, wanted.at(-1)?.id);
   };
   // Of that page, once it is there: they can still come in after it, as following looks only now and then.
   const known = new Set<string | null>();
-  const add = (lines: LogLine[]) => pass(lines.filter(({ id }) => !known.has(id)));
+  const add = (lines: LogLine[]) => pass({ lines: lines.filter(({ id }) => !known.has(id)), hasOlder: false });
   whenDone(await follow(app, slice, { lines: (lines) => (known.size === 0 ? void early.push(...lines) : add(lines)), ended: end }));
 
   const only = Object.fromEntries(["part", "search"].flatMap((key) => (query.get(key) ? [[key, query.get(key)!]] : [])));
-  const after = lastId || query.get("after");
-  const missed = after ? await logOf(app, slice, new URLSearchParams({ ...only, after })) : null;
+  const after = query.get("after");
+  const missed = after ? await logOf(app, slice, new URLSearchParams({ ...only, after }), signal) : null;
   // More than a page behind: what is new now matters more.
   const isStart = missed === null || missed.lines.length >= PAGE;
-  const page = isStart ? await logOf(app, slice, new URLSearchParams(only)) : missed;
-  pass(page.lines, isStart, page.hasOlder);
+  const page = isStart ? await logOf(app, slice, new URLSearchParams(only), signal) : missed;
+  pass(page, isStart);
   // With `after`, also when that is null: from here on, new lines go straight through.
   for (const id of [after, ...page.lines.map(({ id }) => id)]) known.add(id);
   // They are in order, so what comes before one of those is older still.

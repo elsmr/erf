@@ -248,11 +248,6 @@ function metricsFor(id: string | null, query: URLSearchParams) {
 
 const isKnown = (id: string) => Object.hasOwn(readBox().apps, id);
 
-function logFor(id: string, query: URLSearchParams) {
-  const { apps } = readBox();
-  return Object.hasOwn(apps, id) ? logOf(id, apps[id]!.slice, query) : json({ error: "unknown app" }, 404);
-}
-
 // --- changes ---
 
 async function restart(id: string, app: App) {
@@ -365,6 +360,10 @@ const isFromDashboard = (request: Request, url: URL) =>
   request.headers.get("x-erf") === "1" &&
   request.headers.get("content-type") === "application/json";
 
+/** The same for what is only read. Browsers leave out `Origin` when a page asks its own server. */
+const isAsked = (request: Request, url: URL) =>
+  request.method === "GET" && request.headers.get("x-erf") === "1" && [null, url.origin].includes(request.headers.get("origin"));
+
 /** `keepOpen`: for an answer that goes on, also when there is nothing to say for a while. */
 type Client = { keepOpen: () => void } & ({ isAdmin: true } | { isAdmin: false; address: string });
 
@@ -376,7 +375,6 @@ const withCookies = (response: Response, cookies: string[]) => {
 const refusal = ({ message, status, code, seconds }: Refused) => json({ error: message, code, seconds }, status);
 
 type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<string, unknown>; request: Request; keepOpen: () => void };
-/** `asksPassword`: for what would let whoever has a copy of the cookie stay. */
 /** Its own service does that, as root: see wifi-service.ts. */
 async function wifi(path: string, body?: Record<string, unknown>) {
   const init = { unix: WIFI_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
@@ -384,7 +382,11 @@ async function wifi(path: string, body?: Record<string, unknown>) {
   return response ? json(await response.json(), response.status) : json({ error: "the Wi-Fi does not answer" }, 503);
 }
 
-type Route = { needs: Permission; asksPassword?: true; run: (call: Call) => unknown };
+/**
+ * `asksPassword`: for what would let whoever has a copy of the cookie stay. `isWork`: for what goes on for a while. An app
+ * on another port can't read an answer, but the cookie comes along, so its page could start them again and again.
+ */
+type Route = { needs: Permission; asksPassword?: true; isWork?: true; run: (call: Call) => unknown };
 
 const answered = ({ status, body }: Answer) => json(body, status);
 
@@ -395,6 +397,7 @@ const ROUTES: Record<string, Route> = {
   "GET apps/:id/metrics": { needs: "status.read", run: ({ id, query }) => metricsFor(id, query) },
   "GET live": {
     needs: "status.read",
+    isWork: true,
     run: ({ caller, query, request, keepOpen }) => {
       const { apps } = readBox();
       const sliceOf = (app: string) => (Object.hasOwn(apps, app) ? apps[app]!.slice : undefined);
@@ -405,16 +408,22 @@ const ROUTES: Record<string, Route> = {
   },
   "GET apps/:id/log": {
     needs: "apps.logs",
-    run: ({ id, query, keepOpen }) => {
+    isWork: true,
+    run: ({ id, query, request, keepOpen }) => {
       // A search can take longer than a connection is kept for.
       keepOpen();
-      return logFor(id, query);
+      const app = readBox().apps[id];
+      return app && isKnown(id) ? logOf(id, app.slice, query, request.signal) : json({ error: "unknown app" }, 404);
     },
   },
   "GET apps/:id/destinations": { needs: "apps.logs", run: ({ id }) => (isKnown(id) ? networkLog.destinations(id) : json({ error: "unknown app" }, 404)) },
   "GET apps/:id/connections": {
     needs: "apps.logs",
-    run: ({ id, query }) => (isKnown(id) ? networkLog.connections(id, query.get("before")) : json({ error: "unknown app" }, 404)),
+    isWork: true,
+    run: ({ id, query, request, keepOpen }) => {
+      keepOpen();
+      return isKnown(id) ? networkLog.connections(id, query.get("before"), request.signal) : json({ error: "unknown app" }, 404);
+    },
   },
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
   "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },
@@ -472,10 +481,6 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   if (method !== "GET" && method !== "POST") return json({ error: "method not allowed" }, 405);
   // Before that as well: a request from elsewhere must not use up the day's new cookie.
   if (method === "POST" && !client.isAdmin && !isFromDashboard(request, url)) return json({ error: "not allowed" }, 403);
-
-  // An app on another port can't read an answer, but could keep live ones open with the cookie that comes along.
-  const origin = request.headers.get("origin");
-  if (url.pathname === "/api/live" && (request.method !== "GET" || (origin !== null && origin !== url.origin))) return json({ error: "not allowed" }, 403);
 
   const secure = url.protocol === "https:";
   const { caller, cookies } = client.isAdmin ? { caller: "root" as const, cookies: [] } : callerOf(request, secure);
@@ -552,6 +557,7 @@ async function answerTo(
   const found = findRoute(method, url.pathname.split("/").slice(2));
   if (!found) return json({ error: "not found" }, 404);
   if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an Admin" }, 403);
+  if (found.route.isWork && caller !== "root" && !isAsked(request, url)) return json({ error: "not allowed" }, 403);
   if (found.route.asksPassword) refuseUnconfirmed(caller, request);
   const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body, request, keepOpen: client.keepOpen });
   return result instanceof Response ? result : json(result ?? {});

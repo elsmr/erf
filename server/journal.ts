@@ -1,7 +1,7 @@
 // What the containers of apps write. It has a journal of its own, which the dashboard may read, unlike the box's: see
 // modules/realms.nix.
 
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import { Refused } from "./codes.ts";
@@ -51,37 +51,45 @@ export function argumentsFor(app: string, slice: string, query: URLSearchParams)
   ];
 }
 
-const running = new Set<Promise<unknown>>();
+const running = new Set<object>();
 
-/** What it printed, also when it was stopped because it took too long. */
-const journalctl = (args: string[]) =>
-  new Promise<{ lines: string[]; isCut: boolean }>((resolve, reject) => {
-    execFile("journalctl", args, { timeout: MAX_SECONDS * 1000, maxBuffer: 32 * 2 ** 20 }, (error, stdout) => {
-      const isCut = error?.killed === true || (error?.code as unknown) === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
-      // 1 without a message: nothing found.
-      if (error && !isCut && error.code !== 1) return reject(error);
-      const lines = stdout.split("\n");
-      // The last one is empty, or half a line.
-      resolve({ lines: lines.slice(0, -1), isCut });
-    });
-  });
+type Read = { lines: string[]; isCut: boolean };
 
-/** The same, but only a few at a time. */
-export async function readJournal(args: string[]) {
+/** Only a few at a time. `isCut`: it took too long; then these are the lines that it found so far. */
+export async function readJournal(args: string[], signal?: AbortSignal): Promise<Read> {
   if (running.size >= MAX_RUNNING) throw new Refused(503, "Too many people are reading logs. Try again in a moment");
-  const reading = journalctl(args);
-  running.add(reading);
-  return reading.finally(() => running.delete(reading));
+  // By line, or the last few that a slow search found would be lost with it.
+  const child = spawn("stdbuf", ["-oL", "journalctl", ...args], { stdio: ["ignore", "pipe", "pipe"], signal });
+  running.add(child);
+  const [timedOut, lines, trouble] = [new AbortController(), [] as string[], [] as Buffer[]];
+  const timer = setTimeout(() => {
+    timedOut.abort();
+    child.kill();
+  }, MAX_SECONDS * 1000);
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  createInterface({ input: child.stdout }).on("line", (line) => lines.push(line)).on("close", resolve);
+  child.stderr.on("data", (data: Buffer) => trouble.push(data));
+  // Nobody waits for it anymore.
+  child.on("error", (error) => (signal?.aborted ? resolve() : reject(error)));
+  await promise.finally(() => {
+    clearTimeout(timer);
+    running.delete(child);
+  });
+  const isCut = timedOut.signal.aborted;
+  // It ends with 1 when nothing was found, and also when something is wrong; only then does it say so.
+  if (trouble.length > 0 && !isCut) throw new Error(`journalctl: ${Buffer.concat(trouble).toString().trim().slice(0, 500)}`);
+  // The last one can be half a line.
+  return { lines: isCut ? lines.filter((line) => line.endsWith("}")) : lines, isCut };
 }
 
 /** `PAGE` long, or shorter when there is no more. */
-export async function logOf(app: string, slice: string, query: URLSearchParams): Promise<LogPage> {
-  const { lines, isCut } = await readJournal(argumentsFor(app, slice, query));
+export async function logOf(app: string, slice: string, query: URLSearchParams, signal?: AbortSignal): Promise<LogPage> {
+  const { lines, isCut } = await readJournal(argumentsFor(app, slice, query), signal);
   const found = lines.flatMap((line) => lineOf(app, line));
   if (query.get("after")) return { lines: found, hasOlder: true };
   // The one it starts at is known already.
   const older = found.filter(({ id }) => id !== query.get("before"));
-  return { lines: older.slice(0, PAGE).reverse(), hasOlder: older.length > PAGE || (isCut && older.length > 0) };
+  return { lines: older.slice(0, PAGE).reverse(), hasOlder: older.length > PAGE || (isCut && older.length > 0), ...(isCut && { isCut }) };
 }
 
 // --- following ---
@@ -98,10 +106,23 @@ function startFollower(app: string, slice: string): Follower {
   const child = spawn("journalctl", [...from(slice), "--follow", "--lines=1"], { stdio: ["ignore", "pipe", "ignore"] });
   const waiting: LogLine[] = [];
   const { promise: ready, resolve } = Promise.withResolvers<void>();
-  setTimeout(resolve, 500);
-  createInterface({ input: child.stdout }).on("line", (line) => {
+  // An app that never wrote anything has no last line.
+  const state: { isLate?: true } = {};
+  const patience = setTimeout(() => {
+    state.isLate = true;
     resolve();
-    waiting.push(...lineOf(app, line));
+  }, 2000);
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    // What was written since then is nowhere: whoever listens asks again, after the last line they had.
+    if (state.isLate) return end();
+    clearTimeout(patience);
+    resolve();
+    try {
+      waiting.push(...lineOf(app, line));
+    } catch (error) {
+      // Half a line, when it was killed.
+      console.error(`a line of ${app}:`, error);
+    }
     // Of an app that writes more than anyone can read; the rest is in the log.
     if (waiting.length > PAGE * 5) waiting.splice(0, waiting.length - PAGE * 5);
   });
@@ -112,6 +133,7 @@ function startFollower(app: string, slice: string): Follower {
   const timer = setInterval(flush, EVERY);
   const stop = () => {
     clearInterval(timer);
+    clearTimeout(patience);
     if (followers.get(app) === follower) followers.delete(app);
     child.kill();
   };

@@ -1,9 +1,9 @@
 // What apps talk to: reading the lines of a real box, and counting them. Run with bun.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openCounts, reader } from "../server/network-log.ts";
+import { openCounts, reader, startNetworkLog } from "../server/network-log.ts";
 import { SOME_PLACES } from "../server/request.ts";
 
 const start = 1_798_100_000;
@@ -26,6 +26,10 @@ const seen = [
   names("a", "3 10.0.2.15/1 config printer.lan is NXDOMAIN"),
   names("a", "4 10.0.2.15/1 query[A] nowhere.example from 10.0.2.15"),
   names("a", "4 10.0.2.15/1 cached nowhere.example is NXDOMAIN"),
+  names("a", "5 10.0.2.15/1 query[TXT] secret one.example from 10.0.2.15"),
+  names("a", "5 10.0.2.15/1 forwarded secret one.example to 10.0.2.3"),
+  names("a", "6 10.0.2.15/1 query[PTR] 7.1.168.192.in-addr.arpa from 10.0.2.15"),
+  names("a", "6 10.0.2.15/1 config 7.1.168.192.in-addr.arpa is NXDOMAIN"),
   names("a", "using nameserver 10.0.2.3#53"),
   refused("a IN= OUT=enp0s5 MAC= SRC=10.0.2.15 DST=192.168.1.1 LEN=60 PROTO=TCP SPT=60146 DPT=80 SEQ=2 SYN"),
   refused("a IN= OUT=enp0s5 MAC= SRC=10.0.2.15 DST=203.0.113.7 LEN=60 PROTO=ICMP TYPE=8"),
@@ -38,9 +42,12 @@ assert.deepEqual(
   seen.map(({ app, kind, to, id, port, isAllowed }) => [app, kind, to, id, port, isAllowed]),
   [
     ["b", "lookup", "internet", "tracker.example", null, false],
+    // Both kinds of address at once: one look-up.
     ["a", "lookup", "internet", "example.org", null, true],
     ["a", "lookup", "lan", "printer.lan", null, false],
     ["a", "lookup", "internet", "nowhere.example", null, true],
+    ["a", "lookup", "internet", "secret one.example", null, true],
+    ["a", "lookup", "lan", "192.168.1.7", null, false],
     ["a", "connection", "lan", "192.168.1.1", 80, false],
     ["a", "connection", "internet", "203.0.113.7", null, false],
     ["a", "connection", "app", "jackett", 9117, false],
@@ -71,7 +78,13 @@ try {
   const all = new (await import("bun:sqlite")).Database(file).query<{ n: number }, []>("SELECT count(*) AS n FROM place").get()!.n;
   assert(all <= 1003, `${all} places for one app and day`);
   assert.equal(second.of("a").find(({ id }) => id === SOME_PLACES.others)?.times, 3000 - 997);
+
+  writeFileSync(file, "no database at all".repeat(1000));
+  const names = { appAt: () => undefined, nameOf: ({ id }: { id: string }) => id };
+  assert.deepEqual(startNetworkLog(dir, names).destinations("a"), [], "a damaged file is no reason not to start");
+  assert.deepEqual(startNetworkLog(join(dir, "not-there"), names).destinations("a"), [], "nor is a disk that is full");
 } finally {
   rmSync(dir, { recursive: true });
 }
 console.log("ok");
+process.exit();

@@ -32,7 +32,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   throw new ApiError(res.status, known ? t(known) : error ? sentence(error) : t("error.other"), { code, seconds })
 }
 
-export const get = <T,>(path: string) => call<T>(path)
+/** With the header, some of what costs the box work is not for the pages of apps. */
+export const get = <T,>(path: string) => call<T>(path, { headers: { "x-erf": "1" } })
 
 /** Never in a cookie or in storage: only this page may have it. */
 const kept: { proof?: string } = {}

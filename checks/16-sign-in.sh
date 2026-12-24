@@ -282,7 +282,7 @@ expect 200 "the name from before" sam "{\"name\":\"Sam\"}"
 expect 200 "an end" sam "{\"expiresAt\":$(($(date +%s) + 3))}"
 expect 200 "before the end" as sam apps
 # What a page gets live goes on for as long as they may see it: numbers come every ten seconds.
-live() { curl -sN -m 40 -b $work/$1 "$url/api/live?range=hour" > $work/live-$1; }
+live() { curl -sN -m 40 -H "X-Erf: 1" -b $work/$1 "$url/api/live?range=hour" > $work/live-$1; }
 live sam & live first & sleep 2
 invite=$(as first people/$sam/invite "{}" >/dev/null; body .code)
 sleep 4
@@ -291,8 +291,10 @@ sleep 1; seen=$(wc -c < $work/live-sam); [ "$seen" -gt 100 ] || fail "nothing li
 sleep 21; [ "$(wc -c < $work/live-sam)" = "$seen" ] || fail "live goes on after the end"
 [ "$(grep -c "^event: point" $work/live-first)" -ge 1 ] || fail "others get nothing live"
 expect 401 "live, signed out" as stranger live?range=hour
-expect 403 "live, for a page of an app" ask -H "Origin: http://localhost:9117" -b $work/first "$url/api/live?range=hour"
-expect 403 "HEAD of live" ask -I -b $work/first "$url/api/live?range=hour"
+# A page of an app can make a browser ask, with the cookie, but not with this header.
+for path in live?range=hour apps/jackett/log apps/jackett/connections; do expect 403 "$path, for a page of an app" ask -b $work/first "$url/api/$path"; done
+expect 403 "live, from elsewhere" ask -H "X-Erf: 1" -H "Origin: http://localhost:9117" -b $work/first "$url/api/live?range=hour"
+expect 403 "HEAD of live" ask -I -H "X-Erf: 1" -b $work/first "$url/api/live?range=hour"
 [ "$(state sam)" = signed-out ] || fail "after the end, the page still works"
 cp $work/sam $work/lost
 restart; sure first

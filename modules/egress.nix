@@ -75,8 +75,8 @@ let
         counter goto refuse
       }
       chain app_${id} {
-        # The mark is for the packets that come in: those belong to no user yet when they are counted.
-        oifname != "lo" counter name sent_${id} ct mark set ${toString app.uid}
+        # For counting, below.
+        ct mark set ${toString app.uid}
         # Answers to visitors. What the app itself opens is judged on every packet, or it would outlive a grant.
         ct direction reply ct state established,related accept
         fib daddr type local tcp dport { ${
@@ -105,6 +105,8 @@ let
         goto refuse_${id}
       }
     '';
+
+  counters = kind: lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "${toString app.uid} : \"${kind}_${id}\"") apps);
 
   # Of nflog: what was refused goes to a program that writes it down, instead of to the kernel's log.
   refusedGroup = 1;
@@ -171,13 +173,14 @@ let
         # An app that these rules don't know, because newer ones did not load.
         meta skuid { 31000-59999, 524288-1901068287 } counter goto refuse
       }
+      # What really comes and goes. By mark: a packet that comes in belongs to no user yet.
       chain input {
         type filter hook input priority filter; policy accept;
-        ${lib.optionalString (apps != { }) ''
-          iifname != "lo" counter name ct mark map { ${
-            lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "${toString app.uid} : \"received_${id}\"") apps)
-          } }
-        ''}
+        ${lib.optionalString (apps != { }) "iifname != \"lo\" counter name ct mark map { ${counters "received"} }"}
+      }
+      chain postrouting {
+        type filter hook postrouting priority filter; policy accept;
+        ${lib.optionalString (apps != { }) "oifname != \"lo\" counter name ct mark map { ${counters "sent"} }"}
       }
     }
     flush set inet erf dns

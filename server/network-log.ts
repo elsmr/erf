@@ -4,6 +4,7 @@
 
 import { Database } from "bun:sqlite";
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { checkCursor, readJournal } from "./journal.ts";
@@ -25,9 +26,12 @@ type Seen = Omit<Connection, "name"> & { app: string };
 /** The other app on this box that answers on a port. */
 type AppAt = (port: number) => string | undefined;
 
-const ANSWERS = "forwarded|cached|reply|config";
-const QUESTION = /^dnsmasq\[\d+\]: (\d+) \S+ query\[A\] (\S+) from /;
-const ANSWER = new RegExp(`^dnsmasq\\[\\d+\\]: (\\d+) \\S+ (${ANSWERS}) \\S+ (?:is|to) (\\S+)`);
+// Not `reply`: that comes after `forwarded`, a line for every address. A name can have anything in it, also spaces.
+const ANSWERS = "forwarded|cached|config";
+const QUESTION = /^dnsmasq\[\d+\]: (\d+) \S+ query\[[^\]]+\] (.+) from \S+$/;
+const ANSWER = new RegExp(`^dnsmasq\\[\\d+\\]: (\\d+) \\S+ (${ANSWERS}) .+ (?:is|to) (\\S+)$`);
+/** Programs ask for more than one kind of address of a name at once. */
+const TOGETHER = 2;
 const REFUSED = /^([a-z0-9-]+) IN=.* OUT=(\S*) .*\bDST=(\S+) /;
 
 const isAtHome = (address: string) => /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cde])/i.test(address);
@@ -44,9 +48,17 @@ function placeOf(interfaceName: string, address: string, port: number | null, ap
   return { to: isAtHome(address) ? "lan" : "internet", id: address };
 }
 
+function placeOfName(name: string): Place {
+  // Who has this address?
+  const address = name.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)\.in-addr\.arpa$/)?.slice(1).toReversed().join(".");
+  if (address) return { to: isAtHome(address) ? "lan" : "internet", id: address };
+  return { to: isNameAtHome(name) ? "lan" : "internet", id: name };
+}
+
 /** Takes lines in their order. A look-up is known once there is an answer: that says whether the name was allowed. */
 export function reader(appAt: AppAt) {
   const asked = new Map<string, { key: string; time: number; name: string }>();
+  const recent = new Map<string, number>();
   return (json: string): Seen[] => {
     const { MESSAGE: text, _SYSTEMD_UNIT: unit = "", __CURSOR: key, __REALTIME_TIMESTAMP } = JSON.parse(json) as Record<string, string>;
     if (typeof text !== "string" || key === undefined) return [];
@@ -73,7 +85,12 @@ export function reader(appAt: AppAt) {
     asked.delete(`${app}/${to}`);
     // Said by the box itself, not by a server elsewhere.
     const isAllowed = !(source === "config" && value === "NXDOMAIN");
-    const place: Place = { to: isNameAtHome(question.name) ? "lan" : "internet", id: question.name };
+    const same = `${app}/${isAllowed}/${question.name}`;
+    const isRepeated = Math.abs(question.time - (recent.get(same) ?? 0)) < TOGETHER;
+    if (isRepeated) return [];
+    if (recent.size > 1000) recent.clear();
+    recent.set(same, question.time);
+    const place = placeOfName(question.name);
     return [{ key: question.key, time: question.time, app, kind: "lookup", ...place, address: null, port: null, isAllowed }];
   };
 }
@@ -140,16 +157,31 @@ export function openCounts(file: string) {
   };
 }
 
+/** It is only a count: the dashboard has to start without it as well, above all when the disk is full. */
+function openAnyhow(file: string) {
+  try {
+    return openCounts(file);
+  } catch (error) {
+    console.error("starting to count again what apps talk to:", error);
+  }
+  try {
+    for (const one of [file, `${file}-journal`]) rmSync(one, { force: true });
+    return openCounts(file);
+  } catch {
+    return openCounts(":memory:");
+  }
+}
+
 const JOURNAL = ["--namespace=erf-names", "--quiet", "--no-pager", "--output=json", "--output-fields=MESSAGE,_SYSTEMD_UNIT"];
-/** Leaves out what resolvers say about themselves, and half of what they say about IPv6. */
-const linesOf = (app: string) => `--grep=^dnsmasq\\[\\d+\\]: \\d+ \\S+ (query\\[A\\]|${ANSWERS}) |^${app} IN=`;
+/** Leaves out what resolvers say about themselves. */
+const linesOf = (app: string) => `--grep=^dnsmasq\\[\\d+\\]: \\d+ \\S+ (query\\[|(${ANSWERS}) )|^${app} IN=`;
 
 /** `nameOf`: of an app, or of the box itself. */
 export type Names = { appAt: AppAt; nameOf: (place: Place) => string };
 
 /** `dir`: where to keep the counts. */
 export function startNetworkLog(dir: string, { appAt, nameOf }: Names) {
-  const counts = openCounts(join(dir, "network.sqlite"));
+  const counts = openAnyhow(join(dir, "network.sqlite"));
   const save = () => {
     try {
       counts.save();
@@ -181,14 +213,21 @@ export function startNetworkLog(dir: string, { appAt, nameOf }: Names) {
     save();
     return counts.of(app).map((one) => ({ ...one, name: nameOf(one) }));
   };
-  const connections = async (app: string, before: string | null): Promise<ConnectionPage> => {
+  const connections = async (app: string, before: string | null, signal?: AbortSignal): Promise<ConnectionPage> => {
     if (before) checkCursor(before);
     const units = [`_SYSTEMD_UNIT=erf-names-${app}.service`, "_SYSTEMD_UNIT=erf-refused.service"];
-    const args = [...JOURNAL, linesOf(app), "--reverse", `--lines=${LINES}`, ...(before ? [`--cursor=${before}`] : []), ...units];
-    const { lines, isCut } = await readJournal(args);
-    const seen = lines.toReversed().flatMap(reader(appAt)).filter(({ key }) => key !== before).toReversed();
-    const page = seen.slice(0, PAGE).map(({ app: _, ...one }) => ({ ...one, name: nameOf(one) }));
-    return { connections: page, hasOlder: page.length > 0 && (seen.length > PAGE || lines.length >= LINES || isCut) };
+    const read = async (from: string | null, tries: number): Promise<ConnectionPage> => {
+      const args = [...JOURNAL, linesOf(app), "--reverse", `--lines=${LINES}`, ...(from ? [`--cursor=${from}`] : []), ...units];
+      const { lines, isCut } = await readJournal(args, signal);
+      const seen = lines.toReversed().flatMap(reader(appAt)).filter(({ key }) => key !== before).toReversed();
+      const isMore = lines.length >= LINES || isCut;
+      const oldest = lines.at(-1);
+      // One answer can be longer than a page: whoever it asked decides that.
+      if (seen.length === 0 && isMore && oldest && tries > 1) return read((JSON.parse(oldest) as { __CURSOR: string }).__CURSOR, tries - 1);
+      const page = seen.slice(0, PAGE).map(({ app: _, ...one }) => ({ ...one, name: nameOf(one) }));
+      return { connections: page, hasOlder: page.length > 0 && (seen.length > PAGE || isMore) };
+    };
+    return read(before, 10);
   };
   return { destinations, connections, save };
 }

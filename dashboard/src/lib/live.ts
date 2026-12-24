@@ -7,7 +7,26 @@ export type LogFilter = { part: string; search: string }
 export const EVERYTHING: LogFilter = { part: "", search: "" }
 /** Older lines fall off, or the page would get slower all day. */
 const MOST = 2000
-const RETRY = 5000
+const RETRY = 3000
+
+type Heard = { [E in keyof LiveEvents]: { event: E; data: LiveEvents[E]; id?: string } }[keyof LiveEvents]
+
+/** Until it ends. Not an EventSource: that can't send the header which tells the box that no app's page is asking. */
+async function listen(query: string, signal: AbortSignal, hear: (heard: Heard) => void) {
+  const response = await fetch(`/api/live?${query}`, { headers: { "x-erf": "1" }, signal })
+  if (!response.ok || !response.body) return
+  const [reader, decoder] = [response.body.getReader(), new TextDecoder()]
+  for (let rest = ""; ; ) {
+    const { done, value } = await reader.read()
+    if (done) return
+    const events = (rest + decoder.decode(value, { stream: true })).split("\n\n")
+    rest = events.pop() ?? ""
+    for (const event of events) {
+      const { data, ...others } = Object.fromEntries(event.split("\n").map((line) => line.split(/: (.*)/s, 2)))
+      if (data) hear({ ...others, data: JSON.parse(data) } as Heard)
+    }
+  }
+}
 
 type Wanted = {
   /** Missing: the box itself. */
@@ -57,47 +76,50 @@ export function useLive({ app, range, log: filter, isPaused = false }: Wanted) {
         clearTimeout(timer)
       }
     }
-    const live: { source?: EventSource; timer?: number; heard: number } = { heard: 0 }
+    const live: { stop?: AbortController; timer?: number; heard: number } = { heard: 0 }
     const close = () => {
       clearTimeout(live.timer)
-      live.source?.close()
-      live.source = undefined
+      live.stop?.abort()
+      live.stop = undefined
     }
     const openIn = (time: number) => {
       close()
       if (!document.hidden) live.timer = window.setTimeout(open, time)
     }
-    const open = () => {
-      const { id } = last.current
-      const source = new EventSource(`/api/live?${query}${id ? `&after=${encodeURIComponent(id)}` : ""}`)
-      live.source = source
-      live.heard = Date.now()
-      const on = <E extends keyof LiveEvents>(event: E, handle: (data: LiveEvents[E], id: string) => void) =>
-        source.addEventListener(event, ({ data, lastEventId }: MessageEvent<string>) => {
-          live.heard = Date.now()
-          handle(JSON.parse(data), lastEventId)
-        })
-      on("metrics", setMetrics)
-      on("point", (point) => setMetrics((before) => before && withPoint(before, point)))
-      on("log", ({ isStart, ...page }, id) => {
+    const on: { [E in keyof LiveEvents]: (data: LiveEvents[E], id?: string) => void } = {
+      metrics: setMetrics,
+      point: (point) => setMetrics((before) => before && withPoint(before, point)),
+      log: ({ isStart, ...page }, id) => {
         last.current = { query, isShown: true, ...(id && { id }) }
         setShown(query)
         setLog((before) => {
           if (isStart || !before) return page
           const lines = [...before.lines, ...page.lines]
-          return { lines: lines.slice(-MOST), hasOlder: before.hasOlder || lines.length > MOST }
+          return { ...before, lines: lines.slice(-MOST), hasOlder: before.hasOlder || lines.length > MOST }
         })
-      })
-      on("alive", () => {})
+      },
+      alive: () => {},
       // Too many open on this device: this one waits until someone looks at it again.
-      on("elsewhere", close)
-      // By itself it only goes on after a connection that broke, not after a refusal.
-      source.addEventListener("error", () => source.readyState === EventSource.CLOSED && openIn(RETRY))
+      elsewhere: close,
+    }
+    const open = () => {
+      const { id } = last.current
+      const stop = new AbortController()
+      live.stop = stop
+      live.heard = Date.now()
+      const hear = <E extends keyof LiveEvents>({ event, data, id }: { event: E; data: LiveEvents[E]; id?: string }) => {
+        if (stop.signal.aborted) return
+        live.heard = Date.now()
+        on[event]?.(data, id)
+      }
+      void listen(`${query}${id ? `&after=${encodeURIComponent(id)}` : ""}`, stop.signal, hear)
+        .catch(() => {})
+        .then(() => live.stop === stop && openIn(RETRY))
     }
     // A search asks once someone stops typing.
     openIn(search ? 300 : 0)
-    const watch = setInterval(() => live.source && Date.now() - live.heard > LIVE_SILENCE * 1000 && openIn(0), 5000)
-    const look = () => (document.hidden ? close() : live.source || openIn(0))
+    const watch = setInterval(() => live.stop && Date.now() - live.heard > LIVE_SILENCE * 1000 && openIn(0), 5000)
+    const look = () => (document.hidden ? close() : live.stop || openIn(0))
     document.addEventListener("visibilitychange", look)
     window.addEventListener("focus", look)
     return () => {

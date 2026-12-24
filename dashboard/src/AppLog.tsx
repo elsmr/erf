@@ -89,7 +89,7 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
         {!page || (isSearching && page.lines.length === 0) ? (
           <p role="status">{t("loading")}</p>
         ) : page.lines.length === 0 ? (
-          <p className="text-muted-foreground">{t(filter.search || filter.part ? "log.nothingFound" : "log.empty")}</p>
+          <p className="text-muted-foreground">{t(page.isCut ? "log.cut" : filter.search || filter.part ? "log.nothingFound" : "log.empty")}</p>
         ) : (
           <>
             {page.hasOlder && (

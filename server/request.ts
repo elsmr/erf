@@ -228,9 +228,9 @@ export type LogLine = { id: string; time: number; part: string; text: string };
 /**
  * `GET /api/apps/<id>/log`: at most 200 lines, oldest first. Without more it is the newest ones; `?before=`
  * and `?after=` an id give the lines around it. `&part=` and `&search=` leave out the rest. The lines can hold secrets.
- * To follow it: Live below.
+ * To follow it: Live below. `isCut`: a search took too long, so there can be more.
  */
-export type LogPage = { lines: LogLine[]; hasOlder: boolean };
+export type LogPage = { lines: LogLine[]; hasOlder: boolean; isCut?: true };
 
 /** The numbers of the step that starts at `time`: a new one, or better numbers for the newest one there was. */
 export type Point = { time: number } & { [kind in Exclude<keyof Metrics, "from" | "step">]: number | null };

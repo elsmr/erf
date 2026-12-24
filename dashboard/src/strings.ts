@@ -232,6 +232,7 @@ export const en = {
   "log.follow": "Follow",
   "log.older": "Older lines",
   "log.empty": "Nothing in its log yet.",
+  "log.cut": "Nothing found so far. The log is too long to look through all of it.",
   "log.nothingFound": "Nothing in the log matches.",
   "traffic.title": "Talks to",
   "traffic.view": "Show",
