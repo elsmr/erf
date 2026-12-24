@@ -6,13 +6,16 @@ import { AppsIcon, BlockedIcon, HomeIcon, InternetIcon } from "@/lib/icons"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { useDestinations } from "@/lib/traffic"
-import { formatBytes, formatClock, formatDayMonth, formatWhen, t } from "@/lib/text"
+import { formatClock, formatDayMonth, formatWhen, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
-import type { BoxInfo, Connection, ConnectionPage, Destination, Traffic } from "../../server/request.ts"
+import { type BoxInfo, type Connection, type ConnectionPage, type Destination, SOME_PLACES, type Traffic } from "../../server/request.ts"
 import { Segments } from "./parts.tsx"
 
 const ICONS: Record<Destination["to"], LucideIcon> = { internet: InternetIcon, lan: HomeIcon, app: AppsIcon }
 const PARTS = { internet: "internet", lan: "lan", app: "apps" } as const
+
+const nameOf = ({ id, name }: Destination) =>
+  id === SOME_PLACES.discovery ? t("traffic.discovery") : id === SOME_PLACES.others ? t("traffic.others") : name
 
 function Mark({ to, isAllowed }: { to: Destination["to"]; isAllowed: boolean }) {
   const Icon = isAllowed ? ICONS[to] : BlockedIcon
@@ -28,45 +31,36 @@ export function Destinations({ id, box, destinations, isShort = false }: ListPro
         <li key={`${one.to}/${one.id}/${one.isAllowed}`} className={cn("flex items-center gap-3", isShort ? "py-2" : "min-h-13 py-2.5")}>
           <Mark {...one} />
           <div className="min-w-0 flex-1">
-            <p className={cn("[overflow-wrap:anywhere]", isShort ? "text-sm" : "font-medium")}>{one.name}</p>
+            <p className={cn("[overflow-wrap:anywhere]", isShort ? "text-sm" : "font-medium")}>{nameOf(one)}</p>
             <p className="text-xs text-muted-foreground">
               {!one.isAllowed && <span className="text-destructive">{t("traffic.blocked")} </span>}
               {t("network.times", { count: one.times, when: formatWhen(one.last) })}
             </p>
           </div>
-          {one.isAllowed
-            ? one.sent + one.received > 0 && (
-                <p className="text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                  <span className="block">{t("traffic.received", { size: formatBytes(one.received) })}</span>
-                  <span className="block">{t("traffic.sent", { size: formatBytes(one.sent) })}</span>
-                </p>
-              )
-            : !isShort &&
-              may(box, "apps.network") && (
-                <Button variant="outline" asChild>
-                  <a href={links.appNetwork(id, PARTS[one.to])} aria-label={t("traffic.changeOne", { name: one.name })}>
-                    {t("traffic.change")}
-                  </a>
-                </Button>
-              )}
+          {/* The box itself is closed to every app. */}
+          {!one.isAllowed && !isShort && one.id !== SOME_PLACES.box && may(box, "apps.network") && (
+            <Button variant="outline" asChild>
+              <a href={links.appNetwork(id, PARTS[one.to])} aria-label={t("traffic.changeOne", { name: nameOf(one) })}>
+                {t("traffic.change")}
+              </a>
+            </Button>
+          )}
         </li>
       ))}
     </ul>
   )
 }
 
-function Connections({ id, isBlocked }: { id: string; isBlocked: boolean }) {
+function Connections({ id }: { id: string }) {
   const [page, setPage] = useState<ConnectionPage>()
   const ask = useCallback(
     (before?: Connection) =>
-      get<ConnectionPage>(
-        `apps/${id}/connections?${new URLSearchParams({ ...(isBlocked && { blocked: "1" }), ...(before && { before: before.key }) })}`,
-      ),
-    [id, isBlocked],
+      get<ConnectionPage>(`apps/${id}/connections?${new URLSearchParams(before && { before: before.key })}`),
+    [id],
   )
   useEffect(() => void ask().then(setPage, () => setPage({ connections: [], hasOlder: false })), [ask])
   if (!page) return <p role="status">{t("loading")}</p>
-  if (page.connections.length === 0) return <p className="text-muted-foreground">{t(isBlocked ? "traffic.noneBlocked" : "traffic.none")}</p>
+  if (page.connections.length === 0) return <p className="text-muted-foreground">{t("traffic.none")}</p>
   const what = ({ kind, isAllowed, port }: Connection) => {
     if (!isAllowed) return t("traffic.blocked")
     return kind === "lookup" ? t("traffic.lookup") : t("traffic.connection", { port: port ?? "" })
@@ -86,7 +80,7 @@ function Connections({ id, isBlocked }: { id: string; isBlocked: boolean }) {
             </time>
             <Mark {...one} />
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              {one.name}
+              {nameOf(one)}
               {one.address && one.address !== one.name && <span className="ml-2 font-mono text-xs text-muted-foreground max-sm:hidden">{one.address}</span>}
             </span>
             <span className={cn("text-right text-xs", one.isAllowed ? "text-muted-foreground" : "text-destructive")}>{what(one)}</span>
@@ -135,7 +129,7 @@ export function AppTraffic({ id, box }: { id: string; box: BoxInfo }) {
         set={setView}
       />
       {view === "each" ? (
-        <Connections id={id} isBlocked={false} />
+        <Connections id={id} />
       ) : (view === "blocked" ? blocked : destinations).length === 0 ? (
         <p className="text-muted-foreground">{t(view === "blocked" ? "traffic.noneBlocked" : "traffic.none")}</p>
       ) : (

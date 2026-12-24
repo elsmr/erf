@@ -32,7 +32,8 @@ let
         listen-address=${resolver app}
         bind-interfaces
         no-hosts
-        log-queries
+        # With a number, that says which answer belongs to which question.
+        log-queries=extra
         log-facility=-
         # IPv6 is closed anyway, and HTTPS records can hide which name a connection is for.
         filter-AAAA
@@ -67,7 +68,15 @@ let
     in
     ''
       set ${setOf id app} { type ipv4_addr; flags timeout; timeout 24h; }
+      counter sent_${id} { }
+      counter received_${id} { }
+      chain refuse_${id} {
+        limit rate 1/second burst 30 packets log prefix "${id}" group ${toString refusedGroup}
+        counter goto refuse
+      }
       chain app_${id} {
+        # The mark is for the packets that come in: those belong to no user yet when they are counted.
+        oifname != "lo" counter name sent_${id} ct mark set ${toString app.uid}
         # Answers to visitors. What the app itself opens is judged on every packet, or it would outlive a grant.
         ct direction reply ct state established,related accept
         fib daddr type local tcp dport { ${
@@ -80,9 +89,9 @@ let
         } } accept
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
         ${lib.optionalString (internet.mode != "none") "ip daddr ${resolver app} meta l4proto { tcp, udp } th dport 53 accept"}
-        fib daddr type local counter goto refuse
+        fib daddr type local goto refuse_${id}
         # Link-local addresses of the box itself.
-        oifname "lo" counter goto refuse
+        oifname "lo" goto refuse_${id}
         ${lib.optionalString (lan.mode == "all") ''
           ip daddr @home accept
           ip daddr 224.0.0.0/4 accept
@@ -93,9 +102,23 @@ let
         }
         ${lib.optionalString (internet.mode == "listed") "ip daddr @${setOf id app} jump internet"}
         ${lib.optionalString (internet.mode == "open") "jump internet"}
-        counter goto refuse
+        goto refuse_${id}
       }
     '';
+
+  # Of nflog: what was refused goes to a program that writes it down, instead of to the kernel's log.
+  refusedGroup = 1;
+  refusedConfig = pkgs.writeText "erf-refused.conf" ''
+    [global]
+    logfile="syslog"
+    loglevel=7
+    stack=log1:NFLOG,base1:BASE,ifi1:IFINDEX,ip2str1:IP2STR,print1:PRINTPKT,sys1:SYSLOG
+    [log1]
+    group=${toString refusedGroup}
+    [sys1]
+    facility=LOG_DAEMON
+    level=LOG_INFO
+  '';
 
   rules = pkgs.writeText "erf-egress.nft" ''
     table inet erf
@@ -147,6 +170,14 @@ let
         } }
         # An app that these rules don't know, because newer ones did not load.
         meta skuid { 31000-59999, 524288-1901068287 } counter goto refuse
+      }
+      chain input {
+        type filter hook input priority filter; policy accept;
+        ${lib.optionalString (apps != { }) ''
+          iifname != "lo" counter name ct mark map { ${
+            lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "${toString app.uid} : \"received_${id}\"") apps)
+          } }
+        ''}
       }
     }
     flush set inet erf dns
@@ -231,6 +262,57 @@ in
         }
       ) withNames
       // {
+        # In the same journal as the names, and in lines like the kernel's own.
+        erf-refused = {
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            ExecStart = "${lib.getExe pkgs.ulogd} --configfile ${refusedConfig}";
+            DynamicUser = true;
+            AmbientCapabilities = [ "CAP_NET_ADMIN" ];
+            CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+            RestrictAddressFamilies = [
+              "AF_NETLINK"
+              "AF_UNIX"
+            ];
+            SystemCallFilter = "@system-service";
+            MemoryDenyWriteExecute = true;
+            Restart = "always";
+            RestartSec = 5;
+            LogNamespace = "erf-names";
+          };
+        };
+        # Reading counters takes a right that the dashboard must not have. Lines of "<app>,<bytes received>,<bytes sent>", just
+        # before the dashboard measures, every whole 10 seconds.
+        erf-traffic = {
+          wantedBy = [ "multi-user.target" ];
+          after = [ "erf-egress.service" ];
+          path = [
+            pkgs.nftables
+            pkgs.gawk
+          ];
+          serviceConfig = {
+            Restart = "always";
+            RestartSec = 10;
+            CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+            ProtectSystem = "strict";
+            ReadWritePaths = [ "/run/erf" ];
+            ProtectHome = true;
+            NoNewPrivileges = true;
+          };
+          script = ''
+            while :; do
+              now=''${EPOCHREALTIME//[!0-9]/}
+              left=$(((19500 - now / 1000 % 10000) % 10000))
+              sleep "$((left / 1000)).$(printf %03d $((left % 1000)))"
+              nft list counters table inet erf | awk '
+                $1 == "counter" { split($2, name, "_"); kind = name[1]; app = substr($2, length(kind) + 2) }
+                $1 == "packets" { bytes[app, kind] = $4; apps[app] }
+                END { for (app in apps) print app "," bytes[app, "received"] "," bytes[app, "sent"] }
+              ' > /run/erf/traffic.csv.tmp
+              mv /run/erf/traffic.csv.tmp /run/erf/traffic.csv
+            done
+          '';
+        };
         # Apps require it: no rules, no apps. Reloaded in one transaction, so there is never a moment without.
         erf-egress = {
           wantedBy = [ "multi-user.target" ];
@@ -269,5 +351,11 @@ in
       MaxFileSec=1day
       SystemMaxUse=500M
     '';
+    # The dashboard shows it; see server/network-log.ts.
+    systemd.tmpfiles.rules = [
+      "d /var/log/journal/%m.erf-names 2755 root systemd-journal -"
+      # Also what is there from before.
+      "A+ /var/log/journal/%m.erf-names - - - - u:erf:r-x,d:u:erf:r-x"
+    ];
   };
 }

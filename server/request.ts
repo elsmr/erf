@@ -254,11 +254,17 @@ export const LIVE_SILENCE = 40;
 
 /** Where an app connects to, or tried to. `name`: of a site, a device at home or another app; the address if it has none. */
 export type Destination = { to: "internet" | "lan" | "app"; id: string; name: string };
-/** `GET /api/apps/<id>/destinations`, not built yet: of the last 30 days, the last used first. Sizes in bytes. */
-export type Traffic = Destination & { isAllowed: boolean; times: number; last: number; sent: number; received: number };
 /**
- * `GET /api/apps/<id>/connections`, not built yet: one by one, the newest first, paged with `?before=` an id, and only
- * those that were stopped with `&blocked=1`. `lookup`: it asked for the address of a name, and may not have used it.
+ * `GET /api/apps/<id>/destinations`, with `apps.logs`: of the last 30 days, the last used first. Names that an app looked
+ * up, and what it was refused. A connection that is allowed and takes no name is not seen: to a device at home, another
+ * app, or a bare address. `id` can be one of SOME_PLACES.
+ */
+export type Traffic = Destination & { isAllowed: boolean; times: number; last: number };
+/** Without a `name`: looking around for devices at home; more places in one day than are counted. `box`: this box itself. */
+export const SOME_PLACES = { discovery: "*discovery", others: "*others", box: "*box" } as const;
+/**
+ * `GET /api/apps/<id>/connections`, with `apps.logs`: one by one, the newest first, paged with `?before=` a key. The box
+ * keeps them for less time than it counts when there are very many. `lookup`: it asked for the address of a name, and may not have used it.
  */
 export type Connection = Destination & {
   key: string;

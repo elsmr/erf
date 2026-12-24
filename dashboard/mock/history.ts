@@ -1,6 +1,6 @@
 // What a made-up box did lately, for mock/api.ts: the same every time it is asked, up to the present.
 
-import type { BoxInfo, Connection, LiveEvents, ConnectionPage, LogLine, LogPage, Metrics, MetricsRange, Traffic } from "../../server/request.ts"
+import { type BoxInfo, type Connection, type LiveEvents, type ConnectionPage, type LogLine, type LogPage, type Metrics, type MetricsRange, SOME_PLACES, type Traffic } from "../../server/request.ts"
 
 const GB = 1024 ** 3
 const KB = 1024
@@ -89,14 +89,14 @@ export function log(id: string, asked: URLSearchParams): LogPage {
 
 const PLACES: Record<string, Omit<Traffic, "last">[]> = {
   immich: [
-    { to: "internet", id: "tiles.immich.cloud", name: "tiles.immich.cloud", isAllowed: true, times: 412, sent: 0.9 * 1024 * KB, received: 84 * 1024 * KB },
-    { to: "internet", id: "api.github.com", name: "api.github.com", isAllowed: false, times: 31, sent: 0, received: 0 },
-    { to: "internet", id: "huggingface.co", name: "huggingface.co", isAllowed: true, times: 6, sent: 40 * KB, received: 1.4 * GB },
-    { to: "lan", id: "router", name: "FRITZ!Box", isAllowed: false, times: 1, sent: 0, received: 0 },
+    { to: "internet", id: "tiles.immich.cloud", name: "tiles.immich.cloud", isAllowed: true, times: 412 },
+    { to: "internet", id: "api.github.com", name: "api.github.com", isAllowed: false, times: 31 },
+    { to: "internet", id: "huggingface.co", name: "huggingface.co", isAllowed: true, times: 6 },
+    { to: "lan", id: SOME_PLACES.discovery, name: "", isAllowed: false, times: 1 },
   ],
 }
 const placesOf = (id: string) =>
-  PLACES[id] ?? [{ to: "internet" as const, id: "example.com", name: "example.com", isAllowed: true, times: 12, sent: 20 * KB, received: 300 * KB }]
+  PLACES[id] ?? [{ to: "internet" as const, id: "example.com", name: "example.com", isAllowed: true, times: 12 }]
 
 export const destinations = (id: string): Traffic[] => placesOf(id).map((place, i) => ({ ...place, last: now() - 60 * (4 + i * i * 900) }))
 
@@ -108,7 +108,7 @@ export function connections(id: string, asked: URLSearchParams): ConnectionPage 
     const isLookup = to === "internet" && n % 2 === 1
     const address = to === "lan" ? "192.168.1.1" : `203.0.113.${Math.floor(chance(place, 1) * 250) + 1}`
     return { key: String(n), time: now() - 60 * (4 + n * 23), kind: isLookup ? "lookup" : "connection", to, id: place, name, isAllowed, address: isLookup ? null : address, port: isLookup ? null : 443 }
-  }).filter((one) => (before === null || Number(one.key) > Number(before)) && (!asked.has("blocked") || !one.isAllowed))
+  }).filter((one) => before === null || Number(one.key) > Number(before))
   return { connections: all.slice(0, 50), hasOlder: all.length > 50 }
 }
 

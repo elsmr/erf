@@ -14,6 +14,7 @@ import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
 import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
+import { startNetworkLog } from "./network-log.ts";
 import {
   addPerson,
   type Caller,
@@ -55,6 +56,7 @@ import {
   parseRequest,
   type Permission,
   RANGES,
+  SOME_PLACES,
 } from "./request.ts";
 
 type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "enabled" | "running"> & {
@@ -222,9 +224,19 @@ const metrics = startMetrics(
   process.env.CACHE_DIRECTORY!,
   () => new Map(Object.entries(readBox().apps).flatMap(([id, app]) => (app.enabled && app.running ? [[id, app.slice]] : []))),
 );
+const networkLog = startNetworkLog(process.env.CACHE_DIRECTORY!, {
+  appAt: (port) => Object.entries(readBox().apps).find(([, app]) => app.port === port)?.[0],
+  nameOf: ({ to, id }) => {
+    const { apps, hostName } = readBox();
+    if (id === SOME_PLACES.box) return hostName;
+    if (id === SOME_PLACES.discovery || id === SOME_PLACES.others) return "";
+    return to === "app" && Object.hasOwn(apps, id) ? apps[id]!.name : id;
+  },
+});
 // systemd asks like this; what was measured since the last time would be lost.
 process.on("SIGTERM", () => {
   metrics.save();
+  networkLog.save();
   process.exit(0);
 });
 
@@ -233,6 +245,8 @@ function metricsFor(id: string | null, query: URLSearchParams) {
   const range = RANGES.find((one) => one === (query.get("range") ?? "day"));
   return range ? metrics.of(id, range) : json({ error: "unknown range" }, 400);
 }
+
+const isKnown = (id: string) => Object.hasOwn(readBox().apps, id);
 
 function logFor(id: string, query: URLSearchParams) {
   const { apps } = readBox();
@@ -396,6 +410,11 @@ const ROUTES: Record<string, Route> = {
       keepOpen();
       return logFor(id, query);
     },
+  },
+  "GET apps/:id/destinations": { needs: "apps.logs", run: ({ id }) => (isKnown(id) ? networkLog.destinations(id) : json({ error: "unknown app" }, 404)) },
+  "GET apps/:id/connections": {
+    needs: "apps.logs",
+    run: ({ id, query }) => (isKnown(id) ? networkLog.connections(id, query.get("before")) : json({ error: "unknown app" }, 404)),
   },
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
   "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },

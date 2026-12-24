@@ -55,8 +55,8 @@ function Actions({ app, box, act }: ActionsProps) {
 
 const TABS = [
   { tab: "overview", icon: OverviewIcon, needs: ["status.read"] },
-  { tab: "log", icon: LogIcon, needs: ["apps.install"] },
-  { tab: "access", icon: TrafficIcon, needs: ["apps.install"] },
+  { tab: "log", icon: LogIcon, needs: ["apps.logs"] },
+  { tab: "access", icon: TrafficIcon, needs: ["apps.logs"] },
   { tab: "settings", icon: SettingsIcon, needs: ["apps.network", "backups.manage", "settings.manage", "apps.remove"] },
 ] as const satisfies { tab: string; icon: LucideIcon; needs: readonly Permission[] }[]
 type Tab = (typeof TABS)[number]["tab"]

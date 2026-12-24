@@ -87,6 +87,12 @@ export function readSlice(slice: string): Reading {
   };
 }
 
+/** Of each app, written by erf-traffic every 10 s, half a second before it is read here. */
+export function readTraffic(file = "/run/erf/traffic.csv") {
+  const rows = (readText(file) ?? "").trim().split("\n").map((line) => line.split(","));
+  return new Map(rows.flatMap(([app, received, sent]) => (app && sent ? [[app, { received: Number(received), sent: Number(sent) }]] : [])));
+}
+
 /** From two readings, `seconds` apart. A smaller counter is one that started again. */
 export function numbersOf(before: Reading | undefined, now: Reading, seconds: number): Numbers {
   const rate = (key: keyof Reading) => {
@@ -156,10 +162,11 @@ export function startMetrics(dir: string, slicesOf: () => Map<string, string>): 
     }
   };
   const history = restored();
-  const readAll = () => ({
-    at: performance.now(),
-    readings: new Map([[BOX, readBoxNumbers()], ...[...slicesOf()].map(([id, slice]) => [id, readSlice(slice)] as const)]),
-  });
+  const readAll = () => {
+    const traffic = readTraffic();
+    const ofApps = [...slicesOf()].map(([id, slice]) => [id, { ...readSlice(slice), ...traffic.get(id) }] as const);
+    return { at: performance.now(), readings: new Map([[BOX, readBoxNumbers()], ...ofApps]) };
+  };
   const last = { ...readAll() };
 
   const listeners = new Set<() => void>();

@@ -32,10 +32,14 @@ export function lineOf(app: string, json: string): LogLine[] {
   return [{ id: __CURSOR, time: Number(__REALTIME_TIMESTAMP) / 1e6, part: partOf(app, CONTAINER_NAME), text }];
 }
 
+export function checkCursor(id: string) {
+  if (!/^[\w=;]{1,300}$/.test(id)) throw new Refused(400, "That is not a line of the log");
+}
+
 /** `after` finds the oldest ones after it, the others the newest: their order is that of the answer. */
 export function argumentsFor(app: string, slice: string, query: URLSearchParams): string[] {
   const [before, after, part, search] = ["before", "after", "part", "search"].map((key) => query.get(key) || null);
-  for (const id of [before, after]) if (id && !/^[\w=;]{1,300}$/.test(id)) throw new Refused(400, "That is not a line of the log");
+  for (const id of [before, after]) if (id) checkCursor(id);
   if (part && !/^[\w.-]{1,100}$/.test(part)) throw new Refused(400, "That is not a part of the app");
   return [
     ...from(slice),
@@ -62,13 +66,17 @@ const journalctl = (args: string[]) =>
     });
   });
 
-/** `PAGE` long, or shorter when there is no more. */
-export async function logOf(app: string, slice: string, query: URLSearchParams): Promise<LogPage> {
-  const args = argumentsFor(app, slice, query);
+/** The same, but only a few at a time. */
+export async function readJournal(args: string[]) {
   if (running.size >= MAX_RUNNING) throw new Refused(503, "Too many people are reading logs. Try again in a moment");
   const reading = journalctl(args);
   running.add(reading);
-  const { lines, isCut } = await reading.finally(() => running.delete(reading));
+  return reading.finally(() => running.delete(reading));
+}
+
+/** `PAGE` long, or shorter when there is no more. */
+export async function logOf(app: string, slice: string, query: URLSearchParams): Promise<LogPage> {
+  const { lines, isCut } = await readJournal(argumentsFor(app, slice, query));
   const found = lines.flatMap((line) => lineOf(app, line));
   if (query.get("after")) return { lines: found, hasOlder: true };
   // The one it starts at is known already.

@@ -260,7 +260,7 @@ in
     '';
     systemd.tmpfiles.rules = [
       "d /var/log/journal/%m.erf-apps 2755 root systemd-journal -"
-      "a+ /var/log/journal/%m.erf-apps - - - - u:erf:r-x,d:u:erf:r-x"
+      "A+ /var/log/journal/%m.erf-apps - - - - u:erf:r-x,d:u:erf:r-x"
     ];
 
     # Of apps that this switch removed: their targets are stopped by now, which does not wait for the rest. This does.

@@ -57,33 +57,57 @@ over "$used + 150000000" "$with" || fail "files that the kernel keeps count as m
 echo "ok: memory without what can be given back"
 
 [ "$(log "" | jq '[.lines[] | select(.part == "jackett")] | length > 0')" = true ] || fail "nothing of the container: $(log "" | jq -c '.lines[-3:]')"
+tag=check-$RANDOM$RANDOM
 last=$(log "" | jq -r '.lines[-1].id | @uri')
-timeout 20 curl -sN --unix-socket /run/erf-dashboard/admin.sock "localhost/api/live?app=jackett&range=hour&log=1&search=check-34" > /var/tmp/check-34-live & sleep 3
-says 'for i in $(seq 450); do echo "check-34 [$i] a.b"; done'; sleep 2
-[ "$(log "after=$last" | jq -r '[.lines[].text | select(startswith("check-34"))][0]')" = "check-34 [1] a.b" ] || fail "following misses the first new line"
-newest=$(log "search=check-34"); [ "$(jq -c '[(.lines | length), .lines[-1].text, .hasOlder]' <<<"$newest")" = '[200,"check-34 [450] a.b",true]' ] || fail "newest page: $(jq -c '[(.lines | length), .lines[-1].text, .hasOlder]' <<<"$newest")"
-older=$(log "search=check-34&before=$(jq -r '.lines[0].id | @uri' <<<"$newest")")
-[ "$(jq -c '[.lines[0].text, .lines[-1].text]' <<<"$older")" = '["check-34 [51] a.b","check-34 [250] a.b"]' ] || fail "page before: $(jq -c '[.lines[0].text, .lines[-1].text]' <<<"$older")"
-oldest=$(log "search=CHECK-34&before=$(jq -r '.lines[0].id | @uri' <<<"$older")")
+timeout 20 curl -sN --unix-socket /run/erf-dashboard/admin.sock "localhost/api/live?app=jackett&range=hour&log=1&search=$tag" > /var/tmp/check-34-live & sleep 3
+says "for i in \$(seq 450); do echo \"$tag [\$i] a.b\"; done"; sleep 2
+[ "$(log "after=$last" | jq -r --arg tag $tag '[.lines[].text | select(startswith($tag))][0]')" = "$tag [1] a.b" ] || fail "following misses the first new line"
+newest=$(log "search=$tag"); [ "$(jq -c '[(.lines | length), .lines[-1].text, .hasOlder]' <<<"$newest")" = "[200,\"$tag [450] a.b\",true]" ] || fail "newest page: $(jq -c '[(.lines | length), .lines[-1].text, .hasOlder]' <<<"$newest")"
+older=$(log "search=$tag&before=$(jq -r '.lines[0].id | @uri' <<<"$newest")")
+[ "$(jq -c '[.lines[0].text, .lines[-1].text]' <<<"$older")" = "[\"$tag [51] a.b\",\"$tag [250] a.b\"]" ] || fail "page before: $(jq -c '[.lines[0].text, .lines[-1].text]' <<<"$older")"
+oldest=$(log "search=${tag^^}&before=$(jq -r '.lines[0].id | @uri' <<<"$older")")
 [ "$(jq -c '[(.lines | length), .hasOlder]' <<<"$oldest")" = '[50,false]' ] || fail "last page: $(jq -c '[(.lines | length), .hasOlder]' <<<"$oldest")"
-[ "$(log "search=%5B7%5D%20a.b" | jq '.lines | length')" = 1 ] || fail "a search is taken as a pattern"
-[ "$(log "part=jackett&search=check-34" | jq '.lines | length')" = 200 ] && [ "$(log "part=other" | jq '.lines | length')" = 0 ] || fail "parts of the app"
+[ "$(log "search=$tag%20%5B7%5D%20a.b" | jq '.lines | length')" = 1 ] || fail "a search is taken as a pattern"
+[ "$(log "part=jackett&search=$tag" | jq '.lines | length')" = 200 ] && [ "$(log "part=other" | jq '.lines | length')" = 0 ] || fail "parts of the app"
 [ "$(log "" | jq '[.lines[] | select(.text | test("systemd|dockerd|sshd"))] | length')" = 0 ] || fail "lines of the box itself"
 wait $! || true
-[ "$(grep -A2 '^event: log' /var/tmp/check-34-live | sed -n 's/^data: //p' | jq -s '[.[].lines[] | select(.text | startswith("check-34"))] | length')" = 450 ] || fail "not every line came in by itself"
+[ "$(grep -A2 '^event: log' /var/tmp/check-34-live | sed -n 's/^data: //p' | jq -s --arg tag $tag '[.[].lines[] | select(.text | startswith($tag))] | length')" = 450 ] || fail "not every line came in by itself"
 [ "$(grep -c '^event: point' /var/tmp/check-34-live)" -ge 1 ] || fail "no new numbers came in by themselves"
 as_erf() { setpriv --reuid erf --regid erf --init-groups "$@"; }
 [ -z "$(as_erf journalctl -q -n 1 2>/dev/null)" ] || fail "the dashboard can read the box's own log"
 echo "ok: the log: pages, search, following"
 
-says 'seq 20000 | sed "s/^/noisy /"'; sleep 3
-kept=$(journalctl --namespace=erf-apps -q -o cat --grep '^noisy ' | wc -l)
+says "seq 20000 | sed 's/^/noisy$tag /'"; sleep 3
+kept=$(journalctl --namespace=erf-apps -q -o cat --grep "^noisy$tag " | wc -l)
 [ "$kept" -gt 500 ] && [ "$kept" -lt 10000 ] || fail "$kept of 20000 lines at once are kept"
 echo "ok: an app that writes without end is cut short: $kept of 20000 lines"
 
-points=$(known "apps/jackett/metrics?range=hour" cpu); systemctl restart erf-dashboard; sleep 12
+inside() { $(ls -d /nix/store/*-docker-*/bin/docker | head -n 1) -H unix:///run/user/$(id -u erf-jackett)/docker.sock exec jackett-jackett-1 sh -c "$1"; }
+seen() { api "apps/jackett/destinations" | jq -c "[.[] | select(.id == \"$1\")][0] | [.to, .isAllowed, .times]"; }
+gateway=$(ip route | awk '/^default/ { print $3; exit }')
+box=$(ip -4 -o route get 1.1.1.1 | sed -nE 's/.* src ([0-9.]+).*/\1/p')
+inside "curl -s -m 9 -o /dev/null http://example.org; curl -s -m 3 http://printer.lan; curl -s -m 3 http://$gateway:81; curl -s -m 3 http://$box:80; curl -s -m 3 http://$box:3000; echo | nc -u -w 1 239.255.255.250 1900; true"
+sleep 2
+[[ $(seen example.org) == '["internet",true,'* ]] || fail "a site it reached: $(api apps/jackett/destinations | head -c 600)"
+[[ $(seen printer.lan) == '["lan",false,'* ]] || fail "a name at home: $(seen printer.lan)"
+[[ $(seen "$gateway") == '["lan",false,'* ]] || fail "a device at home: $(seen "$gateway")"
+[[ $(seen "*box") == '["lan",false,'* ]] || fail "the box itself: $(seen "*box")"
+[[ $(seen norish) == '["app",false,'* ]] || fail "another app: $(seen norish)"
+page=$(api apps/jackett/connections)
+jq -e --arg ip "$gateway" 'any(.connections[]; .id == $ip and .port == 81 and .kind == "connection" and (.isAllowed | not)) and any(.connections[]; .id == "example.org" and .kind == "lookup" and .isAllowed)' <<<"$page" >/dev/null || fail "one by one: $(head -c 600 <<<"$page")"
+inside "for i in \$(seq 70); do getent ahostsv4 $tag-\$i.example >/dev/null; done; true"; sleep 1
+one=$(api apps/jackett/connections); last=$(jq -r '.connections[-1].key | @uri' <<<"$one"); two=$(api "apps/jackett/connections?before=$last")
+[ "$(jq -s --arg tag $tag '[.[].connections[].id | select(startswith($tag))] | [length, (unique | length)] == [70, 70]' <<<"$one$two")" = true ] || fail "pages: $(jq -sc '[.[].connections[].id]' <<<"$one$two" | head -c 900)"
+from=$(awk -F, '$1 == "jackett" { print $2 }' /run/erf/traffic.csv); inside 'curl -s -m 60 -o /dev/null "https://speed.cloudflare.com/__down?bytes=20000000"; true'; sleep 11
+got=$(($(awk -F, '$1 == "jackett" { print $2 }' /run/erf/traffic.csv) - from)); [ $got -gt 20000000 ] && [ $got -lt 24000000 ] || fail "20 MB received shows as $got"
+over "$(highest "apps/jackett/metrics?range=hour" received)" 1000000 && over "$(highest "apps/jackett/metrics?range=hour" sent)" 1000 || fail "the graph of the network doesn't show it"
+! journalctl -b -q -o cat --no-pager | grep -q "OUT=.* DST=" || fail "what was refused is in the box's own log as well"
+echo "ok: where it connects to, what was refused, and how much"
+
+times=$(seen example.org); points=$(known "apps/jackett/metrics?range=hour" cpu); systemctl restart erf-dashboard; sleep 12
 [ "$(known "apps/jackett/metrics?range=hour" cpu)" -ge "$points" ] || fail "a restart lost history: $points -> $(known "apps/jackett/metrics?range=hour" cpu)"
 [ "$(stat -c %a /var/cache/erf/metrics)" = 700 ] || fail "others can read the history"
+[ "$(seen example.org)" = "$times" ] || fail "a restart of the dashboard counts again, or not anymore: $(seen example.org)"
 echo "ok: a restart of the dashboard keeps it"
 
 cpu() { systemctl show -p CPUUsageNSec --value erf-dashboard; }
