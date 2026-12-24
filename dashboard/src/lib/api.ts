@@ -21,7 +21,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/${path}`, init).catch(() => {
     throw new ApiError(0, t("error.unreachable"))
   })
-  const body = await res.json().catch(() => ({}))
+  const body = await res.json().catch(() => {
+    // Cut off halfway, as when the box goes away. A refusal needs no words of its own.
+    if (res.ok) throw new ApiError(0, t("error.unreachable"))
+    return {}
+  })
   if (res.ok) return body
   const { code, error, seconds }: Partial<ErrorBody> = body
   const known = [`error.${code}`, `trouble.${code}`].find((key): key is PlainKey => key in en)
