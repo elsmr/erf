@@ -16,10 +16,11 @@ export type Person = { name: string; role: string; lastDay: string }
 const NOBODY: Person = { name: "", role: "member", lastDay: "" }
 const sent = ({ name, role, lastDay }: Person) => ({ name: name.trim(), role, expiresAt: endOfDay(lastDay) })
 
+const mayManagePeople = ({ role, lastDay }: Person) => permissionsOf({ role, expiresAt: endOfDay(lastDay) }).includes("people.manage")
+
 function Fields({ person, change }: { person: Person; change: (person: Person) => void }) {
-  // Could manage people, but not with an end date.
-  const mayManage = (expiresAt: number | null) => permissionsOf({ role: person.role, expiresAt }).includes("people.manage")
-  const isHelper = mayManage(null) && !mayManage(endOfDay(person.lastDay))
+  // Could manage people, but not with a last day.
+  const isHelper = mayManagePeople({ ...person, lastDay: "" }) && !mayManagePeople(person)
   return (
     <>
       <label className="block max-w-64 space-y-1.5">
@@ -240,6 +241,8 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
   const [hadInvite, setHadInvite] = useState(false)
   const [isRemoving, setIsRemoving] = useState(false)
   const names = { name: person.name, box: boxName }
+  // So that apps hear of it too.
+  const endsSignIns = person.hasPassword && (changed.role !== saved.role || mayManagePeople(changed) !== mayManagePeople(saved))
   const isSame = JSON.stringify(sent(changed)) === JSON.stringify(sent(saved))
   return (
     <div className="space-y-12">
@@ -272,6 +275,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
             setIsSaved(false)
           }}
         />
+        {endsSignIns && <p>{t(person.isMe ? "person.endsSignIns.me" : "person.endsSignIns", names)}</p>}
         <div className="flex items-center gap-4">
           <Button type="submit" disabled={isSending || isSame || !changed.name.trim()}>
             {t("person.save")}

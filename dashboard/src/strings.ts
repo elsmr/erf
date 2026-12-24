@@ -662,6 +662,8 @@ export const en = {
   "person.lastDay": "Last day, if it is only for a while",
   "person.lastDay.text": "After that day their phones and computers can’t do anything here anymore.",
   "person.lastDay.admin": "After that day their phones and computers can’t do anything here anymore. Until then they can’t add or change people, open an app to everyone, or see the recovery code: that takes an Admin without a last day.",
+  "person.endsSignIns": "{name} is then signed out everywhere, and has to sign in again.",
+  "person.endsSignIns.me": "You are then signed out everywhere, also here, and have to sign in again.",
   "person.savedInviteEnded": "Saved. The invite link they had doesn’t work anymore; you can make a new one below.",
   "person.signIn": "Signing in",
   "person.hasPassword": "They have a password. Nobody can see it, also not here.",
