@@ -39,6 +39,14 @@ expect "nope" "$on" .nope=1
 for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do expect "has a secret whose name is not a plain word" "$on" ".secrets[\"$name\"] = \"hex\""; done
 expect " ok" "$on" ".secrets.LDAP_ENV = \"hex\""
 
+# state.json of other versions of erf.
+echo '{"version":2,"apps":{}}' > $src/erf/templates/box/state.json
+! out=$(nix eval --raw "path:$src/erf?dir=dev#nixosConfigurations.example.config.system.build.toplevel.drvPath" 2>&1) && grep -q "from a newer erf" <<<"$out" || { echo "FAIL: takes the state.json of a newer erf"; exit 1; }
+steps='{ "1" = s: { apps = { }; was = s.apps; }; "2" = s: s // { x = 1; }; }'
+out=$(nix eval --impure --json --expr "let lib = (builtins.getFlake \"path:/var/lib/erf-src\").inputs.nixpkgs.lib; in
+  map (import /var/lib/erf-src/lib/state.nix { inherit lib; steps = $steps; }) [ { version = 1; apps.a = 1; } { version = 2; } { version = 3; } ]")
+[ "$out" = '[{"apps":{},"version":3,"was":{"a":1},"x":1},{"version":3,"x":1},{"version":3}]' ] || { echo "FAIL: state.json across versions: $out"; exit 1; }
+
 # egress <JSON>: chosen on the box
 egress() { echo '{"jackett":{"enabled":true,"egress":'"$1"'}}'; }
 expect " ok" "$(egress '{"internet":{"mode":"listed","names":["example.com"]},"lan":{"mode":"listed","devices":[{"id":"192.168.1.20","name":"TV"}]},"apps":["norish"]}')"

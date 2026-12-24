@@ -16,7 +16,7 @@ import { checkFile, type Index, KINDS, type Kind, openIndex, Refused, RELEASE, t
 
 const CHANGES = ".changes";
 /** What boxes get; flake.lock is their NixOS. */
-const PUBLISHED = /^(server|dashboard|modules|apps)\/|^flake\.lock$/;
+const PUBLISHED = /^(server|dashboard|modules|lib|apps)\/|^flake\.(nix|lock)$/;
 
 export type Note = { kind: Kind | "internal"; restart: boolean; text: string };
 export type Plan = { version: string; kind: Kind; notes: string[]; restart: boolean; files: string[] };

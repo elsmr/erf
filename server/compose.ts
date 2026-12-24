@@ -66,7 +66,7 @@ function refusals(service: Service, policy: Policy): string[] {
     shares("userns_mode") && "to share the box's users (userns_mode: host)",
     on("cgroup_parent") && "to leave its resource limits (cgroup_parent)",
     on("gpus") && "a graphics card by `gpus`; use `devices`",
-    on("env_file") && "a file with settings (env_file); use `secrets` in default.nix",
+    on("env_file") && "a file with settings (env_file); use `secrets` in app.json",
     // It would need the internet for all of the app, and what comes out is another thing every time.
     on("build") && "to be built on the box (build); use an image",
     (service.network_mode ?? "").includes("$") && "a network that is not fixed (network_mode)",

@@ -46,7 +46,7 @@ in
     state = lib.mkOption {
       type = lib.types.attrs;
       readOnly = true;
-      default = builtins.fromJSON (builtins.readFile cfg.stateFile);
+      default = import ../lib/state.nix { inherit lib; } (lib.importJSON cfg.stateFile);
     };
     dataDir = lib.mkOption {
       type = lib.types.str;
@@ -81,10 +81,6 @@ in
 
   config = {
     assertions = [
-      {
-        assertion = cfg.state.version or null == 1;
-        message = "erf: unsupported state.json version ${toString (cfg.state.version or "missing")}";
-      }
       {
         assertion = config.fileSystems ? ${cfg.dataDir};
         message = "erf: ${cfg.dataDir} must be its own filesystem so data stays separate from config";
