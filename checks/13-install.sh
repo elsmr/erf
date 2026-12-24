@@ -3,7 +3,8 @@
 # deploy, deploys that meet an app change or cut the box off, a power cut, handover.
 # The box is a QEMU machine (ARM, so at full speed). Not covered: x86 hardware, /dev/dri, <box>.local on a real network.
 # Needs Nix, the fleet repo for skoop, ~/.config/erf/secrets/skoop and, to build the installer, the Lima box.
-# VERSION=<branch>, already pushed, is what the last part puts on the box; else master. KEEP=1 leaves the machine running. ISO=<file> keeps the installer and its throwaway key there for the next run.
+# KEEP=1 leaves the machine running. ISO=<file> keeps the installer and its throwaway key there for the next run.
+# VERSION=<branch>, already pushed, is what the last part puts on the box; else master.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(cd "${TMPDIR:-/tmp}" && pwd -P)
