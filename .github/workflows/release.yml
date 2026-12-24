@@ -1,0 +1,176 @@
+# See .changes/README.md. Boxes trust what this file signs on master in the environment `release`, by its path: renaming
+# any of the three takes a release first that tells boxes the new name.
+name: Release
+run-name: ${{ inputs.action }} ${{ inputs.version }}${{ (inputs.dry_run || github.ref != 'refs/heads/master') && ' (dry run)' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [release, promote, withdraw]
+        default: release
+      version:
+        description: Such as 0.4.2. For a release it may stay empty.
+      dry_run:
+        description: Publish nothing. Always so outside master.
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One at a time: each index continues the one before it.
+concurrency: release
+
+env:
+  DRY: ${{ inputs.dry_run || github.ref != 'refs/heads/master' }}
+  ACTION: ${{ inputs.action }}
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  checks:
+    if: inputs.action == 'release'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+
+  build:
+    if: inputs.action == 'release'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#{bun,cosign} | sed 's|$|/bin|' >> "$GITHUB_PATH"
+      - name: Which version
+        run: |
+          mkdir out
+          if git fetch -q --depth 1 origin releases:refs/index; then git show refs/index:index.json > out/current.json; fi
+          bun cli/release.ts plan out "$VERSION"
+          jq . out/plan.json
+
+      - name: Build
+        run: |
+          version=$(jq -r .version out/plan.json)
+          root=$RUNNER_TEMP/erf-$version
+          mkdir "$root"
+          git archive HEAD | tar -x -C "$root"
+          echo "$version" > "$root/VERSION"
+          for part in dashboard server; do
+            built=$(PART=$part nix build --impure --no-link --print-out-paths --expr '
+              let pkgs = (builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux;
+              in pkgs.callPackage (./. + "/${builtins.getEnv "PART"}") { }')
+            cp -r --no-preserve=mode "$built" "$root/$part/built"
+          done
+          tar -c --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP" "erf-$version" |
+            gzip -n > out/erf.tar.gz
+
+      - name: A box made from it
+        run: |
+          file=tarball+file://$PWD/out/erf.tar.gz
+          narHash=$(nix flake prefetch --json "$file" | jq -r .hash)
+          box="$file?narHash=$narHash#nixosConfigurations.example"
+          kernel=$(nix eval --raw "$box.config.boot.kernelPackages.kernel.outPath")
+          system=$(nix eval --raw "$box.config.system.build.toplevel.drvPath")
+          if nix-store --query --requisites "$system" | grep -E '^/nix/store/[^-]+-(erf-dashboard|erf-server)-'; then
+            echo "::error::a box would build these itself"
+            exit 1
+          fi
+          jq --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$(jq -r .version out/plan.json)/erf.tar.gz" \
+            --arg date "$(date -u +%F)" --arg narHash "$narHash" --arg kernel "$kernel" \
+            --arg sha256 "$(sha256sum out/erf.tar.gz | cut -d ' ' -f 1)" --argjson size "$(stat -c %s out/erf.tar.gz)" \
+            '{ version, $date, kind, notes, $url, $sha256, $narHash, $size, restart, $kernel }' out/plan.json > out/version.json
+          {
+            jq -r '"# \(.version) (\(.kind))", (.notes[] | "- \(.)")' out/version.json
+            echo '```json'; cat out/version.json; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: version
+          path: |
+            out/erf.tar.gz
+            out/plan.json
+            out/version.json
+
+  publish:
+    needs: [checks, build]
+    if: ${{ !failure() && !cancelled() }}
+    # In the certificate of what is signed here, so without the approval it is not worth anything.
+    environment: ${{ (!inputs.dry_run && github.ref == 'refs/heads/master') && 'release' || '' }}
+    permissions:
+      contents: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#{bun,cosign} | sed 's|$|/bin|' >> "$GITHUB_PATH"
+      - run: mkdir out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.action == 'release'
+        with:
+          name: version
+          path: out
+
+      - name: Sign the next index
+        run: |
+          if git fetch -q --depth 1 origin releases:refs/index; then
+            git show refs/index:index.json > out/current.json
+          elif [ "$(gh release list --json tagName --jq length)" != 0 ]; then
+            echo "::error::there are releases, but the branch with their index is gone"
+            exit 1
+          fi
+          bun cli/release.ts publish out "$ACTION" "$VERSION"
+          if [ "$DRY" = true ]; then export ERF_SIGNER=$GITHUB_REF; fi
+          bun cli/release.ts verify out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: out
+
+      - name: Publish the file
+        if: env.DRY == 'false' && inputs.action == 'release'
+        run: |
+          version=$(jq -r .version out/version.json)
+          jq -r '.notes[] | "- \(gsub("\\{box\\}"; "The box"))"' out/version.json > notes.md
+          # There already when this job is run again.
+          gh release view "v$version" > /dev/null 2>&1 ||
+            gh release create "v$version" out/erf.tar.gz --target "$GITHUB_SHA" --prerelease --title "$version" --notes-file notes.md
+          curl -sSfL --retry 5 --retry-all-errors "$(jq -r .url out/version.json)" | cmp - out/erf.tar.gz
+
+      - name: Publish the index
+        if: env.DRY == 'false'
+        run: |
+          export GIT_{AUTHOR,COMMITTER}_NAME='github-actions[bot]' GIT_{AUTHOR,COMMITTER}_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+          tree=$(printf '100644 blob %s\tindex.json\n' "$(git hash-object -w out/index.json)" | git mktree)
+          parent=$(git rev-parse -q --verify refs/index || true)
+          git push origin "$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "Index $(jq '.index | fromjson | .serial' out/index.json)"):refs/heads/releases"
+
+      - name: Show it on the release's page
+        if: env.DRY == 'false' && inputs.action != 'release'
+        run: |
+          if [ "$ACTION" = promote ]; then
+            gh release edit "v$VERSION" --prerelease=false --latest
+          else
+            gh release edit "v$VERSION" --prerelease --title "$VERSION (withdrawn)"
+          fi
+
+      # Through the API, for a commit that GitHub signs.
+      - name: Delete the notes that are in it
+        if: env.DRY == 'false' && inputs.action == 'release'
+        run: |
+          jq --arg repo "$GITHUB_REPOSITORY" --arg head "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)" '{
+            query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { url } } }",
+            variables: { input: {
+              branch: { repositoryNameWithOwner: $repo, branchName: "master" },
+              expectedHeadOid: $head,
+              message: { headline: "Release \(.version)" },
+              fileChanges: { deletions: [.files[] | { path: . }] }
+            } }
+          }' out/plan.json | gh api graphql --input - | tee /dev/stderr | jq -e '.errors == null'

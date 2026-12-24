@@ -1,0 +1,88 @@
+// bun checks/12-release.ts [dir]   Change notes, version numbers and the index of releases: cli/release.ts.
+// With the files of a dry run (gh run download <run> -n signed -D dir) also what a box refuses, with the real signature
+// on them: server/release.ts. That needs cosign 3, and ERF_SIGNER=refs/heads/<branch of the dry run>.
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Note, parseNote, planVersion, promote, release, withdraw } from "../cli/release.ts";
+import { checkFile, offered, openIndex, Refused, RELEASE, type SignedIndex, type Version } from "../server/release.ts";
+
+const note = (kind: string, text = "It works.", more = "") => parseNote(`---\nkind: ${kind}\n${more}---\n${text}\n`);
+assert.deepEqual(note("fixes", "{box} is\nfaster.", "restart: true\n"), { kind: "fixes", restart: true, text: "{box} is faster." });
+assert.deepEqual(note("internal", "").kind, "internal");
+for (const [bad, why] of [
+  [() => parseNote("It works."), /---/],
+  [() => note("feature"), /kind/],
+  [() => note("fixes", "  "), /nothing/],
+  [() => note("fixes", "Erf is faster."), /\{box\}/],
+  [() => note("fixes", "One. Two. Three. Four."), /3 sentences/],
+  [() => note("fixes", "It works.", "restart: maybe\n"), /restart/],
+  [() => note("fixes", "It works.", "level: 3\n"), /unknown/],
+] as const) assert.throws(bad, why);
+
+const version = (number: string, change: Partial<Version> = {}): Version => ({
+  version: number, date: "2027-01-11", kind: "fixes", notes: ["It works."], url: "", sha256: "", narHash: "", size: 1, restart: false, kernel: "a", ...change,
+});
+const first = release(null, version("0.1.0"));
+const second = release(first, version("0.1.1", { kernel: "b" }));
+assert.deepEqual([first.serial, second.serial], [1, 2]);
+assert.deepEqual(second.erf.channels, { stable: null, beta: "0.1.1" });
+assert.deepEqual(second.erf.versions.map(({ version, restart }) => [version, restart]), [["0.1.1", true], ["0.1.0", false]], "a new kernel is a restart");
+assert.throws(() => release(second, version("0.1.1")), /not newer/);
+
+const plan = (notes: Note[], index = second as typeof second | null, wanted?: string) =>
+  planVersion(Object.fromEntries(notes.map((one, i) => [`${i}.md`, one])), index, wanted);
+assert.equal(plan([note("fixes")], null).version, "0.1.0");
+assert.equal(plan([note("fixes")]).version, "0.1.2");
+assert.deepEqual(plan([note("fixes", "c"), note("features", "b"), note("internal", "d"), note("security", "a")]), {
+  version: "0.2.0", kind: "security", notes: ["a", "b", "c"], restart: false, files: ["0.md", "1.md", "2.md", "3.md"],
+});
+assert.equal(plan([note("fixes")], second, "0.10.0").version, "0.10.0");
+assert.throws(() => plan([note("fixes")], second, "0.1.1"), /not newer/);
+assert.throws(() => plan([note("fixes")], second, "v1"), /not a version/);
+assert.throws(() => plan([note("internal")]), /nothing to tell/);
+
+const stable = promote(second, "0.1.1");
+assert.equal(offered(stable.erf, "stable")?.version, "0.1.1");
+assert.throws(() => promote(stable, "0.1.0"), /stable already/);
+assert.throws(() => promote(stable, "0.1.2"), /there is no/);
+const without = withdraw(stable, "0.1.1");
+assert.equal(without.serial, 4);
+assert.equal(offered(without.erf, "stable"), null);
+assert.throws(() => promote(without, "0.1.1"), /withdrawn/);
+assert.equal(offered(promote(without, "0.1.0").erf, "stable")?.version, "0.1.0", "back to the one before");
+assert.equal(release({ ...without, catalog: 1 } as typeof without, version("0.2.0")).serial, 5);
+assert("catalog" in release({ ...without, catalog: 1 } as typeof without, version("0.2.0")), "keeps what it doesn't know");
+console.log("ok: notes, versions, index");
+
+const [dir] = process.argv.slice(2);
+if (dir) {
+  const signer = process.env.ERF_SIGNER ? { ref: process.env.ERF_SIGNER, environment: null } : RELEASE;
+  const text = fs.readFileSync(join(dir, "index.json"), "utf8");
+  const index = openIndex(text, 0, signer);
+  const [newest] = index.erf.versions;
+  assert(newest);
+  assert.deepEqual(openIndex(text, index.serial, signer), index, "the same one again");
+  assert.throws(() => openIndex(text, index.serial + 1, signer), /an old one/);
+
+  const signed = JSON.parse(text) as SignedIndex;
+  const changed = JSON.stringify({ ...signed, index: signed.index.replace(newest.sha256, "0".repeat(64)) });
+  assert.notEqual(JSON.parse(changed).index, signed.index);
+  assert.throws(() => openIndex(changed, 0, signer), Refused, "a changed index");
+  assert.throws(() => openIndex(JSON.stringify({ index: signed.index, bundle: {} }), 0, signer), Refused, "no signature");
+  assert.throws(() => openIndex(text, 0, { ...signer, ref: "refs/heads/someone-else" }), Refused, "another branch");
+  if (process.env.ERF_SIGNER) {
+    assert.throws(() => openIndex(text), Refused, "a box doesn't take a dry run");
+    assert.throws(() => openIndex(text, 0, { ...signer, environment: "release" }), /nobody approved/);
+  }
+
+  const file = join(dir, "erf.tar.gz");
+  checkFile(file, newest);
+  const copy = join(fs.mkdtempSync(join(tmpdir(), "erf-")), "erf.tar.gz");
+  const bytes = fs.readFileSync(file);
+  bytes[bytes.length >> 1]! ^= 1;
+  fs.writeFileSync(copy, bytes);
+  assert.throws(() => checkFile(copy, newest), Refused, "a changed file");
+  console.log("ok: signature, counter, file");
+}

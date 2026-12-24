@@ -1,0 +1,42 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node cli/release.ts check "$SINCE"
+        env:
+          SINCE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+  code:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Tools, as nixpkgs has them in this version
+        run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#{bun,nodejs,pnpm} | sed 's|$|/bin|' >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: dashboard
+      - run: dashboard/node_modules/.bin/tsc -p server
+      - run: pnpm exec tsc -b && pnpm lint
+        working-directory: dashboard
+      - run: for check in checks/*.ts; do echo "$check"; bun "$check"; done
+      - run: nix flake check --no-build

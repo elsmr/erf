@@ -7,13 +7,16 @@
 let
   cfg = config.erf;
 
+  # A release brings them built: nothing from npm on the box.
+  built = dir: if builtins.pathExists (dir + "/built") then dir + "/built" else pkgs.callPackage dir { };
+
   icon = id: app: "apps/${id}/${baseNameOf app.meta.icon}";
 
   # Only depends on the catalog, not on state.json: a change of state must not restart the dashboard that shows it.
   site = pkgs.symlinkJoin {
     name = "erf-site";
     paths = [
-      (pkgs.callPackage ../dashboard { })
+      (built ../dashboard)
       (pkgs.linkFarm "erf-icons" (
         lib.mapAttrsToList (id: app: {
           name = icon id app;
@@ -130,7 +133,7 @@ in
         User = "erf";
         Group = "erf";
         # Bun would otherwise download a package it can't find, while it runs.
-        ExecStart = "${lib.getExe pkgs.bun} --no-install ${pkgs.callPackage ../server { }}/api.js ${toString cfg.dashboardPort} ${site}";
+        ExecStart = "${lib.getExe pkgs.bun} --no-install ${built ../server}/api.js ${toString cfg.dashboardPort} ${site}";
         Restart = "always";
         RestartSec = 3;
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
