@@ -156,6 +156,7 @@ os.write(terminal, b"testbox\n")
 while b"now installs itself" not in seen: seen += os.read(terminal, 4096)
 end = time.time() + 20
 while time.time() < end: seen += os.read(terminal, 4096)
+if os.waitpid(pid, os.WNOHANG)[0]: sys.exit(seen.decode(errors="replace") + "\nerf install ended by itself")
 os.write(terminal, b"\x03")
 end = time.time() + 15
 try:
