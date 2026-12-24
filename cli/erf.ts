@@ -25,8 +25,9 @@ erf backup code <box> [--replace]       show the recovery sheet to print, and ke
 erf backup restore <box> --app <id>     restore an app's data; --list shows the backups there are
 erf backup restore <box> --config       bring a newly installed box back to its settings and apps, without their data;
                                         --from <place> and --backup <id> pick another backup than the newest
-erf handover <box>                      ERASE what the apps stored while testing and remove its people, to give the
-                                        box to someone else; they start with a code that works for 30 days
+erf handover <box>                      ERASE everything people left on it, to give the box to someone else: people, what the
+                                        apps stored, backup places, passwords, Wi-Fi networks, history. They start with a
+                                        code that works for 30 days. Interrupted? Run it again
 
 A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy, claim,
 backup, wifi and handover take --target too, for when neither works. A target is <host[:port]>. Wi-Fi passwords are asked
@@ -481,12 +482,12 @@ function collectKeys(box: string, onInstaller: (script: string) => string, again
   const before = keyOf(`${box}.local`);
   if (again && before && before !== key) stop(`the machine gives another key for ${box} than when the install started; do not use it`);
   saveKey(`${box}.local,${box}.internal`, key);
-  console.log(`
-For a sticker on the box:
-  ${box}.local
-  No network? After 3 minutes it opens its own Wi-Fi: connect a phone to ${`${box}-setup`.slice(-32)}, password ${setupCode}
-`);
+  console.log(`\n${stickerOf(box, setupCode)}\n`);
 }
+
+const stickerOf = (box: string, setupCode: string) => `For a sticker on the box:
+  ${box}.local
+  No network? After 3 minutes it opens its own Wi-Fi: connect a phone to ${`${box}-setup`.slice(-32)}, password ${setupCode}`;
 
 /** Also for an install that was started before. Ctrl-C ends the watching, not the install. */
 async function watchInstall(box: string, dir: string, target: Target, options: string[]) {
@@ -695,6 +696,11 @@ const sourceOf = (version: string) => {
 
 const overrideFor = (version: string | undefined) => (version === undefined ? [] : ["--override-input", "erf", sourceOf(version)]);
 
+/** For a script on the box: ends it when the fleet does not know all that is there. */
+const asPulled = (dir: string) => `[ ! -e /var/lib/erf/inflight.json ] || { echo "the box is busy with an app" >&2; exit 1; }
+    [ "$(git -C /etc/nixos rev-parse HEAD)" = ${pulledOf(dir)} ] || { echo "the box changed just now; run this again" >&2; exit 1; }
+    git -C /etc/nixos diff --quiet HEAD || { echo "someone changed files in the box's /etc/nixos without committing them" >&2; exit 1; }`;
+
 async function deploy(box: string, target: Target, direct: boolean, version?: string) {
   const dir = dirOf(box);
   const undecided = filesOf(dir).filter((file) => /^<{7} /m.test(fs.readFileSync(join(dir, file), "utf8")));
@@ -715,9 +721,7 @@ async function deploy(box: string, target: Target, direct: boolean, version?: st
     box,
     target,
     `cd /var/lib/erf
-    [ ! -e inflight.json ] || { echo "the box is busy with an app" >&2; exit 1; }
-    [ "$(git -C /etc/nixos rev-parse HEAD)" = ${pulledOf(dir)} ] || { echo "the box changed just now; run this again" >&2; exit 1; }
-    git -C /etc/nixos diff --quiet HEAD || { echo "someone changed files in the box's /etc/nixos without committing them" >&2; exit 1; }
+    ${asPulled(dir)}
     rm -rf deploy; git clone -q /etc/nixos deploy
     find deploy -mindepth 1 -maxdepth 1 ! -name .git ! -name state.json -exec rm -rf {} +
     tar -x --no-same-owner -C deploy; git -C deploy add -A
@@ -784,28 +788,150 @@ async function undo(box: string, target: Target, direct: boolean, reason: string
   stop(`${reason}. Back on the previous configuration${left ? `, but: ${left}` : ""}`);
 }
 
-async function handover(box: string, target: Target, direct: boolean) {
-  dirOf(box);
-  const { ok, out } = onBox(box, target, "cd /data/apps; du -sh -- * 2>/dev/null || true");
-  if (!ok) stop(`cannot reach ${box}`);
-  confirm(`This removes everyone from ${box} and ERASES everything its apps stored:\n${out || "(nothing)"}`, box);
-  const wiped = onBox(
+// --- handover ---
+
+/** On the box, from before the first thing goes until after the last: "started", then "erased" when only Wi-Fi and logs are left. */
+const HANDOVER = "/var/lib/erf/handover";
+
+/**
+ * Runs a script that ends with a restart, and waits for that if it `comesBack`. As a unit, so that it finishes without this
+ * connection; its name is not erf-*, which the script stops.
+ */
+async function untilRestarted(box: string, target: Target, script: string, comesBack = true) {
+  const quiet: SpawnSyncOptions = { stdio: ["ignore", "pipe", "ignore"] };
+  const boot = () => onBox(box, target, "cat /proc/sys/kernel/random/boot_id", quiet).out;
+  const before = boot();
+  const { ok, status } = onBox(
     box,
     target,
-    `[ ! -e /var/lib/erf/inflight.json ]; mountpoint -q /data
-    # The apps' users as well: a target does not wait for its containers, which may still write.
-    systemctl stop 'erf-app-*.target' 'user@[345]????.service' || ! systemctl is-active -q 'user@[345]????.service'
-    # Not there until the first backup.
-    mkdir -p -m 700 /data/.backup
-    wiped=0; find /data/apps /data/.backup -mindepth 1 -delete || wiped=1
-    systemctl show -p Wants --value multi-user.target | tr ' ' '\\n' | sed -n '/^erf-app-.*\\.target$/p' | xargs -r systemctl start
-    exit $wiped`,
+    `systemd-run --quiet --collect --wait --unit=handover --expand-environment=no --setenv=PATH=/run/current-system/sw/bin \
+      /run/current-system/sw/bin/bash -euo pipefail -c ${quote(script)}`,
   );
-  if (!wiped.ok) stop("could not erase everything; run it again");
-  await check(box, target, direct, 300);
-  const code = onBox(box, target, "erf people remove --all; erf claim-code 720");
-  if (!code.ok) stop("could not remove the people; run it again");
-  console.log(`\nFor whoever gets the box:\n\n${code.out}`);
+  // 255: the connection went away, as it does in a restart.
+  if (!ok && status !== 255) stop(`${box} could not erase everything, see journalctl -u handover there; then run it again`);
+  if (!comesBack) return;
+  for (const end = Date.now() + 10 * 60_000; Date.now() < end; await sleep(5)) {
+    const now = boot();
+    if (now && now !== before) return;
+  }
+  stop(`${box} does not come back after its restart. Switch it off and on, then run it again`);
+}
+
+/** A repo without history, and the system for it. Nothing of the box itself changes yet, so this may still fail. */
+function prepareEmpty(box: string, target: Target, dir: string, isNew: boolean) {
+  const state = onBox(box, target, "git -C /etc/nixos show HEAD:state.json");
+  if (!state.ok) stop(`cannot read the state of ${box}`);
+  const { version, apps } = JSON.parse(state.out) as { version: number; apps: Record<string, { enabled?: boolean }> };
+  const installed = Object.entries(apps).flatMap(([id, { enabled }]) => (enabled ? [[id, { enabled }]] : []));
+  const built = onBox(
+    box,
+    target,
+    `mountpoint -q /data || { echo "the data disk is not there" >&2; exit 1; }
+    ${isNew ? asPulled(dir) : ""}
+    cd /var/lib/erf; rm -rf new-repo; git clone -q /etc/nixos new-repo; rm -rf new-repo/.git; cat > new-repo/state.json
+    git init -q -b master new-repo; git -C new-repo add -Af
+    git -C new-repo -c user.name=erf -c user.email=erf@localhost commit -qm "box: handed over"
+    nix build --out-link new-system "git+file:///var/lib/erf/new-repo#nixosConfigurations.box.config.system.build.toplevel"
+    grep -q '"places":{}' new-system/etc/erf/backup.json || { echo "host.nix has erf.backup.places, which is yours: take it out, then erf deploy" >&2; exit 1; }
+    cat new-system/etc/erf/apply.json`,
+    { input: `${JSON.stringify({ version, apps: Object.fromEntries(installed) }, null, 2)}\n`, stdio: ["pipe", "pipe", "inherit"] },
+  );
+  if (!built.ok) stop(isNew ? "nothing was erased" : "the rest was not erased yet; run it again");
+  return JSON.parse(built.out) as { apps: Record<string, { login: { passwordFile: string } | null }> };
+}
+
+/** All but what is known to be needed, so that what a later version of erf keeps there goes as well. */
+const erase = (kept: string[]) => `cd /var/lib/erf; system=$(realpath new-system)
+  echo started > ${HANDOVER}; sync
+  systemctl stop 'erf-*.timer' 'erf-*.path'
+  # The apps' users as well: a target does not wait for its containers, which may still write.
+  systemctl stop 'erf-*.service' 'erf-*.target' 'user@[345]????.service' || true
+  if systemctl is-active 'erf-*.service' 'user@[345]????.service'; then echo "these do not stop"; exit 1; fi
+  mountpoint -q /data
+  # First what starts after a power cut: the old system would make backups in the old place, with a new recovery code.
+  mv --exchange -T new-repo /etc/nixos
+  nix-env -p ${PROFILE} --set "$system"; nix-env -p ${PROFILE} --delete-generations old
+  "$system/bin/switch-to-configuration" boot; sync
+  # 256: a subvolume. Snapshots are read-only, so nothing else removes them.
+  find /data -mindepth 1 -type d -inum 256 -prune -exec btrfs -q subvolume delete --recursive {} +
+  find /data -mindepth 1 -delete
+  find /var/lib/erf -mindepth 1 ${[HANDOVER, "/var/lib/erf/secrets", ...kept].map((path) => `! -path ${quote(path)}`).join(" ")} -delete
+  rm -rf /var/lib/systemd/coredump
+  find /root /home/admin /tmp /var/tmp /var/cache -mindepth 1 -delete
+  sync; echo erased > ${HANDOVER}; sync; systemctl reboot`;
+
+/** Last, as the box may be on that Wi-Fi: from here on it is out of reach. The logs name the networks too. */
+const FORGET_WIFI = `trap 'systemctl reboot' EXIT
+  systemctl stop erf-wifi wpa_supplicant dhcpcd
+  rm -f /etc/wpa_supplicant/imperative.conf /var/lib/dhcpcd/*.lease*
+  rmdir /mnt/backup-* 2>/dev/null || true
+  journalctl --sync; find /var/log -ignore_readdir_race -type f -delete
+  # On an SSD, what was deleted can be read until this.
+  sync; fstrim --all --quiet-unsupported || true
+  rm ${HANDOVER}; sync`;
+
+async function handover(box: string, target: Target, direct: boolean) {
+  const dir = dirOf(box);
+  const look = onBox(box, target, `cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *) 2>/dev/null | tr '\\t' ' ' || true`);
+  if (!look.ok) stop(`cannot reach ${box}`);
+  const [stage, ...stored] = look.out.split("\n");
+  confirm(
+    `${stage === "new" ? "" : `The handover of ${box} was interrupted; this goes on with it.\n`}This ERASES from ${box}, for good:
+- everyone on it, and everything its apps stored:
+${plain(stored.join("\n")) || "(nothing)"}
+- its backup places with their sign-ins, and the recovery code. The backups themselves stay where they are, but only
+  open with that code: erf backup code ${box} keeps a copy of it here
+- the apps' passwords, the Wi-Fi networks it knows, its history and logs`,
+    box,
+  );
+  if (stage !== "erased") {
+    if (stage === "new") pull(box, target);
+    const { apps } = prepareEmpty(box, target, dir, stage === "new");
+    // Whether these go as well is still open (ERF-154, question 2). For that, make this [].
+    const kept = Object.values(apps).flatMap(({ login }) => (login ? [login.passwordFile] : []));
+    console.log("Erasing");
+    await untilRestarted(box, target, erase(kept));
+    if (onBox(box, target, `cat ${HANDOVER}`).out !== "erased") stop(`${box} was interrupted while erasing; run it again`);
+  }
+
+  // Older systems have the backup places in them. Now, as the one that the box started with can't be removed.
+  if (!onBox(box, target, "nix-collect-garbage -d > /dev/null 2>&1").ok) stop(`could not remove the older systems of ${box}; run it again`);
+  // The box's history starts again, so the fleet's copy does as well.
+  if (pulledOf(dir)) {
+    fs.rmSync(join(dir, PULLED));
+    commitFleet(`${box}: starts again`, dir);
+  }
+  pull(box, target, "handed over");
+  console.log("Erased. Its apps are downloaded again, which can take a while");
+  await check(box, target, direct, 30 * 60);
+
+  const code = onBox(box, target, "erf claim-code 720");
+  const more = onBox(box, target, `cat /var/lib/erf/setup-code
+    curl -s -m 20 --unix-socket /run/erf-wifi/socket http://box/info | grep -q '"cable":false' && echo wifi || echo cable
+    find /var/lib/erf/secrets -maxdepth 1 -type f`);
+  if (!code.ok || !more.ok) stop("could not make a code; run it again");
+  const [setupCode, network, ...signIns] = more.out.split("\n");
+  console.log(plain(`
+For whoever gets the box:
+
+${code.out}
+
+${stickerOf(box, setupCode!)}
+  (the password on an older sticker does not work any more)
+
+They still have to choose where its backups go: until then there are none. And without a cable, its Wi-Fi.
+
+Still on the box:
+- your SSH key, from host.nix: you can get in${signIns.map((file) => `\n- ${file}, to download that app: whoever has the box can read it`).join("")}
+If one of its backup places was a disk, take that out: the backups on it are not erased.
+`));
+  if (network === "wifi") {
+    console.log(`Last, it forgets its Wi-Fi, so ${box} goes off this network now. If it is still there after 5 minutes, run this again`);
+    return untilRestarted(box, target, FORGET_WIFI, false);
+  }
+  await untilRestarted(box, target, FORGET_WIFI);
+  if (onBox(box, target, `test ! -e ${HANDOVER}`).ok) return check(box, target, direct, 300);
+  stop(`${box} did not forget its Wi-Fi and logs; run it again`);
 }
 
 function claim(box: string, target: Target) {

@@ -229,7 +229,7 @@ act() {
 succeeds() { result=$(act $1 $2); [ -z "$result" ] || fail "$2 $1: $result"; }
 opens() { curl -sf -m 10 --retry 10 --retry-all-errors --retry-delay 2 -o /dev/null http://127.0.0.1:$1; }
 curl -sf $dashboard/ | grep -q "<html" || fail "no dashboard"
-sign_in() { post codes/use "{\"code\":\"$(grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}' "$1")\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"check\"}"; }
+sign_in() { post codes/use "{\"code\":\"$(grep -owE '[0-9A-Z]{4}-[0-9A-Z]{4}' "$1")\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"check\"}"; }
 erf claim $at > "$out"; sign_in "$out" || fail "the code from erf claim does not work"
 opens 2217 || fail "jackett does not open"
 opens 2257 || fail "skoop does not open"
@@ -336,32 +336,98 @@ sleep 20; healthy 5
 [ "$(root cat /etc/check-13)" = raced ] || fail "the box lost the previous deploy"
 ok "power cut"
 
-root touch /data/apps/jackett/config/check-13
+# What people leave on a box, each with this in its name or in it.
+mark=mark$(openssl rand -hex 6)
+# It cut the box off, above.
+edit '$_ = "" if /openssh.enable/; s|= "raced"|= "used"|'
+add 'erf.apps.jackett.secrets.CHECK = "hex";'
+usb=$(root lsblk -dno UUID /dev/disk/by-label/Backup)
+root cat /etc/nixos/state.json | jq --arg name "$mark" --arg disk "$usb" '.backup.places[$name] = { disk: $disk } | .apps.jackett.backup = { ".": true }' > "$work/state.json"
+root tee /etc/nixos/state.json < "$work/state.json" > /dev/null
+on_box <<<'cd /etc/nixos; git -c user.name=x -c user.email=x commit -qam "a place for backups"'
+erf deploy $at 2>/dev/null
+root systemctl start erf-backup.service
+root erf-backup status > "$out" || fail "no backup to hand over: $(cat "$out")"
+on_box <<BOX
+set -e
+mark=$mark
+erf people add \$mark > /dev/null
+echo \$mark > /var/lib/erf/secrets/testbox-backup-\$mark
+printf 'network={\n ssid="%s"\n psk="%s-password"\n}\n' \$mark \$mark >> /etc/wpa_supplicant/imperative.conf
+echo \$mark > /var/lib/dhcpcd/wlan0-\$mark.lease
+for home in /root /home/admin; do echo "ssh \$mark" >> \$home/.bash_history; done
+echo \$mark | tee /tmp/\$mark /var/tmp/\$mark /data/apps/jackett/config/\$mark /data/realms/jackett/\$mark > /dev/null
+echo \$mark | systemd-cat
+systemd-run -q --wait -p LogNamespace=erf-names echo \$mark
+btrfs -q subvolume create /data/apps/jackett/config/own
+mkdir -p /data/.backup/replaced
+btrfs -q subvolume snapshot -r /data/apps/jackett /data/.backup/replaced/jackett-1
+sync
+BOX
+{ echo "$mark"; root cat /var/lib/erf/secrets/recovery-code /var/lib/erf/setup-code; root cat /var/lib/erf/secrets/apps/jackett.env | cut -d= -f2; root git -C /etc/nixos rev-parse HEAD; } > "$work/marks"
+[ "$(grep -c ...... "$work/marks")" = 5 ] || fail "nothing to look for: $(cat "$work/marks")"
+# Where any of these is on the box. They go in by stdin, as sudo writes its arguments to the log.
+left() {
+  on_box <<BOX
+cd /
+marks=\$(cat <<'MARKS'
+$(cat "$work/marks")
+MARKS
+)
+places=\$(ls | grep -vxE 'proc|sys|dev')
+grep -rlaF -D skip -e "\$marks" \$places 2>/dev/null
+find \$places -name "*$mark*" 2>/dev/null
+BOX
+}
+[ "$(left | wc -l)" -gt 20 ] || fail "does not find what is there: $(left)"
+
 ! echo wrong | erf handover $at || fail "wiped without confirmation"
-root test -e /data/apps/jackett/config/check-13 || fail "wiped without confirmation"
-# An app that takes its time to stop and saves something at the end.
+root test -e /data/apps/jackett/config/$mark || fail "wiped without confirmation"
+edit 's|^  system.stateVersion|  erf.backup.places.mine.disk = "0000";\n$&|'
+git -C "$ERF_FLEET" commit -qam "a place in host.nix"; erf deploy $at 2>/dev/null
+! echo testbox | erf handover $at > "$out" 2>&1 && grep -q "erf.backup.places" "$out" || fail "hands over a box with the admin's backup place: $(cat "$out")"
+root test -e /data/apps/jackett/config/$mark || fail "wiped before it was sure"
+edit '$_ = "" if /places.mine/'; git -C "$ERF_FLEET" commit -qam "and gone"; erf deploy $at 2>/dev/null
+
+# An app that takes its time to stop and saves something at the end. And when the apps' data is gone, so is the power.
 root bash -s <<'BOX'
 mkdir -p /run/systemd/system/user@39117.service.d
 cat > /run/late <<'LATE'
 PATH=/run/current-system/sw/bin
-sleep 10; mkdir -p /data/apps/jackett; touch /data/apps/jackett/late
+sleep 10; mkdir -p /data/apps/jackett; touch /data/apps/jackett/late /run/late-done
 LATE
 printf '[Service]\nExecStopPost=+/run/current-system/sw/bin/bash /run/late\n' > /run/systemd/system/user@39117.service.d/check.conf
 systemctl daemon-reload
+cat > /run/cut <<'CUT'
+PATH=/run/current-system/sw/bin
+until [ -e /run/late-done ] && [ ! -e /data/apps/jackett ]; do sleep 0.02; done
+echo b > /proc/sysrq-trigger
+CUT
+systemd-run -q --collect --unit=cut /run/current-system/sw/bin/bash /run/cut
 BOX
+! echo testbox | erf handover $at > "$out" 2>&1 || fail "handover did not wait for the app to stop, or does not notice a power cut"
+grep -q "run it again" "$out" || fail "wrong reason: $(cat "$out")"
+[ "$(root cat /var/lib/erf/handover)" = started ] || fail "the power cut was not halfway: $(cat "$out")"
 echo testbox | erf handover $at > "$out"
-! root test -e /data/apps/jackett/late || fail "handover did not wait for the app to stop"
-! root test -e /data/apps/jackett/config/check-13 || fail "handover kept data"
+
+found=$(left)
+[ -z "$found" ] || fail "handover left something behind: $found"
+[ "$(root git -C /etc/nixos rev-list --all --count)" = 1 ] || fail "handover kept the history"
+[ "$(root cat /etc/erf/backup.json | jq -c .places)" = '{}' ] || fail "handover kept the backup place"
+[ "$(root bash -c "'ls -d /nix/var/nix/profiles/system-*-link | wc -l'")" = 1 ] || fail "handover kept older systems"
+! root test -e /var/lib/erf/handover || fail "handover did not finish"
+root cat /var/lib/erf/secrets/apps/jackett.env | grep -q ^CHECK= || fail "jackett has no new password"
 root test -e /data/apps/jackett/config/Jackett || fail "jackett did not start over"
 root test -e /data/apps/skoop/config/config.toml || fail "skoop did not start over"
+grep -qF "password $(root cat /var/lib/erf/setup-code)" "$out" || fail "no text for a new sticker: $(cat "$out")"
+grep -q "secrets/skoop" "$out" || fail "does not say that skoop's sign-in stays: $(cat "$out")"
+in_step; settled; healthy 5
 ! app jackett .enabled 2>/dev/null || fail "someone from before the handover is still signed in"
 sign_in "$out" || fail "the code from the handover does not work"
-ok "handover"
+ok "handover, with a power cut halfway"
 
 # Last, as what runs from here on is not this worktree.
 version=${VERSION:-master} old_lock=$(git -C "$ERF_FLEET" rev-parse HEAD)
-# It cut the box off, above.
-edit '$_ = "" if /openssh.enable/'
 before=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
 erf deploy $at --version "$version"
 after=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
