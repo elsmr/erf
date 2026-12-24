@@ -2,9 +2,10 @@
 
 import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
+import { connect } from "node:net";
 import { uptime } from "node:os";
 import { join } from "node:path";
-import { exec, jsonFiles, readJson } from "./lib.ts";
+import { CODE_SOCKET, exec, jsonFiles, readJson } from "./lib.ts";
 import {
   type AppPatch,
   type Backup,
@@ -22,6 +23,7 @@ import {
   isPlaceSetting,
   PlaceRefused,
   placeOf,
+  type RecoverySheet,
   settingOf,
 } from "./request.ts";
 
@@ -208,6 +210,7 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
   const backups = backupsOf(config, "config");
   const { isSettingUp, running, next } = await units();
   return {
+    canShowCode: true,
     running,
     next,
     setup: isManager ? lastSetup(isSettingUp) : null,
@@ -224,12 +227,12 @@ const DAY = 86_400;
 /** After a start, the backup that was missed begins within an hour. */
 const CATCHING_UP = 2 * 3600;
 
-type Known = { conf: Conf; config: Report | null; data: Report | null; waiting: string[] };
+type Known = { conf: Conf; config: Report | null; data: Report | null; waiting: string[]; isSheetShown: boolean };
 /** `now`: Unix seconds. `uptime` and `runningFor`, of a backup that is being made: seconds. */
 export type Situation = { now: number; uptime: number; isClockSet: boolean; runningFor: number | null };
 
 /** What to tell people about their backups. Nothing yet when the box did not have a chance to make one. */
-export function aboutBackups({ conf, config, data, waiting }: Known, { now, uptime, isClockSet, runningFor }: Situation) {
+export function aboutBackups({ conf, config, data, waiting, isSheetShown }: Known, { now, uptime, isClockSet, runningFor }: Situation) {
   const apps = Object.entries(conf.apps).flatMap(([id, { folders }]) => {
     const on = Object.keys(folders).filter((folder) => folders[folder]!.on);
     const [backups, sizes] = [backupsOf(data, id), data?.sizes[id]];
@@ -254,8 +257,13 @@ export function aboutBackups({ conf, config, data, waiting }: Known, { now, upti
   const dates = all.flatMap(({ last }) => last ?? []);
   const lastBackup = dates.length === all.length ? Math.min(...dates) : null;
 
+  // The first backup makes the code.
+  const hasCode = [config, data].some((report) => Object.values(report?.places ?? {}).some(({ backups }) => Object.values(backups).flat().length > 0));
+  const unseen: Notice = { kind: "backup-code-unseen", id: "backup-code-unseen", level: "warn", since: null, canDismiss: false };
+  const aboutCode = hasCode && !isSheetShown ? [unseen] : [];
+
   const late = all.filter(({ isLate }) => isLate);
-  if (late.length === 0 || (runningFor !== null && runningFor < STALE)) return { notices: [], lastBackup };
+  if (late.length === 0 || (runningFor !== null && runningFor < STALE)) return { notices: aboutCode, lastBackup };
   const since = late.flatMap(({ last }) => last ?? []);
   const isLong = late.some(({ age }) => age !== null && age > 7 * DAY);
   const notice: Notice = {
@@ -265,7 +273,7 @@ export function aboutBackups({ conf, config, data, waiting }: Known, { now, upti
     since: since.length > 0 ? Math.min(...since) : null,
     canDismiss: false,
   };
-  return { notices: [notice], lastBackup };
+  return { notices: [...aboutCode, notice], lastBackup };
 }
 
 /** By systemd-timesyncd, since the box started. */
@@ -275,7 +283,13 @@ export async function backupsAtAGlance(): Promise<Required<Pick<BoxInfo, "notice
   const conf = readConf();
   // The report still knows apps whose data was deleted.
   const apps = Object.fromEntries(Object.entries(conf.apps).filter(([, { dataDir }]) => fs.existsSync(dataDir)));
-  const known = { conf: { ...conf, apps }, config: readReport("config", conf), data: readReport("data", conf), waiting: waitingApps(conf) };
+  const known = {
+    conf: { ...conf, apps },
+    config: readReport("config", conf),
+    data: readReport("data", conf),
+    waiting: waitingApps(conf),
+    isSheetShown: fs.existsSync(SHEET_SHOWN),
+  };
   const about = (runningFor: number | null) =>
     aboutBackups(known, { now: Date.now() / 1000, uptime: uptime(), isClockSet: isClockSet(), runningFor });
   const found = about(null);
@@ -291,6 +305,29 @@ export async function backUpNow(): Promise<Answer> {
   if (Object.keys(readConf().places).length === 0) return refuse(409, "there is no backup place yet", "no-place");
   await exec("systemctl", ["--no-ask-password", "--no-block", "start", "erf-backup.service"]);
   return { status: 202, body: {} };
+}
+
+// --- the recovery code, which only root can read ---
+
+export type CodeRequest = "show" | "replace";
+/** From `erf-backup answer`. `sheet`: null after replacing it. */
+export type CodeAnswer = { sheet: RecoverySheet | null } | { refused: { error: string; code: BackupErrorCode | BackupTrouble } };
+
+/** `code`: the one of now, to replace it. */
+export async function askForCode(request: CodeRequest, code = ""): Promise<CodeAnswer> {
+  const socket = connect(CODE_SOCKET);
+  try {
+    socket.write(`${request} ${code.replace(/[^0-9A-Za-z-]/g, "").slice(0, 100)}\n`);
+    const chunks: Buffer[] = [];
+    for await (const chunk of socket) chunks.push(chunk as Buffer);
+    return JSON.parse(Buffer.concat(chunks).toString()) as CodeAnswer;
+  } catch (error) {
+    // Not the error itself: what does not parse may have the code in it.
+    console.error(`no answer about the recovery code (${error instanceof Error ? error.name : "unknown"})`);
+    return { refused: { error: "the box did not answer", code: "unknown" } };
+  } finally {
+    socket.destroy();
+  }
 }
 
 /** `POST /api/backups/apps/<id>/<on|off>` with `{ folder, understood? }`. */

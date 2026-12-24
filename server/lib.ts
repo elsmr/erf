@@ -20,6 +20,8 @@ export const INSTALL_ASKED = `${REQUESTS}/install-newest`;
 
 /** The API without signing in, for root: the directory is closed to everyone else. */
 export const ADMIN_SOCKET = "/run/erf-dashboard/admin.sock";
+/** Starts `erf-backup answer` for one request about the recovery code. Only the dashboard's user and root may open it. */
+export const CODE_SOCKET = "/run/erf-recovery-code.sock";
 /** Of wifi-service.ts, for the dashboard and root. */
 export const WIFI_SOCKET = "/run/erf-wifi/socket";
 

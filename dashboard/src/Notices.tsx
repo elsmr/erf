@@ -17,6 +17,8 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
       return { title: t("notice.full", names), text: t("notice.full.text") }
     case "backup-none":
       return { title: t("notice.backupNone", names), text: t("notice.backupNone.text", names) }
+    case "backup-code-unseen":
+      return { title: t("sheet.missing"), text: t("sheet.missing.text", names) }
     case "backup-late":
       return notice.since === null
         ? { title: t("notice.backupNever"), text: t("notice.backupNever.text", names) }
@@ -59,6 +61,8 @@ function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } 
     case "backup-none":
     case "backup-late":
       return { link: links.backups, label: t("notice.backup.look") }
+    case "backup-code-unseen":
+      return { link: links.backupSheet, label: t("sheet.open") }
     case "update-available":
       return { link: links.updates, label: t("notice.update.look") }
     case "update-failed":

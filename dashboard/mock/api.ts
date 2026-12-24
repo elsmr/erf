@@ -513,6 +513,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const isLate = lastBackup !== null && lastBackup < ago(48)
     const backupNotices: Notice[] = [
       ...(hasPlace || Object.keys(state.backups.apps).length === 0 ? [] : [{ kind: "backup-none", id: "backup-none", level: "warn", since: null, canDismiss: true } as const]),
+      ...(hasPlace && state.backups.canShowCode && state.backups.sheetShown === null ? [{ kind: "backup-code-unseen", id: "backup-code-unseen", level: "warn", since: null, canDismiss: false } as const] : []),
       ...(isLate ? [{ kind: "backup-late", id: "backup-late", level: "warn", since: lastBackup, canDismiss: false } as const] : []),
     ]
     const address = box.network?.address ?? ""
@@ -528,6 +529,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     return json(isOld ? { ...box, me } : { ...box, apps: Object.fromEntries(running), notices, lastBackup, me })
   }
 
+  const isProven = state.proof !== undefined && state.proof.proof === proof && state.proof.until > now()
   const saveBackups = (change: Partial<BackupInfo>) =>
     save({ backups: { ...(states.get(name) ?? state).backups, ...change } })
   if (resource === "backups" && !id) {
@@ -582,6 +584,9 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     }, 2500)
   }
   if (resource === "backup-code") {
+    if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    const { sheetShown } = state.backups
+    if (id === "show" && sheetShown !== null && sheetShown < now() - 3600) return json({ error: "shown before", code: "code-shown-before" }, 409)
     saveBackups({ sheetShown: now() })
     const code = id === "replace" ? "W4VN-2HD8-TQ6K-X0ZB-9MFR-3GEA" : "7K3M-9QTX-0F4B-HW2E-RC8N-5YJD"
     return json({ code, places: ["offsite: sftp://u123456-sub1@u123456.your-storagebox.de:23/backups"] })
@@ -657,7 +662,6 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   }
   const isTaken = (called: unknown, id?: string) =>
     state.people.some((person) => person.id !== id && person.name.toLowerCase() === String(called).toLowerCase())
-  const isProven = state.proof !== undefined && state.proof.proof === proof && state.proof.until > now()
   if (resource === "people" && action !== "remove" && !url.endsWith("/invite/withdraw") && !isProven) {
     return json({ error: "type your password again", code: "password-needed" }, 403)
   }

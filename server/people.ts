@@ -278,7 +278,7 @@ const noCookies = (secure: boolean) => [
 ];
 
 /** For the log. */
-const nameOf = (caller: Caller) => (caller === "root" ? caller : `${caller.person.name} (device ${caller.device.id})`);
+export const nameOf = (caller: Caller) => (caller === "root" ? caller : `${caller.person.name} (device ${caller.device.id})`);
 
 const isForgotten = (device: Device) => seconds() - device.used > COOKIE_DAYS * DAY;
 
@@ -591,7 +591,7 @@ function countOwn({ person, device }: Visitor) {
 }
 
 /** For after waiting: they may have been signed out in the meantime, or be someone who may do less. */
-function refuseIfEnded(caller: Caller, permission?: Permission) {
+export function refuseIfEnded(caller: Caller, permission?: Permission) {
   if (caller === "root") return;
   const person = personById(caller.person.id);
   if (!deviceById(caller.device.id) || !person || !isActive(person)) throw new Refused(401, "this device is not signed in");
@@ -634,11 +634,12 @@ export async function confirm(caller: Visitor, body: Record<string, unknown>): P
   });
 }
 
-/** Whether the page asked for the password in the last minutes. */
-export function isConfirmed(caller: Caller, request: Request) {
+/** Whether the page asked for the password in the last minutes, or for some things in the last `seconds`. */
+export function isConfirmed(caller: Caller, request: Request, seconds = PROOF_SECONDS) {
   if (caller === "root") return true;
   const known = proofs.get(caller.device.id);
-  return known !== undefined && known.until > performance.now() && known.hash === hashOf(request.headers.get(PROOF_HEADER) ?? "");
+  const isRecent = known !== undefined && known.until - (PROOF_SECONDS - seconds) * 1000 > performance.now();
+  return isRecent && known.hash === hashOf(request.headers.get(PROOF_HEADER) ?? "");
 }
 
 // --- signing in to apps; see oauth.ts ---

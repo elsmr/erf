@@ -7,11 +7,13 @@
 
 import * as fs from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
+import { uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type App,
   backupInfo,
+  type CodeAnswer,
   type DiskName,
   disks,
   parseSetup,
@@ -40,6 +42,7 @@ import {
   type BackupWarning,
   PLACE,
   type PlaceSetting,
+  type RecoverySheet,
 } from "./request.ts";
 
 const REPO = "/etc/nixos";
@@ -48,6 +51,12 @@ const CODE = `${SECRETS}/recovery-code`;
 const NEXT_CODE = `${CODE}.next`;
 // Restored, but not in use before the rest of the box is: with it, this box would add its own empty self to the backups.
 const RESTORED_CODE = `${SECRETS}/.recovery-code-restored`;
+/**
+ * Since when the dashboard may show the code, in seconds since the box started: the network can change its clock. Gone with
+ * a restart. Also written at the box's screen, see modules/people.nix.
+ */
+const CODE_OPEN = "/run/erf-recovery-code-open";
+const OPEN_SECONDS = 3600;
 /** Who may use the dashboard; server/people.ts writes to it all the time. */
 const PEOPLE = "/var/lib/erf/people/people.sqlite";
 const PEOPLE_COPY = "/var/lib/erf/people-backup/people.sqlite";
@@ -311,8 +320,12 @@ async function replaceCode() {
   for (const name of names) await open(name);
   writeSecret(NEXT_CODE, `${newCode()}\n`);
   for (const name of names) await restic(name, ["key", "add", `--new-password-file=${NEXT_CODE}`], { code: old });
+  // A place that was made ready with the old code in the meantime would never open again.
+  if (Object.keys(readConf().places).join() !== names.join()) throw new Problem("busy", "a backup place was just added or removed; try again");
+  // Before, or a power cut would leave a new code that counts as shown; and after, as someone may just be shown the old one.
   fs.rmSync(SHEET_SHOWN, { force: true });
   writeSecret(CODE, `${readSecret(NEXT_CODE)}\n`);
+  fs.rmSync(SHEET_SHOWN, { force: true });
   // Not a failure from here on: the new code is the one to write down.
   await finishReplacing().catch((error: unknown) =>
     console.error(`The old recovery code still works in some places, which is tried again every night: ${messageOf(error)}`),
@@ -331,18 +344,74 @@ async function finishReplacing() {
   fs.rmSync(NEXT_CODE);
 }
 
-function sheet() {
-  const hostname = process.env.RESTIC_HOST;
+/**
+ * Whoever broke into the dashboard can ask for the code as well, and with it could read all there is. So it is only shown
+ * until an hour after the first time; then again after something that takes root, the old code, or standing at the box.
+ */
+function isOpen() {
+  if (!fs.existsSync(SHEET_SHOWN)) return true;
+  const age = fs.existsSync(CODE_OPEN) ? uptime() - Number(readSecret(CODE_OPEN)) : Infinity;
+  return age >= 0 && age < OPEN_SECONDS;
+}
+const openCode = () => fs.writeFileSync(CODE_OPEN, String(uptime()));
+
+/** As people type it. */
+const plainCode = (typed: string) => typed.toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1");
+
+/** For showing to someone: from then on it counts as seen. */
+function recoverySheet(): RecoverySheet {
   const code = currentCode();
   write(SHEET_SHOWN, now());
-  const places = Object.entries(readConf().places).map(([name, { repository }]) => `  ${name}: ${repository}`);
-  return `Recovery sheet for ${hostname}
+  // Replaced in the meantime: the old one is of no use to them.
+  if (currentCode() !== code) return recoverySheet();
+  return { code, places: Object.entries(readConf().places).map(([name, { repository }]) => `${name}: ${repository}`) };
+}
+
+/**
+ * To the dashboard, which has no other way to the code. Over the socket that is stdin: what goes to stdout is in the
+ * journal. See modules/backup.nix.
+ */
+async function answer(request: string | undefined) {
+  const answered = async (): Promise<CodeAnswer> => {
+    if (request === "busy") return { refused: { error: "a backup is running; try again when it is done", code: "backup-running" } };
+    if (!fs.existsSync(CODE)) return { refused: { error: "there is no recovery code yet; the first backup makes it", code: "no-recovery-code" } };
+    if (request === "show") {
+      if (!isOpen()) return { refused: { error: "the recovery code was shown before; type it to make a new one", code: "code-shown-before" } };
+      // Not again and again, or it would stay open.
+      if (!fs.existsSync(SHEET_SHOWN)) openCode();
+      return { sheet: recoverySheet() };
+    }
+    if (plainCode(process.env.ERF_GIVEN_CODE ?? "") !== plainCode(currentCode())) {
+      return { refused: { error: "that is not the recovery code of now", code: "wrong-recovery-code" } };
+    }
+    await undoUnfinished();
+    await replaceCode();
+    return { sheet: null };
+  };
+  const result = await answered().catch((error: unknown): CodeAnswer => {
+    console.error(`the recovery code: ${messageOf(error)}`);
+    const { code, text } = warningOf(error);
+    return { refused: { error: text, code } };
+  });
+  fs.writeSync(0, JSON.stringify(result));
+}
+
+function sheet() {
+  const hostname = process.env.RESTIC_HOST;
+  openCode();
+  const { code, places } = recoverySheet();
+  return `Recovery sheet for ${hostname}, ${new Date().toISOString().slice(0, 10)}
 
 Recovery code:   ${code}
 
 The backups of ${hostname} can only be opened with this code. If the box breaks and this code is lost, everything on it
 is gone: nobody can make a new one. Keep this paper somewhere safe outside the house, or with someone you trust. Whoever
-has it can read the backups.
+has it can read the backups. If the code is replaced later, only the newer sheet works.
+
+The code is not enough: you also have to sign in where the backups are, or have the disk they are on. Write down here
+where that password, key or disk is kept:
+
+  ____________________________________________________________
 
 If the box is broken or gone:
 1. Get a new machine, and ask whoever helps you with the box to set it up as ${hostname}.
@@ -351,7 +420,7 @@ If the box is broken or gone:
 
 For whoever helps: the backups are restic repositories, and the code with its dashes is the password. Signing in to the
 place itself is separate from it.
-${places.join("\n")}`;
+${places.map((place) => `  ${place}`).join("\n")}`;
 }
 
 // --- backup places ---
@@ -1181,6 +1250,8 @@ async function main([command, ...args]: string[]) {
       return finishRestore();
     case "status":
       return printStatus();
+    case "answer":
+      return answer(first);
     case "code":
       return console.log(sheet());
     case "replace-code":

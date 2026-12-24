@@ -159,6 +159,53 @@ EOF
 ok settings
 
 box <<'EOF'
+# The code in the dashboard. sheet <show|replace> [curl option]...: as Ann, with $proof
+sheet() { local what=$1; shift; curl -s "$@" -D /tmp/head -o /tmp/body -w "%{http_code}" -b /root/ann -c /root/ann -H "Origin: http://localhost" -H "X-Erf: 1" -H "X-Erf-Proof: ${proof-}" -H "Content-Type: application/json" -d "{\"code\":\"${given-$(cat $S/recovery-code)}\"}" localhost/api/backup-code/$what || true; }
+sure() { [ "$(ann password/confirm '{"password":"correct horse battery"}')" = 200 ] || fail "cannot confirm"; proof=$(jq -r .proof /tmp/body); }
+unseen() { curl -sf $SOCK localhost/api/apps | jq 'any(.notices[]; .id == "backup-code-unseen")'; }
+old=$(cat $S/recovery-code)
+for who in nobody erf-jackett; do ! runuser -u $who -- test -w /run/erf-recovery-code.sock || fail "$who can ask for the code"; done
+runuser -u erf -- test -w /run/erf-recovery-code.sock || fail "the dashboard cannot ask for the code"
+[ "$(unseen)" = true ] || fail "says nothing about a code that nobody has seen"
+proof=; for what in show replace; do [ "$(sheet $what)" = 403 ] && [ "$(jq -r .code /tmp/body)" = password-needed ] || fail "$what works with only the cookie"; done
+[ "$(cat $S/recovery-code)" = "$old" ] && [ "$(unseen)" = true ] || fail "a refused request did something"
+sure; [ "$(sheet show)" = 200 ] && [ "$(jq -r .code /tmp/body)" = "$old" ] && [ "$(jq '.places | length' /tmp/body)" = 3 ] || fail "does not show the code"
+grep -qi "^cache-control: no-store" /tmp/head || fail "the code can end up in a cache"
+[ "$(unseen)" = false ] || fail "still says that nobody has seen it"; is '.sheetShown != null'
+# As from an hour later on; the dashboard's user can ask root itself, without a password.
+rm /run/erf-recovery-code-open; sure
+[ "$(sheet show)" = 409 ] && [ "$(jq -r .code /tmp/body)" = code-shown-before ] || fail "shows the code again and again"
+[ "$(given=AAAA sheet replace)" = 409 ] && [ "$(cat $S/recovery-code)" = "$old" ] || fail "replaced the code without the one of now"
+for ask in show replace "replace AAAA"; do ! runuser -u erf -- curl -s -m 20 "telnet://x" --unix-socket /run/erf-recovery-code.sock <<< "$ask" | grep -qF "$old" || fail "gives the code for: $ask"; done
+erf-backup code > /dev/null; [ "$(sheet show)" = 200 ] || fail "not even after the admin showed it"
+rm /run/erf-recovery-code-open; login=$(systemctl cat getty@tty2 | grep -o '/nix/store/[^ ]*-erf-login')
+{ sleep 3; printf "\n"; sleep 3; printf "\n"; sleep 2; } | timeout 20 script -qc "$login code" /dev/null | grep "see the recovery code" > /dev/null || fail "the screen says nothing about the recovery code"
+sure; [ "$(sheet show)" = 200 ] || fail "not even for someone at the box's screen"
+sleep 31; [ "$(sheet show)" = 403 ] || fail "a password from a while ago is enough"
+sure; exec 8>/run/erf-backup.lock; flock 8
+[ "$(sheet replace)" = 409 ] && [ "$(jq -r .code /tmp/body)" = backup-running ] || fail "replaced the code during a backup"
+exec 8>&-; sure; [ "$(sheet replace)" = 200 ] || fail "cannot replace the code: $(jq -r .error /tmp/body)"
+new=$(cat $S/recovery-code); [ "$new" != "$old" ] && [ "$(jq -r .code /tmp/body)" = "$new" ] || fail "does not show the new code"
+for to in offsite s3 usb; do
+  CODE=$new r $to cat config > /dev/null || fail "the new code does not open $to"
+  ! CODE=$old r $to cat config > /dev/null 2>&1 || fail "the old code still opens $to"
+done
+[ "$(unseen)" = false ] || fail "nobody has seen the new code, it says"
+# The page goes away halfway.
+sure; sheet replace -m 1 > /dev/null
+for _ in $(seq 120); do [ -n "$(systemctl list-units --no-legend 'erf-recovery-code@*')" ] || break; sleep 1; done
+last=$(cat $S/recovery-code); [ "$last" != "$new" ] || fail "the new code was not finished"
+sleep 1; [ "$(unseen)" = true ] || fail "a code that nobody saw counts as shown"
+rm /tmp/body /tmp/head; journalctl --sync
+for code in "$old" "$new" "$last"; do
+  ! { journalctl -b --no-pager; journalctl -b --no-pager --namespace="*"; } | grep -F "$code" > /dev/null || fail "the code is in the logs"
+  ! grep -rqsF "$code" /var/lib/erf/backup /var/lib/erf/people /var/lib/erf/apply /var/cache /run/erf /run/erf-dashboard /tmp || fail "the code is in a file"
+done
+journalctl -b --no-pager -u erf-dashboard -o cat | grep "^Ann .* was shown the recovery code" > /dev/null || fail "does not say who saw it"
+EOF
+ok "the recovery code in the dashboard"
+
+box <<'EOF'
 sqlite3 $D/check.db "create table t (n); insert into t values (1)"
 head -c 20000000 /dev/urandom > $D/big; chown -R 39117:39117 $D; mkdir /data/apps/checkbak/files/big; echo kept > /data/apps/checkbak/files/big/x; before=$(started); stat -c '%u:%g %a' $D/check.db > /tmp/owner
 [ "$(post backups "{}")" = 202 ] || fail "cannot start a backup: $(cat /tmp/body)"

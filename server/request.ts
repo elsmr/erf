@@ -163,6 +163,8 @@ export type Notice = {
   | { kind: "box-full" }
   /** There is no backup place, and at least one app that has something to lose. */
   | { kind: "backup-none" }
+  /** There are backups, and nobody was shown the recovery code that opens them. */
+  | { kind: "backup-code-unseen" }
   /** `since`: the last one, of what waits longest; null if there never was one. `warn` after 2 days, `bad` after 7. */
   | { kind: "backup-late" }
   /** Another device has the name, so the box is at `address` for now. */
@@ -178,6 +180,7 @@ export type Notice = {
 export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "address-taken": "network.manage",
   "app-down": "apps.restart",
+  "backup-code-unseen": "backups.code",
   "backup-late": "backups.manage",
   "backup-none": "backups.manage",
   "box-full": "apps.remove",
@@ -387,7 +390,7 @@ export type AppNetworkInfo = {
 export const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
 /** Every answer that is not 2xx. `seconds`: how long to wait, with `wait`. `error`: English, for clients that have no words of their own for `code`. */
-export type ErrorBody = { error: string; code?: ErrorCode | BackupErrorCode; seconds?: number };
+export type ErrorBody = { error: string; code?: ErrorCode | BackupErrorCode | BackupTrouble; seconds?: number };
 export type ErrorCode =
   | "access-ended"
   | "app-request-refused"
@@ -644,6 +647,12 @@ export type BackupErrorCode =
   | "place-key-format"
   | "place-gone"
   | "place-busy"
+  /** Replacing the recovery code has to wait for it. */
+  | "backup-running"
+  | "no-recovery-code"
+  /** From an hour after it was first shown: then `/replace` takes the code itself, from the sheet. */
+  | "code-shown-before"
+  | "wrong-recovery-code"
   | "no-place";
 export type BackupState = {
   /** Newest first. */
@@ -652,7 +661,7 @@ export type BackupState = {
 };
 /** `GET /api/backups`. Times are Unix seconds, sizes bytes. */
 export type BackupInfo = {
-  /** The recovery code can be shown and replaced here: see RecoverySheet below. Not built yet. */
+  /** The recovery code can be shown and replaced here: see RecoverySheet below. */
   canShowCode?: boolean;
   running: boolean;
   next: number | null;
@@ -699,8 +708,8 @@ export type BackupInfo = {
 };
 
 /**
- * `POST /api/backup-code/show`, and `/replace`, which makes a new code first; not built yet. Both need `backups.code`, and
- * go into the history with who did it. `places`: as restic writes them.
+ * `POST /api/backup-code/show`, and `/replace` `{ code }`, which makes a new code first and can take minutes. Both need
+ * `backups.code`, and the password typed just before, whatever was typed earlier. `places`: as restic writes them.
  */
 export type RecoverySheet = { code: string; places: string[] };
 

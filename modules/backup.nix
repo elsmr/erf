@@ -113,6 +113,17 @@ let
         restore | restore-config | replace-code)
           exec 9>/run/erf-backup.lock
           flock -n 9 || { echo "a backup is running; try again when it is done" >&2; exit 1; } ;;
+        # For the dashboard, over a socket; see erf-recovery-code below. Nothing else that it sends gets any further.
+        answer)
+          read -r -t 10 asked given || exit 0
+          # Not as an argument: those are in the list of processes.
+          export ERF_GIVEN_CODE="$given"
+          case "$asked" in
+            show) ;;
+            replace) exec 9>/run/erf-backup.lock; flock -n 9 || asked=busy ;;
+            *) exit 0 ;;
+          esac
+          run answer "$asked" ;;
       esac
       run "$@"
     '';
@@ -315,6 +326,30 @@ in
       };
       erf-backup-check = lib.recursiveUpdate (job "Check the backups and drop old ones") {
         serviceConfig.ExecStart = "${lib.getExe erf-backup} check";
+      };
+      # One for every request. The dashboard asks for someone's password first, but root can't rely on that: see `isOpen` in
+      # server/backup.ts.
+      "erf-recovery-code@" = {
+        description = "Show or replace the recovery code";
+        restartIfChanged = false;
+        serviceConfig = {
+          ExecStart = "${lib.getExe erf-backup} answer";
+          StandardInput = "socket";
+          StandardOutput = "journal";
+          StandardError = "journal";
+          # What is in memory would otherwise end up on the disk.
+          LimitCORE = 0;
+        };
+      };
+    };
+    systemd.sockets.erf-recovery-code = {
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = "/run/erf-recovery-code.sock";
+        SocketUser = "erf";
+        SocketMode = "0600";
+        Accept = true;
+        MaxConnections = 4;
       };
     };
 

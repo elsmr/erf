@@ -165,6 +165,7 @@ restart
 refused password-needed 403 "adding someone with only the cookie" as first people/add "{\"name\":\"Sam\"}"
 refused password-needed 403 "an invite with only the cookie" as first people/$(id Ann)/invite "{}"
 refused password-needed 403 "a change with only the cookie" as first people/$(id Ann)/change "{\"name\":\"Anna\"}"
+for what in show replace; do refused password-needed 403 "the recovery code with only the cookie" as first backup-code/$what "{}"; done
 refused wrong-password 403 "a wrong password again" as first password/confirm "{\"password\":\"wrong horse battery\"}"
 expect 200 "the password again" as first password/confirm "{\"password\":\"$good\"}"
 [ "$(body ".seconds")" = 300 ] || fail "for how long: $(cat $work/body)"
@@ -256,6 +257,7 @@ for path in apps/nope/{install,remove,start,stop} people/x/{change,remove,invite
 done
 for path in updates/{look,install}; do expect 202 "an Admin, POST $path" as first $path "{\"version\":\"0.4.2\"}"; done
 for version in "" ../0.4.2 0.4 "0.4.2\\n"; do expect 400 "installing \"$version\"" as first updates/install "{\"version\":\"$version\"}"; done
+sure sam; for what in show replace; do expect 403 "a member, the recovery code" as sam backup-code/$what "{}"; done
 sure first
 for path in apps/nope/{install,remove,start,stop} people/x/{change,remove,invite}; do
   expect 404 "an Admin, POST $path" as first $path "{\"name\":\"x\"}"
@@ -328,6 +330,7 @@ expect 403 "with a last day, GET people" as sam3 people
 for path in people/add people/$sam/change people/$ann/{change,remove,invite}; do
   expect 403 "with a last day, POST $path" as sam3 $path "{\"name\":\"Eve\",\"expiresAt\":null}"
 done
+for what in show replace; do expect 403 "with a last day, the recovery code" as sam3 backup-code/$what "{}"; [ "$(body .code)" = null ] || fail "asks for a password that does not help"; done
 expect 404 "with a last day, installing" as sam3 apps/nope/install "{}"
 expect 403 "with a last day, renaming the device of an Admin" as sam3 devices/$anns/rename "{\"name\":\"x\"}"
 expect 403 "with a last day, signing out the device of an Admin" as sam3 devices/$anns/remove "{}"

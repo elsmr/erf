@@ -9,6 +9,7 @@ import { networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
 import {
   type Answer,
+  askForCode,
   backupInfo,
   backupsAtAGlance,
   backUpNow,
@@ -20,7 +21,7 @@ import {
 } from "./backup-api.ts";
 import { logOf } from "./journal.ts";
 import { answers, exec, FOUND, INFLIGHT, INSTALL_ASKED, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
-import { isFromBox, Refused } from "./codes.ts";
+import { isFromBox, Refused, textOf } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
 import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
@@ -42,7 +43,9 @@ import {
   lookAtCode,
   mayDo,
   meOf,
+  nameOf,
   parseName,
+  refuseIfEnded,
   removeAll,
   removeDevice,
   renameDevice,
@@ -415,6 +418,23 @@ const chooseFolder = (id: string, action: "on" | "off", body: Record<string, unk
     ? { status: 503, body: { error: "too many changes are waiting" } }
     : chooseBackup(id, action, body, queue);
 
+async function showCode({ caller, body, request, keepOpen }: Call, isNew: boolean) {
+  keepOpen();
+  if (isNew) {
+    const replaced = await askForCode("replace", textOf(body.code));
+    if ("refused" in replaced) return json(replaced.refused, 409);
+    console.log(`${nameOf(caller)} replaced the recovery code`);
+    // Nobody is there to write it down, so it must not count as shown.
+    if (request.signal.aborted) return json({});
+  }
+  // Replacing takes a while.
+  refuseIfEnded(caller, "backups.code");
+  const shown = await askForCode("show");
+  if ("refused" in shown) return json(shown.refused, 409);
+  console.log(`${nameOf(caller)} was shown the recovery code`);
+  return json(shown.sheet);
+}
+
 // --- http ---
 
 const json = (body: unknown, status = 200) =>
@@ -499,10 +519,11 @@ async function wifi(path: string, body?: Record<string, unknown>) {
 }
 
 /**
- * `asksPassword`: for what would let whoever has a copy of the cookie stay. `isWork`: for what goes on for a while. An app
- * on another port can't read an answer, but the cookie comes along, so its page could start them again and again.
+ * `asksPassword`: for what would let whoever has a copy of the cookie stay; "now" also when they typed it minutes ago.
+ * `isWork`: for what goes on for a while. An app on another port can't read an answer, but the cookie comes along, so its
+ * page could start them again and again.
  */
-type Route = { needs: Permission; asksPassword?: true; isWork?: true; run: (call: Call) => unknown };
+type Route = { needs: Permission; asksPassword?: true | "now"; isWork?: true; run: (call: Call) => unknown };
 
 const answered = ({ status, body }: Answer) => json(body, status);
 
@@ -558,6 +579,8 @@ const ROUTES: Record<string, Route> = {
     run: ({ id, body }) => answered(savePlaceRequest(id, body)),
   },
   "POST backups/places/:id/remove": { needs: "backups.manage", run: ({ id, body }) => answered(removePlaceRequest(id, body)) },
+  "POST backup-code/show": { needs: "backups.code", asksPassword: "now", run: (call) => showCode(call, false) },
+  "POST backup-code/replace": { needs: "backups.code", asksPassword: "now", run: (call) => showCode(call, true) },
   "POST notices/:id/dismiss": { needs: "settings.manage", run: ({ id }) => putAway(id) },
   "POST updates/look": { needs: "settings.manage", run: () => askRoot(LOOK_ASKED) },
   "POST updates/install": { needs: "settings.manage", run: ({ body }) => askInstall(body) },
@@ -641,8 +664,11 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   return response.headers.has("set-cookie") ? response : withCookies(response, cookies);
 }
 
-function refuseUnconfirmed(caller: Caller, request: Request) {
-  if (!isConfirmed(caller, request)) throw new Refused(403, "Type your password first", "password-needed");
+/** Seconds. The page repeats its request right after asking. */
+const JUST_NOW = 30;
+
+function refuseUnconfirmed(caller: Caller, request: Request, seconds?: number) {
+  if (!isConfirmed(caller, request, seconds)) throw new Refused(403, "Type your password first", "password-needed");
 }
 
 /** Someone who is signed in, or root. */
@@ -677,7 +703,7 @@ async function answerTo(
   if (!found) return json({ error: "not found" }, 404);
   if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an Admin" }, 403);
   if (found.route.isWork && caller !== "root" && !isAsked(request, url)) return json({ error: "not allowed" }, 403);
-  if (found.route.asksPassword) refuseUnconfirmed(caller, request);
+  if (found.route.asksPassword) refuseUnconfirmed(caller, request, found.route.asksPassword === "now" ? JUST_NOW : undefined);
   const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body, request, keepOpen: client.keepOpen });
   return result instanceof Response ? result : json(result ?? {});
 }
