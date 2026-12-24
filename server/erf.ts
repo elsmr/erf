@@ -136,7 +136,7 @@ async function update([version, ...rest]: string[]) {
   if (process.getuid!() !== 0) throw new Error("Only root can do this: sudo erf update");
   if (version === undefined) return listVersions();
   const ended = install(await findVersions(), version);
-  console.log(`Installing version ${version}. It goes on when you leave; journalctl -fu erf-apply shows what it does.`);
+  console.log(`Installing version ${version}. It goes on when you leave, and when the box restarts for it; journalctl -fu erf-apply shows what it does.`);
   const result = await ended();
   if (result?.state !== "applied") throw new Error(`Version ${version} is not installed: ${result?.reason ?? "see journalctl -u erf-apply"}`);
   console.log(`This box runs version ${version}.`);

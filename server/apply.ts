@@ -3,12 +3,14 @@
 // INFLIGHT is on disk before anything changes and goes away last, and every step can be repeated. A crash or reboot at
 // any point therefore ends with the same requests being processed again (erf-apply.path starts this while it exists).
 //
-// Apart from requests, it goes to the version of the platform that UPDATE names, the same way, and downloads what the
-// running apps are missing: at boot and every 10 minutes (erf-apply.timer).
+// Apart from requests, it goes to the version of the platform that UPDATE names, the same way, and restarts the box when
+// that has another kernel. It also downloads what the running apps are missing: at boot and every 10 minutes
+// (erf-apply.timer).
 
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   ADMIN_SOCKET,
@@ -53,13 +55,16 @@ type Claimed = { id: string; app: string; patch: AppPatch; by: string };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
 type Wanted = { version: string; source: string };
 type Update = Wanted & { id: string; /** The apps that worked before it. */ healthy: string[] };
+/** On disk across a restart into another version, which has to understand it: only add to this. */
 type Job = {
   attempt: number;
   commit: string;
   system: string;
   requests: Claimed[];
-  /** Instead of requests. */
+  /** Before the requests, which are then those that were waiting when the box had to restart. */
   update?: Update;
+  /** The box restarts to run this system's kernel; `boot` is the start before that. */
+  restarting?: { system: string; boot: string };
   /** Why the change is being undone: from then on only that is retried. `isStuck`: undoing it failed too, see api.ts. */
   undoing?: { reason: string; log: string; isStuck: boolean };
 };
@@ -69,6 +74,7 @@ const REPO = "/etc/nixos";
 const LOCK = "flake.lock";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
+const BOOTED = "/run/booted-system";
 const PROFILES = "/nix/var/nix/profiles";
 const EGRESS = "erf-egress.service";
 
@@ -165,8 +171,8 @@ async function claimUpdate(): Promise<Job | null> {
   return job;
 }
 
-/** Moves everything queued into INFLIGHT; null if there is nothing valid to do. */
-function claim(): Job | null {
+/** Moves everything queued into INFLIGHT, as part of the job that `jobOf` makes; null if there is nothing valid to do. */
+function claim(jobOf = newJob): Job | null {
   const files = jsonFiles(REQUESTS);
   const requests = files.flatMap((path): Claimed[] => {
     const id = basename(path, ".json");
@@ -183,7 +189,7 @@ function claim(): Job | null {
       return [];
     }
   });
-  const job = newJob(requests);
+  const job = jobOf(requests);
   if (requests.length > 0) {
     write(INFLIGHT, job);
     for (const request of requests) setStatus({ ...request, state: "applying" });
@@ -246,14 +252,18 @@ async function build() {
   return fs.realpathSync(NEXT);
 }
 
+const runningConf = () => readJson<Conf>(join(CURRENT, "etc/erf/apply.json"));
+
 async function platformProblem() {
-  const down = Object.entries(CONF.platformUnits).find(([unit]) => unitState(unit) !== "active");
+  // Not CONF: another version can have other units.
+  const { platformUnits, dashboardPort } = runningConf();
+  const down = Object.entries(platformUnits).find(([unit]) => unitState(unit) !== "active");
   if (down) return down[1];
   // Always: when a reload fails systemd keeps it active, with the old rules, and a next switch forgets that it failed.
   if (!(await run("systemctl", "reload", EGRESS)).ok) return NO_RULES;
   // Over the network everything but this needs someone who is signed in.
-  const reachable = await answers(CONF.dashboardPort, "/api/session");
-  const works = reachable && (await answers(CONF.dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
+  const reachable = await answers(dashboardPort, "/api/session");
+  const works = reachable && (await answers(dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
   return works ? null : "the dashboard stopped answering";
 }
 
@@ -284,8 +294,10 @@ function hasFailed(app: App, since: number) {
   return ["auto-restart", "failed"].includes(unitProperty(service, "SubState")) && Number(ended.slice(1)) >= since;
 }
 
+const isUp = async (app: App) => unitState(serviceOf(app)) === "active" && (await answers(app.port, app.path));
+
 async function appFailure(app: App, entry: Entry, since: number): Promise<Failed | null> {
-  const { target, port, path, slice } = app;
+  const { target, slice } = app;
   const failure = (reason: string) =>
     new Failed(reason, output("journalctl", "--namespace=+erf-apps", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`));
   if (!shouldRun(entry)) {
@@ -295,9 +307,8 @@ async function appFailure(app: App, entry: Entry, since: number): Promise<Failed
   // Until its service is done, which has a time limit of its own.
   if (!hasFailed(app, since)) await run("systemctl", "start", target, serviceOf(app));
   const isHopeless = async () => hasFailed(app, since) || (await restarts(app)) >= HOPELESS_RESTARTS;
-  const isHealthy = async () => unitState(serviceOf(app)) === "active" && (await answers(port, path));
-  await wait(async () => ((await isHealthy()) || (await isHopeless()) ? null : "unhealthy"), APP_TIMEOUT);
-  if (await isHealthy()) return null;
+  await wait(async () => ((await isUp(app)) || (await isHopeless()) ? null : "unhealthy"), APP_TIMEOUT);
+  if (await isUp(app)) return null;
   if ((await missingImages(app)).length > 0) return failure("the app needs to be downloaded again; stop it, then start it");
   const isCrashing = unitState(serviceOf(app)) !== "active" || (await restarts(app)) > 1;
   return failure(isCrashing ? "the app keeps crashing" : "the app started but doesn't respond");
@@ -383,6 +394,15 @@ const subjectOf = (version: string) => `box: erf ${version}`;
 const isCommitted = ({ commit }: Job, { version }: Wanted) =>
   git("log", "--format=%s", `${commit}..HEAD`).split("\n").includes(subjectOf(version));
 
+/** Those that `conf` has, without what it refuses and so leaves off: a security update must not wait for them. */
+const accepted = (apps: string[], conf: Conf) => apps.filter((app) => Object.hasOwn(conf.apps, app) && !refusal(specOf(app, conf)));
+
+async function checkAll(apps: string[], failureOf: (app: string) => Promise<Failed | null>) {
+  const failures = await Promise.all(apps.map((app) => failureOf(app).catch(asFailed)));
+  const index = failures.findIndex(Boolean);
+  if (index >= 0) throw new Failed(`${apps[index]}: ${failures[index]!.message}`, failures[index]!.log);
+}
+
 /** All or nothing: a version of the platform has one version of every app. */
 async function update(job: Job, wanted: Update) {
   const { version, source, healthy } = wanted;
@@ -397,19 +417,50 @@ async function update(job: Job, wanted: Update) {
   }
   const system = await build();
   const next = readJson<Conf>(join(system, "etc/erf/apply.json"));
-  // Without those that the new version refuses, which it leaves off: a security update must not wait for them.
-  const apps = healthy.filter((app) => Object.hasOwn(next.apps, app) && !refusal(specOf(app, next)));
-  const check = async (failureOf: (app: App) => Promise<Failed | null>) => {
-    const failures = await Promise.all(apps.map((app) => failureOf(specOf(app, next)).catch(asFailed)));
-    const index = failures.findIndex(Boolean);
-    if (index >= 0) throw new Failed(`${apps[index]}: ${failures[index]!.message}`, failures[index]!.log);
-  };
-  await check(download);
+  const apps = accepted(healthy, next);
+  await checkAll(apps, (app) => download(specOf(app, next)));
   const since = now();
   await switchTo(system);
-  await check((app) => appFailure(app, ACTIONS.install, since));
-  for (const app of apps) await prune(specOf(app, next));
-  for (const app of healthy) if (Object.hasOwn(next.apps, app)) tellRefusal(app, specOf(app, next));
+  await checkAll(apps, (app) => appFailure(specOf(app, next), ACTIONS.install, since));
+}
+
+const bootId = () => fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+
+/** Whether the box started with another kernel, or drivers for it, than the running system has. */
+const needsRestart = () =>
+  ["kernel", "initrd", "kernel-modules"].some((part) => {
+    const [booted, current] = [BOOTED, CURRENT].map((system) => fs.realpathSync(join(system, part)));
+    return booted !== current;
+  });
+
+/** The job goes on in afterRestart, or with undoing it. */
+async function restart(job: Job) {
+  // Requests are in memory, so from here on nobody can make another one.
+  await run("systemctl", "stop", "erf-dashboard.service");
+  try {
+    // Not an interruption, so the attempts start again.
+    const next = { ...job, attempt: 0, restarting: { system: fs.realpathSync(CURRENT), boot: bootId() } };
+    if (!claim((requests) => ({ ...next, requests: [...job.requests, ...requests] }))) write(INFLIGHT, next);
+    const { ok, log } = await run("systemctl", "reboot");
+    if (!ok) throw new Error(`the box does not restart: ${log}`);
+  } catch (error) {
+    // Tried again by systemd, with pauses. Meanwhile people need the dashboard.
+    await run("systemctl", "start", "--no-block", "erf-dashboard.service");
+    throw error;
+  }
+}
+
+async function afterRestart({ attempt }: Job, system: string, healthy: string[]) {
+  if (attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
+  // Someone chose another one in the start menu, because this one didn't start.
+  if (fs.realpathSync(BOOTED) !== system) throw new Failed("the box didn't start with this version");
+  const problem = await wait(platformProblem, PLATFORM_TIMEOUT);
+  if (problem) throw new Failed(problem);
+  const apps = accepted(healthy, CONF);
+  // They all start at once, without the order that Compose keeps, so on a slow box some need a few tries of their own.
+  await wait(async () => ((await Promise.all(apps.map((app) => isUp(specOf(app))))).every(Boolean) ? null : "starting"), APP_TIMEOUT);
+  const since = now();
+  await checkAll(apps, (app) => appFailure(specOf(app), ACTIONS.install, since));
 }
 
 /** Shows with the app. Resolves to whether there was something to tell. */
@@ -425,35 +476,52 @@ function tellRefusal(app: string, spec: App) {
 
 async function undoUpdate(job: Job, { version, healthy }: Update, { message }: Failed) {
   // Their next try would come in between, and Compose does not like being interrupted.
-  const failing = healthy.map((app) => serviceOf(specOf(app))).filter((unit) => unitState(unit) !== "active");
+  const running = healthy.filter((app) => Object.hasOwn(CONF.apps, app));
+  const failing = running.map((app) => serviceOf(specOf(app))).filter((unit) => unitState(unit) !== "active");
   if (failing.length > 0) await run("systemctl", "stop", ...failing);
   git("checkout", "-q", job.commit, "--", LOCK);
   if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "${subjectOf(version)}"\n\n${message}`, "--", LOCK);
   // A switch can fail after it set the profile, which is where `erf deploy` goes back to.
   const isBack = [CURRENT, join(PROFILES, "system")].every((path) => fs.realpathSync(path) === job.system);
   if (!isBack || (await platformProblem())) await switchTo(job.system);
-  const failures = await Promise.all(healthy.map((app) => appFailure(specOf(app), ACTIONS.install, now()).catch(asFailed)));
+  // After a restart CONF is that of the version that is being undone.
+  const conf = runningConf();
+  const failures = await Promise.all(healthy.map((app) => appFailure(specOf(app, conf), ACTIONS.install, now()).catch(asFailed)));
   for (const failure of failures) if (failure) console.log(`after undoing the update: ${failure.message}`);
 }
 
 async function processUpdate(job: Job, wanted: Update) {
-  const { id, version } = wanted;
+  const { id, version, healthy } = wanted;
   setStatus({ id, version, state: "applying" });
-  const { undoing } = job;
-  const attempt = undoing ? Promise.reject(new Failed(undoing.reason, undoing.log)) : update(job, wanted);
-  const failure = await attempt.then(() => null, asFailed);
+  const { undoing, restarting } = job;
+  // Started again while the box restarts, or because that failed.
+  if (restarting?.boot === bootId()) return restart(job);
+  const attempt = async () => {
+    if (undoing) throw new Failed(undoing.reason, undoing.log);
+    await (restarting ? afterRestart(job, restarting.system, healthy) : update(job, wanted));
+  };
+  const failure = await attempt().then(() => null, asFailed);
   const hasChanged = isCommitted(job, wanted);
-  if (failure && hasChanged) {
+  const why = failure && hasChanged ? (undoing ?? { reason: failure.message, log: failure.log, isStuck: false }) : undefined;
+  if (failure && why) {
     // First: once git has the old version again, an interrupted undo looks like an update that worked.
-    const why = { reason: failure.message, log: failure.log };
-    write(INFLIGHT, { ...job, undoing: undoing ?? { ...why, isStuck: false } });
+    write(INFLIGHT, { ...job, undoing: why });
     await undoUpdate(job, wanted, failure).catch((error: unknown) => {
       write(INFLIGHT, { ...job, undoing: { ...why, isStuck: true } });
       throw error;
     });
   }
+  // Only once for the same system: when the box starts another one, trying again would go on for ever.
+  if (hasChanged && needsRestart() && restarting?.system !== fs.realpathSync(CURRENT)) return restart({ ...job, ...(why && { undoing: why }) });
+  if (!failure) {
+    // Not before the restart: undoing the update takes the images of before.
+    const conf = runningConf();
+    for (const app of accepted(healthy, conf)) await prune(specOf(app, conf));
+    for (const app of healthy) if (Object.hasOwn(conf.apps, app)) tellRefusal(app, specOf(app, conf));
+  }
   const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message, log: failure.log } as const);
   setStatus({ id, version, ...(result ?? { state: "applied" }) });
+  if (job.requests.length > 0) return write(INFLIGHT, newJob(job.requests));
   fs.rmSync(INFLIGHT);
   syncDir(dirname(INFLIGHT));
 }
@@ -470,9 +538,14 @@ async function processJob(claimed: Job) {
   if (job.attempt > 1) await recover();
   if (job.update) return processUpdate(job, job.update);
 
+  // They can be from before a restart into a version without that app.
+  const isKnown = ({ app }: Claimed) => app.startsWith(PLACE) || Object.hasOwn(CONF.apps, app);
+  for (const { id } of job.requests.filter((request) => !isKnown(request))) setStatus({ id, state: "rejected", reason: "unknown app" });
+  const known = job.requests.filter(isKnown);
+
   const state = stateAt(job.commit);
-  const changes = unique(job.requests.map(({ app }) => app)).map((app): Change => {
-    const requests = job.requests.filter((request) => request.app === app);
+  const changes = unique(known.map(({ app }) => app)).map((app): Change => {
+    const requests = known.filter((request) => request.app === app);
     const patch = requests.map((request) => request.patch).reduce(mergePatch);
     const what = Object.entries(patch).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
     const by = unique(requests.map((request) => request.by));
@@ -496,7 +569,7 @@ async function processJob(claimed: Job) {
       console.log(`tidying up ${app}: ${asFailed(error).message}`);
     });
   }
-  for (const request of job.requests) {
+  for (const request of known) {
     const failure = failures.get(request.app);
     const change = changes.find(({ app }) => app === request.app)!;
     if (failure) {
@@ -537,9 +610,16 @@ async function clearUnused() {
   }
 }
 
+const isRestoring = async () => !(await run("flock", "-n", "/run/erf-restore.lock", "true")).ok;
+
 for (;;) {
   // The update first: app changes come from the dashboard, and one that was broken into could keep them coming.
-  const job = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : ((await claimUpdate()) ?? claim());
+  const job = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : (((await isRestoring()) ? null : await claimUpdate()) ?? claim());
+  // It waits for a restore, but app changes don't: the restore ends with one.
+  if (!job && fs.existsSync(UPDATE)) {
+    await sleep(5000);
+    continue;
+  }
   if (!job) break;
   await processJob(job);
   // CONF is of the previous version. erf-apply.path starts the new one if there is more to do.

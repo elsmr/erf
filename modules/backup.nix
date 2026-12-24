@@ -112,7 +112,9 @@ let
         undo) exec 9>/run/erf-backup.lock; flock -n 9 || exit 0 ;;
         restore | restore-config | replace-code)
           exec 9>/run/erf-backup.lock
-          flock -n 9 || { echo "a backup is running; try again when it is done" >&2; exit 1; } ;;
+          flock -n 9 || { echo "a backup is running; try again when it is done" >&2; exit 1; }
+          # For erf-apply: it can take hours, and an update may restart the box.
+          case $1 in restore*) exec 8>/run/erf-restore.lock; flock 8 ;; esac ;;
         # For the dashboard, over a socket; see erf-recovery-code below. Nothing else that it sends gets any further.
         answer)
           read -r -t 10 asked given || exit 0

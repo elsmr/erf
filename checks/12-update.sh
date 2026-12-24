@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Tells the test box to go to one version of erf, through erf-apply: good ones, a file with another hash, versions that
-# break the dashboard or an app, and power cuts on the way. The versions are made on the box, from its own copy of erf.
+# break the dashboard or an app, power cuts on the way, and versions with another kernel, for which the box restarts. The
+# versions are made on the box, from its own copy of erf.
 # list is `erf update`, with 12-github.mts instead of GitHub; not on Lima, whose flake.nix no release has.
 #
-#   checks/12-update.sh [section...]    sections: versions list cuts
+#   checks/12-update.sh [section...]    sections: versions list cuts restart
 #
 # Cuts the box's power.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
-sections=${*:-versions list cuts}
+sections=${*:-versions list cuts restart}
 
 lib="set -Eeuo pipefail; $realm_lib"'
 trap "echo \"FAIL: line \$LINENO: \$BASH_COMMAND\"" ERR
@@ -27,7 +28,7 @@ make() {
   local dir=/tmp/erf-$1
   rm -rf $dir; cp -r $src $dir
   sed -i "s|image: .*|image: $(image $2)|" $dir/apps/checka/compose.yml
-  echo "{ lib, ... }: { environment.etc.check-version.text = \"$1\"; ${3:-} }" > $dir/modules/check.nix
+  echo "{ lib, pkgs, ... }: { environment.etc.check-version.text = \"$1\"; ${3:-} }" > $dir/modules/check.nix
   sed -i "s|^    ./apply.nix|&\n    ./check.nix|" $dir/modules/erf.nix
   [[ $1 != [0-9]* ]] || echo $1 > $dir/VERSION
 }
@@ -60,19 +61,38 @@ runs() {
   [ "$(d checka exec checka-web-1 cat /data/x)" = kept ] || fail "lost data"
   curl -sf -o /dev/null --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps || fail "no dashboard"
 }
+restarted() { cp /proc/sys/kernel/random/boot_id /root/check-boot; }
+# on_kernel <old|new> [restarts since the last time]
+on_kernel() {
+  [ "$(readlink -f /run/booted-system/kernel)" = "$(readlink -f $(system)/kernel)" ] || fail "started with another kernel than that of its version"
+  local on=new; [ "$(uname -r)" != "$(cat /root/check-kernel)" ] || on=old
+  [ $on = $1 ] || fail "runs the $on kernel"
+  local boots; boots=$(journalctl --list-boots -o json | jq --arg id "$(tr -d - < /root/check-boot)" "length - 1 - (map(.boot_id) | index(\$id))")
+  [ $boots = ${2:-$boots} ] || fail "restarted $boots times, not $2"
+  restarted
+}
 '
 box() { on_box bash -c "$lib$(cat)"; }
+# For an update that restarts the box: until it is done, however often that ends the connection.
+finished() {
+  for _ in $(seq 60); do ! box <<<settled >/dev/null 2>&1 || return 0; sleep 3; done
+  echo "FAIL: the update does not end"; return 1
+}
+# soon <command>: for connections made while the box restarts, which would otherwise hang for two minutes.
+soon() { (target_ssh+=(-o ConnectTimeout=3 -o ServerAliveInterval=1 -o ServerAliveCountMax=3); "$@"); }
 wants() { [[ " $sections " == *" $1 "* ]]; }
 
 cleanup() {
   box <<'EOF'
 [ -e /etc/nixos/state.json ] || exit 0
+systemctl stop check-github check-restore 2>/dev/null || true
 settled
-systemctl stop check-github 2>/dev/null || true
 jq 'del(.apps.checka)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git commit -qam "box: drop check apps" || true
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
+  # Or the first update restarts it for the kernel that an earlier run left.
+  on_box bash -c 'cmp -s /run/booted-system/kernel /run/current-system/kernel' || reboot_box
   box <<'EOF'
 for dir in /data/{apps,realms}/checka; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
 rm -rf $made /tmp/erf-* /var/lib/erf/seen-serial
@@ -353,6 +373,106 @@ if [ $when = undoing ]; then ended reverted "checka: the app keeps crashing"; ru
 ok "power cut ($moment), interrupted: $interrupted, runs $(cat /etc/check-version)"
 EOF
     [ $when = undoing ] || from=$to
+  done
+fi
+
+if wants restart; then
+  box <<'EOF'
+kernel='boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;'
+make kernel older "$kernel"; pack kernel
+# Its app takes a while: time to get into the box before erf-apply goes on after the restart.
+make slow older "$kernel"
+sed -i "s|command: .*|command: [\"sh\", \"-c\", \"sleep 30; exec httpd -f -p 9991 -h /etc\"]|; s|interval: 2s|interval: 2s, start_period: 60s|" /tmp/erf-slow/apps/checka/compose.yml
+pack slow
+# Works until the box runs the new kernel.
+make kernelnoapp older "$kernel"
+sed -i "s#\"CMD\", \"wget\", .*\]#\"CMD-SHELL\", \"uname -r | grep -qx $(uname -r)\"]#" /tmp/erf-kernelnoapp/apps/checka/compose.yml
+grep -q "uname -r" /tmp/erf-kernelnoapp/apps/checka/compose.yml || fail "kernelnoapp has nothing wrong with it"
+pack kernelnoapp
+[ "$(cat /etc/check-version)" = one ] || { go one; ended applied; }
+runs one; uname -r > /root/check-kernel; restarted
+go two; ended applied; runs two
+go one; ended applied; runs one
+on_kernel old 0
+ok "the same kernel: no restart"
+
+# As `erf-backup restore` does, which ends with an app change.
+systemd-run -q --unit=check-restore --collect flock /run/erf-restore.lock $(command -v sleep) infinity
+restoring() { ! flock -n /run/erf-restore.lock true; }
+until_true restoring
+rm -f /var/lib/erf/apply/checkrestore.json
+ask_update two "$(url two)" "$(cat $made/two.hash)"
+runuser -u erf -- sh -c 'echo "{\"app\":\"checka\",\"running\":true}" > /run/erf/requests/checkrestore.json'
+until_true grep -qs '"applied"' /var/lib/erf/apply/checkrestore.json; sleep 6
+[ -e /var/lib/erf/update ] && runs one || fail "an update did not wait for a restore"
+systemctl stop check-restore
+ended applied; runs two
+ok "an update waits for a restore, an app change does not"
+go one; ended applied; runs one
+
+systemctl stop erf-apply.path; rm -f /var/lib/erf/apply/checkwaiting.json
+runuser -u erf -- sh -c 'echo "{\"app\":\"backup:checkwaiting\",\"place\":{\"disk\":\"none\"}}" > /run/erf/requests/checkwaiting.json'
+go kernel
+systemctl start erf-apply.path
+EOF
+  finished
+  box <<'EOF'
+ended applied; until_true grep -qs '"applied"' /var/lib/erf/apply/checkwaiting.json; settled
+[ "$(jq -r .backup.places.checkwaiting.disk /etc/nixos/state.json)" = none ] || fail "lost a change that was waiting"
+runs kernel; on_kernel new 1
+ok "another kernel: restarted into it, and then made the change that was waiting"
+go one
+EOF
+  finished
+  box <<'EOF'
+ended applied; runs one; on_kernel old 1
+ok "and back"
+go kernelnoapp
+EOF
+  finished
+  box <<'EOF'
+ended reverted "checka: the app keeps crashing"; runs one; on_kernel old 2
+ok "an app that doesn't work with the new kernel: undone, with a second restart"
+# As when someone chooses the old system in the start menu.
+entry=$(basename "$(grep -l "init=$(system)/" /boot/loader/entries/*.conf | head -n 1)")
+go kernel
+until_true test -e /var/lib/erf/inflight.json
+bootctl set-oneshot "$entry"
+EOF
+  finished
+  box <<'EOF'
+ended reverted "the box didn't start with this version"; runs one; on_kernel old 1
+ok "the old system started instead: undone"
+EOF
+
+  for moment in restarting started done; do
+    { echo "moment=$moment"; cat <<'EOF'; } | box
+if [ $moment = restarting ]; then
+  # Or the power goes out too late. A mask: /etc goes before what `systemctl mask --runtime` makes.
+  mkdir -p /run/systemd/system.control; ln -s /dev/null /run/systemd/system.control/reboot.target; systemctl daemon-reload
+fi
+go slow
+EOF
+    before=$(boot_id)
+    if [ $moment != restarting ]; then until id=$(soon boot_id) && [ "$id" != "$before" ]; do sleep 1; done; fi
+    { echo "moment=$moment"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
+job() { jq -e "$1" /var/lib/erf/inflight.json >/dev/null 2>&1; }
+restarting() { job ".restarting.boot == \"$(cat /proc/sys/kernel/random/boot_id)\""; }
+started() { job ".restarting and .attempt == 1"; }
+if [ $moment = done ]; then settled; else until_true $moment; fi
+# It takes less than a second.
+[ $moment != started ] || { systemctl kill -s STOP erf-apply; job .restarting || fail "it was over before the power cut"; }
+echo cue; sleep 60
+EOF
+    finished
+    { echo "moment=$moment"; cat <<'EOF'; } | box
+interrupted=$(grep -c "resuming an interrupted apply" < <(journalctl -b -u erf-apply -o cat) || true)
+ended applied; runs slow; on_kernel new
+[ $moment != started ] || [ $interrupted = 1 ] || fail "the power cut did not interrupt anything"
+ok "power cut ($moment): runs the new version on its kernel"
+go one
+EOF
+    finished
   done
 fi
 echo PASS
