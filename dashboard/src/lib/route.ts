@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react"
+import { useDeferredValue, useSyncExternalStore } from "react"
 
 // After the #, because the box only serves "/".
 export const links = {
@@ -33,12 +33,19 @@ export const links = {
 }
 
 const subscribe = (onChange: () => void) => {
-  window.addEventListener("hashchange", onChange)
-  return () => window.removeEventListener("hashchange", onChange)
+  const onHashChange = () => {
+    // React waits for what still moves before it shows another page; nobody should have to. Skipped before it is ready,
+    // it would be an error for React.
+    const moving = document.activeViewTransition
+    moving?.ready.then(() => moving.skipTransition(), () => {})
+    onChange()
+  }
+  window.addEventListener("hashchange", onHashChange)
+  return () => window.removeEventListener("hashchange", onHashChange)
 }
 
-/** Where we are, as "/apps/immich". */
-export const useRoute = () => useSyncExternalStore(subscribe, () => location.hash.slice(1) || "/")
+/** Where we are, as "/apps/immich". Deferred, because React only animates a change that may wait. */
+export const useRoute = () => useDeferredValue(useSyncExternalStore(subscribe, () => location.hash.slice(1) || "/"))
 
 export const go = (link: string) => {
   location.hash = link

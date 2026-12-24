@@ -23,7 +23,7 @@ import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { BeforeInstalling, Installing } from "./Installing.tsx"
 import { Notices } from "./Notices.tsx"
-import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
+import { AppIcon, AppState, Back, Rows, Section, Shared, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
 
 export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => void
@@ -378,9 +378,15 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5">
           <div className="flex min-w-0 items-center gap-4">
-            <AppIcon src={app.icon} isOff={app.enabled && !app.running} className="size-16 p-2.5" />
+            <Shared part="icon" id={id}>
+              <AppIcon src={app.icon} isOff={app.enabled && !app.running} className="size-16 p-2.5" />
+            </Shared>
             <div className="min-w-0 space-y-0.5">
-              <Title>{app.name}</Title>
+              <Title>
+                <Shared part="name" id={id}>
+                  <span>{app.name}</span>
+                </Shared>
+              </Title>
               <p className="text-muted-foreground">{app.description}</p>
               <AppState app={app} />
             </div>

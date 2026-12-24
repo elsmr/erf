@@ -60,6 +60,52 @@
   --shadow-lg: var(--shadow-overlay);
 }
 
+/* What moves when the page changes; the classes are those of <ViewTransition>, the springs come from lib/motion.ts. */
+::view-transition-group(*) {
+  animation-duration: var(--gentle-time);
+  animation-timing-function: var(--gentle-ease);
+}
+/* As long as each other, or what only moves gets lighter on the way. */
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 150ms;
+}
+/* Over the page that comes in, not behind it. */
+::view-transition-group(.shared) {
+  z-index: 1;
+}
+::view-transition-new(.grow) {
+  animation: grow var(--snappy-time) var(--snappy-ease);
+}
+::view-transition-old(.shrink) {
+  animation: grow 150ms ease-in reverse both;
+}
+::view-transition-new(.slide) {
+  animation: slide var(--gentle-time) var(--gentle-ease);
+}
+::view-transition-old(.slide) {
+  animation: slide 150ms ease-in reverse both;
+}
+@keyframes grow {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+@keyframes slide {
+  from {
+    opacity: 0;
+    translate: 0 -0.5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
 @layer base {
   * {
     @apply border-border;

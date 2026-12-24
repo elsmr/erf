@@ -1,5 +1,5 @@
 import { ChevronDown, CircleAlert, Info, X } from "lucide-react"
-import { useState } from "react"
+import { useState, ViewTransition } from "react"
 import { Button } from "@/components/ui/button"
 import { links } from "@/lib/route"
 import { formatTime, formatWhen, sentence, t } from "@/lib/text"
@@ -70,58 +70,62 @@ export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: P
   // Never "1 more": the line itself is as short.
   const shown = isAll || notices.length <= SHOWN + 1 ? notices : notices.slice(0, SHOWN)
   return (
-    <div className="rounded-lg border">
-      <ul className="divide-y">
-        {shown.map((notice) => {
-          const { title, text } = wordsFor(notice, box, boxName)
-          const step = isAppPage ? null : stepFor(notice, box)
-          const Icon = notice.level === "info" ? Info : CircleAlert
-          return (
-            <li key={notice.id}>
-              {/* On an app's own page there is room for it at once. */}
-              <details className="group" open={isAppPage}>
-                <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-4 py-2.5 -outline-offset-2 [&::-webkit-details-marker]:hidden">
-                  <Icon className={cn("size-4 shrink-0", TONES[notice.level])} aria-hidden />
-                  <span className="min-w-0 flex-1 text-sm break-words">{title}</span>
-                  <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
-                </summary>
-                <div className="space-y-3 pr-4 pb-4 pl-11 text-sm">
-                  <p className="max-w-prose break-words text-muted-foreground">
-                    {text}
-                    {notice.since !== null && notice.kind !== "backup-late" && ` ${formatTime(notice.since)}.`}
-                  </p>
-                  {(step || notice.canDismiss) && (
-                    <div className="flex flex-wrap gap-2">
-                      {step && (
-                        <Button variant="outline" className="max-w-full" asChild>
-                          <a href={step.link}>
-                            <span className="truncate">{step.label}</span>
-                          </a>
-                        </Button>
-                      )}
-                      {notice.canDismiss && (
-                        <Button variant="ghost" onClick={() => dismiss(notice.id)}>
-                          <X />
-                          {t("notice.hide")}
-                        </Button>
+    <ViewTransition enter="slide" exit="slide">
+      <div className="rounded-lg border">
+        <ul className="divide-y">
+          {shown.map((notice) => {
+            const { title, text } = wordsFor(notice, box, boxName)
+            const step = isAppPage ? null : stepFor(notice, box)
+            const Icon = notice.level === "info" ? Info : CircleAlert
+            return (
+              <ViewTransition key={notice.id} enter="slide" exit="slide">
+                <li>
+                  {/* On an app's own page there is room for it at once. */}
+                  <details className="group" open={isAppPage}>
+                    <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-4 py-2.5 -outline-offset-2 [&::-webkit-details-marker]:hidden">
+                      <Icon className={cn("size-4 shrink-0", TONES[notice.level])} aria-hidden />
+                      <span className="min-w-0 flex-1 text-sm break-words">{title}</span>
+                      <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+                    </summary>
+                    <div className="space-y-3 pr-4 pb-4 pl-11 text-sm">
+                      <p className="max-w-prose break-words text-muted-foreground">
+                        {text}
+                        {notice.since !== null && notice.kind !== "backup-late" && ` ${formatTime(notice.since)}.`}
+                      </p>
+                      {(step || notice.canDismiss) && (
+                        <div className="flex flex-wrap gap-2">
+                          {step && (
+                            <Button variant="outline" className="max-w-full" asChild>
+                              <a href={step.link}>
+                                <span className="truncate">{step.label}</span>
+                              </a>
+                            </Button>
+                          )}
+                          {notice.canDismiss && (
+                            <Button variant="ghost" onClick={() => dismiss(notice.id)}>
+                              <X />
+                              {t("notice.hide")}
+                            </Button>
+                          )}
+                        </div>
                       )}
                     </div>
-                  )}
-                </div>
-              </details>
-            </li>
-          )
-        })}
-      </ul>
-      {shown.length < notices.length && (
-        <button
-          type="button"
-          className="w-full rounded-b-lg border-t px-4 py-2.5 text-left text-sm text-muted-foreground -outline-offset-2 hover:text-foreground"
-          onClick={() => setIsAll(true)}
-        >
-          {t("notice.more", { count: notices.length - shown.length })}
-        </button>
-      )}
-    </div>
+                  </details>
+                </li>
+              </ViewTransition>
+            )
+          })}
+        </ul>
+        {shown.length < notices.length && (
+          <button
+            type="button"
+            className="w-full rounded-b-lg border-t px-4 py-2.5 text-left text-sm text-muted-foreground -outline-offset-2 hover:text-foreground"
+            onClick={() => setIsAll(true)}
+          >
+            {t("notice.more", { count: notices.length - shown.length })}
+          </button>
+        )}
+      </div>
+    </ViewTransition>
   )
 }

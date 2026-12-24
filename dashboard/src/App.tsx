@@ -1,7 +1,8 @@
 import { Search, X } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, ViewTransition } from "react"
 import { Button } from "@/components/ui/button"
 import { ApiError, get, post } from "@/lib/api"
+import { isHere } from "@/lib/app"
 import { may } from "@/lib/people"
 import { settingsFor } from "@/lib/settings"
 import { links, useRoute } from "@/lib/route"
@@ -85,6 +86,13 @@ function Problem({ text, onHide }: { text: string; onHide: () => void }) {
   )
 }
 
+/** What is worth a movement when it changes. The rest is numbers, every second or three. */
+const shapeOf = (box: BoxInfo) =>
+  JSON.stringify([
+    Object.entries(box.apps).map(([id, app]) => isHere(app) && [id, app.busy?.action, app.busy?.queued, app.enabled, app.running, app.healthy]),
+    (box.notices ?? noticesOf(box)).map(({ id }) => id),
+  ])
+
 type SignedIn = Extract<Session, { state: "signed-in" }>
 
 function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: () => void }) {
@@ -97,11 +105,18 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const route = useRoute()
   const boxName = boxNameOf({ ...session, ...box?.look })
 
+  const lastShape = useRef<string>(undefined)
   const refresh = useCallback(
     () =>
       get<BoxInfo>("apps").then(
         (loaded) => {
-          setBox(loaded)
+          const shape = shapeOf(loaded)
+          // What moves is drawn over everything else, also over a dialog.
+          const isCovered = document.querySelector("[role=dialog], [role=alertdialog], [role=menu]") !== null
+          const isMoving = lastShape.current !== undefined && lastShape.current !== shape && !isCovered
+          lastShape.current = shape
+          if (isMoving) startTransition(() => setBox(loaded))
+          else setBox(loaded)
           setIsOffline(false)
         },
         (cause) => (cause instanceof ApiError && cause.status === 401 ? onSignedOut() : setIsOffline(true)),
@@ -124,13 +139,20 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   }, [lookKey])
 
   const lastRoute = useRef(route)
-  useEffect(() => {
+  // Before the browser looks where things are on the new page.
+  useLayoutEffect(() => {
     if (lastRoute.current === route) return
     lastRoute.current = route
-    setProblem(undefined)
     window.scrollTo(0, 0)
     document.querySelector("h1")?.focus()
   }, [route])
+
+  useEffect(() => {
+    // Not with the new page, which comes a moment later: by then there can be a new problem.
+    const onHashChange = () => setProblem(undefined)
+    window.addEventListener("hashchange", onHashChange)
+    return () => window.removeEventListener("hashchange", onHashChange)
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -262,7 +284,9 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
             <p>{t("offline.text", { box: boxName })}</p>
           </div>
         )}
-        {page()}
+        <ViewTransition key={app ? second : place} default="none" enter="auto" exit="auto">
+          <div>{page()}</div>
+        </ViewTransition>
       </main>
       {box && <Palette box={box} mode={palette} onClose={() => setPalette(null)} />}
       {box?.me && <AskPassword name={box.me.name} />}

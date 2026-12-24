@@ -35,7 +35,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
       sourceRoot
       ;
     fetcherVersion = 5;
-    hash = "sha256-/QwK+D3SeZ+NFk0SCVQotrx7PIU2cGTcSzpBgqyHlio=";
+    hash = "sha256-v21LjmfLbfAmZj4lklOepxykt9C7R34c0M7ILlM7Qfc=";
   };
 
   nativeBuildInputs = [

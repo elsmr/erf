@@ -1,4 +1,5 @@
 import { ChevronRight, Ellipsis, Plus } from "lucide-react"
+import { ViewTransition } from "react"
 import { Button } from "@/components/ui/button"
 import { appUrl, isHere } from "@/lib/app"
 import { may } from "@/lib/people"
@@ -6,7 +7,7 @@ import { links } from "@/lib/route"
 import { formatWhen, t } from "@/lib/text"
 import type { AppInfo, BoxInfo, Notice } from "../../server/request.ts"
 import { Notices } from "./Notices.tsx"
-import { AppIcon, AppState, Offline, Title } from "./parts.tsx"
+import { AppIcon, AppState, Offline, Shared, Title } from "./parts.tsx"
 
 /** Enough to start with; the rest is one click away. */
 const FIRST_APPS = 5
@@ -15,14 +16,18 @@ function Tile({ id, app }: { id: string; app: AppInfo }) {
   const isReady = app.enabled && app.running && app.healthy !== false && !app.busy
   return (
     <li className="relative flex items-center gap-3.5 py-3 sm:min-h-21 sm:rounded-lg sm:border sm:bg-card sm:p-4 sm:pr-2 sm:hover:border-input">
-      <AppIcon src={app.icon} isOff={!app.running && !app.busy} />
+      <Shared part="icon" id={id}>
+        <AppIcon src={app.icon} isOff={!app.running && !app.busy} />
+      </Shared>
       <div className="min-w-0 flex-1">
         <a
           href={isReady ? appUrl(app) : links.app(id)}
           // Stretched over the tile; the other link sits above it.
           className="line-clamp-2 font-medium break-words outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-ring"
         >
-          {app.name}
+          <Shared part="name" id={id}>
+            <span>{app.name}</span>
+          </Shared>
         </a>
         <div className="line-clamp-2 text-xs">
           {isReady ? <p className="text-muted-foreground">{app.description}</p> : <AppState app={app} />}
@@ -125,7 +130,9 @@ export function Home({ box, boxName, notices, needsAdmin, isOffline, dismiss, ad
       ) : (
         <ul aria-label={t("palette.apps")} className="divide-y border-y sm:grid sm:grid-cols-2 sm:gap-3 sm:divide-y-0 sm:border-0 lg:grid-cols-3">
           {here.map(([id, app]) => (
-            <Tile key={id} id={id} app={app} />
+            <ViewTransition key={id} enter="grow" exit="shrink">
+              <Tile id={id} app={app} />
+            </ViewTransition>
           ))}
         </ul>
       )}

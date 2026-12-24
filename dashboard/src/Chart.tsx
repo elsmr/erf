@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react"
-import { useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
+import { gentle, settle } from "@/lib/motion"
 import { formatClock, formatRate, formatShare, formatBytes, formatWeekday, formatWhen, t } from "@/lib/text"
 import { type Metrics, type MetricsRange, RANGES } from "../../server/request.ts"
 import { Segments } from "./parts.tsx"
@@ -36,6 +37,17 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit }: C
   const all = series.flatMap(({ values }) => values.filter((value) => value !== null))
   const highest = Math.max(0, ...all)
   const top = ceilingFor(highest, unit)
+  const lines = useRef<SVGGElement>(null)
+  const last = useRef({ from, step, top })
+  useLayoutEffect(() => {
+    const before = last.current
+    last.current = { from, step, top }
+    const newer = (from - before.from) / step
+    // Another range, or back after a while: that is another picture, not the next one.
+    if (!lines.current || step !== before.step || newer < 0 || newer > 2 || (newer === 0 && top === before.top)) return
+    const scale = top / before.top
+    settle(lines.current, { transform: `translate(${newer / (count - 1)}px, ${1 - scale}px) scaleY(${scale})` }, gentle)
+  }, [from, step, top, count])
   const timeOf = (i: number) => from + i * step
   const label = (i: number) => (range === "week" ? formatWeekday(timeOf(i)) : formatClock(timeOf(i)))
   const valueAt = ({ values }: Series) => (at === undefined ? lastOf(values) : (values[at] ?? null))
@@ -86,7 +98,8 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit }: C
           <svg
             viewBox="0 0 1 1"
             preserveAspectRatio="none"
-            className="absolute inset-0 size-full overflow-visible"
+            // A new peak is still drawn on the old axis when it starts to move.
+            className="absolute inset-0 size-full overflow-visible [clip-path:inset(-1px)]"
             role="img"
             aria-label={t("chart.summary", {
               title,
@@ -99,19 +112,21 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit }: C
             {[0, 0.5, 1].map((y) => (
               <path key={y} d={`M0 ${y}H1`} className="stroke-border" strokeWidth="1" vectorEffect="non-scaling-stroke" />
             ))}
-            {series.length === 1 && <path d={pathFor(series[0]!.values, top, true)} className="fill-accent" />}
-            {series.map(({ label: name, values }, i) => (
-              <path
-                key={name}
-                d={pathFor(values, top, false)}
-                fill="none"
-                strokeWidth="1.5"
-                strokeLinejoin="round"
-                strokeDasharray={i === 1 ? "4 3" : undefined}
-                vectorEffect="non-scaling-stroke"
-                className={i === 1 ? "stroke-series-2" : "stroke-series-1"}
-              />
-            ))}
+            <g ref={lines}>
+              {series.length === 1 && <path d={pathFor(series[0]!.values, top, true)} className="fill-accent" />}
+              {series.map(({ label: name, values }, i) => (
+                <path
+                  key={name}
+                  d={pathFor(values, top, false)}
+                  fill="none"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                  strokeDasharray={i === 1 ? "4 3" : undefined}
+                  vectorEffect="non-scaling-stroke"
+                  className={i === 1 ? "stroke-series-2" : "stroke-series-1"}
+                />
+              ))}
+            </g>
           </svg>
           <span className="absolute -top-2 right-0 bg-card pl-1 text-[0.6875rem] leading-4 text-muted-foreground tabular-nums">{format(top)}</span>
           {at !== undefined && (

@@ -1,4 +1,5 @@
 import { ChevronLeft, LoaderCircle } from "lucide-react"
+import { ViewTransition } from "react"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
 import { cn } from "@/lib/utils"
@@ -68,19 +69,34 @@ export function AppIcon({ src, isOff, className }: { src: string; isOff?: boolea
   )
 }
 
+/** The icon or the name of an app, which Home and the app's own page both show: it moves from one to the other. */
+export function Shared({ part, id, children }: { part: "icon" | "name"; id: string; children: React.ReactNode }) {
+  return (
+    <ViewTransition name={`${part}-${id}`} default="none" share="shared">
+      {children}
+    </ViewTransition>
+  )
+}
+
+const stateOf = ({ busy, enabled, running, healthy }: AppInfo) => {
+  if (busy) return busy.queued ? "app.waiting" : (`doing.${busy.action}` as const)
+  if (!enabled) return "app.notInstalled"
+  if (!running) return "app.stopped"
+  return healthy === false ? "app.notAnswering" : "app.running"
+}
+
 export function AppState({ app }: { app: AppInfo }) {
-  if (app.busy) {
-    return (
-      <p className="flex items-center gap-2 text-muted-foreground" role="status">
-        <LoaderCircle className="size-4 shrink-0 animate-spin" />
-        {t(app.busy.queued ? "app.waiting" : `doing.${app.busy.action}`)}
-      </p>
-    )
-  }
-  if (!app.enabled) return <p className="text-muted-foreground">{t("app.notInstalled")}</p>
-  if (!app.running) return <p className="text-muted-foreground">{t("app.stopped")}</p>
-  if (app.healthy === false) return <p className="text-destructive">{t("app.notAnswering")}</p>
-  return <p className="text-muted-foreground">{t("app.running")}</p>
+  const state = stateOf(app)
+  return (
+    <p className={state === "app.notAnswering" ? "text-destructive" : "text-muted-foreground"} role={app.busy ? "status" : undefined}>
+      <ViewTransition key={state} default="none" enter="grow" exit="auto">
+        <span className="inline-flex items-center gap-2">
+          {app.busy && <LoaderCircle className="size-4 shrink-0 animate-spin" />}
+          {t(state)}
+        </span>
+      </ViewTransition>
+    </p>
+  )
 }
 
 export function Offline({ boxName }: { boxName: string }) {

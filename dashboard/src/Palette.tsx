@@ -1,9 +1,10 @@
 import type { LucideIcon } from "lucide-react"
 import { Search } from "lucide-react"
 import { Dialog } from "radix-ui"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
 import { isHere } from "@/lib/app"
 import { OverviewIcon, SettingsIcon, HomeIcon } from "@/lib/icons"
+import { gentle, settle, snappy } from "@/lib/motion"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { settingsFor } from "@/lib/settings"
@@ -61,6 +62,8 @@ function groupsFor(box: BoxInfo, mode: PaletteMode, isSearching: boolean): Group
   ]
 }
 
+const FAR = 24
+
 type Props = { box: BoxInfo; mode: PaletteMode; onClose: () => void }
 
 /** Type to find, arrows and Enter to choose. The focus stays in the field; `aria-activedescendant` says what is chosen. */
@@ -73,6 +76,17 @@ function List({ box, mode, onClose }: Props) {
     .filter(({ items }) => items.length > 0)
   const all = groups.flatMap(({ items }) => items)
   const chosen = all[Math.min(at, all.length - 1)]
+  const list = useRef<HTMLDivElement>(null)
+  const tops = useRef(new Map<string, number>())
+  useLayoutEffect(() => {
+    const options = [...list.current!.querySelectorAll<HTMLElement>("[role=option]")]
+    for (const option of options) {
+      const moved = (tops.current.get(option.id) ?? option.offsetTop) - option.offsetTop
+      // Only the last bit of the way: a line from far below would fly past the others.
+      if (moved) settle(option, { transform: `translateY(${Math.max(-FAR, Math.min(FAR, moved))}px)` }, snappy)
+    }
+    tops.current = new Map(options.map((option) => [option.id, option.offsetTop]))
+  }, [query])
   const choose = (item: Item | undefined) => {
     if (!item) return
     onClose()
@@ -116,7 +130,7 @@ function List({ box, mode, onClose }: Props) {
           {t("palette.close")}
         </Dialog.Close>
       </div>
-      <div id="palette" role="listbox" aria-label={t("palette.results")} className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div ref={list} id="palette" role="listbox" aria-label={t("palette.results")} className="min-h-0 flex-1 overflow-y-auto p-2">
         {all.length === 0 && (
           <p className="px-3 py-8 text-center text-muted-foreground" role="status">
             {query.trim() ? t("palette.nothing", { query: query.trim() }) : t("add.allInstalled")}
@@ -152,12 +166,20 @@ function List({ box, mode, onClose }: Props) {
   )
 }
 
+const fadeIn = (element: Element | null) => {
+  if (element) settle(element, { opacity: 0 }, gentle)
+}
+const springOpen = (element: Element | null) => {
+  if (element) settle(element, { opacity: 0, transform: "scale(0.97)" }, snappy)
+}
+
 export function Palette({ box, mode, onClose }: { box: BoxInfo; mode: PaletteMode | null; onClose: () => void }) {
   return (
     <Dialog.Root open={mode !== null} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
+        <Dialog.Overlay ref={fadeIn} className="fixed inset-0 z-50 bg-scrim" />
         <Dialog.Content
+          ref={springOpen}
           aria-describedby={undefined}
           className="fixed inset-x-3 top-3 z-50 mx-auto flex max-h-[calc(100svh-1.5rem)] max-w-xl flex-col overflow-hidden rounded-xl border bg-popover shadow-lg sm:top-[12svh] sm:max-h-[70svh]"
         >
