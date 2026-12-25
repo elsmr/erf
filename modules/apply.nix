@@ -26,6 +26,7 @@ let
           slice
           login
           uid
+          dataDir
           realmDir
           engineGid
           port

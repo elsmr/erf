@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Tells the test box to go to one version of erf, through erf-apply: good ones, a file with another hash, versions that
-# break the dashboard or an app, power cuts on the way, and versions with another kernel, for which the box restarts. Then
-# starts the system from before an update, and lets the box do that by itself when a version doesn't start. The versions are
-# made on the box, from its own copy of erf.
+# break the dashboard or an app, power cuts on the way, apps that change their data, and versions with another kernel, for
+# which the box restarts. Then starts the system from before an update, and lets the box do that by itself when a version
+# doesn't start. The versions are made on the box, from its own copy of erf.
 # list is `erf update`, with 12-github.mts instead of GitHub; not on Lima, whose flake.nix no release has. starts neither:
 # what makes a box go back is in machine.nix, which Lima does not have.
 #
-#   checks/12-update.sh [section...]    sections: versions list cuts restart menu starts
+#   checks/12-update.sh [section...]    sections: versions list cuts data restart menu starts
 #
 # Cuts the box's power.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
-sections=${*:-versions list cuts restart menu starts}
+sections=${*:-versions list cuts data restart menu starts}
 
 lib="set -Eeuo pipefail; $realm_lib"'
 trap "echo \"FAIL: line \$LINENO: \$BASH_COMMAND\"" ERR
@@ -395,6 +395,132 @@ ok "power cut ($moment), interrupted: $interrupted, runs $(cat /etc/check-versio
 EOF
     [ $when = undoing ] || from=$to
   done
+fi
+
+if wants data; then
+  lib+=$(cat <<'EOF'
+
+# with_b <version>: with checkb, whose image is the same in all of these.
+with_b() {
+  cp -r $src/apps/checka /tmp/erf-$1/apps/checkb
+  sed -i "s/checka/checkb/; s/9991/9992/g" /tmp/erf-$1/apps/checkb/{app.toml,compose.yml}
+}
+# changing <version> <nix> [health check]: its checka changes its data each time that it starts.
+changing() {
+  local yml=/tmp/erf-$1/apps/checka/compose.yml
+  make $1 older "$2"; with_b $1
+  sed -i 's|command: .*|command: ["sh", "-c", "echo changed > /data/x; exec httpd -f -p 9991 -h /etc"]|' $yml
+  [ -z "${3:-}" ] || sed -i "s#\"CMD\", \"wget\", .*\]#\"CMD-SHELL\", \"$3\"]#" $yml
+  grep -q "echo changed" $yml && grep -qF "${3:-wget}" $yml || fail "$1 is not what it should be"
+  pack $1
+}
+b() { d checkb "$@"; }
+# note: something of just now in the data of both apps, and nothing kept aside yet.
+note() {
+  settled
+  for dir in /data/.backup/replaced/checka-*; do [ ! -e $dir ] || btrfs subvolume delete $dir >/dev/null; done
+  echo $RANDOM > /root/check-note
+  d checka exec checka-web-1 sh -c "echo $(cat /root/check-note) > /data/note"
+  sync
+}
+# has_old_data <reason>: the version from before, with its data; and what the new one made of that is aside.
+has_old_data() {
+  ended reverted "$1"; until_true has_image; runs old
+  [ "$(d checka exec checka-web-1 cat /data/note)" = "$(cat /root/check-note)" ] || fail "lost what was just written"
+  [ "$(b exec checkb-web-1 cat /data/x)" = "kept by b" ] || fail "checkb lost data"
+  ! ls -d /data/.backup/replaced/checkb-* >/dev/null 2>&1 || fail "the data of checkb was replaced"
+  [ ! -e /data/.backup/before-update/$id ] || fail "the copies are still there"
+}
+aside() { grep -qx changed /data/.backup/replaced/checka-*/data/x || fail "the newest data is not kept aside"; }
+EOF
+)$'\n'
+  box <<'EOF'
+make old busybox; with_b old; pack old
+changing good ""
+changing bad "" false
+changing noengine 'systemd.user.services.erf-engine.serviceConfig.ExecStart = lib.mkForce "/run/current-system/sw/bin/false";'
+changing badkernel "boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;" "uname -r | grep -qx $(uname -r)"
+changing nokernel 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest; boot.kernelParams = [ "rdinit=/nope" ];'
+uname -r > /root/check-kernel; restarted
+go old; ended applied; runs old
+rm -f /var/lib/erf/apply/checkb.json
+runuser -u erf -- sh -c 'echo "{\"app\":\"checkb\",\"enabled\":true}" > /run/erf/requests/checkb.json'
+until_true grep -qsE '"(applied|failed|reverted)"' /var/lib/erf/apply/checkb.json; settled
+[ "$(status checkb state)" = applied ] || fail "checkb: $(status checkb reason)"
+b exec checkb-web-1 sh -c "echo kept by b > /data/x"; sync
+
+started=$(b inspect -f '{{.State.StartedAt}}' checkb-web-1)
+note; go bad
+changed() { [ "$(d checka exec checka-web-1 cat /data/x 2>/dev/null)" = changed ]; }
+until_true changed
+b exec checkb-web-1 sh -c "echo during > /data/during"
+has_old_data "checka: the app keeps crashing"; aside
+[ "$(b exec checkb-web-1 cat /data/during)" = during ] || fail "checkb lost what was written during the update"
+[ "$(b inspect -f '{{.State.StartedAt}}' checkb-web-1)" = "$started" ] || fail "checkb was restarted"
+ok "an app that changes its data and then fails: back with its data, and the other app is not touched"
+
+note; go good; ended applied; changed || fail "good did not change the data"
+[ "$(cat /data/.backup/before-update/$id/checka/data/x)" = kept ] || fail "no copy of the data from before the update"
+[ "$(ls /data/.backup/before-update/$id)" = checka ] || fail "copies of $(ls /data/.backup/before-update/$id)"
+ok "one that works: a copy stays, only of the app with another image"
+go old; ended applied; d checka exec checka-web-1 sh -c "echo kept > /data/x"; runs old
+EOF
+
+  # Until when to wait, and how much longer.
+  for moment in "stopped 0" "copied 0" "switching 3" "undoing 0" "replaced 0" "switched_back 0" "switched_back 4"; do
+    read -r when seconds <<<"$moment"
+    vars="when=$when seconds=$seconds moment='$moment'"
+    { echo "$vars"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
+committed() { [ "$(git log -1 --format=%s)" = "box: erf bad" ]; }
+stopped() { committed && ! systemctl is-active -q user@$(id -u erf-checka); }
+copied() { jq -e .copies /var/lib/erf/inflight.json >/dev/null 2>&1; }
+switching() { systemctl is-active -q erf-switch; }
+undoing() { [[ $(git log -1 --format=%s) = Revert* ]] && jq -e .undoing /var/lib/erf/inflight.json >/dev/null 2>&1; }
+replaced() { ls -d /data/.backup/replaced/checka-* >/dev/null 2>&1; }
+switched_back() { undoing && [ "$(cat /etc/check-version)" = old ]; }
+note; go bad
+until $when; do sleep 0.02; done
+sleep $seconds
+echo cue; sleep 60
+EOF
+    { echo "$vars"; cat <<'EOF'; } | box
+settled
+interrupted=$(grep -c "resuming an interrupted apply" < <(journalctl -b -u erf-apply -o cat) || true)
+has_old_data "checka: the app keeps crashing"
+[ $when = stopped ] || aside
+[ $interrupted = 1 ] || fail "the power cut did not interrupt anything"
+ok "power cut ($moment): the version from before with its data"
+EOF
+  done
+
+  box <<'EOF'
+note; go noengine
+has_old_data "checka: the app needs to be downloaded again; stop it, then start it"
+ok "one whose Docker doesn't start, so that the containers can't be removed: the same"
+restarted; note; go badkernel
+EOF
+  finished
+  box <<'EOF'
+has_old_data "checka: the app keeps crashing"; aside; on_kernel old 2
+ok "one that fails after the restart for its kernel: the same"
+EOF
+  if [[ $target != lima:* ]]; then
+    box <<'EOF'
+note; go nokernel
+until_true test -e /var/lib/erf/inflight.json
+EOF
+    finished
+    box <<'EOF'
+until_true judged; systemctl start erf-apply
+has_old_data "the box didn't start with this version"; aside
+ok "one that can't start with its kernel, so that the box goes back by itself: the same"
+EOF
+  fi
+  box <<'EOF'
+jq 'del(.apps.checkb)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+git commit -qam "box: drop checkb"
+go one; ended applied; runs one
+EOF
 fi
 
 if wants restart; then

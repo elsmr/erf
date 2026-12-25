@@ -65,7 +65,7 @@ const RESTORED = "/var/lib/erf/restored";
 const INSTALLED = ["facter.json", "flake.nix", "flake.lock"];
 
 // On the apps' filesystem, because folders get moved between them.
-const WORK = join(readConf().dataDir, ".backup");
+export const WORK = join(readConf().dataDir, ".backup");
 const JOURNAL = `${STATE}/moving.json`;
 const STOPPED = "/run/erf-backup-stopped";
 const KEEP_REPLACED_DAYS = 7;
@@ -767,7 +767,7 @@ const SECRETS_NAME = "secrets.env";
 
 const btrfs = (...args: string[]) => exec("btrfs", args);
 /** With everything in it, also what an app made a subvolume itself. */
-const drop = async (path: string) => {
+export const drop = async (path: string) => {
   if (fs.existsSync(path)) await btrfs("subvolume", "delete", "--recursive", path);
 };
 
@@ -925,7 +925,7 @@ function shrank(ofApp: Saved[]) {
 
 // --- restoring ---
 
-type Move = [from: string, to: string];
+export type Move = [from: string, to: string];
 type Journal = { app: string; moves: Move[] };
 
 /**

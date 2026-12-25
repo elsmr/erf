@@ -13,6 +13,7 @@ export type App = {
   port: number;
   path: string;
   uid: number;
+  dataDir: string;
   realmDir: string;
   /** What its Docker, and nothing else of it, talks to the network as; see egress.nix. */
   engineGid: number;
@@ -129,18 +130,46 @@ export async function clear(app: App) {
   if (fs.existsSync(app.realmDir)) await run("btrfs", "subvolume", "delete", "--recursive", app.realmDir);
 }
 
+/** Null when its Docker doesn't say. */
+async function containersOf(app: App) {
+  const { ok, log } = await docker(app, ["ps", "--all", "--quiet", "--no-trunc"]);
+  return ok ? log.split("\n").filter((line) => /^[0-9a-f]{64}$/.test(line)) : null;
+}
+
+/** Resolves to whether none are left. */
+async function removeContainers(app: App) {
+  await startEngine(app);
+  const containers = await containersOf(app);
+  if (containers?.length) await docker(app, ["rm", "--force", ...containers]);
+  return (await containersOf(app))?.length === 0;
+}
+
 /**
  * After an install that failed, or a download for an app that is stopped. The images stay, as a second try may be all it
  * takes; `withContainers`: Docker would start those again with the next one.
  */
 export async function leave(app: App, withContainers: boolean) {
-  if (withContainers) {
-    await startEngine(app);
-    const { log } = await docker(app, ["ps", "--all", "--quiet", "--no-trunc"]);
-    const containers = log.split("\n").filter((line) => /^[0-9a-f]{64}$/.test(line));
-    if (containers.length > 0) await docker(app, ["rm", "--force", ...containers]);
-  }
+  if (withContainers) await removeContainers(app);
   await run("systemctl", "stop", engineOf(app));
+}
+
+/** With its Docker: the target does not wait for its containers, which may still write. */
+export async function halt({ target, slice }: App) {
+  const { log } = await run("systemctl", "stop", target, slice);
+  const { log: state } = await run("systemctl", "show", "-p", "ActiveState", "--value", slice);
+  if (state !== "inactive") throw new Failed("the app didn't stop", log);
+}
+
+/**
+ * Halts it for good: Docker starts the containers that ran before by itself. When it can't remove them, for instance
+ * because it doesn't start, all of its realm goes. The images in there can be downloaded again.
+ */
+export async function forget(app: App) {
+  if (!(await removeContainers(app).catch(() => false))) {
+    await clear(app);
+    if (fs.existsSync(app.realmDir)) throw new Failed(TROUBLE, `can't remove the containers of ${app.realmDir}`);
+  }
+  await halt(app);
 }
 
 /** How often its containers were started again, of the one that needed it most. */

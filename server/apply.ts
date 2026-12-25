@@ -31,7 +31,8 @@ import {
   wait,
   write,
 } from "./lib.ts";
-import { type App, clear, download, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
+import { drop, move, type Move, WORK } from "./backup.ts";
+import { type App, clear, download, forget, halt, type Image, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
   ACTIONS,
@@ -57,6 +58,7 @@ type Claimed = { id: string; app: string; patch: AppPatch; by: string };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
 type Wanted = { version: string; source: string };
 type Update = Wanted & { id: string; /** The apps that worked before it. */ healthy: string[] };
+type Copy = { app: string; data: string; copy: string };
 /** On disk across a restart into another version, which has to understand it: only add to this. */
 type Job = {
   attempt: number;
@@ -69,6 +71,10 @@ type Job = {
   update?: Update;
   /** The box restarts to run this system's kernel; `boot` is the start before that. */
   restarting?: { system: string; boot: string };
+  /** The data of apps from just before the switch to `update`. Not here: not complete, and the switch has not begun. */
+  copies?: Copy[];
+  /** The apps have those copies as their data again, and the version from before runs. */
+  isDataBack?: boolean;
   /** Why the change is being undone: from then on only that is retried. `isStuck`: undoing it failed too, see api.ts. */
   undoing?: { reason: string; log: string; isStuck: boolean };
   /** The box started `system` by itself, which is of `commit`. What people changed in apps since then is in neither. */
@@ -179,6 +185,9 @@ function stopCounting(systems: string[]) {
     console.log(`the start menu still counts: ${error}`);
   }
 }
+
+/** With what was added to it since it was claimed. */
+const latest = () => readJson<Job>(INFLIGHT);
 
 const newJob = (requests: Claimed[]): Job => ({
   attempt: 0,
@@ -537,6 +546,7 @@ async function goingBack(job: Job | null): Promise<Job | null> {
     system,
     hasStarted: true,
     update: { id: isSame ? update.id : told, version, source: "", healthy: update?.healthy ?? [] },
+    ...(isSame && { copies: job!.copies }),
     undoing: { reason, log: "", isStuck: false },
     wentBack: true,
   };
@@ -568,6 +578,53 @@ async function checkAll(apps: string[], failureOf: (app: string) => Promise<Fail
   if (index >= 0) throw new Failed(`${apps[index]}: ${failures[index]!.message}`, failures[index]!.log);
 }
 
+const imagesOf = (app: App) => (refusal(app) ? [] : readJson<Image[]>(join(app.compose, "images.json")));
+const copiesOf = ({ id }: Update) => join(WORK, "before-update", id);
+
+async function dropCopies(update: Update) {
+  const dir = copiesOf(update);
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) await drop(join(dir, name));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+async function snapshot(from: string, to: string, ...options: string[]) {
+  const { ok, log } = await run("btrfs", "subvolume", "snapshot", ...options, from, to);
+  if (!ok) throw stepFailed(TROUBLE, log);
+}
+
+/**
+ * A new version of an app can change its data in a way that the old one can't read. Also of apps that are stopped, as
+ * they may be started before the box goes back. Only once: after this the new versions may have run.
+ */
+async function copyData(job: Job, wanted: Update, next: Conf) {
+  if (job.copies) return;
+  await dropCopies(wanted);
+  const isOther = (app: string) => Object.hasOwn(next.apps, app) && !isDeepStrictEqual(imagesOf(specOf(app)), imagesOf(specOf(app, next)));
+  const apps = Object.keys(CONF.apps).filter((app) => isOther(app) && fs.existsSync(specOf(app).dataDir));
+  if (apps.length === 0) return;
+  const copies = apps.map((app): Copy => ({ app, data: specOf(app).dataDir, copy: join(copiesOf(wanted), app) }));
+  fs.mkdirSync(copiesOf(wanted), { recursive: true, mode: 0o700 });
+  await checkAll(apps, async (app) => {
+    await halt(specOf(app));
+    await snapshot(specOf(app).dataDir, join(copiesOf(wanted), app), "-r");
+    return null;
+  });
+  write(INFLIGHT, { ...job, copies });
+}
+
+/** The copy stays, so this can always be done again. What the app has now is kept for a week, see dropOldWork in backup.ts. */
+async function putBack({ app, data, copy }: Copy) {
+  // Or it makes new containers at its next try.
+  await run("systemctl", "stop", serviceOf(specOf(app)));
+  await forget(specOf(app));
+  const next = `${copy}.next`;
+  await drop(next);
+  await snapshot(copy, next);
+  const replaced = join(WORK, "replaced", `${app}-${now()}`);
+  fs.mkdirSync(dirname(replaced), { recursive: true });
+  move([...(fs.existsSync(data) ? [[data, replaced] satisfies Move] : []), [next, data]]);
+}
+
 /** All or nothing: a version of the platform has one version of every app. */
 async function update(job: Job, wanted: Update) {
   const { version, source, healthy } = wanted;
@@ -584,6 +641,7 @@ async function update(job: Job, wanted: Update) {
   const next = readJson<Conf>(join(system, "etc/erf/apply.json"));
   const apps = accepted(healthy, next);
   await checkAll(apps, (app) => download(specOf(app, next)));
+  await copyData(job, wanted, next);
   const since = now();
   await switchTo(system, true);
   await checkAll(apps, (app) => appFailure(specOf(app, next), ACTIONS.install, since));
@@ -646,13 +704,22 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
   if (failing.length > 0) await run("systemctl", "stop", ...failing);
   git("checkout", "-q", job.commit, "--", LOCK);
   if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "${subjectOf(version)}"\n\n${message}`, "--", LOCK);
-  if (job.wentBack) return catchUp(job);
   // A switch can fail after it set the profile, which is where `erf deploy` goes back to.
   const isBack = [CURRENT, join(PROFILES, "system")].every((path) => fs.realpathSync(path) === job.system);
-  if (!isBack || (await platformProblem())) await switchBack(job);
+  // Before the switch, or the old version would start on the new data. After a power cut in between, the new one can have
+  // started on the old data.
+  if (!job.isDataBack || !(isBack || job.wentBack)) for (const copy of job.copies ?? []) await putBack(copy);
+  if (job.wentBack) await catchUp(job);
+  else if (!isBack || (await platformProblem())) await switchBack(job);
+  if (job.copies) write(INFLIGHT, { ...latest(), isDataBack: true });
+  if (job.wentBack) return;
+  // Without a switch, nothing else starts what copyData or putBack stopped.
+  await run("systemctl", "start", "--no-block", "multi-user.target");
   // After a restart CONF is that of the version that is being undone.
   const conf = runningConf();
-  const failures = await Promise.all(healthy.map((app) => appFailure(specOf(app, conf), ACTIONS.install, now()).catch(asFailed)));
+  // The images can be gone too, see forget in realm.ts.
+  const check = async (app: App) => (await download(app)) ?? appFailure(app, ACTIONS.install, now());
+  const failures = await Promise.all(healthy.map((app) => check(specOf(app, conf)).catch(asFailed)));
   for (const failure of failures) if (failure) console.log(`after undoing the update: ${failure.message}`);
 }
 
@@ -671,15 +738,15 @@ async function processUpdate(job: Job, wanted: Update) {
   const why = failure && hasChanged ? (undoing ?? { reason: failure.message, log: failure.log, isStuck: false }) : undefined;
   if (failure && why) {
     // First: once git has the old version again, an interrupted undo looks like an update that worked.
-    write(INFLIGHT, { ...job, undoing: why });
-    await undoUpdate(job, wanted, failure).catch((error: unknown) => {
+    write(INFLIGHT, { ...latest(), undoing: why });
+    await undoUpdate(latest(), wanted, failure).catch((error: unknown) => {
       // Only interruptions count against what changed in apps, see catchUp.
-      write(INFLIGHT, { ...job, attempt: job.wentBack ? 0 : job.attempt, undoing: { ...why, isStuck: true } });
+      write(INFLIGHT, { ...latest(), attempt: job.wentBack ? 0 : job.attempt, undoing: { ...why, isStuck: true } });
       throw error;
     });
   }
   // Only once for the same system: when the box starts another one, trying again would go on for ever.
-  if (hasChanged && needsRestart() && restarting?.system !== fs.realpathSync(CURRENT)) return restart({ ...job, ...(why && { undoing: why }) });
+  if (hasChanged && needsRestart() && restarting?.system !== fs.realpathSync(CURRENT)) return restart({ ...latest(), ...(why && { undoing: why }) });
   if (!failure) {
     // Not sooner: when this update is undone, the way back is still the system from before the last one.
     if (hasChanged) await keepBeforeUpdate(job.system);
@@ -693,9 +760,13 @@ async function processUpdate(job: Job, wanted: Update) {
   if (job.wentBack) fs.rmSync(FAILED_START, { force: true });
   const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message + more, log: failure.log } as const);
   setStatus({ id, version, ...(result ?? { state: "applied" }) });
-  if (job.requests.length > 0) return write(INFLIGHT, newJob(job.requests));
-  fs.rmSync(INFLIGHT);
-  syncDir(dirname(INFLIGHT));
+  if (job.requests.length > 0) write(INFLIGHT, newJob(job.requests));
+  else {
+    fs.rmSync(INFLIGHT);
+    syncDir(dirname(INFLIGHT));
+  }
+  // Not sooner: until then the undo can start again, and needs them.
+  if (failure) await dropCopies(wanted).catch((error: unknown) => console.log(`the copies from before the update are still there: ${error}`));
 }
 
 async function tidy(app: App, entry: Entry, hasBeenUndone: boolean) {
