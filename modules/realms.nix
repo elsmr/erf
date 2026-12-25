@@ -58,9 +58,24 @@ let
   # files have the same owner on every box. Above systemd's and NixOS's own ranges for regular users.
   subidBase = app: 524288 + (app.uid - 31000) * 65536;
 
+  # An image's first layer is not written out before the database says that it is there. Later ones are, by an unmount.
+  # dockerd writes the config ($2) at each start and has no option for this.
+  containerd = pkgs.writeShellScriptBin "containerd" ''
+    printf '\n[plugins."io.containerd.service.v1.diff-service"]\nsync_fs = true\n' >> "$2"
+    exec ${pkgs.docker.moby}/libexec/docker/containerd "$@"
+  '';
+
   # Its own group id, so that egress.nix can tell Docker's downloads from the traffic of containers. They share a user.
   dockerd = pkgs.writeShellScript "erf-dockerd" ''
-    exec ${pkgs.util-linux}/bin/setpriv --regid 65535 --keep-groups ${pkgs.docker.moby}/bin/dockerd "$@"
+    # After a power cut a half-downloaded layer can end in zeros, and containerd continues it without looking, each time
+    # again. Once per boot: a download that failed otherwise goes on where it was.
+    read -r boot < /proc/sys/kernel/random/boot_id
+    if [ "$(cat "$HOME/boot" 2>/dev/null)" != "$boot" ]; then
+      rm -rf "$HOME/docker/containerd/daemon/io.containerd.content.v1.content/ingest" && echo "$boot" > "$HOME/boot"
+    fi
+    # Not bin/dockerd, which puts its own containerd first.
+    export PATH=${containerd}/bin:$PATH
+    exec ${pkgs.util-linux}/bin/setpriv --regid 65535 --keep-groups ${pkgs.docker.moby}/libexec/docker/dockerd "$@"
   '';
 
   daemonConfig = pkgs.writeText "erf-daemon.json" (
@@ -147,7 +162,7 @@ let
     '';
 
   up =
-    app:
+    id: app:
     pkgs.writeShellScript "erf-up" ''
       set -euo pipefail
       # Compose makes the new version of a container under another name first. Interrupted there, by a power cut or a
@@ -155,6 +170,10 @@ let
       docker=${pkgs.docker-client}/bin/docker
       half=$($docker ps --all --quiet --filter 'name=^/?[0-9a-f]{12}_')
       [ -z "$half" ] || $docker rm --force $half
+      # Nor does Docker finish a removal that was interrupted: it keeps the container as dead, and can't start it. Without
+      # -v, which would take volumes along.
+      dead=$($docker ps --all --quiet --filter status=dead --filter label=com.docker.compose.project=${id}) || true
+      [ -z "$dead" ] || $docker rm --force $dead || true
       files=(-f ${app.compose}/compose.json)
       ${lib.optionalString (app.devices != [ ]) ''
         # A box without the device still runs the app.
@@ -215,6 +234,12 @@ in
       ) (lib.attrNames app.secrets);
       message = "erf: app '${id}' has a secret whose name is not a plain word, or means something to programs";
     }) apps;
+
+    # Docker saves its databases, not the folders they describe, and counts on ext4, where saving one file also saves what
+    # happened before it. btrfs keeps only that file: after a power cut an image or container was known, and gone.
+    # With this an fsync saves every folder change up to then, of all apps. Not what is in the files: see containerd above.
+    # flushoncommit doesn't promise that either, and can deadlock with a clone of a small file (d70033b25409 in Linux).
+    fileSystems.${cfg.dataDir}.options = [ "notreelog" ];
 
     # An engine at rest is mostly memory nobody touches.
     zramSwap.enable = lib.mkDefault true;
@@ -358,7 +383,7 @@ in
             Slice = app.slice;
             ExecStartPre = makeDirectories app;
             EnvironmentFile = lib.optional (app.secrets != { }) app.secretsFile;
-            ExecStart = up app;
+            ExecStart = up id app;
             TimeoutStartSec = app.startTimeout + 60;
             Restart = "on-failure";
             RestartSec = 10;

@@ -517,8 +517,44 @@ EOF
 if wants cuts; then
   box <<'EOF'
 install checkcut
+findmnt -no OPTIONS /data | grep -qw notreelog || fail "/data is mounted without notreelog"
+containerd=$(readlink /proc/$(pgrep -u erf-checkcut -x containerd)/exe) config=/run/user/$(id -u erf-checkcut)/docker/containerd/containerd.toml
+[[ $($containerd --config $config config dump) == *"sync_fs = true"* ]] || fail "containerd does not write out a layer"
 # Every file in the image, to compare with after a power cut.
-d checkcut exec checkcut-web-1 sh -c 'find /app /usr /bin /lib -xdev -type f -exec md5sum {} + | sort -k 2' > /var/lib/check-cut.md5
+d checkcut exec checkcut-web-1 find /app /usr /bin /lib -xdev -type f -exec md5sum {} + | sort -k 2 > /var/lib/check-cut.md5
+EOF
+  # A power cut must not undo less than what came after it. Docker saves that a container is gone, not that its folder is.
+  { box <<'EOF' || true; } | cut_power_on_cue
+mkdir -p /data/check-order/old; echo 0 > /data/check-order/saved; sync
+d checkcut rm -f checkcut-web-1 >/dev/null
+mkdir /data/check-order/new; touch /data/check-order/new/file; rmdir /data/check-order/old
+echo 1 > /data/check-order/saved; sync -d /data/check-order/saved
+echo cue; sleep 60
+EOF
+  box <<'EOF'
+cd /data/check-order
+[ "$(cat saved)" = 1 ] || fail "control: what was saved is lost"
+[ -e new/file ] && [ ! -e old ] || fail "a power cut undid what came before something that was saved"
+rm -r /data/check-order
+for _ in $(seq 60); do ! answers 9994 || break; sleep 1; done
+answers 9994 || fail "a container that was removed just before a power cut keeps the app down"
+ok "a power cut just after something was removed"
+EOF
+  # And in the middle: marked as dead, its folder still there. Docker stands still then, as this takes a moment only.
+  { box <<'EOF' || true; } | cut_power_on_cue
+config=/data/realms/checkcut/docker/containers/$(d checkcut inspect -f '{{.Id}}' checkcut-web-1)/config.v2.json
+docker=$(pgrep -u erf-checkcut -x dockerd)
+d checkcut rm -f checkcut-web-1 >/dev/null 2>&1 &
+until grep -q '"Dead":true' $config; do [ -e $config ]; done
+kill -STOP $docker
+[ -e $config ]; sync; touch /var/lib/check-dead; sync -f /var/lib/check-dead
+echo cue; sleep 60
+EOF
+  box <<'EOF'
+rm /var/lib/check-dead || fail "control: the removal was over before the cut"
+for _ in $(seq 60); do ! answers 9994 || break; sleep 1; done
+answers 9994 || fail "a removal that a power cut interrupted keeps the app down"
+ok "a power cut in the middle of a removal"
 EOF
   for moment in "during 0.2" "during 0.6" "during 1.5" "after 0" "after 1" "after 4" "after 15"; do
     read -r when seconds <<<"$moment"
@@ -536,7 +572,8 @@ EOF
 start=$(date +%s); await $id applied
 for _ in $(seq 60); do answers 9994 && break; sleep 1; done
 answers 9994 || fail "checkcut does not answer"
-d checkcut exec checkcut-web-1 sh -c 'find /app /usr /bin /lib -xdev -type f -exec md5sum {} + | sort -k 2' | cmp - /var/lib/check-cut.md5 || fail "a power cut damaged the image"
+d checkcut exec checkcut-web-1 find /app /usr /bin /lib -xdev -type f -exec md5sum {} + > /tmp/files || fail "control: looking into the container stopped with $?"
+sort -k 2 /tmp/files | diff /var/lib/check-cut.md5 - > /tmp/damage || { wc -l /tmp/files; head -n 20 /tmp/damage; fail "a power cut damaged the image"; }
 [ "$(btrfs device stats /data | awk '{ n += $2 } END { print n }')" = 0 ] || fail "btrfs found errors"
 echo "ok: power cut ($moment), running $(($(date +%s) - start)) s after login"
 EOF

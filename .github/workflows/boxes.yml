@@ -35,7 +35,7 @@ jobs:
         check: >-
           ${{ fromJSON('{
             "push": ["08-apps"],
-            "all": ["08-apps", "09-apply", "24-backups", "32-realms"],
+            "all": ["08-apps", "09-apply", "12-update", "24-backups", "32-realms"],
             "01-skeleton": ["01-skeleton"],
             "08-apps": ["08-apps"],
             "09-apply": ["09-apply"],

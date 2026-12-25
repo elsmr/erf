@@ -135,10 +135,11 @@ image() {
       jackett) from=$(sed -n "s/.*image: \(lscr.io[^:]*\):[^@]*\(@.*\)/\1\2/p" /var/lib/erf-src/apps/jackett/compose.yml) ;;
     esac
     skopeo=$(nix build --no-link --print-out-paths nixpkgs#skopeo.out)/bin/skopeo
-    $skopeo --insecure-policy copy -q --all --dest-tls-verify=false docker://$from $copy >&2
+    $skopeo --insecure-policy copy -q --all --dest-tls-verify=false docker://$from $copy >&2 || return
     mkdir -p ${digest%/*}
     # Of the list with every architecture, which is what an app refers to.
-    $skopeo inspect --raw --tls-verify=false $copy | sha256sum | sed "s/^/sha256:/; s/ .*//" > $digest.tmp; mv $digest.tmp $digest
+    $skopeo inspect --raw --tls-verify=false $copy > $digest.raw || return
+    sha256sum < $digest.raw | sed "s/^/sha256:/; s/ .*//" > $digest.tmp; mv $digest.tmp $digest
   fi
   echo "localhost:5999/check/$1@$(cat $digest)"
 }
