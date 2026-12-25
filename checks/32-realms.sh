@@ -603,11 +603,11 @@ touch /data/apps/checkslow/data/slow; sync -f /data/apps/checkslow
 echo cue; sleep 60
 EOF
   box <<'EOF'
-for _ in $(seq 240); do ! answers 9997 || break; sleep 1; done
-answers 9997 || fail "an app that starts slowly after a power cut stays down"
-for _ in $(seq 60); do ! systemctl is-active -q erf-app-checkslow || break; sleep 1; done
-systemctl is-active -q erf-app-checkslow || fail "an app that is there after a slow start counts as failed"
+# Not just whether it answers: it also does for a moment before the next try stops it.
+for _ in $(seq 240); do ! systemctl is-active -q erf-app-checkslow || break; sleep 1; done
+systemctl is-active -q erf-app-checkslow && answers 9997 || fail "an app that starts slowly after a power cut stays down"
 [ "$(systemctl show -p NRestarts --value erf-app-checkslow)" -gt 0 ] || fail "control: it was there at the first try"
+rm /data/apps/checkslow/data/slow
 ok "a power cut, and an app that needs longer than it gets"
 EOF
   for moment in "during 0.2" "during 0.6" "during 1.5" "after 0" "after 1" "after 4" "after 15"; do
