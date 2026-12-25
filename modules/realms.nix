@@ -383,6 +383,8 @@ in
           partOf = [ app.target ];
           requires = [ "user@${toString app.uid}.service" ];
           after = [ "user@${toString app.uid}.service" ];
+          # See erf-hold in apply.nix.
+          unitConfig.ConditionPathExists = "!/run/erf-held/${id}";
           # Restarting it only recreates the containers that changed.
           stopIfChanged = false;
           # newuidmap

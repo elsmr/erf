@@ -68,7 +68,7 @@ const INSTALLED = ["facter.json", "flake.nix", "flake.lock"];
 export const WORK = join(readConf().dataDir, ".backup");
 const JOURNAL = `${STATE}/moving.json`;
 const STOPPED = "/run/erf-backup-stopped";
-const KEEP_REPLACED_DAYS = 7;
+export const KEEP_REPLACED_DAYS = 7;
 const APP_TIMEOUT = 180;
 /** Milliseconds. */
 const FROZEN_AT_MOST = 20_000;
@@ -879,12 +879,28 @@ async function undoUnfinished() {
   await dropOldWork();
 }
 
+const rootId = async (path: string) => (await btrfs("inspect-internal", "rootid", path)).stdout.trim();
+
+/** For what is kept aside, or it would count for the app twice. What it shares with other data counts where it was made. */
+export async function leaveLimit(path: string, uid: number) {
+  await btrfs("qgroup", "remove", `0/${await rootId(path)}`, `1/${uid}`, WORK).catch((error: unknown) => console.error(messageOf(error)));
+}
+
+/** After an update that was undone the app still shares files with it: those count for the app again, if they didn't. */
+async function dropReplaced(path: string) {
+  const app = readConf().apps[basename(path).replace(/-\d+$/, "")];
+  // Not after the drop, as then it would have to wait until all of it is gone, and with it the apps at boot.
+  if (app) await btrfs("qgroup", "assign", `0/${await rootId(path)}`, `1/${app.uid}`, WORK).catch(() => {});
+  await drop(path);
+}
+
 async function dropOldWork() {
   const inside = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).map((name) => join(dir, name)) : []);
   // Named <app>-<Unix seconds>.
   const isOld = (path: string) => Number(path.split("-").at(-1)) < now() - KEEP_REPLACED_DAYS * 86_400;
   const unfinished = ["snapshot", "restore"].flatMap((dir) => inside(join(WORK, dir)));
-  for (const path of [...unfinished.flatMap(inside).filter(isSubvolume), ...inside(join(WORK, "replaced")).filter(isOld)]) await drop(path);
+  for (const path of unfinished.flatMap(inside).filter(isSubvolume)) await drop(path);
+  for (const path of inside(join(WORK, "replaced")).filter(isOld)) await dropReplaced(path);
   for (const path of unfinished) fs.rmSync(path, { recursive: true, force: true });
 }
 const isSubvolume = (path: string) => fs.lstatSync(path).ino === 256;
@@ -1071,18 +1087,17 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   if (await isActive(app.slice)) throw new Problem("busy", `${app.name} was started while its data was being restored`);
   write(JOURNAL, { app: id, moves } satisfies Journal);
   move(moves);
-  // Or it would count for the app twice, for as long as it is kept. Not when they share files: those count where they
-  // were made. An undo needs nothing: what the app has counts from its next start.
-  if (kept.length === 0 && fs.existsSync(old)) {
-    const id = (await btrfs("inspect-internal", "rootid", old)).stdout.trim();
-    await btrfs("qgroup", "remove", `0/${id}`, `1/${app.uid}`, conf.dataDir).catch((error: unknown) => console.error(messageOf(error)));
-  }
+  // Not when they share files. An undo needs nothing: what the app has counts from its next start.
+  if (kept.length === 0 && fs.existsSync(old)) await leaveLimit(old, app.uid);
 
   if (app.shouldRun) {
     await startStopped();
     const down = await wait(async () => ((await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
     if (down) throw new Problem("unknown", `${app.name} does not work with that data, so it has what it had before again`);
   }
+  // An update that is undone would put its copy of the data next to the passwords of this backup.
+  const updates = join(WORK, "before-update");
+  for (const name of fs.existsSync(updates) ? fs.readdirSync(updates) : []) await drop(join(updates, name, id));
   forgetMoves();
   fs.rmSync(oldSecrets, { force: true });
   await startStopped();

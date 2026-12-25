@@ -230,7 +230,7 @@ function updatesInfo(all: ApplyStatus[], current: string | null, apps: Box["apps
     // What was found before the last update.
     available: available && current !== null && isNewer(available.version, current) ? available : null,
     installing: running || waiting ? { version: (running ?? waiting)!.version, isUndoing: running !== undefined && undoing !== undefined } : isAsked ? { version: null } : null,
-    last: last ? { version: last.version!, time: last.time, failure: last.state === "applied" || isPast ? null : { reason, reverted: last.state === "reverted" } } : null,
+    last: last ? { version: last.version!, time: last.time, failure: last.state === "applied" || isPast ? null : { reason, reverted: last.state === "reverted", dataFrom: last.dataFrom } } : null,
   };
 }
 

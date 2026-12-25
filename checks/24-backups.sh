@@ -61,6 +61,8 @@ idle
 systemctl stop 'erf-app-*.target' 'user@[345]????.service' erf-backup.service erf-backup-config.service 2>/dev/null || true
 umount -l /mnt/backup-usb 2>/dev/null || true
 for loop in $(losetup -j /var/lib/check-24/usb.img -O NAME -n); do losetup -d $loop; done
+# Read-only, from an update.
+for copy in /data/.backup/before-update/*/*; do [ ! -e $copy ] || btrfs subvolume delete $copy >/dev/null; done
 rm -rf /var/lib/check-24 /home/vault/* /var/lib/erf/backup/* $S/recovery-code* $S/.recovery* $S/*-backup-* /data/.backup /data/apps/* /var/cache/erf-backup
 mkdir -p /var/lib/check-24/s3/box
 ssh-keygen -q -t ed25519 -N '' -f $S/$(hostname)-backup-offsite
@@ -331,8 +333,13 @@ ok "places from the dashboard"
 
 box <<'EOF'
 sqlite3 $D/check.db "insert into t values (2)"; echo x > $D/new
+# As an update leaves them.
+copies=/data/.backup/before-update/update-$(date +%s); mkdir -p $copies; echo '{"commit":"","copies":[]}' > $copies.json
+for app in jackett checkbak; do btrfs subvolume snapshot -r /data/apps/$app $copies/$app >/dev/null; done
 erf-backup restore jackett
 up
+[ "$(ls $copies)" = checkbak ] || fail "undoing an update would put its data next to other passwords: $(ls $copies)"
+rm $copies.json; btrfs subvolume delete $copies/checkbak >/dev/null; rmdir $copies
 [ "$(sqlite3 $D/check.db "select group_concat(n) from t")" = 1 ] || fail "not the old data"
 [ "$(stat -c '%u:%g %a' $D/check.db)" = "$(cat /tmp/owner)" ] && [ ! -e $D/new ] || fail "not as it was"
 [ -e /data/.backup/replaced/jackett-*/config/new ] || fail "what was replaced is gone"

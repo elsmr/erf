@@ -31,6 +31,8 @@ export type ApplyStatus = {
   by?: string;
   /** Of an update: where to. */
   version?: string;
+  /** Of an update that was undone: the apps that have their data of then again, in Unix seconds. */
+  dataFrom?: Record<string, number>;
 };
 
 export const ACTIONS = {
@@ -160,8 +162,11 @@ export type Updates = {
   available: AvailableUpdate | null;
   /** `version`: null as long as the box is still looking which one is the newest. `isUndoing`: it did not work out. */
   installing: { version: string | null; isUndoing?: boolean } | null;
-  /** How the last one went. `reverted`: it was installed, and undone. */
-  last: { version: string; time: number; failure: { reason: string; reverted: boolean } | null } | null;
+  /**
+   * How the last one went. `reverted`: it was installed, and undone. `dataFrom`: the apps that have their data of then again
+   * (Unix seconds); what was added since is kept aside for 7 days.
+   */
+  last: { version: string; time: number; failure: { reason: string; reverted: boolean; dataFrom?: Record<string, number> } | null } | null;
 };
 
 /**
@@ -189,7 +194,8 @@ export type Notice = {
   | { kind: "address-taken"; address: string }
   | { kind: "app-down"; app: string }
   | { kind: "update-available"; version: string }
-  | { kind: "update-failed"; version: string; reverted: boolean }
+  /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
+  | { kind: "update-failed"; version: string; reverted: boolean; hasOldData: boolean }
   | { kind: "updating" }
   | ({ kind: "change-failed"; app: string } & Failure)
 );
@@ -215,7 +221,7 @@ function aboutUpdates({ installing, last, available }: Updates, stuck: boolean):
   if (installing) return [{ kind: "updating", id: "updating", level: "info", since: null, canDismiss: false }];
   if (last?.failure && (!available || available.version === last.version)) {
     const { version, time, failure } = last;
-    return [{ kind: "update-failed", id: `update-failed-${time}`, level: "info", since: time, canDismiss: true, version, reverted: failure.reverted }];
+    return [{ kind: "update-failed", id: `update-failed-${time}`, level: "info", since: time, canDismiss: true, version, reverted: failure.reverted, hasOldData: failure.dataFrom !== undefined }];
   }
   if (!available) return [];
   const { version } = available;

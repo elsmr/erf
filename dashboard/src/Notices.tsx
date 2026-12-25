@@ -34,7 +34,7 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
       return { title: t("notice.updating", names), text: t("notice.updating.text", names) }
     case "update-failed":
       return notice.reverted
-        ? { title: t("notice.updateUndone", names), text: t("updates.back", names) }
+        ? { title: t("notice.updateUndone", names), text: `${t("updates.back", names)} ${t(notice.hasOldData ? "updates.back.some" : "updates.back.same")}` }
         : { title: t("notice.updateFailed", names), text: t("updates.nothing", names) }
     case "app-down":
       return { title: t("notice.down", { app: nameOf(box, notice.app) }), text: t("notice.down.text", names) }

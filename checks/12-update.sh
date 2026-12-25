@@ -101,6 +101,15 @@ finished() {
 }
 # soon <command>: for connections made while the box restarts, which would otherwise hang for two minutes.
 soon() { (target_ssh+=(-o ConnectTimeout=3 -o ServerAliveInterval=1 -o ServerAliveCountMax=3); "$@"); }
+# goes_back <seconds>: restarts the box, which has to end on the system in /root/check-before without anyone's help.
+goes_back() {
+  on_box systemctl reboot >/dev/null 2>&1 </dev/null || true
+  for _ in $(seq $(($1 / 5))); do
+    sleep 5
+    ! soon on_box bash -c '[ "$(readlink -f /run/booted-system)" = "$(cat /root/check-before)" ]' </dev/null 2>/dev/null || return 0
+  done
+  echo "FAIL: after $1 seconds the box has not gone back"; return 1
+}
 wants() { [[ " $sections " == *" $1 "* ]]; }
 
 cleanup() {
@@ -108,15 +117,15 @@ cleanup() {
 [ -e /etc/nixos/state.json ] || exit 0
 systemctl stop check-github check-restore 2>/dev/null || true
 settled
-jq 'del(.apps.checka, .apps.checkb)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+jq 'del(.apps.checka, .apps.checkb, .backup.places.checkmenu, .backup.places.checkwaiting)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git commit -qam "box: drop check apps" || true
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
   # Or the first update restarts it for the kernel that an earlier run left.
   on_box bash -c 'cmp -s /run/booted-system/kernel /run/current-system/kernel' || reboot_box
   box <<'EOF'
-for dir in /data/{apps,realms}/check{a,b}; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
-rm -rf $made /tmp/erf-* /var/lib/erf/seen-serial /nix/var/nix/profiles/system-profiles
+for dir in /data/{apps,realms}/check{a,b} /data/.backup/replaced/check{a,b}-* /data/.backup/before-update/*/*; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
+rm -rf $made /data/.backup/before-update /tmp/erf-* /var/lib/erf/seen-serial /nix/var/nix/profiles/system-profiles
 nix-env -p /nix/var/nix/profiles/system --delete-generations +3
 /run/current-system/bin/switch-to-configuration boot >/dev/null 2>&1
 nix-collect-garbage 2>&1 | tail -n 1
@@ -409,7 +418,7 @@ with_b() {
 changing() {
   local yml=/tmp/erf-$1/apps/checka/compose.yml
   make $1 ${4:-older} "$2"; with_b $1
-  sed -i 's|command: .*|command: ["sh", "-c", "echo changed > /data/x; exec httpd -f -p 9991 -h /etc"]|' $yml
+  sed -i "s#command: .*#command: [\"sh\", \"-c\", \"echo changed > /data/x; echo $1 >> /data/starts; exec httpd -f -p 9991 -h /etc\"]#" $yml
   [ -z "${3:-}" ] || sed -i "s#\"CMD\", \"wget\", .*\]#\"CMD-SHELL\", \"$3\"]#" $yml
   grep -q "echo changed" $yml && grep -qF "${3:-wget}" $yml || fail "$1 is not what it should be"
   pack $1
@@ -431,15 +440,19 @@ has_old_data() {
   ! ls -d /data/.backup/replaced/checkb-* >/dev/null 2>&1 || fail "the data of checkb was replaced"
   [ ! -e /data/.backup/before-update/$id ] || fail "the copies are still there"
 }
+changed() { [ "$(d checka exec checka-web-1 cat /data/x 2>/dev/null)" = changed ]; }
 aside() { grep -qx changed /data/.backup/replaced/checka-*/data/x || fail "the newest data is not kept aside"; }
 EOF
 )$'\n'
   box <<'EOF'
-make old busybox; with_b old; pack old
+make old busybox; with_b old
+sed -i 's#command: .*#command: ["sh", "-c", "echo old >> /data/starts; exec httpd -f -p 9991 -h /etc"]#' /tmp/erf-old/apps/checka/compose.yml; pack old
 changing good "" "" busybox
 changing bad "" false
 changing noengine 'systemd.user.services.erf-engine.serviceConfig.ExecStart = lib.mkForce "/run/current-system/sw/bin/false";'
 changing badkernel "boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;" "uname -r | grep -qx $(uname -r)"
+# With the same image: another one the update would have removed, so that the old version can't run before it is back.
+changing later 'boot.kernelParams = [ "rdinit=/nope" ];' "" busybox
 changing nokernel 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest; boot.kernelParams = [ "rdinit=/nope" ];'
 uname -r > /root/check-kernel; restarted
 go old; ended applied; runs old
@@ -448,16 +461,27 @@ runuser -u erf -- sh -c 'echo "{\"app\":\"checkb\",\"enabled\":true}" > /run/erf
 until_true grep -qsE '"(applied|failed|reverted)"' /var/lib/erf/apply/checkb.json; settled
 [ "$(status checkb state)" = applied ] || fail "checkb: $(status checkb reason)"
 b exec checkb-web-1 sh -c "echo kept by b > /data/x"; sync
+# in_limit <subvolume id>: whether it counts for checka.
+in_limit() { btrfs qgroup show -p --raw /data | grep -Eq "^0/$1 .* 1/$(id -u erf-checka)( |$)"; }
+d checka exec checka-web-1 dd if=/dev/urandom of=/data/big bs=1M count=20 2>/dev/null; sync
+before=$(btrfs inspect-internal rootid /data/apps/checka); in_limit $before || fail "its data does not count for checka"
 
 started=$(b inspect -f '{{.State.StartedAt}}' checkb-web-1)
 note; go bad
-changed() { [ "$(d checka exec checka-web-1 cat /data/x 2>/dev/null)" = changed ]; }
 until_true changed
 b exec checkb-web-1 sh -c "echo during > /data/during"
 has_old_data "checka: the app keeps crashing"; aside
 [ "$(b exec checkb-web-1 cat /data/during)" = during ] || fail "checkb lost what was written during the update"
 [ "$(b inspect -f '{{.State.StartedAt}}' checkb-web-1)" = "$started" ] || fail "checkb was restarted"
+[ "$(status $id 'dataFrom | keys | join(" ")')" = checka ] || fail "says that the data went back of: $(status $id dataFrom)"
 ok "an app that changes its data and then fails: back with its data, and the other app is not touched"
+aside=$(ls -d /data/.backup/replaced/checka-*); [ "$(btrfs inspect-internal rootid $aside)" = $before ] || fail "something else was kept aside"
+! in_limit $before || fail "what is kept aside counts for the app"
+in_limit $(btrfs inspect-internal rootid /data/apps/checka) || fail "the data does not count for checka any more"
+mv $aside /data/.backup/replaced/checka-$(($(date +%s) - 8 * 86400)); systemctl restart erf-backup-undo
+! ls -d /data/.backup/replaced/checka-* >/dev/null 2>&1 || fail "still kept after a week"
+in_limit $before || fail "what the app still has of that does not count for it"
+ok "what is kept aside does not count for the app; after a week it is gone, and what the app still has of it counts again"
 
 note; go bad
 until_true jq -e .undoing /var/lib/erf/inflight.json >/dev/null 2>&1
@@ -479,7 +503,19 @@ note; go good; ended applied; changed || fail "good did not change the data"
 [ "$(cat /data/.backup/before-update/$id/checka/data/x)" = kept ] || fail "no copy of the data from before the update"
 [ "$(ls /data/.backup/before-update/$id)" = checka ] || fail "copies of $(ls /data/.backup/before-update/$id)"
 ok "one that works, with the same image but another command: a copy stays, only of that app"
+C=/data/.backup/before-update; good=$id
 go old; ended applied; d checka exec checka-web-1 sh -c "echo kept > /data/x"; runs old
+[ -e $C/$good/checka ] && [ -e $C/$id/checka ] || fail "the next update took the copies of the one before"
+older=update-$(($(date +%s) - 8 * 86400)); mv $C/$good $C/$older; mv $C/$good.json $C/$older.json
+mkdir $C/update-1; btrfs subvolume create $C/update-1/checka >/dev/null
+systemctl start erf-apply
+! ls -d $C/$older* $C/update-1 >/dev/null 2>&1 && [ -e $C/$id/checka ] && [ -e $C/$id.json ] || fail "copies are $(ls $C | xargs)"
+ok "copies go after a week, also those that a power cut left"
+note; fallocate -l $(($(stat -f -c %a*%S /data) - 3 * 1024 ** 3)) /data/check-full; sync
+go bad; has_old_data "checka: the app keeps crashing"; aside
+[ -z "$(ls $C)" ] || fail "older copies stay on a full disk: $(ls $C)"
+rm /data/check-full; sync
+ok "a disk that is almost full: older copies go, and an update can still be undone"
 EOF
 
   # Until when to wait, and how much longer.
@@ -530,6 +566,24 @@ EOF
 until_true judged; systemctl start erf-apply
 has_old_data "the box didn't start with this version"; aside
 ok "one that can't start with its kernel, so that the box goes back by itself: the same"
+EOF
+  fi
+  if [[ $target != lima:* ]]; then
+    box <<'EOF'
+system > /root/check-before
+note; go later; ended applied; until_true changed; echo $id > /root/check-id
+d checka exec checka-web-1 sh -c "echo since > /data/since"; sync
+EOF
+    goes_back 240
+    box <<'EOF'
+until_true judged; systemctl start erf-apply
+has_old_data "the box didn't start with this version"; aside
+[ "$(cat /data/.backup/replaced/checka-*/data/since)" = since ] || fail "what was written after the update is not kept aside"
+[ "$(tail -n 1 /data/.backup/replaced/checka-*/data/starts)" = later ] || fail "the old version ran on the data of the new one"
+[ "$(status $id dataFrom.checka)" -lt "$(status $id time)" ] || fail "does not say that the data went back"
+[ ! -e /data/.backup/before-update/$(cat /root/check-id).json ] || fail "the copies are still there"
+[ ! -e /run/erf-held ] || fail "still holds apps"
+ok "one that worked until the box started again: goes back with its data, and the old app never saw that of the new one"
 EOF
   fi
   box <<'EOF'
@@ -688,15 +742,6 @@ ok "after other updates: the system from before the last one, and no longer the 
 EOF
 fi
 
-# goes_back <seconds>: restarts the box, which has to end on the system in /root/check-before without anyone's help.
-goes_back() {
-  on_box systemctl reboot >/dev/null 2>&1 </dev/null || true
-  for _ in $(seq $(($1 / 5))); do
-    sleep 5
-    ! soon on_box bash -c '[ "$(readlink -f /run/booted-system)" = "$(cat /root/check-before)" ]' </dev/null 2>/dev/null || return 0
-  done
-  echo "FAIL: after $1 seconds the box has not gone back"; return 1
-}
 if wants starts && [[ $target != lima:* ]]; then
   box <<'EOF'
 make nostart older 'boot.kernelParams = [ "rdinit=/nope" ];'; pack nostart

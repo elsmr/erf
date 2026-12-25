@@ -90,6 +90,25 @@ in
     };
   };
 
+  # When the box went back to an older version by itself, apps can have data of the newer one. They wait until erf-apply has
+  # put back what they had before the update.
+  systemd.services.erf-hold = {
+    description = "Hold apps whose data is of a newer version";
+    wantedBy = [ "multi-user.target" ];
+    before = map (id: "erf-app-${id}.service") (lib.attrNames cfg.apps);
+    unitConfig.RequiresMountsFor = [
+      cfg.dataDir
+      "/boot"
+    ];
+    restartIfChanged = false;
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      TimeoutStartSec = 60;
+      ExecStart = "${lib.getExe pkgs.bun} ${../server}/apply.ts ${conf} hold";
+    };
+  };
+
   # Whether the box works with a version that it has not started before. Only then does something want this target:
   # systemd-bless-boot, which tells systemd-boot to stop counting. Apps don't matter here: going back is for the whole box.
   systemd.services.erf-started = {

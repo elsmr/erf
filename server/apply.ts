@@ -31,7 +31,7 @@ import {
   wait,
   write,
 } from "./lib.ts";
-import { drop, move, type Move, WORK } from "./backup.ts";
+import { drop, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { type App, clear, download, forget, halt, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
@@ -58,7 +58,9 @@ type Claimed = { id: string; app: string; patch: AppPatch; by: string };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
 type Wanted = { version: string; source: string };
 type Update = Wanted & { id: string; /** The apps that worked before it. */ healthy: string[] };
-type Copy = { app: string; data: string; copy: string };
+type Copy = { app: string; data: string; copy: string; /** When it was made, in Unix seconds. */ time: number };
+/** Of an update that worked, beside its copies: the box can still go back from it by itself. `commit`: the last one before it. */
+type Kept = { commit: string; copies: Copy[] };
 /** On disk across a restart into another version, which has to understand it: only add to this. */
 type Job = {
   attempt: number;
@@ -98,6 +100,11 @@ const ENTRIES = "/boot/loader/entries";
 /** `{ system, reason }`, of erf-started in modules/apply.nix. Only when that ended the start: a kernel that stops says nothing. */
 const FAILED_START = "/var/lib/erf/failed-start.json";
 const EGRESS = "erf-egress.service";
+const COPIES = join(WORK, "before-update");
+/** The names of the apps that have to wait, see erf-app-<id> in modules/realms.nix. */
+const HELD = "/run/erf-held";
+/** With less than this free on the data disk, copies go before their time. */
+const MIN_FREE = 5 * 2 ** 30;
 
 const PLATFORM_TIMEOUT = 90;
 const APP_TIMEOUT = 180;
@@ -505,15 +512,21 @@ async function beforeUpdate(system: string): Promise<{ commit: string; version: 
   return { commit, version: subjectAt(update).slice(subjectOf("").length) };
 }
 
+/** Whether the version in git used up its tries and the box started an older system. */
+function hasGoneBack() {
+  const [wanted, ...running] = [join(PROFILES, "system"), CURRENT, BOOTED].map((path) => fs.realpathSync(path)) as [string, string, string];
+  return !running.includes(wanted) && isUsedUp(wanted);
+}
+
 /**
  * When the version in git used up its tries and the box started an older system: the job that makes that one the box's
  * own again. It takes the place of `job`, whose requests it makes after that.
  */
 async function goingBack(job: Job | null): Promise<Job | null> {
+  if (job?.wentBack || !hasGoneBack()) return null;
   const [wanted, system] = [join(PROFILES, "system"), CURRENT].map((path) => fs.realpathSync(path)) as [string, string];
   // Told once for each start.
   const told = `update-${bootId()}`;
-  if (job?.wentBack || system === wanted || fs.realpathSync(BOOTED) === wanted || !isUsedUp(wanted)) return null;
   if (fs.existsSync(join(STATUS, `${told}.json`))) return null;
 
   const failed = fs.existsSync(FAILED_START) ? readJson<{ system: string; reason: string }>(FAILED_START) : null;
@@ -546,7 +559,7 @@ async function goingBack(job: Job | null): Promise<Job | null> {
     system,
     hasStarted: true,
     update: { id: isSame ? update.id : told, version, source: "", healthy: update?.healthy ?? [] },
-    ...(isSame && { copies: job!.copies }),
+    copies: oldestOf([...keptSince(base).flatMap(({ copies }) => copies), ...(job?.copies ?? [])]),
     undoing: { reason, log: "", isStuck: false },
     wentBack: true,
   };
@@ -580,12 +593,73 @@ async function checkAll(apps: string[], failureOf: (app: string) => Promise<Fail
 
 /** What it runs, and how: settings can make an app change its data too. */
 const partsOf = (app: App) => (refusal(app) ? null : fs.readFileSync(join(app.compose, "compose.json"), "utf8"));
-const copiesOf = ({ id }: Update) => join(WORK, "before-update", id);
+const copiesOf = ({ id }: Update) => join(COPIES, id);
+const keptPaths = () => (fs.existsSync(COPIES) ? jsonFiles(COPIES) : []);
 
-async function dropCopies(update: Update) {
-  const dir = copiesOf(update);
+/** Of the updates since `commit`, oldest first. */
+function keptSince(commit: string) {
+  const commits = [commit, ...git("rev-list", `${commit}..HEAD`).split("\n")];
+  return keptPaths()
+    .map((path) => ({ path, ...readJson<Kept>(path) }))
+    .filter((kept) => commits.includes(kept.commit));
+}
+
+/** What each app had before the first of the updates that the box went back over. A restore takes the copies of its app away. */
+const oldestOf = (copies: Copy[]) =>
+  copies
+    .filter(({ app, copy }) => Object.hasOwn(CONF.apps, app) && fs.existsSync(copy))
+    .filter(({ app }, index, all) => all.findIndex((other) => other.app === app) === index);
+
+async function dropCopies(dir: string) {
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) await drop(join(dir, name));
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/** Never those of `job`. Without a file beside them, copies are of an update that was undone or cut off. */
+async function tidyCopies(job?: Job) {
+  const inUse = [...(job?.copies ?? []).map(({ copy }) => dirname(copy)), ...(job?.update ? [copiesOf(job.update)] : [])];
+  const isFree = (dir: string) => !inUse.includes(dir);
+  const dropLoose = async () => {
+    const dirs = fs.existsSync(COPIES) ? fs.readdirSync(COPIES, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];
+    const loose = dirs.map(({ name }) => join(COPIES, name)).filter((dir) => isFree(dir) && !fs.existsSync(`${dir}.json`));
+    for (const dir of loose) await dropCopies(dir);
+  };
+  const isOld = (path: string) => Number(/(\d+)\.json$/.exec(path)?.[1]) < now() - KEEP_REPLACED_DAYS * 86_400;
+  const isFull = () => {
+    const { bavail, bsize } = fs.statfsSync(COPIES);
+    return bavail * bsize < MIN_FREE;
+  };
+  const kept = keptPaths().filter((path) => isFree(path.replace(/\.json$/, "")));
+  for (const path of kept.filter(isOld)) fs.rmSync(path);
+  await dropLoose();
+  for (const path of kept.filter((path) => !isOld(path))) {
+    if (!isFull()) return;
+    console.log(`the data disk is almost full: without the copies of ${basename(path, ".json")}, undoing that update leaves the data of apps as it is`);
+    fs.rmSync(path);
+    await dropLoose();
+    // Or the second waits half a minute before anything is freed.
+    await run("btrfs", "filesystem", "sync", COPIES);
+    await run("btrfs", "subvolume", "sync", COPIES);
+  }
+}
+const tryTidyCopies = (job?: Job) => tidyCopies(job).catch((error: unknown) => console.log(`old copies of apps' data are still there: ${error}`));
+
+/**
+ * Right after the start, before any app: when the box went back, the old version of an app must not touch what the new one
+ * made of its data. Whether that has to make way is for goingBack to find out, which takes longer.
+ */
+function hold() {
+  const job = fs.existsSync(INFLIGHT) ? latest() : null;
+  if (!hasGoneBack() || (job?.wentBack && job.isDataBack)) return;
+  const kept = keptPaths().flatMap((path) => readJson<Kept>(path).copies);
+  fs.mkdirSync(HELD, { recursive: true });
+  for (const { app } of oldestOf([...kept, ...(job?.copies ?? [])])) fs.writeFileSync(join(HELD, app), "");
+}
+
+async function release() {
+  if (!fs.existsSync(HELD)) return;
+  fs.rmSync(HELD, { recursive: true });
+  await run("systemctl", "start", "--no-block", "multi-user.target");
 }
 
 async function snapshot(from: string, to: string, ...options: string[]) {
@@ -599,12 +673,13 @@ async function snapshot(from: string, to: string, ...options: string[]) {
  */
 async function copyData(job: Job, wanted: Update, next: Conf) {
   if (job.copies) return;
-  await dropCopies(wanted);
+  await tryTidyCopies(job);
+  await dropCopies(copiesOf(wanted));
   // Not those that the new version refuses: they don't run there.
   const isOther = (app: string) => accepted([app], next).length > 0 && partsOf(specOf(app)) !== partsOf(specOf(app, next));
   const apps = Object.keys(CONF.apps).filter((app) => isOther(app) && fs.existsSync(specOf(app).dataDir));
   if (apps.length === 0) return;
-  const copies = apps.map((app): Copy => ({ app, data: specOf(app).dataDir, copy: join(copiesOf(wanted), app) }));
+  const copies = apps.map((app): Copy => ({ app, data: specOf(app).dataDir, copy: join(copiesOf(wanted), app), time: now() }));
   fs.mkdirSync(copiesOf(wanted), { recursive: true, mode: 0o700 });
   await checkAll(apps, async (app) => {
     await halt(specOf(app));
@@ -615,7 +690,7 @@ async function copyData(job: Job, wanted: Update, next: Conf) {
 }
 
 /** The copy stays, so this can always be done again. What the app has now is kept for a week, see dropOldWork in backup.ts. */
-async function putBack({ app, data, copy }: Copy) {
+async function putBack({ app, data, copy, time }: Copy) {
   // Or it makes new containers at its next try.
   await run("systemctl", "stop", serviceOf(specOf(app)));
   await forget(specOf(app));
@@ -625,6 +700,9 @@ async function putBack({ app, data, copy }: Copy) {
   const replaced = join(WORK, "replaced", `${app}-${now()}`);
   fs.mkdirSync(dirname(replaced), { recursive: true });
   move([...(fs.existsSync(data) ? [[data, replaced] satisfies Move] : []), [next, data]]);
+  // An app that failed because its limit was reached could not write in the old version either.
+  if (fs.existsSync(replaced)) await leaveLimit(replaced, specOf(app).uid);
+  console.log(`${app} has its data of ${new Date(time * 1000).toISOString()} again. What it had until now is in ${replaced} for ${KEEP_REPLACED_DAYS} days`);
 }
 
 /** All or nothing: a version of the platform has one version of every app. */
@@ -710,9 +788,13 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
   const isBack = [CURRENT, join(PROFILES, "system")].every((path) => fs.realpathSync(path) === job.system);
   // Before the switch, or the old version would start on the new data. After a power cut in between, the new one can have
   // started on the old data.
-  if (!job.isDataBack || !(isBack || job.wentBack)) for (const copy of job.copies ?? []) await putBack(copy);
+  if (!job.isDataBack || !(isBack || job.wentBack)) {
+    await tryTidyCopies(job);
+    for (const copy of job.copies ?? []) await putBack(copy);
+  }
   // Before the rest, which can fail and be tried again while people use the apps: what they enter then has to stay.
   if (job.copies) write(INFLIGHT, { ...latest(), isDataBack: true });
+  fs.rmSync(HELD, { recursive: true, force: true });
   if (job.wentBack) {
     // The version from before runs already, and a switch that fails doesn't start what putBack stopped.
     await run("systemctl", "start", "--no-block", "multi-user.target");
@@ -765,14 +847,18 @@ async function processUpdate(job: Job, wanted: Update) {
   const more = isDropped ? ". What was changed in apps after that update is undone too: it didn't work with the version from before" : "";
   if (job.wentBack) fs.rmSync(FAILED_START, { force: true });
   const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message + more, log: failure.log } as const);
-  setStatus({ id, version, ...(result ?? { state: "applied" }) });
+  const { copies = [] } = latest();
+  const dataFrom = Object.fromEntries(copies.map(({ app, time }) => [app, time]));
+  setStatus({ id, version, ...(result ? { ...result, ...(copies.length > 0 && { dataFrom }) } : { state: "applied" }) });
+  if (failure) for (const { path } of keptSince(job.commit)) fs.rmSync(path);
+  else if (copies.length > 0) write(`${copiesOf(wanted)}.json`, { commit: job.commit, copies } satisfies Kept);
   if (job.requests.length > 0) write(INFLIGHT, newJob(job.requests));
   else {
     fs.rmSync(INFLIGHT);
     syncDir(dirname(INFLIGHT));
   }
   // Not sooner: until then the undo can start again, and needs them.
-  if (failure) await dropCopies(wanted).catch((error: unknown) => console.log(`the copies from before the update are still there: ${error}`));
+  await tryTidyCopies();
 }
 
 async function tidy(app: App, entry: Entry, hasBeenUndone: boolean) {
@@ -861,10 +947,19 @@ async function clearUnused() {
 
 const isRestoring = async () => !(await run("flock", "-n", "/run/erf-restore.lock", "true")).ok;
 
+if (process.argv[3] === "hold") {
+  hold();
+  process.exit();
+}
 for (;;) {
   // The update first: app changes come from the dashboard, and one that was broken into could keep them coming.
   const inflight = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : null;
-  const job = (await goingBack(inflight)) ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? claim();
+  const back = await goingBack(inflight).catch(async (error: unknown) => {
+    await release();
+    throw error;
+  });
+  if (!(back ?? inflight)?.wentBack) await release();
+  const job = back ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? claim();
   // It waits for a restore, but app changes don't: the restore ends with one.
   if (!job && fs.existsSync(UPDATE)) {
     await sleep(5000);
@@ -878,3 +973,4 @@ for (;;) {
 }
 await downloadMissing();
 await clearUnused();
+await tryTidyCopies();

@@ -8,6 +8,9 @@ import { formatDate, formatTime, formatWhen, sentence, t } from "@/lib/text"
 import type { AvailableUpdate, BoxInfo, Updates as Info } from "../../server/request.ts"
 import { Back, Section, Title } from "./parts.tsx"
 
+/** Seconds, as in dropOldWork in server/backup.ts. */
+const KEPT = 7 * 86_400
+
 type Send = (path: string, body?: Record<string, unknown>, failed?: string) => Promise<boolean>
 
 function Busy({ children }: { children: string }) {
@@ -63,6 +66,7 @@ export function Updates({ updates, box, boxName, send }: { updates: Info; box: B
   }, [canInstall])
 
   const failure = !installing && last?.failure
+  const oldData = Object.entries((failure && failure.dataFrom) || {})
   const state = available ? "" : stateOf(updates, box.platform !== undefined, boxName)
   return (
     <div>
@@ -92,6 +96,12 @@ export function Updates({ updates, box, boxName, send }: { updates: Info; box: B
             <p className="break-words text-muted-foreground">
               {sentence(failure.reason)} {t(failure.reverted ? "updates.back" : "updates.nothing", { box: boxName })} {formatTime(last.time)}.
             </p>
+            {oldData.map(([app, time]) => (
+              <p key={app} className="text-muted-foreground">
+                {t("updates.back.data", { app: box.apps[app]?.name ?? app, when: formatWhen(time), box: boxName, until: formatDate(last.time + KEPT) })}
+              </p>
+            ))}
+            {failure.reverted && <p className="text-muted-foreground">{t(oldData.length > 0 ? "updates.back.others" : "updates.back.same")}</p>}
           </div>
         )}
         {!installing && problem === "newer" && (

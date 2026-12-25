@@ -112,7 +112,7 @@ const newer: Updates = {
     restart: true,
   },
 }
-const undone: Updates = { ...newer, last: { version: "0.4.3", time: ago(1), failure: { reason: "Mealie: the app keeps crashing", reverted: true } } }
+const undone: Updates = { ...newer, last: { version: "0.4.3", time: ago(1), failure: { reason: "Mealie: the app keeps crashing", reverted: true, dataFrom: { mealie: ago(1.2) } } } }
 const failed = { action: "install", code: "download-failed", reason: "couldn't download the app", reverted: true } as const
 
 const night = (daysAgo: number) => Math.floor(new Date().setHours(3, 12, 0, 0) / 1000) - daysAgo * 24 * 3600
@@ -768,7 +768,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       saveUpdates({ installing: { version: null } })
       setTimeout(() => saveUpdates({ installing: { version } }), 1500)
       setTimeout(() => {
-        const last = { version, time: now(), failure: isBad ? { reason: "Mealie: the app keeps crashing", reverted: true } : null }
+        const last = { version, time: now(), failure: isBad ? { reason: "Mealie: the app keeps crashing", reverted: true, dataFrom: { mealie: now() - 8 } } : null }
         if (isBad) saveUpdates({ installing: null, last })
         else saveUpdates({ installing: null, last, available: null }, { platform: { version, updated: now() } })
       }, 8000)
