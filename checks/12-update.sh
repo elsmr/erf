@@ -405,10 +405,10 @@ with_b() {
   cp -r $src/apps/checka /tmp/erf-$1/apps/checkb
   sed -i "s/checka/checkb/; s/9991/9992/g" /tmp/erf-$1/apps/checkb/{app.toml,compose.yml}
 }
-# changing <version> <nix> [health check]: its checka changes its data each time that it starts.
+# changing <version> <nix> [health check] [image]: its checka changes its data each time that it starts.
 changing() {
   local yml=/tmp/erf-$1/apps/checka/compose.yml
-  make $1 older "$2"; with_b $1
+  make $1 ${4:-older} "$2"; with_b $1
   sed -i 's|command: .*|command: ["sh", "-c", "echo changed > /data/x; exec httpd -f -p 9991 -h /etc"]|' $yml
   [ -z "${3:-}" ] || sed -i "s#\"CMD\", \"wget\", .*\]#\"CMD-SHELL\", \"$3\"]#" $yml
   grep -q "echo changed" $yml && grep -qF "${3:-wget}" $yml || fail "$1 is not what it should be"
@@ -436,7 +436,7 @@ EOF
 )$'\n'
   box <<'EOF'
 make old busybox; with_b old; pack old
-changing good ""
+changing good "" "" busybox
 changing bad "" false
 changing noengine 'systemd.user.services.erf-engine.serviceConfig.ExecStart = lib.mkForce "/run/current-system/sw/bin/false";'
 changing badkernel "boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;" "uname -r | grep -qx $(uname -r)"
@@ -459,10 +459,26 @@ has_old_data "checka: the app keeps crashing"; aside
 [ "$(b inspect -f '{{.State.StartedAt}}' checkb-web-1)" = "$started" ] || fail "checkb was restarted"
 ok "an app that changes its data and then fails: back with its data, and the other app is not touched"
 
+note; go bad
+until_true jq -e .undoing /var/lib/erf/inflight.json >/dev/null 2>&1
+# The old version's dashboard doesn't start either, so the undo is tried again while its apps already run.
+broken=/run/systemd/system/erf-dashboard.service.d
+mkdir -p $broken; printf '%s\n' '[Service]' ExecStart= ExecStart=/run/current-system/sw/bin/false > $broken/check.conf
+systemctl daemon-reload; systemctl stop erf-dashboard
+stuck() { jq -e .undoing.isStuck /var/lib/erf/inflight.json >/dev/null 2>&1; }
+back() { [ "$(cat /etc/check-version)" = old ] && [ "$(d checka exec checka-web-1 cat /data/x 2>/dev/null)" = kept ]; }
+until_true back
+d checka exec checka-web-1 sh -c "echo since > /data/since"
+until_true stuck
+rm -r $broken; systemctl daemon-reload
+has_old_data "checka: the app keeps crashing"; aside
+[ "$(d checka exec checka-web-1 cat /data/since)" = since ] || fail "lost what was written after the version from before was back"
+ok "an undo that is tried again while the old version runs: keeps what was written since"
+
 note; go good; ended applied; changed || fail "good did not change the data"
 [ "$(cat /data/.backup/before-update/$id/checka/data/x)" = kept ] || fail "no copy of the data from before the update"
 [ "$(ls /data/.backup/before-update/$id)" = checka ] || fail "copies of $(ls /data/.backup/before-update/$id)"
-ok "one that works: a copy stays, only of the app with another image"
+ok "one that works, with the same image but another command: a copy stays, only of that app"
 go old; ended applied; d checka exec checka-web-1 sh -c "echo kept > /data/x"; runs old
 EOF
 

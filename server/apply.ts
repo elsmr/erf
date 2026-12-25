@@ -32,7 +32,7 @@ import {
   write,
 } from "./lib.ts";
 import { drop, move, type Move, WORK } from "./backup.ts";
-import { type App, clear, download, forget, halt, type Image, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
+import { type App, clear, download, forget, halt, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
   ACTIONS,
@@ -73,7 +73,7 @@ type Job = {
   restarting?: { system: string; boot: string };
   /** The data of apps from just before the switch to `update`. Not here: not complete, and the switch has not begun. */
   copies?: Copy[];
-  /** The apps have those copies as their data again, and the version from before runs. */
+  /** The apps have those copies as their data again. Only counts when the version from before runs: the other one can have changed it since. */
   isDataBack?: boolean;
   /** Why the change is being undone: from then on only that is retried. `isStuck`: undoing it failed too, see api.ts. */
   undoing?: { reason: string; log: string; isStuck: boolean };
@@ -578,7 +578,8 @@ async function checkAll(apps: string[], failureOf: (app: string) => Promise<Fail
   if (index >= 0) throw new Failed(`${apps[index]}: ${failures[index]!.message}`, failures[index]!.log);
 }
 
-const imagesOf = (app: App) => (refusal(app) ? [] : readJson<Image[]>(join(app.compose, "images.json")));
+/** What it runs, and how: settings can make an app change its data too. */
+const partsOf = (app: App) => (refusal(app) ? null : fs.readFileSync(join(app.compose, "compose.json"), "utf8"));
 const copiesOf = ({ id }: Update) => join(WORK, "before-update", id);
 
 async function dropCopies(update: Update) {
@@ -599,7 +600,8 @@ async function snapshot(from: string, to: string, ...options: string[]) {
 async function copyData(job: Job, wanted: Update, next: Conf) {
   if (job.copies) return;
   await dropCopies(wanted);
-  const isOther = (app: string) => Object.hasOwn(next.apps, app) && !isDeepStrictEqual(imagesOf(specOf(app)), imagesOf(specOf(app, next)));
+  // Not those that the new version refuses: they don't run there.
+  const isOther = (app: string) => accepted([app], next).length > 0 && partsOf(specOf(app)) !== partsOf(specOf(app, next));
   const apps = Object.keys(CONF.apps).filter((app) => isOther(app) && fs.existsSync(specOf(app).dataDir));
   if (apps.length === 0) return;
   const copies = apps.map((app): Copy => ({ app, data: specOf(app).dataDir, copy: join(copiesOf(wanted), app) }));
@@ -709,10 +711,14 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
   // Before the switch, or the old version would start on the new data. After a power cut in between, the new one can have
   // started on the old data.
   if (!job.isDataBack || !(isBack || job.wentBack)) for (const copy of job.copies ?? []) await putBack(copy);
-  if (job.wentBack) await catchUp(job);
-  else if (!isBack || (await platformProblem())) await switchBack(job);
+  // Before the rest, which can fail and be tried again while people use the apps: what they enter then has to stay.
   if (job.copies) write(INFLIGHT, { ...latest(), isDataBack: true });
-  if (job.wentBack) return;
+  if (job.wentBack) {
+    // The version from before runs already, and a switch that fails doesn't start what putBack stopped.
+    await run("systemctl", "start", "--no-block", "multi-user.target");
+    return catchUp(job);
+  }
+  if (!isBack || (await platformProblem())) await switchBack(job);
   // Without a switch, nothing else starts what copyData or putBack stopped.
   await run("systemctl", "start", "--no-block", "multi-user.target");
   // After a restart CONF is that of the version that is being undone.
