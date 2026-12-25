@@ -106,6 +106,14 @@ const plain = (text: string) => text.replace(/[^\P{C}\n]/gu, "?");
 
 const git = (dir: string, ...args: string[]) => must("git", ["-C", dir, ...args]);
 
+/** For pull, and first in what changes something before it pulls. Since 2.45 merge-tree takes trees that are no commits. */
+function needGit() {
+  const version = must("git", ["version"]);
+  if (version.localeCompare("git version 2.45", "en", { numeric: true }) >= 0) return;
+  stop(`erf needs git 2.45 or newer, and found ${version}. It takes the one in /usr/bin first, so on a Mac one from Homebrew does not help:
+update Apple's Command Line Tools in System Settings, General, Software Update, or Xcode if xcode-select -p names that. Nothing was changed`);
+}
+
 /** Without what macOS would add to it. `./`: a box can name a file like one of tar's options. */
 function tar(dir: string, files: string[]) {
   const env = { ...ENV, COPYFILE_DISABLE: "1" };
@@ -633,6 +641,7 @@ const sourcesIn = (dir: string): string[] => {
  * always the box's.
  */
 function pull(box: string, target: Target, message = "from the box") {
+  needGit();
   const dir = dirOf(box);
   const path = `boxes/${box}`;
   if (git(FLEET, "status", "--porcelain", "--", dir)) stop(`commit your changes to ${path} in the fleet repo first`);
@@ -709,6 +718,7 @@ const asPulled = (dir: string) => `[ ! -e /var/lib/erf/inflight.json ] || { echo
     git -C /etc/nixos diff --quiet HEAD || { echo "someone changed files in the box's /etc/nixos without committing them" >&2; exit 1; }`;
 
 async function deploy(box: string, target: Target, direct: boolean, version?: string) {
+  needGit();
   const dir = dirOf(box);
   const undecided = filesOf(dir).filter((file) => /^<{7} /m.test(fs.readFileSync(join(dir, file), "utf8")));
   if (undecided.length > 0) stop(`${plain(undecided.join(", "))} still has both versions in it; choose first`);
@@ -881,6 +891,7 @@ const FORGET_WIFI = `trap 'systemctl reboot' EXIT
   rm ${HANDOVER}; sync`;
 
 async function handover(box: string, target: Target, direct: boolean) {
+  needGit();
   const dir = dirOf(box);
   const look = onBox(box, target, `! systemctl is-active -q handover || { echo "it is still erasing, and restarts after that" >&2; exit 1; }
     cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *) 2>/dev/null | tr '\\t' ' ' || true`);
@@ -1008,6 +1019,7 @@ What it has now is kept on the box for a week, in /data/.backup/replaced.`,
 }
 
 async function restoreConfig(box: string, target: Target, direct: boolean, { from = "", backup = "" }: Which) {
+  needGit();
   const file = codeFile(box);
   const typed = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ask("The recovery code, from the recovery sheet:");
   const letters = typed.toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1");

@@ -45,7 +45,7 @@ lock() { printf '{"nodes":{"erf":{"locked":{%s,"rev":"%s"}},"root":{}}}\n' "${2:
 released() { printf '{"nodes":{"erf":{"locked":{"lastModified":1,"narHash":"sha256-x","type":"tarball","url":"%s"%s}%s},"root":{}}}\n' "$1" "${2:-}" "${3:-}"; }
 # Makes a box and a fleet that are in step.
 fresh() {
-  rm -rf "$work/box" "$work/fleet" "$HOME/ran" "$HOME/build-fails"
+  rm -rf "$work/box" "$work/fleet" "$HOME/ran" "$HOME/build-fails" "$work/bin/git"
   export BOX=$work/box ERF_FLEET=$work/fleet
   mkdir -p "$BOX/etc/nixos" "$BOX/var/lib/erf" "$ERF_FLEET/boxes"
   git init -q "$BOX/etc/nixos"
@@ -298,6 +298,21 @@ t_another_history_stops() {
   rm -rf "$BOX/etc/nixos/.git"; git init -q "$BOX/etc/nixos"; box_commit "installed again"
   ! erf pull || no "went on from another box's repo"
   [ -z "$(in_fleet status --short)" ] || no "changed the fleet"
+}
+t_a_git_that_is_too_old_stops_first() {
+  is() { printf '#!/bin/bash\n[ "$1" != version ] || exec echo "git version %s"\nexec /usr/bin/git "$@"\n' "$1" > "$work/bin/git"; chmod +x "$work/bin/git"; }
+  echo x > "$BOX/etc/nixos/x"; box_commit; echo mine > "$dir/new.nix"
+  local before; before=$(in_fleet rev-parse HEAD; in_fleet status --short)
+  for version in 1.99.0 2.39.5 "2.44.9 (Apple Git-1)"; do
+    is "$version"
+    for command in pull deploy handover "backup restore --config"; do
+      ! bun "$cli" $command b --target box < /dev/null > "$work/out" 2>&1 || no "$command goes on with $version"
+      grep -q "needs git 2.45" "$work/out" || no "$command does not say which git it needs, with $version"
+    done
+    [ "$(in_fleet rev-parse HEAD; in_fleet status --short)" = "$before" ] || no "$version changed the fleet"
+  done
+  in_fleet add -A; in_fleet commit -qm mine
+  for version in 2.45.0 "2.50.1 (Apple Git-155)" 2.100.0 3.0.0; do is "$version"; erf pull || no "refuses $version"; done
 }
 t_secrets_are_refused() {
   echo "a secret of this computer" > "$HOME/secrets/token"; cp "$HOME/secrets/token" "$BOX/etc/nixos/oops"; box_commit
