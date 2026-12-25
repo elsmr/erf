@@ -82,3 +82,16 @@ jobs:
           . checks/target.sh
           on_box bash -c 'systemctl --failed --no-pager; df -h / /data; free -m; journalctl -b -p warning --no-pager | tail -n 60; journalctl -u erf-apply -o cat --no-pager | tail -n 60' ||
             sudo journalctl -u erf-test-ci -o cat --no-pager | tail -n 150
+      - name: What the apps and backups say
+        if: failure()
+        run: |
+          . checks/target.sh
+          on_box bash -c "$realm_lib"'
+            for app in $(jq -r ".apps | keys[]" /etc/nixos/state.json); do
+              echo "== $app"; d $app ps --all --no-trunc
+              # Not all of inspect: the environment has the secrets.
+              d $app ps --all --quiet | while read -r id; do d $app inspect -f "{{.Name}} {{json .State}}" $id </dev/null; done
+              journalctl -u erf-app-$app -n 100 --no-pager
+            done
+            echo "== what is in the apps"; journalctl --namespace=erf-apps -n 100 --no-pager
+            echo "== backups and restores"; journalctl -u "erf-backup*" -u "erf-restore*" -n 100 --no-pager' || true
