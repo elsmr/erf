@@ -36,13 +36,14 @@ import {
   type SeenDevice,
   type Session,
   type Updates,
+  type ErrorBody,
   type WifiInfo,
 } from "../../server/request.ts"
 import { themeCss } from "../../server/look.ts"
 import { connections, destinations, live, log, metrics } from "./history.ts"
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const now = () => Math.floor(Date.now() / 1000)
@@ -327,6 +328,8 @@ const SCENARIOS: Record<string, Scenario> = {
   // Without a VPN or a tunnel: apps only answer at home.
   homeonly: { ...fine, exposures: ["lan"] },
   nowifi: { ...fine, wifi: null },
+  wifisetup: { ...fine, wifiFails: { status: 409, error: "someone is connecting the box with a phone right now", code: "wifi-setup-open" } },
+  wifisilent: { ...fine, wifiFails: { status: 503, error: "the Wi-Fi does not answer", code: "wifi-no-answer" } },
   unsafe: { ...fine, backups: noBackups },
   down: { ...fine, isDown: true },
   // Nobody uses it yet: the claim code is 7K3M-9QTX.
@@ -720,15 +723,22 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     }
     save({ people, ...(action === "remove" && { devices: state.devices.filter(({ person }) => person !== id) }) })
   }
-  if (resource === "wifi" && state.wifi) {
+  if (resource === "wifi") {
+    if (state.wifiFails) return json(state.wifiFails, state.wifiFails.status)
+    if (!state.wifi) return json({ error: "this box has no Wi-Fi", code: "wifi-no-card" }, 404)
     const { networks, connected, cable } = state.wifi
     const target = String(body.name)
     if (id === "forget") {
-      if (target === connected && !cable && !body.evenIfConnected) return json({ error: "the box is connected through this network" }, 409)
+      if (target === connected && !cable && !body.evenIfConnected) return json({ error: "the box is connected through this network", code: "wifi-in-use" }, 409)
+      if (!networks.some((one) => one.known && one.name === target)) return json({ error: "the box does not know that network", code: "wifi-unknown" }, 404)
       const rest = networks.flatMap((one) => (one.name !== target ? [one] : one.signal === null ? [] : [{ ...one, known: false, refused: false }]))
       save({ wifi: { ...state.wifi, networks: rest } })
     }
     if (id === "add") {
+      if (new TextEncoder().encode(target).length > 32) return json({ error: "that is not a Wi-Fi network's name", code: "wifi-name-invalid" }, 400)
+      if (body.password === null && !networks.some((one) => one.name === target && one.signal !== null && !one.secured)) {
+        return json({ error: "that network needs its password", code: "wifi-password-missing" }, 400)
+      }
       if (typeof body.password === "string" && !/^[\x20-\x7e]{8,63}$/.test(body.password)) {
         return json({ error: "a Wi-Fi password has 8 to 63 letters, digits and signs", code: "wifi-password-invalid" }, 400)
       }

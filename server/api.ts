@@ -534,7 +534,7 @@ type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<s
 async function wifi(path: string, body?: Record<string, unknown>) {
   const init = { unix: WIFI_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
   const response = await fetch(`http://localhost/${path}`, init as RequestInit).catch(() => null);
-  return response ? json(await response.json(), response.status) : json({ error: "the Wi-Fi does not answer" }, 503);
+  return response ? json(await response.json(), response.status) : json({ error: "the Wi-Fi does not answer", code: "wifi-no-answer" }, 503);
 }
 
 /**

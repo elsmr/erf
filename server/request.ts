@@ -429,8 +429,17 @@ export type ErrorCode =
   | "password-short"
   | "too-many-changes"
   | "wait"
+  /** The box is on it, without a cable: `evenIfConnected` forgets it all the same. */
+  | "wifi-in-use"
   | "wifi-name-invalid"
+  | "wifi-no-answer"
+  | "wifi-no-card"
   | "wifi-password-invalid"
+  /** The box sees no open network with that name. */
+  | "wifi-password-missing"
+  /** Its own network is open, for connecting it with a phone. */
+  | "wifi-setup-open"
+  | "wifi-unknown"
   | "wrong-password";
 
 /**

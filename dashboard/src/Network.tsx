@@ -140,21 +140,35 @@ export function AddWifi({ boxName, wanted }: { boxName: string; wanted?: string 
   const [password, setPassword] = useState("")
   const [isSending, setIsSending] = useState(false)
   const [problem, setProblem] = useState<string>()
+  const [renewed, setRenewed] = useState<string>()
 
   const near = (wifi?.networks ?? []).filter(({ name, known, signal }) => name === wanted || (!known && signal !== null))
   const network = near.find(({ name }) => name === chosen)
   const name = chosen === OTHER ? other.trim() : (chosen ?? "")
   // An unknown one may be open too: then its password stays empty.
   const needsPassword = network?.secured ?? false
+  const isNewPassword = password !== "" && (wifi?.networks.some((one) => one.known && one.name === name) ?? false)
   const submit = () => {
     setIsSending(true)
     setProblem(undefined)
     post("wifi/add", { name, password: password || null })
-      .then(() => go(links.network))
+      .then(() => (isNewPassword ? setRenewed(name) : go(links.network)))
       .catch((cause: Error) => setProblem(cause.message))
       .finally(() => setIsSending(false))
   }
 
+  if (renewed !== undefined) {
+    return (
+      <div className="space-y-4" role="status">
+        <Title>{t("newPassword.title")}</Title>
+        <p>{t("newPassword.text", { box: boxName, network: renewed })}</p>
+        <p>{t("newPassword.wrong", { box: boxName })}</p>
+        <Button asChild>
+          <a href={links.network}>{t("newPassword.back")}</a>
+        </Button>
+      </div>
+    )
+  }
   return (
     <div>
       <Back href={links.network}>{t("network.title")}</Back>

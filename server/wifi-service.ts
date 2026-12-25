@@ -67,9 +67,9 @@ async function answer(request: Request): Promise<Response> {
   const asked = await request.json().catch(() => undefined);
   if (asked === undefined) return Response.json({ error: "not JSON" }, { status: 400 });
   const result: WifiAnswer = await inTurn(async () =>
-    fs.existsSync(NOTE) ? { status: 409, error: "someone is connecting the box with a phone right now" } : change(asked),
+    fs.existsSync(NOTE) ? { status: 409, error: "someone is connecting the box with a phone right now", code: "wifi-setup-open" } : change(asked),
   );
-  return Response.json("error" in result ? { error: result.error } : {}, { status: result.status });
+  return Response.json("error" in result ? { error: result.error, code: result.code } : {}, { status: result.status });
 }
 
 // --- the page for a phone ---
@@ -242,7 +242,7 @@ fs.rmSync(NOTE, { force: true });
 fs.rmSync(WIFI_SOCKET, { force: true });
 Bun.serve({ unix: WIFI_SOCKET, fetch: (request) => answer(request).catch((error: unknown) => {
   console.error(error);
-  return Response.json({ error: "the Wi-Fi did not answer" }, { status: 500 });
+  return Response.json({ error: "the Wi-Fi did not answer", code: "wifi-no-answer" }, { status: 500 });
 }) });
 // The dashboard's group may use it.
 await exec("chown", ["root:erf", WIFI_SOCKET]);

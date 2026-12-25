@@ -5,9 +5,9 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { networkInterfaces } from "node:os";
 import { exec } from "./lib.ts";
-import type { WifiInfo, WifiNetwork } from "./request.ts";
+import type { ErrorCode, WifiInfo, WifiNetwork } from "./request.ts";
 
-export type WifiAnswer = { status: number } & ({ error: string } | { ids: string[] });
+export type WifiAnswer = { status: number } & ({ error: string; code: ErrorCode } | { ids: string[] });
 
 const RUN = "/run/wpa_supplicant";
 const isWireless = (name: string) => fs.existsSync(`/sys/class/net/${name}/wireless`);
@@ -161,21 +161,21 @@ export async function wifiInfo(): Promise<WifiInfo | null> {
   };
 }
 
-const NO_CARD = { status: 404, error: "this box has no Wi-Fi" };
+const NO_CARD: WifiAnswer = { status: 404, error: "this box has no Wi-Fi", code: "wifi-no-card" };
 
 /** Adds a network, or gives one a new password. The box stays where it is, and moves when that network goes away. */
 export async function addNetwork(body: unknown): Promise<WifiAnswer> {
   const { name: network, password } = (body ?? {}) as Record<string, unknown>;
   const bytes = typeof network === "string" ? Buffer.from(network) : Buffer.alloc(0);
-  if (bytes.length === 0 || bytes.length > 32) return { status: 400, error: "that is not a Wi-Fi network's name" };
+  if (bytes.length === 0 || bytes.length > 32) return { status: 400, error: "that is not a Wi-Fi network's name", code: "wifi-name-invalid" };
   if (password !== null && (typeof password !== "string" || !/^[\x20-\x7e]{8,63}$/.test(password))) {
-    return { status: 400, error: "a Wi-Fi password has 8 to 63 letters, digits and signs" };
+    return { status: 400, error: "a Wi-Fi password has 8 to 63 letters, digits and signs", code: "wifi-password-invalid" };
   }
   const name = card();
   if (!name) return NO_CARD;
   // Or the box would connect to anyone's open network with that name.
   if (password === null && !(await wifiInfo())?.networks.some((other) => other.name === network && other.signal !== null && !other.secured)) {
-    return { status: 400, error: `${network} needs its password` };
+    return { status: 400, error: "that network needs its password", code: "wifi-password-missing" };
   }
   const old = await byAge(name, (await savedOn(name)).filter((other) => other.name === network));
   // As two entries: WPA3 where both sides can, and for the rest one that older cards do not choke on.
@@ -214,10 +214,10 @@ export async function forgetNetwork(body: unknown): Promise<WifiAnswer> {
   const name = card();
   if (!name) return NO_CARD;
   const saved = (await savedOn(name)).filter((other) => other.name === network);
-  if (typeof network !== "string" || saved.length === 0) return { status: 404, error: "the box does not know that network" };
+  if (typeof network !== "string" || saved.length === 0) return { status: 404, error: "the box does not know that network", code: "wifi-unknown" };
   const info = await wifiInfo();
   if (info?.connected === network && !info.cable && evenIfConnected !== true) {
-    return { status: 409, error: "the box is connected through this network; without it nobody can reach it" };
+    return { status: 409, error: "the box is connected through this network; without it nobody can reach it", code: "wifi-in-use" };
   }
   for (const { id } of saved) await wpa(name, "remove_network", id);
   await wpa(name, "save_config");

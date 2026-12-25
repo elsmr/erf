@@ -154,11 +154,13 @@ chmod 755 /run/erf-check-14-ask
 mapfile -t confined < <(systemctl show erf-dashboard -p ProtectSystem -p ReadWritePaths -p NoNewPrivileges -p PrivateDevices -p PrivateTmp -p RestrictNamespaces | sed 's/^/--property=/')
 dashboard() { systemd-run -q --collect --pipe --wait --uid=erf --gid=erf "${confined[@]}" /run/erf-check-14-ask "$@"; }
 wrong() { jq -r '.error // "none"'; }
+code() { jq -r '.code // "none"'; }
 ! setpriv --reuid erf --regid erf --init-groups wpa_cli -p /run/wpa_supplicant/control -s /tmp -i wlan0 status >/dev/null 2>&1 || fail "the dashboard's user gets at wpa_supplicant itself"
 ! setpriv --reuid 35700 --regid 35700 --clear-groups /run/erf-check-14-ask info >/dev/null 2>&1 || fail "an app's user can change the Wi-Fi"
 api() { curl -s --unix-socket /run/erf-dashboard/admin.sock "$@"; }
 [ "$(api localhost/api/wifi | jq -r .connected)" = "Our home" ] || fail "the API does not pass it on: $(api localhost/api/wifi)"
 [ "$(api -o /dev/null -w '%{http_code}' -d '{"name":"nope"}' localhost/api/wifi/forget)" = 404 ] || fail "the API does not pass on a refusal"
+[ "$(api -d '{"name":"nope"}' localhost/api/wifi/forget | code)" = wifi-unknown ] || fail "the API does not say why it refuses"
 [ "$(curl -s -o /dev/null -w '%{http_code}' localhost/api/wifi)" = 401 ] || fail "anyone can see the Wi-Fi without signing in"
 info=$(dashboard info)
 [ "$(jq -c '[.cable, .connected, (.networks[] | select(.name == "Our home") | .known, .secured, .refused, .signal > 0)]' <<<"$info")" = '[true,"Our home",true,true,false,true]' ] || fail "wrong picture: $info"
@@ -167,7 +169,7 @@ for _ in $(seq 20); do info=$(dashboard info); [ "$(jq -c '.networks[] | select(
 [ "$(dashboard forget '{"name":"Näch=ste"}' | wrong)" = none ] || fail "cannot forget a network"
 [ "$(dashboard forget '{"name":"nope"}' | wrong)" = "the box does not know that network" ] || fail "forgets what it does not know"
 [[ "$(dashboard add '{"name":"x","password":"short"}' | wrong)" == *"8 to 63"* ]] || fail "takes an impossible password"
-[ "$(dashboard add '{"name":"Our home","password":null}' | wrong)" = "Our home needs its password" ] || fail "would connect to anyone's open network with this name"
+[ "$(dashboard add '{"name":"Our home","password":null}' | wrong)" = "that network needs its password" ] || fail "would connect to anyone's open network with this name"
 [ "$(dashboard add '{"name":"x","password":hunter2secret}' | wrong)" = "not JSON" ] || fail "takes what is not JSON"
 ! journalctl -u erf-wifi --no-pager | grep -q hunter2secret || fail "a password is in the journal"
 systemctl restart wpa_supplicant; address=; joined "Our home"
