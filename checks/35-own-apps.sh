@@ -77,7 +77,8 @@ own checkrival $'uid = 50002\nname = "Rival"' 3001; platform "the rival on its o
 own checkown $'uid = 50001\nname = "Own"\ncolor = "red"' 3000; git add -A; git commit -qm "box: a mistake"
 [ "$(change checkrival '"enabled": true')" = applied ] && curl -sf -o /dev/null localhost:3001/hostname || fail "another app does not install"
 ! curl -sf -o /dev/null localhost:3000/hostname || fail "it runs with a mistake in its file"
-echo > /var/lib/erf-src/check-35; before=$(lock); touch /var/lib/erf/update; while [ -e /var/lib/erf/update ]; do sleep 0.2; done; settled
+echo > /var/lib/erf-src/check-35; before=$(lock)
+ask_update check "$(sed -n 's/.*erf.url = "\(.*\)".*/\1/p' flake.nix)" "$(nix hash path /var/lib/erf-src)"; while [ -e /var/lib/erf/update ]; do sleep 0.2; done; settled
 [ "$(jq -r .state "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)")" = applied ] && [ "$(lock)" != "$before" ] || fail "the box does not update"
 settled; [ "$(refusal)" = "checkown can't run: there is a mistake in its app.toml, or it is made for another version" ] || fail "reason: $(refusal)"
 [ "$(app checkown '[.name, .enabled, .healthy, .failure.reason]')" = "$(jq -nc --arg reason "$(refusal)" '["Own", true, false, $reason]')" ] || fail "the dashboard says: $(app checkown .)"
