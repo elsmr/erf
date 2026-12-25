@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Tells the test box to go to one version of erf, through erf-apply: good ones, a file with another hash, versions that
-# break the dashboard or an app, power cuts on the way, and versions with another kernel, for which the box restarts. The
-# versions are made on the box, from its own copy of erf.
+# break the dashboard or an app, power cuts on the way, and versions with another kernel, for which the box restarts. Then
+# starts the system from before an update. The versions are made on the box, from its own copy of erf.
 # list is `erf update`, with 12-github.mts instead of GitHub; not on Lima, whose flake.nix no release has.
 #
-#   checks/12-update.sh [section...]    sections: versions list cuts restart
+#   checks/12-update.sh [section...]    sections: versions list cuts restart menu
 #
 # Cuts the box's power.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
-sections=${*:-versions list cuts restart}
+sections=${*:-versions list cuts restart menu}
 
 lib="set -Eeuo pipefail; $realm_lib"'
 trap "echo \"FAIL: line \$LINENO: \$BASH_COMMAND\"" ERR
@@ -95,7 +95,7 @@ EOF
   on_box bash -c 'cmp -s /run/booted-system/kernel /run/current-system/kernel' || reboot_box
   box <<'EOF'
 for dir in /data/{apps,realms}/checka; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
-rm -rf $made /tmp/erf-* /var/lib/erf/seen-serial
+rm -rf $made /tmp/erf-* /var/lib/erf/seen-serial /nix/var/nix/profiles/system-profiles
 nix-env -p /nix/var/nix/profiles/system --delete-generations +3
 /run/current-system/bin/switch-to-configuration boot >/dev/null 2>&1
 nix-collect-garbage 2>&1 | tail -n 1
@@ -474,5 +474,60 @@ go one
 EOF
     finished
   done
+fi
+
+if wants menu; then
+  lib+=$(cat <<'EOF'
+
+# way_back <system>: the menu has that one from before an update, once, and /boot no kernels that no entry needs.
+way_back() {
+  local entries; entries=$(grep -l "^title .*\[before-update\]" /boot/loader/entries/*.conf) || fail "the menu has no system from before the update"
+  [ "$(cat $entries | grep -o "init=[^ ]*")" = "init=$1/init" ] || fail "the menu has another system from before the update"
+  [ "$(cd /boot; ls -d EFI/nixos/*.efi)" = "$(sed -nE 's#^(linux|initrd) /##p' /boot/loader/entries/*.conf | sort -u)" ] || fail "/boot has other kernels than the menu"
+}
+change_apps() {
+  for _ in $(seq $1); do
+    rm -f /var/lib/erf/apply/checkmenu.json
+    runuser -u erf -- sh -c "echo '{\"app\":\"backup:checkmenu\",\"place\":{\"disk\":\"none-$(date +%s)\"}}' > /run/erf/requests/checkmenu.json"
+    until_true grep -qs '"applied"' /var/lib/erf/apply/checkmenu.json; settled
+  done
+}
+EOF
+)$'\n'
+  box <<'EOF'
+make menu older 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;'; pack menu
+[ "$(cat /etc/check-version)" = one ] || { go one; ended applied; }
+runs one; uname -r > /root/check-kernel; restarted; system > /root/check-before
+go menu
+EOF
+  finished
+  box <<'EOF'
+ended applied; runs menu; on_kernel new 1
+go noapp; ended reverted "checka: the app keeps crashing"; runs menu
+# One more than the menu has of the others.
+change_apps 11
+before=$(cat /root/check-before)
+way_back $before
+ok "after an update, one that was undone and more changes to apps than the menu keeps: it has the system from before the update"
+bootctl set-oneshot "$(basename "$(grep -l "init=$before/" /boot/loader/entries/*.conf)")"
+EOF
+  reboot_box
+  box <<'EOF'
+[ "$(system)" = "$(cat /root/check-before)" ] || fail "started another system"
+[ "$(cat /etc/check-version)" = one ] || fail "runs $(cat /etc/check-version), not one"
+on_kernel old 1
+until_true answers
+curl -sf -o /dev/null --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps || fail "no dashboard"
+ok "and that starts"
+# As the clean-up does after a month.
+nix-env -p /nix/var/nix/profiles/system --delete-generations old
+go noapp; ended reverted "checka: the app keeps crashing"
+[ "$(system)" = "$(cat /root/check-before)" ] || fail "the undo went to another system"
+ok "from there, an update that is undone goes back to it"
+go one; ended applied; runs one; before=$(system)
+go two; ended applied; runs two
+change_apps 1; way_back $before
+ok "after other updates: the system from before the last one, and no longer the first"
+EOF
 fi
 echo PASS

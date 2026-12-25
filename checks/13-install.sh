@@ -358,6 +358,8 @@ echo \$mark > /var/lib/dhcpcd/wlan0-\$mark.lease
 for home in /root /home/admin; do echo "ssh \$mark" >> \$home/.bash_history; done
 echo \$mark | tee /tmp/\$mark /var/tmp/\$mark /data/apps/jackett/config/\$mark /data/realms/jackett/\$mark > /dev/null
 echo \$mark | systemd-cat
+mkdir -p /nix/var/nix/profiles/system-profiles
+nix-env -p /nix/var/nix/profiles/system-profiles/before-update --set \$(realpath /run/current-system)
 systemd-run -q --wait -p LogNamespace=erf-names echo \$mark
 btrfs -q subvolume create /data/apps/jackett/config/own
 mkdir -p /data/.backup/replaced
@@ -420,6 +422,7 @@ found=$(left)
 [ "$(root git -C /etc/nixos rev-list --all --count)" = 1 ] || fail "handover kept the history"
 [ "$(root cat /etc/erf/backup.json | jq -c .places)" = '{}' ] || fail "handover kept the backup place"
 [ "$(root bash -c "'ls -d /nix/var/nix/profiles/system-*-link | wc -l'")" = 1 ] || fail "handover kept older systems"
+! root test -e /nix/var/nix/profiles/system-profiles || fail "handover kept the system from before an update"
 ! root test -e /var/lib/erf/handover || fail "handover did not finish"
 root cat /var/lib/erf/secrets/apps/jackett.env | grep -q ^CHECK= || fail "jackett has no new password"
 root test -e /data/apps/jackett/config/Jackett || fail "jackett did not start over"

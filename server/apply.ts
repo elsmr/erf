@@ -76,6 +76,10 @@ const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
 const BOOTED = "/run/booted-system";
 const PROFILES = "/nix/var/nix/profiles";
+/** Has its own line in the start menu, which NixOS makes at each switch, next to the last ten systems. */
+const BEFORE_UPDATE = join(PROFILES, "system-profiles/before-update");
+/** What a power cut can leave when it comes while NixOS writes the menu, or Nix cleans up. With either, NixOS never writes it again. */
+const LEFTOVERS = ["/boot/loader/loader.tmp", `${BEFORE_UPDATE}.lock`];
 const EGRESS = "erf-egress.service";
 
 const PLATFORM_TIMEOUT = 90;
@@ -123,7 +127,7 @@ const setStatus = (status: Omit<ApplyStatus, "time">) =>
 /** What runs now, unless that is a deploy still being tried out: going back to it would make it permanent. */
 function keptSystem() {
   const links = fs.readdirSync(PROFILES).filter((name) => /^system-\d+-link$/.test(name));
-  const generations = links.map((name) => fs.readlinkSync(join(PROFILES, name)));
+  const generations = [...links.map((name) => join(PROFILES, name)), BEFORE_UPDATE].filter((path) => fs.existsSync(path)).map((path) => fs.realpathSync(path));
   const current = fs.realpathSync(CURRENT);
   return generations.includes(current)
     ? current
@@ -268,6 +272,7 @@ async function platformProblem() {
 }
 
 async function switchTo(system: string) {
+  for (const path of LEFTOVERS) fs.rmSync(path, { force: true });
   const profile = await run("nix-env", "-p", "/nix/var/nix/profiles/system", "--set", system);
   if (!profile.ok) throw stepFailed(TROUBLE, profile.log);
   // Its own unit, logging to the journal instead of a pipe to us: it must finish even if this process dies.
@@ -283,6 +288,17 @@ async function switchTo(system: string) {
   if (fs.realpathSync(CURRENT) !== system) throw stepFailed(TROUBLE, log);
   const problem = await wait(platformProblem, PLATFORM_TIMEOUT);
   if (problem) throw stepFailed(problem, log);
+}
+
+/** The menu has this line from the next switch on. Until then the system is one of the last ten. */
+async function keepBeforeUpdate(system: string) {
+  fs.mkdirSync(dirname(BEFORE_UPDATE), { recursive: true });
+  // Without the second, the menu has ten of these as well.
+  for (const args of [["--set", system], ["--delete-generations", "old"]]) {
+    const { ok, log } = await run("nix-env", "-p", BEFORE_UPDATE, ...args);
+    // Not worth undoing an update that works.
+    if (!ok) return console.log(`the start menu does not keep the system from before the update: ${log}`);
+  }
 }
 
 const serviceOf = ({ target }: App) => target.replace(/target$/, "service");
@@ -514,6 +530,8 @@ async function processUpdate(job: Job, wanted: Update) {
   // Only once for the same system: when the box starts another one, trying again would go on for ever.
   if (hasChanged && needsRestart() && restarting?.system !== fs.realpathSync(CURRENT)) return restart({ ...job, ...(why && { undoing: why }) });
   if (!failure) {
+    // Not sooner: when this update is undone, the way back is still the system from before the last one.
+    if (hasChanged) await keepBeforeUpdate(job.system);
     // Not before the restart: undoing the update takes the images of before.
     const conf = runningConf();
     for (const app of accepted(healthy, conf)) await prune(specOf(app, conf));

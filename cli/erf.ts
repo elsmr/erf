@@ -870,6 +870,8 @@ const erase = (kept: string[]) => `cd /var/lib/erf; system=$(realpath new-system
   # First what starts after a power cut: the old system would make backups in the old place, with a new recovery code.
   mv --exchange -T new-repo /etc/nixos
   nix-env -p ${PROFILE} --set "$system"; nix-env -p ${PROFILE} --delete-generations old
+  # The system from before the last update, which has a line of its own in the start menu.
+  rm -rf ${PROFILE}-profiles
   "$system/bin/switch-to-configuration" boot; sync
   # 256: a subvolume. Snapshots are read-only, so nothing else removes them.
   find /data -mindepth 1 -type d -inum 256 -prune -exec btrfs -q subvolume delete --recursive {} +
