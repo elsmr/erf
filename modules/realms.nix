@@ -75,10 +75,10 @@ let
       rm -rf "$HOME/docker/containerd/daemon/io.containerd.content.v1.content/ingest"
       # Docker saves a network, and a port in use, in more than one step. Cut off in between it keeps the port taken for
       # nobody, or never starts again: "networks have same bridge name". Compose makes the networks again, see erf-up.
-      [[ $last = *stopped ]] || { touch "$HOME/recreate"; rm -f "$HOME/docker/network/files/local-kv.db"; }
+      [[ $last = *stopped ]] || { touch "$HOME/recreate" && rm -f "$HOME/docker/network/files/local-kv.db"; }
     fi
-    echo "$boot" > "$HOME/boot"
-    sync "$HOME/boot"
+    # Not each time: on a full disk that leaves it empty, which looks like another cut.
+    [[ $last = "$boot" ]] || { echo "$boot" > "$HOME/boot"; sync "$HOME/boot"; }
     # Not bin/dockerd, which puts its own containerd first.
     export PATH=${containerd}/bin:$PATH
     exec ${pkgs.util-linux}/bin/setpriv --regid 65535 --keep-groups ${pkgs.docker.moby}/libexec/docker/dockerd "$@"
@@ -187,12 +187,15 @@ let
           files+=(-f ${app.compose}/devices.json)
         fi
       ''}
-      # Containers from before erf-dockerd dropped the networks keep looking for those.
-      again=()
-      [ ! -e ${app.realmDir}/recreate ] || again=(--force-recreate)
-      ${lib.getExe pkgs.docker-compose} --project-directory ${app.dataDir} "''${files[@]}" up -d "''${again[@]}" \
+      compose=(${lib.getExe pkgs.docker-compose} --project-directory ${app.dataDir} "''${files[@]}")
+      # Containers from before erf-dockerd dropped the networks keep looking for those. Apart from starting them: a database
+      # that needs longer than the wait to repair itself after a cut would be made anew, and begin again, at each try.
+      if [ -e ${app.realmDir}/recreate ]; then
+        "''${compose[@]}" create --force-recreate --remove-orphans --no-build --pull never
+        rm -f ${app.realmDir}/recreate
+      fi
+      exec "''${compose[@]}" up -d \
         --wait --wait-timeout ${toString app.startTimeout} --remove-orphans --no-build --pull never
-      rm -f ${app.realmDir}/recreate
     '';
 in
 {

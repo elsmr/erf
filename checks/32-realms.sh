@@ -130,6 +130,19 @@ services:
     environment: { PUID: 0, PGID: 0 }
     ports: ["9994:9117"]
 YML
+# When told to, it needs longer than the 60 seconds that it gets.
+app checkslow 9997 "" <<YML
+name: checkslow
+services:
+  web:
+    image: $(image busybox)
+    restart: unless-stopped
+    command: ["sh", "-c", "[ ! -e /data/slow ] || sleep 80; exec httpd -f -p 9997 -h /etc"]
+    stop_grace_period: 1s
+    ports: ["9997:9997"]
+    volumes: ["./data:/data"]
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "9997"], interval: 2s, start_period: 10m }
+YML
 app checklink 9995 "" <<YML
 name: checklink
 services:
@@ -582,6 +595,20 @@ for step in $(seq 2 2 100); do
 done
 [ $step -gt 20 ] && [ $step -lt 100 ] || fail "control: $step writes"
 ok "cut off anywhere in $step writes of starting"
+EOF
+  # A database that repairs itself. Made anew at each try, it would begin again each time.
+  { box <<'EOF' || true; } | cut_power_on_cue
+install checkslow
+touch /data/apps/checkslow/data/slow; sync -f /data/apps/checkslow
+echo cue; sleep 60
+EOF
+  box <<'EOF'
+for _ in $(seq 240); do ! answers 9997 || break; sleep 1; done
+answers 9997 || fail "an app that starts slowly after a power cut stays down"
+for _ in $(seq 60); do ! systemctl is-active -q erf-app-checkslow || break; sleep 1; done
+systemctl is-active -q erf-app-checkslow || fail "an app that is there after a slow start counts as failed"
+[ "$(systemctl show -p NRestarts --value erf-app-checkslow)" -gt 0 ] || fail "control: it was there at the first try"
+ok "a power cut, and an app that needs longer than it gets"
 EOF
   for moment in "during 0.2" "during 0.6" "during 1.5" "after 0" "after 1" "after 4" "after 15"; do
     read -r when seconds <<<"$moment"
