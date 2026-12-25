@@ -73,6 +73,8 @@ cat > /etc/nixos/host.nix <<NIX
   imports = [ ./host-base.nix ];
   users.users.vault = {
     isNormalUser = true;
+    # A switch fails if a user's last session ends meanwhile, and every commit makes a backup that signs in here.
+    linger = true;
     password = "letmein";
     openssh.authorizedKeys.keys = [ "$(cat $S/$(hostname)-backup-offsite.pub)" ];
   };
@@ -468,8 +470,7 @@ settle; cd /etc/nixos
 cp -r /var/lib/erf-src/apps/checkbak /var/lib/erf-src/apps/checkgone; sed -i 's/^port = 9990/port = 9989/' /var/lib/erf-src/apps/checkgone/app.toml; sed -i 's/checkbak/checkgone/; s/9990/9989/g' /var/lib/erf-src/apps/checkgone/compose.yml
 nix flake update erf --flake /etc/nixos 2>/dev/null; jq '.apps.checkgone = { enabled: true, running: false }' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git commit -qam "box: an app that will go"
-# The vault user's last session may be ending, which fails too.
-{ nixos-rebuild switch --flake /etc/nixos#box 2>&1 || true; } | tail -n 1; settle; [ -e /var/lib/erf-src/apps/checkgone ] && jq -e '.apps | has("checkgone")' /etc/erf/backup.json > /dev/null || fail "no such app"
+nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1; settle; [ -e /var/lib/erf-src/apps/checkgone ] && jq -e '.apps | has("checkgone")' /etc/erf/backup.json > /dev/null || fail "no such app"
 systemctl start erf-backup-config
 is '.config.warning == null'
 rm -r /var/lib/erf-src/apps/checkgone
