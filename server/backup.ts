@@ -147,7 +147,10 @@ function hostsOf(name: string) {
   if (!fs.existsSync(hosts)) {
     const all = fs.readdirSync(STATE).filter((file) => /^known_hosts(-|$)/.test(file));
     const lines = all.flatMap((file) => fs.readFileSync(join(STATE, file), "utf8").split("\n").filter(Boolean));
-    fs.writeFileSync(hosts, [...new Set(lines)].map((line) => `${line}\n`).join(""), { mode: 0o600 });
+    // Whole or not at all: with half of it, whoever answers would be trusted. Two jobs can be here at once.
+    const tmp = join(STATE, `.${basename(hosts)}.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, [...new Set(lines)].map((line) => `${line}\n`).join(""), { mode: 0o600, flush: true });
+    fs.renameSync(tmp, hosts);
   }
   return hosts;
 }
@@ -503,6 +506,11 @@ async function savePlace({ name, setting, secret, trustNewHost }: SetupRequest, 
   for (const other of Object.keys(places)) hostsOf(other);
   const hosts = hostsOf(name);
   let fingerprint: string | null = null;
+  const tidy = () => {
+    for (const file of [newSecret, givenFor(newSecret), newHosts, `${newHosts}.old`]) fs.rmSync(file, { force: true });
+  };
+  // What a power cut left would count as given now.
+  tidy();
   try {
     if (secret !== undefined && place) {
       writeSecret(givenFor(newSecret), JSON.stringify({ repository: place.repository, hash: hashOf(secret) } satisfies GivenFor));
@@ -511,7 +519,6 @@ async function savePlace({ name, setting, secret, trustNewHost }: SetupRequest, 
     if (place) {
       const [, address, port] = /^sftp:\/\/[^@]+@([^:/]+):(\d+)/.exec(place.repository) ?? [];
       const host = port === "22" ? address : `[${address}]:${port}`;
-      fs.rmSync(newHosts, { force: true });
       fs.copyFileSync(hosts, newHosts);
       if (trustNewHost && address) await exec("ssh-keygen", ["-R", host!, "-f", newHosts]);
       const tried = await attempt(name, PROBE, {
@@ -528,21 +535,19 @@ async function savePlace({ name, setting, secret, trustNewHost }: SetupRequest, 
       }
     }
     saving(fingerprint);
+    // Before the sign-in is put there, so that the old one never has to come back: ssh only reads it when the server asks, and
+    // that can be the new server, which can wait with asking for as long as it likes.
+    const failure = setting && (await apply(`${PLACE}${name}`, { place: setting }));
+    if (failure) throw new Problem("unknown", failure);
     // In this order: cut off in between, neither sign-in goes where the other one belongs.
     const changes = [[givenFor(newSecret), givenFor(secretFile)], [newSecret, secretFile], [newHosts, hosts]] as const;
-    const before = changes.map(([, file]) => [file, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null] as const);
     for (const [from, to] of changes) if (fs.existsSync(from)) fs.renameSync(from, to);
-    const failure = setting && (await apply(`${PLACE}${name}`, { place: setting }));
-    if (failure) {
-      for (const [file, text] of before) {
-        if (text === null) fs.rmSync(file, { force: true });
-        else writeSecret(file, text);
-      }
-      throw new Problem("unknown", failure);
-    }
+    syncDir(SECRETS);
   } finally {
-    for (const file of [newSecret, givenFor(newSecret), newHosts, `${newHosts}.old`]) fs.rmSync(file, { force: true });
+    tidy();
   }
+  // The change of the address started it already, and without the new sign-in it only complains.
+  if (secret !== undefined) await exec("systemctl", ["restart", "--no-block", "erf-backup-config.service"]);
   await exec("systemctl", ["start", "--no-block", "erf-backup-config.service", "erf-backup.service"]);
   return fingerprint;
 }

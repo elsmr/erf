@@ -76,6 +76,7 @@ cat > /etc/nixos/host.nix <<NIX
     password = "letmein";
     openssh.authorizedKeys.keys = [ "$(cat $S/$(hostname)-backup-offsite.pub)" ];
   };
+  users.users.mallory = { isNormalUser = true; password = "theirs"; };
   services.openssh.extraConfig = "Match User vault\nPasswordAuthentication yes";
   security.pam.services.sshd.unixAuth = pkgs.lib.mkForce true;
   systemd.services.check-s3 = {
@@ -268,6 +269,7 @@ UsePAM yes
 PasswordAuthentication yes
 Subsystem sftp internal-sftp
 PidFile none
+Banner /tmp/banner
 SSHD
 # Another computer, as far as ssh can tell.
 other_sshd() { systemctl stop check-sshd 2>/dev/null || true; rm -f /tmp/hostkey*; ssh-keygen -q -t ed25519 -N "" -f /tmp/hostkey; systemd-run -q --collect --unit=check-sshd "$(systemctl cat sshd | grep -oE '/nix/store/[^ ]*/bin/sshd' | head -n 1)" -D -f /tmp/sshd; sleep 1; }
@@ -291,6 +293,20 @@ there='{"kind":"ssh","host":"127.0.0.1","port":2222,"user":"vault","path":"extra
 [ "$(post backups/places/extra/save "{\"place\":$there}")" = 400 ] || fail "does not ask for the password of another address"
 save "{\"place\":$there,\"secret\":\"letmein\"}"; settle; is '.setup.state == "done" and .places.extra.warning == null'
 [ "$(tried)" -gt "$before" ] || fail "control: does not see who signs in there"
+# Nor to a server that waits with asking for it until a change is refused. sshd reads its banner first, which can be a pipe.
+mallory=sftp://mallory@127.0.0.1:2222/box
+go_to $mallory; is '.places.extra.warning.code == "sign-in-elsewhere"'
+before=$(tried) since=$(date +%s); systemctl stop erf-apply.path
+runuser -u erf -- bash -c 'f=/run/erf/backup-setup/check; cat > $f.tmp; mv $f.tmp $f.json' <<< "{\"name\":\"extra\",\"setting\":{\"repository\":\"$mallory\"},\"secret\":\"theirs\"}"
+for _ in $(seq 60); do ! compgen -G "/run/erf/requests/*.json" > /dev/null || break; sleep 1; done
+[ "$(tried)" -gt "$before" ] || fail "control: her own password does not work there"
+sleep 2; while busy erf-backup-config; do sleep 1; done
+mkfifo /tmp/banner; systemctl start --no-block erf-backup-config; sleep 10
+runuser -u erf -- bash -c 'for f in /run/erf/requests/*.json; do echo nonsense > $f.tmp; mv $f.tmp $f; done'
+systemctl start erf-apply.path; done_setup; is '.setup.state == "failed"'
+sleep 5 <> /tmp/banner; rm /tmp/banner; settle; journalctl --sync
+! journalctl --since "@$since" --no-pager -o cat -u check-sshd | grep "^Failed .* mallory" || fail "sent the password that is kept to a server that asked for it late"
+go_to sftp://vault@127.0.0.1:2222/extra/box; is '.places.extra.warning == null'
 # Nor to another computer at the same address, when it is trusted for another place.
 other_sshd
 ask '{"name":"decoy","setting":{"repository":"sftp://vault@127.0.0.1:2222/decoy"},"secret":"letmein\n","trustNewHost":true}'
