@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Tells the test box to go to one version of erf, through erf-apply: good ones, a file with another hash, versions that
 # break the dashboard or an app, power cuts on the way, and versions with another kernel, for which the box restarts. Then
-# starts the system from before an update. The versions are made on the box, from its own copy of erf.
-# list is `erf update`, with 12-github.mts instead of GitHub; not on Lima, whose flake.nix no release has.
+# starts the system from before an update, and lets the box do that by itself when a version doesn't start. The versions are
+# made on the box, from its own copy of erf.
+# list is `erf update`, with 12-github.mts instead of GitHub; not on Lima, whose flake.nix no release has. starts neither:
+# what makes a box go back is in machine.nix, which Lima does not have.
 #
-#   checks/12-update.sh [section...]    sections: versions list cuts restart menu
+#   checks/12-update.sh [section...]    sections: versions list cuts restart menu starts
 #
 # Cuts the box's power.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
-sections=${*:-versions list cuts restart menu}
+sections=${*:-versions list cuts restart menu starts}
 
 lib="set -Eeuo pipefail; $realm_lib"'
 trap "echo \"FAIL: line \$LINENO: \$BASH_COMMAND\"" ERR
@@ -44,10 +46,11 @@ go() {
 }
 # ended <state> [reason]
 ended() {
-  settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json)
+  settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | sed -n 1p)" .json)
   [ "$(status $id state)" = "$1" ] || fail "$id is \"$(status $id state)\" ($(status $id reason)), expected $1"
   [ "$(status $id reason)" = "${2:-}" ] || [ "$1" = applied ] || fail "wrong reason: $(status $id reason)"
 }
+has_image() { [ "$(d checka inspect -f "{{.Config.Image}}" checka-web-1)" = "$(jq -r .services.web.image $(jq -r .apps.checka.compose /etc/erf/apply.json)/compose.json)" ]; }
 # runs <version>: that and nothing else: in git, now, at the next start, and in the app.
 runs() {
   [ "$(cat /etc/check-version)" = $1 ] || fail "runs $(cat /etc/check-version), not $1"
@@ -57,7 +60,7 @@ runs() {
   [ "$(system)" = "$want" ] || fail "the running system is not what is in git"
   [ "$(readlink -f /nix/var/nix/profiles/system)" = "$want" ] || fail "the system profile is not what is in git"
   until_true answers
-  [ "$(d checka inspect -f "{{.Config.Image}}" checka-web-1)" = "$(jq -r .services.web.image $(jq -r .apps.checka.compose /etc/erf/apply.json)/compose.json)" ] || fail "checka is not of $1"
+  has_image || fail "checka is not of $1"
   [ "$(d checka exec checka-web-1 cat /data/x)" = kept ] || fail "lost data"
   curl -sf -o /dev/null --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps || fail "no dashboard"
 }
@@ -72,6 +75,24 @@ on_kernel() {
   restarted
 }
 '
+lib+=$(cat <<'EOF'
+
+change_apps() {
+  for _ in $(seq $1); do
+    rm -f /var/lib/erf/apply/checkmenu.json
+    runuser -u erf -- sh -c "echo '{\"app\":\"backup:checkmenu\",\"place\":{\"disk\":\"none-$(date +%s)\"}}' > /run/erf/requests/checkmenu.json"
+    until_true grep -qs '"applied"' /var/lib/erf/apply/checkmenu.json; settled
+  done
+}
+# entry_of <system>: the newest line of the start menu for it, with the tries it has left in its name.
+entry_of() { basename "$(cd /boot/loader/entries; ls -t $(grep -l "init=$1/" *.conf) | head -n 1)" .conf; }
+counted() { [[ $(entry_of $1) = *+$2 ]] || fail "the start menu has $(entry_of $1), without +$2"; }
+# went_back <reason>: to version one, all of it. Its image has to come again: the update removed it.
+went_back() { until_true judged; systemctl start erf-apply; ended reverted "$1"; until_true has_image; runs one; uncounted $(system); }
+judged() { ! systemctl list-jobs --no-legend | grep -q bless-boot; }
+uncounted() { [[ $(entry_of $1) != *+* ]] || fail "power cuts can use up $(entry_of $1)"; }
+EOF
+)$'\n'
 box() { on_box bash -c "$lib$(cat)"; }
 # For an update that restarts the box: until it is done, however often that ends the connection.
 finished() {
@@ -87,14 +108,14 @@ cleanup() {
 [ -e /etc/nixos/state.json ] || exit 0
 systemctl stop check-github check-restore 2>/dev/null || true
 settled
-jq 'del(.apps.checka)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+jq 'del(.apps.checka, .apps.checkb)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git commit -qam "box: drop check apps" || true
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
   # Or the first update restarts it for the kernel that an earlier run left.
   on_box bash -c 'cmp -s /run/booted-system/kernel /run/current-system/kernel' || reboot_box
   box <<'EOF'
-for dir in /data/{apps,realms}/checka; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
+for dir in /data/{apps,realms}/check{a,b}; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
 rm -rf $made /tmp/erf-* /var/lib/erf/seen-serial /nix/var/nix/profiles/system-profiles
 nix-env -p /nix/var/nix/profiles/system --delete-generations +3
 /run/current-system/bin/switch-to-configuration boot >/dev/null 2>&1
@@ -437,7 +458,7 @@ ok "an app that doesn't work with the new kernel: undone, with a second restart"
 entry=$(basename "$(grep -l "init=$(system)/" /boot/loader/entries/*.conf | head -n 1)")
 go kernel
 until_true test -e /var/lib/erf/inflight.json
-bootctl set-oneshot "$entry"
+bootctl set-oneshot "${entry/+*/.conf}"
 EOF
   finished
   box <<'EOF'
@@ -483,14 +504,8 @@ if wants menu; then
 way_back() {
   local entries; entries=$(grep -l "^title .*\[before-update\]" /boot/loader/entries/*.conf) || fail "the menu has no system from before the update"
   [ "$(cat $entries | grep -o "init=[^ ]*")" = "init=$1/init" ] || fail "the menu has another system from before the update"
+  [[ $entries != *+* ]] || fail "power cuts can use up the way back"
   [ "$(cd /boot; ls -d EFI/nixos/*.efi)" = "$(sed -nE 's#^(linux|initrd) /##p' /boot/loader/entries/*.conf | sort -u)" ] || fail "/boot has other kernels than the menu"
-}
-change_apps() {
-  for _ in $(seq $1); do
-    rm -f /var/lib/erf/apply/checkmenu.json
-    runuser -u erf -- sh -c "echo '{\"app\":\"backup:checkmenu\",\"place\":{\"disk\":\"none-$(date +%s)\"}}' > /run/erf/requests/checkmenu.json"
-    until_true grep -qs '"applied"' /var/lib/erf/apply/checkmenu.json; settled
-  done
 }
 EOF
 )$'\n'
@@ -528,6 +543,118 @@ go one; ended applied; runs one; before=$(system)
 go two; ended applied; runs two
 change_apps 1; way_back $before
 ok "after other updates: the system from before the last one, and no longer the first"
+EOF
+fi
+
+# goes_back <seconds>: restarts the box, which has to end on the system in /root/check-before without anyone's help.
+goes_back() {
+  on_box systemctl reboot >/dev/null 2>&1 </dev/null || true
+  for _ in $(seq $(($1 / 5))); do
+    sleep 5
+    ! soon on_box bash -c '[ "$(readlink -f /run/booted-system)" = "$(cat /root/check-before)" ]' </dev/null 2>/dev/null || return 0
+  done
+  echo "FAIL: after $1 seconds the box has not gone back"; return 1
+}
+if wants starts && [[ $target != lima:* ]]; then
+  box <<'EOF'
+make nostart older 'boot.kernelParams = [ "rdinit=/nope" ];'; pack nostart
+# Works until the box starts with it.
+# The same with an app that only this version has, and with another kernel, for which the box restarts at once.
+make newapp older 'boot.kernelParams = [ "rdinit=/nope" ];'
+cp -r /tmp/erf-newapp/apps/checka /tmp/erf-newapp/apps/checkb; sed -i 's/checka/checkb/; s/9991/9992/g' /tmp/erf-newapp/apps/checkb/{app.toml,compose.yml}; pack newapp
+make kernelnostart older 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest; boot.kernelParams = [ "rdinit=/nope" ];'; pack kernelnostart
+make nodashstart older 'boot.kernelParams = [ "check.nodashboard" ]; systemd.services.erf-dashboard.unitConfig.ConditionKernelCommandLine = "!check.nodashboard";
+  systemd.services.erf-started.environment.LIMIT = lib.mkForce "20";'; pack nodashstart
+[ "$(cat /etc/check-version)" = one ] || { go one; ended applied; }
+runs one; system > /root/check-before
+go nostart; ended applied; runs nostart
+change_apps 1; jq -r .backup.places.checkmenu.disk /etc/nixos/state.json > /root/check-change
+system > /root/check-bad; sync
+EOF
+  goes_back 240
+  box <<'EOF'
+went_back "the box didn't start with this version"
+counted $(cat /root/check-bad) 0-3
+[ "$(jq -r .backup.places.checkmenu.disk /etc/nixos/state.json)" = "$(cat /root/check-change)" ] || fail "lost what changed after the update"
+[ "$(git log -1 --format=%s%b)" = "Revert \"box: erf nostart\"the box didn't start with this version" ] || fail "the commit says $(git log -1 --format=%B)"
+ok "a version that can't start: after three tries the box runs the one from before, with what changed in apps since"
+system > /root/check-before
+go nostart; ended applied; runs nostart; counted $(system) 3
+ok "the same version again, because someone asks: installed, and its starts count again"
+go one; ended applied
+go newapp; ended applied; runs newapp
+rm -f /var/lib/erf/apply/checknew.json
+runuser -u erf -- sh -c 'echo "{\"app\":\"checkb\",\"enabled\":true}" > /run/erf/requests/checknew.json'
+until_true grep -qsE '"(applied|failed|reverted)"' /var/lib/erf/apply/checknew.json; settled
+[ "$(status checknew state)" = applied ] || fail "checkb: $(status checknew reason)"
+EOF
+  goes_back 240
+  box <<'EOF'
+went_back "the box didn't start with this version. What was changed in apps after that update is undone too: it didn't work with the version from before"
+[ "$(jq .apps.checkb /etc/nixos/state.json)" = null ] || fail "git still has an app that this version doesn't know"
+ok "changes that the version from before can't have: it runs without them, and says so"
+go kernelnostart
+until_true test -e /var/lib/erf/inflight.json
+EOF
+  finished
+  box <<'EOF'
+went_back "the box didn't start with this version"
+ok "a version for which the box restarts right away, and that can't start: the same"
+
+sed -i 's/boot.kernelParams = \[/& "rdinit=\/nope"/' /etc/nixos/host.nix
+git commit -qam "box: deploy"
+profile=/nix/var/nix/profiles/system
+nix-env -p $profile --set $(nix build --no-link --print-out-paths "git+file:///etc/nixos#nixosConfigurations.box.config.system.build.toplevel" 2>/dev/null)
+system > /root/check-before; git rev-parse HEAD > /root/check-head
+$profile/bin/switch-to-configuration boot >/dev/null 2>&1; readlink -f $profile > /root/check-bad; sync
+EOF
+  goes_back 240
+  box <<'EOF'
+until_true judged; systemctl start erf-apply; ended reverted "the box didn't start with this version"
+before=$(status $id time); sleep 1; systemctl start erf-apply; [ "$(status $id time)" = "$before" ] || fail "says it again and again"
+[ "$(git rev-parse HEAD)" = "$(cat /root/check-head)" ] && git diff --quiet HEAD || fail "touched what the admin committed"
+[ "$(system)" = "$(cat /root/check-before)" ] && [ "$(readlink -f /nix/var/nix/profiles/system)" = "$(cat /root/check-bad)" ] || fail "changed the system"
+ok "something else than an update that can't start: only says so"
+git revert --no-edit HEAD >/dev/null
+nix-env -p /nix/var/nix/profiles/system --set $(system); $(system)/bin/switch-to-configuration boot >/dev/null 2>&1
+go nodashstart; ended applied; runs nodashstart
+system > /root/check-bad; sync
+EOF
+  goes_back 240
+  box <<'EOF'
+went_back "the box didn't start with this version: the dashboard does not answer"
+[ ! -e /var/lib/erf/failed-start.json ] || fail "it can say the same about another start"
+ok "a version whose dashboard doesn't answer after a restart: the same, and it says why"
+
+old=$(system)
+# As a line looks to NixOS once `nix store optimise` changed the date of its system.
+for line in $(grep -l "init=$old/" /boot/loader/entries/*.conf); do printf '\n# check\n' >> $line; done
+go two; ended applied; runs two; counted $(system) 3
+! grep -q "^# check" /boot/loader/entries/*.conf || fail "NixOS did not write the old lines again"
+! grep -q "init=$old/" /boot/loader/entries/*+*.conf || fail "power cuts can use up $old"
+ok "lines of the old version that NixOS writes again: still without a count"
+change_apps 1; counted $(system) 3
+ok "an app change before the first start of a version: that start still counts"
+EOF
+  reboot_box
+  box <<'EOF'
+until_true judged; uncounted $(system)
+change_apps 1; uncounted $(system)
+go noapp; ended reverted "checka: the app keeps crashing"; uncounted $(system)
+ok "after a good start: nothing counts any more, also after an app change and an update that was undone"
+system > /root/check-before; sync
+EOF
+  for _ in 1 2 3; do
+    case $target in
+      # Before the start can count as good.
+      lab:*) lab systemctl kill -s KILL "erf-test-$target_name"; sleep 7 ;;
+      *) cut_power ;;
+    esac
+  done
+  wait_for_box
+  box <<'EOF'
+[ "$(system)" = "$(cat /root/check-before)" ] || fail "three power cuts, and the box runs another system"
+ok "three power cuts during the start: the box still runs the same"
 EOF
 fi
 echo PASS

@@ -6,6 +6,8 @@
 // Apart from requests, it goes to the version of the platform that UPDATE names, the same way, and restarts the box when
 // that has another kernel. It also downloads what the running apps are missing: at boot and every 10 minutes
 // (erf-apply.timer).
+//
+// Before all of that it looks whether the box started an older system by itself, and then makes that the one in git.
 
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -61,17 +63,22 @@ type Job = {
   commit: string;
   system: string;
   requests: Claimed[];
+  /** Whether the version in git has started well before. If not, the start menu keeps counting its starts. */
+  hasStarted?: boolean;
   /** Before the requests, which are then those that were waiting when the box had to restart. */
   update?: Update;
   /** The box restarts to run this system's kernel; `boot` is the start before that. */
   restarting?: { system: string; boot: string };
   /** Why the change is being undone: from then on only that is retried. `isStuck`: undoing it failed too, see api.ts. */
   undoing?: { reason: string; log: string; isStuck: boolean };
+  /** The box started `system` by itself, which is of `commit`. What people changed in apps since then is in neither. */
+  wentBack?: boolean;
 };
 
 const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
 const LOCK = "flake.lock";
+const STATE = "state.json";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
 const BOOTED = "/run/booted-system";
@@ -80,6 +87,10 @@ const PROFILES = "/nix/var/nix/profiles";
 const BEFORE_UPDATE = join(PROFILES, "system-profiles/before-update");
 /** What a power cut can leave when it comes while NixOS writes the menu, or Nix cleans up. With either, NixOS never writes it again. */
 const LEFTOVERS = ["/boot/loader/loader.tmp", `${BEFORE_UPDATE}.lock`];
+/** The lines of the start menu. `+3` in a name: systemd-boot tries it that often, then takes an older one. `+0-3`: used up. */
+const ENTRIES = "/boot/loader/entries";
+/** `{ system, reason }`, of erf-started in modules/apply.nix. Only when that ended the start: a kernel that stops says nothing. */
+const FAILED_START = "/var/lib/erf/failed-start.json";
 const EGRESS = "erf-egress.service";
 
 const PLATFORM_TIMEOUT = 90;
@@ -87,6 +98,8 @@ const APP_TIMEOUT = 180;
 // Docker waits longer and longer before it starts a container again: this many take half a minute. Fewer are normal for an
 // app that comes up before its database.
 const HOPELESS_RESTARTS = 8;
+const NOT_STARTED = "the box didn't start with this version";
+const CHANGES_DROPPED = "box: changes to apps undone, which the version from before can't have";
 const NO_RULES = "the rules for what apps can reach do not load";
 const ATTEMPTS = 2;
 const KEEP_STATUS = 100;
@@ -134,10 +147,41 @@ function keptSystem() {
     : fs.realpathSync(join(PROFILES, "system"));
 }
 
+const entries = () =>
+  (fs.existsSync(ENTRIES) ? fs.readdirSync(ENTRIES) : []).map((name) => ({ name, text: fs.readFileSync(join(ENTRIES, name), "utf8") }));
+
+/** One system can have several lines: the same version again gets a new one, with new tries. */
+function isUsedUp(system: string) {
+  const lines = entries().filter(({ text }) => text.includes(`init=${system}/init`));
+  return lines.length > 0 && lines.every(({ name }) => name.includes("+0-"));
+}
+
+const systemOf = (text: string) => /init=(\S+)\/init/.exec(text)?.[1] ?? "";
+
+/** Only a good start takes the count off a line, and stopCounting for what comes after that. */
+const startedSystems = () => entries().filter(({ name }) => !name.includes("+")).map(({ text }) => systemOf(text));
+const hasStarted = (system: string) => startedSystems().includes(system);
+
+/** Otherwise three power cuts in a row, each during a good start, would bring back an older system. */
+function stopCounting(systems: string[]) {
+  try {
+    for (const { name, text } of entries()) {
+      const isWanted = /^title .*\[before-update\]/m.test(text) || systems.includes(systemOf(text));
+      if (isWanted && /\+[1-9]/.test(name)) fs.renameSync(join(ENTRIES, name), join(ENTRIES, name.replace(/\+.*/, ".conf")));
+    }
+    syncDir(ENTRIES);
+  } catch (error) {
+    // Not worth undoing a change that works.
+    console.log(`the start menu still counts: ${error}`);
+  }
+}
+
 const newJob = (requests: Claimed[]): Job => ({
   attempt: 0,
   commit: git("rev-parse", "HEAD"),
   system: keptSystem(),
+  // Not of what runs: that is an older one when the version in git did not start.
+  hasStarted: hasStarted(fs.realpathSync(join(PROFILES, "system"))),
   requests,
 });
 
@@ -247,9 +291,9 @@ const setRuntime = (app: string, entry: Entry) =>
 
 // --- system ---
 
-async function build() {
+async function build(commit = "HEAD") {
   // By commit, so what runs is always something git has; a dirty tree never leaks in.
-  const source = `git+file://${REPO}?rev=${git("rev-parse", "HEAD")}`;
+  const source = `git+file://${REPO}?rev=${git("rev-parse", commit)}`;
   const attribute = "nixosConfigurations.box.config.system.build.toplevel";
   const { ok, log } = await run("nix", "build", "--out-link", NEXT, `${source}#${attribute}`);
   if (!ok) throw stepFailed(TROUBLE, log);
@@ -271,8 +315,10 @@ async function platformProblem() {
   return works ? null : "the dashboard stopped answering";
 }
 
-async function switchTo(system: string) {
+async function switchTo(system: string, isCounted: boolean) {
   for (const path of LEFTOVERS) fs.rmSync(path, { force: true });
+  // A line has the date of its system, which changes when Nix saves space there. NixOS then makes it again, with new tries.
+  const started = startedSystems();
   const profile = await run("nix-env", "-p", "/nix/var/nix/profiles/system", "--set", system);
   if (!profile.ok) throw stepFailed(TROUBLE, profile.log);
   // Its own unit, logging to the journal instead of a pipe to us: it must finish even if this process dies.
@@ -284,11 +330,14 @@ async function switchTo(system: string) {
     `${system}/bin/switch-to-configuration`,
     "switch",
   );
+  stopCounting(isCounted ? started.filter((one) => one !== system) : [...started, system]);
   // Not the exit code: it is non-zero when any app fails and zero when a failed app is being restarted.
   if (fs.realpathSync(CURRENT) !== system) throw stepFailed(TROUBLE, log);
   const problem = await wait(platformProblem, PLATFORM_TIMEOUT);
   if (problem) throw stepFailed(problem, log);
 }
+
+const switchBack = (job: Job) => switchTo(job.system, !job.hasStarted && !hasStarted(job.system));
 
 /** The menu has this line from the next switch on. Until then the system is one of the last ten. */
 async function keepBeforeUpdate(system: string) {
@@ -371,13 +420,13 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
     commit(app, wanted, message);
     if (!settingOnly) await setRuntime(app, wanted);
   }
-  await switchTo(await build());
+  await switchTo(await build(), !job.hasStarted);
   const unhealthy = await failuresOf(ready, async ({ app, wanted, settingOnly }) =>
     settingOnly ? null : appFailure(specOf(app), wanted, since),
   );
   if (unhealthy.size > 0) {
     await undo(changes, unhealthy);
-    await switchTo(await build());
+    await switchTo(await build(), !job.hasStarted);
   }
   return new Map([...missing, ...unhealthy]);
 }
@@ -386,7 +435,7 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
 async function rollBack(changes: Change[], job: Job, cause: Failed): Promise<Map<string, Failed>> {
   const failures = new Map(changes.map(({ app }) => [app, cause]));
   await undo(changes, failures)
-    .then(() => switchTo(job.system))
+    .then(() => switchBack(job))
     .catch((error: unknown) => {
       write(INFLIGHT, { ...job, undoing: { reason: cause.message, log: cause.log, isStuck: true } });
       const reason = `${cause.message}. Undoing it didn't work either: switch the box off and on again`;
@@ -409,6 +458,102 @@ const subjectOf = (version: string) => `box: erf ${version}`;
 /** Not just whether there is a new commit: the admin can make one as well. */
 const isCommitted = ({ commit }: Job, { version }: Wanted) =>
   git("log", "--format=%s", `${commit}..HEAD`).split("\n").includes(subjectOf(version));
+
+const subjectAt = (commit: string) => git("log", "-1", "--format=%s", commit);
+
+/** An update, one that was undone, or a change to an app. */
+function isOwnCommit(commit: string) {
+  const files = git("show", "-m", "--first-parent", "--format=", "--name-only", commit).split("\n").filter(Boolean);
+  return files.every((file) => file === STATE || (file === LOCK && /^(Revert ")?box: erf /.test(subjectAt(commit))));
+}
+
+/**
+ * The commit that `system` was made of, and the version that came after it. Null when that is not all that came after it:
+ * then someone changed the box itself, and has to decide about that.
+ */
+async function beforeUpdate(system: string): Promise<{ commit: string; version: string } | null> {
+  const erfAt = (commit: string): string => {
+    const { nodes, root } = JSON.parse(git("show", `${commit}:${LOCK}`));
+    return nodes[nodes[root].inputs.erf].locked.narHash;
+  };
+  // A system keeps the sources that it was made of; see flake.nix.
+  const kept = fs.readFileSync(join(system, "extra-dependencies"), "utf8").split(/\s+/).filter(Boolean);
+  const sources = output("nix", "path-info", "--json", ...kept);
+  const latest = erfAt("HEAD");
+  if (sources.includes(latest)) return null;
+  const commits = git("rev-list", "--first-parent", "HEAD").split("\n");
+  // One by one: the first commits of a box have no version at all.
+  const end = commits.findIndex((commit) => !isOwnCommit(commit) || sources.includes(erfAt(commit)));
+  const commit = commits[end];
+  if (!commit || !sources.includes(erfAt(commit))) return null;
+  const update = commits.slice(0, end).find((after) => subjectAt(after).startsWith(subjectOf("")) && erfAt(after) === latest);
+  // Someone can have changed the box itself before the update, and the box went back over that too.
+  if (!update || (await build(commit).catch(asFailed)) !== system) return null;
+  return { commit, version: subjectAt(update).slice(subjectOf("").length) };
+}
+
+/**
+ * When the version in git used up its tries and the box started an older system: the job that makes that one the box's
+ * own again. It takes the place of `job`, whose requests it makes after that.
+ */
+async function goingBack(job: Job | null): Promise<Job | null> {
+  const [wanted, system] = [join(PROFILES, "system"), CURRENT].map((path) => fs.realpathSync(path)) as [string, string];
+  // Told once for each start.
+  const told = `update-${bootId()}`;
+  if (job?.wentBack || system === wanted || fs.realpathSync(BOOTED) === wanted || !isUsedUp(wanted)) return null;
+  if (fs.existsSync(join(STATUS, `${told}.json`))) return null;
+
+  const failed = fs.existsSync(FAILED_START) ? readJson<{ system: string; reason: string }>(FAILED_START) : null;
+  const reason = failed?.system === wanted ? `${NOT_STARTED}: ${failed.reason}` : NOT_STARTED;
+  console.log(`${reason} (${wanted}), so it went back to ${system}`);
+  const before = await beforeUpdate(system);
+  if (!before) {
+    // Else it says so itself, when it is undone.
+    if (!job?.update) {
+      const version = readJson<{ version?: string | null }>(join(wanted, "etc/erf/apply.json")).version ?? undefined;
+      setStatus({ id: told, state: "reverted", version, reason });
+      fs.rmSync(FAILED_START, { force: true });
+    }
+    return null;
+  }
+
+  const { commit: base, version } = before;
+  const { update, requests = [] } = job ?? {};
+  const isSame = update?.version === version;
+  if (job) await recover();
+  if (update && !isSame) {
+    const why = job!.undoing?.reason ?? "the box didn't start with the version that it had";
+    setStatus({ id: update.id, version: update.version, state: isCommitted(job!, update) ? "reverted" : "failed", reason: why });
+  }
+  // They are made again, and what is in git has to be how it was before them.
+  if (job && !update) for (const { app } of requests) commit(app, entryOf(stateAt(job.commit), app), `${app}: undone, to be tried again on the version from before`);
+  const next: Job = {
+    ...newJob(requests),
+    commit: base,
+    system,
+    hasStarted: true,
+    update: { id: isSame ? update.id : told, version, source: "", healthy: update?.healthy ?? [] },
+    undoing: { reason, log: "", isStuck: false },
+    wentBack: true,
+  };
+  write(INFLIGHT, next);
+  return next;
+}
+
+/** The version of what runs, with what people changed in apps since. If that doesn't work: what runs, and nothing else. */
+async function catchUp({ commit, system, attempt }: Job) {
+  const withChanges = async () => {
+    if (attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
+    await switchTo(await build(), false);
+  };
+  const failure = await withChanges().then(() => null, asFailed);
+  if (!failure) return;
+  console.log(`not with what changed in apps since: ${failure.message}\n${failure.log}`);
+  // First: when this fails as well, for instance without the data disk, the changes are not why.
+  await switchTo(system, false);
+  git("checkout", "-q", commit, "--", STATE);
+  if (git("status", "--porcelain", "--", STATE) !== "") git("commit", "-q", "-m", `${CHANGES_DROPPED}\n\n${failure.message}`, "--", STATE);
+}
 
 /** Those that `conf` has, without what it refuses and so leaves off: a security update must not wait for them. */
 const accepted = (apps: string[], conf: Conf) => apps.filter((app) => Object.hasOwn(conf.apps, app) && !refusal(specOf(app, conf)));
@@ -436,7 +581,7 @@ async function update(job: Job, wanted: Update) {
   const apps = accepted(healthy, next);
   await checkAll(apps, (app) => download(specOf(app, next)));
   const since = now();
-  await switchTo(system);
+  await switchTo(system, true);
   await checkAll(apps, (app) => appFailure(specOf(app, next), ACTIONS.install, since));
 }
 
@@ -468,8 +613,8 @@ async function restart(job: Job) {
 
 async function afterRestart({ attempt }: Job, system: string, healthy: string[]) {
   if (attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
-  // Someone chose another one in the start menu, because this one didn't start.
-  if (fs.realpathSync(BOOTED) !== system) throw new Failed("the box didn't start with this version");
+  // It used up its tries, or someone chose another one in the start menu.
+  if (fs.realpathSync(BOOTED) !== system) throw new Failed(NOT_STARTED);
   const problem = await wait(platformProblem, PLATFORM_TIMEOUT);
   if (problem) throw new Failed(problem);
   const apps = accepted(healthy, CONF);
@@ -497,9 +642,10 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
   if (failing.length > 0) await run("systemctl", "stop", ...failing);
   git("checkout", "-q", job.commit, "--", LOCK);
   if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "${subjectOf(version)}"\n\n${message}`, "--", LOCK);
+  if (job.wentBack) return catchUp(job);
   // A switch can fail after it set the profile, which is where `erf deploy` goes back to.
   const isBack = [CURRENT, join(PROFILES, "system")].every((path) => fs.realpathSync(path) === job.system);
-  if (!isBack || (await platformProblem())) await switchTo(job.system);
+  if (!isBack || (await platformProblem())) await switchBack(job);
   // After a restart CONF is that of the version that is being undone.
   const conf = runningConf();
   const failures = await Promise.all(healthy.map((app) => appFailure(specOf(app, conf), ACTIONS.install, now()).catch(asFailed)));
@@ -523,7 +669,8 @@ async function processUpdate(job: Job, wanted: Update) {
     // First: once git has the old version again, an interrupted undo looks like an update that worked.
     write(INFLIGHT, { ...job, undoing: why });
     await undoUpdate(job, wanted, failure).catch((error: unknown) => {
-      write(INFLIGHT, { ...job, undoing: { ...why, isStuck: true } });
+      // Only interruptions count against what changed in apps, see catchUp.
+      write(INFLIGHT, { ...job, attempt: job.wentBack ? 0 : job.attempt, undoing: { ...why, isStuck: true } });
       throw error;
     });
   }
@@ -537,7 +684,10 @@ async function processUpdate(job: Job, wanted: Update) {
     for (const app of accepted(healthy, conf)) await prune(specOf(app, conf));
     for (const app of healthy) if (Object.hasOwn(conf.apps, app)) tellRefusal(app, specOf(app, conf));
   }
-  const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message, log: failure.log } as const);
+  const isDropped = job.wentBack && git("log", "--format=%s", `${job.commit}..HEAD`).split("\n").includes(CHANGES_DROPPED);
+  const more = isDropped ? ". What was changed in apps after that update is undone too: it didn't work with the version from before" : "";
+  if (job.wentBack) fs.rmSync(FAILED_START, { force: true });
+  const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message + more, log: failure.log } as const);
   setStatus({ id, version, ...(result ?? { state: "applied" }) });
   if (job.requests.length > 0) return write(INFLIGHT, newJob(job.requests));
   fs.rmSync(INFLIGHT);
@@ -632,7 +782,8 @@ const isRestoring = async () => !(await run("flock", "-n", "/run/erf-restore.loc
 
 for (;;) {
   // The update first: app changes come from the dashboard, and one that was broken into could keep them coming.
-  const job = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : (((await isRestoring()) ? null : await claimUpdate()) ?? claim());
+  const inflight = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : null;
+  const job = (await goingBack(inflight)) ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? claim();
   // It waits for a restore, but app changes don't: the restore ends with one.
   if (!job && fs.existsSync(UPDATE)) {
     await sleep(5000);
@@ -640,8 +791,9 @@ for (;;) {
   }
   if (!job) break;
   await processJob(job);
-  // CONF is of the previous version. erf-apply.path starts the new one if there is more to do.
-  if (job.update) process.exit();
+  // CONF is of the previous version. erf-apply.path starts the new one if there is more to do. Not after going back:
+  // then it is of this one, whose images the update removed.
+  if (job.update && !job.wentBack) process.exit();
 }
 await downloadMissing();
 await clearUnused();

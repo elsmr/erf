@@ -8,17 +8,18 @@
 }:
 let
   cfg = config.erf;
+  # Unit that must be active -> what its absence means to a user.
+  platformUnits = {
+    "${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
+    "erf-egress.service" = "the rules for what apps can reach do not load";
+    "erf-data.service" = "the data disk has to be set up again for this version, by reinstalling the box";
+  };
   conf = pkgs.writeText "erf-apply.json" (
     builtins.toJSON {
       inherit (cfg) dashboardPort;
       # Only a release has a number.
       version = if builtins.pathExists ../VERSION then lib.fileContents ../VERSION else null;
-      # Unit that must be active -> what its absence means to a user.
-      platformUnits = {
-        "${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
-        "erf-egress.service" = "the rules for what apps can reach do not load";
-        "erf-data.service" = "the data disk has to be set up again for this version, by reinstalling the box";
-      };
+      inherit platformUnits;
       apps = lib.mapAttrs (_: app: {
         inherit (app)
           target
@@ -61,8 +62,12 @@ in
     unitConfig.X-StopOnRemoval = false;
     # Every request is a start, and hitting the limit would also stop erf-apply.path from watching.
     startLimitIntervalSec = 0;
-    # Resuming after a reboot: let boot finish starting the apps before judging them.
-    after = [ "multi-user.target" ];
+    after = [
+      # Resuming after a reboot: let boot finish starting the apps before judging them.
+      "multi-user.target"
+      # What erf-started decides is about the system that started, so nothing may switch to another one before that.
+      "systemd-bless-boot.service"
+    ];
     path = [
       config.nix.package
       pkgs.gitMinimal
@@ -82,6 +87,68 @@ in
       RestartSteps = 5;
       RestartMaxDelaySec = "10min";
     };
+  };
+
+  # Whether the box works with a version that it has not started before. Only then does something want this target:
+  # systemd-bless-boot, which tells systemd-boot to stop counting. Apps don't matter here: going back is for the whole box.
+  systemd.services.erf-started = {
+    description = "Check that the box works with this version";
+    requiredBy = [ "boot-complete.target" ];
+    before = [ "boot-complete.target" ];
+    restartIfChanged = false;
+    unitConfig = {
+      # Also in emergency mode, where this is what restarts the box.
+      DefaultDependencies = false;
+      IgnoreOnIsolate = true;
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      TimeoutStartSec = "infinity";
+    };
+    # Seconds. More than systemd gives the disk, its mount and the two units on it together (90 each), so a slow box is
+    # never taken for a broken one: whatever takes longer has failed already.
+    environment.LIMIT = lib.mkDefault "600";
+    path = [ pkgs.curl ];
+    # In shell: when Bun is what doesn't work, this has to notice.
+    script = ''
+      failed=/var/lib/erf/failed-start.json system=$(readlink -f /run/booted-system)
+      # A switch can start this too, long after the start. During one, /boot is not there yet and this says nothing.
+      case $(${config.systemd.package}/lib/systemd/systemd-bless-boot status 2>/dev/null) in good | clean) exit ;; esac
+
+      stranded() { systemctl -q is-active emergency.target; }
+      problem() {
+        ! stranded || { echo "the box doesn't get past the first part of its start"; return; }
+      ${lib.concatStrings (
+        lib.mapAttrsToList (unit: reason: ''
+          systemctl -q is-active ${lib.escapeShellArg unit} || { echo ${lib.escapeShellArg reason}; return; }
+        '') platformUnits
+      )}
+        curl -sf -m 20 -o /dev/null localhost:${toString cfg.dashboardPort}/api/session &&
+          curl -sf -m 20 -o /dev/null --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps ||
+          echo "the dashboard does not answer"
+      }
+      # Not the clock, which can jump by years when the box first reaches the internet.
+      seconds() { cut -d. -f1 /proc/uptime; }
+
+      start=$(seconds)
+      while why=$(problem); [ -n "$why" ]; do
+        took=$(($(seconds) - start))
+        # Nothing gets a box out of emergency mode but a restart.
+        if [ $took -ge "$LIMIT" ] || stranded; then
+          echo "$why, after $took seconds"
+          printf '{ "system": "%s", "reason": "%s", "time": %s }\n' "$system" "$why" "$(date +%s)" > $failed.tmp &&
+            sync $failed.tmp && mv $failed.tmp $failed || true
+          # Not when every system has used up its tries: that would go on for ever. In emergency mode /boot can be missing.
+          lines=$(ls /boot/loader/entries 2>/dev/null || true)
+          if [ -z "$lines" ] || grep -qv '+0-' <<<"$lines"; then systemctl reboot; fi
+          exit 1
+        fi
+        sleep 1
+      done
+      # Of another version it stays: this can be the start of the one that the box went back to.
+      if grep -qsF "\"$system\"" $failed; then rm $failed; fi
+    '';
   };
 
   # Not started by the dashboard: a start while the service is about to exit would be lost, this looks again afterwards.
