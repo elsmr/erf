@@ -1,0 +1,103 @@
+// bun checks/10-hanging-app.ts   Apps that hang or are slow, as `GET /api/apps` tells it: the list comes quickly, and an app
+// is down when it is, not before. The dashboard's server with its paths moved, no box. Needs `npm ci` in server/.
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { BoxInfo } from "../server/request.ts";
+
+const dir = fs.mkdtempSync(join(tmpdir(), "erf-10-"));
+for (const name of ["etc", "run/erf/requests", "lib/apply", "site", "server"]) fs.mkdirSync(join(dir, name), { recursive: true });
+const source = join(import.meta.dir, "../server");
+for (const name of fs.readdirSync(source).filter((name) => /\.(ts|json)$/.test(name))) {
+  const text = fs.readFileSync(join(source, name), "utf8");
+  fs.writeFileSync(join(dir, "server", name), text.replaceAll('"/etc/erf/', `"${dir}/etc/`).replaceAll('"/run/', `"${dir}/run/`).replaceAll('"/var/lib/erf/', `"${dir}/lib/`));
+}
+fs.symlinkSync(join(source, "node_modules"), join(dir, "server/node_modules"));
+
+type Mode = "works" | "slow" | "hangs" | "broken";
+const modes: Record<string, Mode> = { a: "works", b: "hangs" };
+const servers = Object.keys(modes).map((id) =>
+  Bun.serve({
+    port: 0,
+    idleTimeout: 60,
+    fetch: async () => {
+      const mode = modes[id];
+      if (mode === "slow") await Bun.sleep(1000);
+      if (mode === "hangs") await Bun.sleep(60_000);
+      return new Response("", { status: mode === "broken" ? 500 : 200 });
+    },
+  }),
+);
+const apps = Object.keys(modes).map((id, i) => [id, { name: id, port: servers[i]!.port, path: "/", enabled: true, running: true, target: "", slice: "", uid: 1 }]);
+fs.writeFileSync(join(dir, "etc/apps.json"), JSON.stringify({ version: 1, hostName: "box", names: ["box"], apps: Object.fromEntries(apps) }));
+
+const box = Bun.spawn(["bun", "--no-install", join(dir, "server/api.ts"), "0", join(dir, "site")], {
+  env: { PATH: process.env.PATH, STATE_DIRECTORY: dir, CACHE_DIRECTORY: dir, RUNTIME_DIRECTORY: dir },
+  stdout: "ignore",
+  stderr: "inherit",
+});
+process.on("exit", () => {
+  box.kill();
+  fs.rmSync(dir, { recursive: true });
+});
+for (let i = 0; i < 100 && !fs.existsSync(join(dir, "admin.sock")); i++) await Bun.sleep(50);
+
+const times: number[] = [];
+async function ask() {
+  const start = performance.now();
+  const info = (await (await fetch("http://localhost/api/apps", { unix: join(dir, "admin.sock") })).json()) as BoxInfo;
+  times.push(performance.now() - start);
+  const down = info.notices.flatMap((one) => (one.kind === "app-down" ? [one.app] : []));
+  return { a: info.apps.a!.healthy, b: info.apps.b!.healthy, down };
+}
+/** What it says about an app in the next seconds, each answer once, and after how many ms the last one came. */
+async function story(app: "a" | "b", seconds: number) {
+  const start = performance.now();
+  const said: { is: boolean | null; at: number }[] = [];
+  while (performance.now() - start < seconds * 1000) {
+    const is = (await ask())[app];
+    if (said.at(-1)?.is !== is) said.push({ is, at: performance.now() - start });
+    await Bun.sleep(200);
+  }
+  return { said: said.map(({ is }) => is), at: said.at(-1)!.at };
+}
+/** As erf-apply does when it is done with an app. */
+const applied = (app: string) => {
+  const status = { id: `change-${app}`, app, patch: { enabled: true, running: true }, state: "applied", time: Math.floor(Date.now() / 1000) };
+  fs.writeFileSync(join(dir, "lib/apply/.tmp"), JSON.stringify(status));
+  fs.renameSync(join(dir, "lib/apply/.tmp"), join(dir, `lib/apply/${status.id}.json`));
+};
+const isQuick = (when: string) => {
+  const slowest = Math.round(Math.max(...times.splice(0)));
+  assert(slowest < 500, `${when}: the list took ${slowest} ms`);
+};
+
+const first = await ask();
+isQuick("an app hangs from the start");
+assert.deepEqual([first.a, first.b, first.down], [true, null, []], "not known yet");
+assert.deepEqual((await story("b", 7)).said, [null, false]);
+assert.deepEqual((await ask()).down, ["b"]);
+isQuick("an app keeps hanging");
+
+modes.a = "slow";
+assert.deepEqual((await story("a", 7)).said, [true], "slow is not down");
+modes.a = "hangs";
+const hung = await story("a", 9);
+assert.deepEqual(hung.said, [true, false]);
+assert(hung.at > 3000 && hung.at < 8000, `down after ${hung.at} ms`);
+isQuick("an app begins to hang");
+
+modes.a = "broken";
+await Bun.sleep(2500);
+assert.equal((await ask()).a, false, "that is an answer");
+modes.a = "slow";
+applied("a");
+assert(!(await story("a", 5)).said.includes(false), "erf-apply just found that it works");
+assert.deepEqual([(await ask()).a, (await ask()).b], [true, false], "a change to one says nothing about another");
+modes.a = "broken";
+applied("a");
+assert.equal((await ask()).a, false, "down at once");
+isQuick("changes");
+console.log("ok");
+process.exit();

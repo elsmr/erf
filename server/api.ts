@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { extname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   type Answer,
   askForCode,
@@ -100,30 +101,51 @@ const readBox = () => readJson<Box>("/etc/erf/apps.json");
 
 // --- observed state ---
 
-type Sample = { time: number; readings: Map<string, Reading>; healthy: Map<string, boolean> };
+/** `time`: never goes back, unlike `taken`. `asked`: done when every app has answered or taken too long. */
+type Sample = { taken: number; time: number; readings: Map<string, Reading>; asked: Promise<unknown> };
 
-async function takeSample(): Promise<Sample> {
+// Milliseconds. An app gets 5 seconds, as from erf-apply; the list of apps does not wait that long.
+const PATIENCE = 300;
+const RECENT = 10_000;
+
+/** What each app last said, and when it was asked that. */
+const health = new Map<string, { asked: number; isUp: boolean }>();
+
+async function ask(id: string, app: App) {
+  const asked = Date.now();
+  const isUp = await answers(app.port, app.path);
+  // The answer to an older question can come later.
+  if (asked >= (health.get(id)?.asked ?? 0)) health.set(id, { asked, isUp });
+  return isUp;
+}
+
+/** Null when it can't be told yet. `changed`: when erf-apply was last done with the app. */
+function healthOf(id: string, changed: number) {
+  const last = health.get(id);
+  if (!last) return null;
+  const counts = last.isUp ? Date.now() - last.asked < RECENT : last.asked >= changed;
+  return counts ? last.isUp : null;
+}
+
+function takeSample(): Sample {
   const apps = Object.entries(readBox().apps).filter(([, app]) => app.enabled);
-  const [time, readings] = [performance.now(), new Map(apps.map(([id, app]) => [id, readSlice(app.slice)]))];
-  const health = await Promise.all(apps.map(async ([id, app]) => [id, app.running && (await answers(app.port, app.path, 2000))] as const));
-  return { time, readings, healthy: new Map(health) };
+  const [taken, time, readings] = [Date.now(), performance.now(), new Map(apps.map(([id, app]) => [id, readSlice(app.slice)]))];
+  return { taken, time, readings, asked: Promise.all(apps.map(([id, app]) => app.running && ask(id, app))) };
 }
 
 // The newest two samples: CPU use is the difference between them. Shared by all clients, however often they ask.
-const samples: { taken: number; sample: Promise<Sample> }[] = [];
+const samples: Sample[] = [];
 
-function observe() {
+async function observe(patience: number) {
   const last = samples.at(-1);
   // Or an app would show up as down right after erf-apply found it healthy.
-  const outdated = !last || Date.now() - last.taken > 2000 || fs.statSync(STATUS).mtimeMs > last.taken;
-  if (outdated) {
-    const entry = { taken: Date.now(), sample: takeSample() };
-    samples.push(entry);
+  if (!last || Date.now() - last.taken > 2000 || fs.statSync(STATUS).mtimeMs > last.taken) {
+    samples.push(takeSample());
     samples.splice(0, samples.length - 2);
-    // Or it would fail the next request as well, as the older of the two.
-    entry.sample.catch(() => samples.splice(0, samples.length, ...samples.filter((other) => other !== entry)));
   }
-  return Promise.all(samples.map(({ sample }) => sample));
+  const observed = [...samples];
+  await Promise.race([observed.at(-1)!.asked, sleep(patience)]);
+  return observed;
 }
 
 /** Written every minute by erf-disk-usage: reading quotas takes root. */
@@ -267,8 +289,10 @@ function keepNotices(memory: NoticeMemory) {
   }
 }
 
-function noticesNow(notices: Notice[]) {
-  keepNotices(remember(noticed.memory, notices, isClockSet() ? Math.floor(Date.now() / 1000) : null));
+/** `isSure`: whether each app works is known. Else one that was down would count as down since now, a moment later. */
+function noticesNow(notices: Notice[], isSure: boolean) {
+  const now = isClockSet() ? Math.floor(Date.now() / 1000) : null;
+  keepNotices({ ...(!isSure && noticed.memory), ...remember(noticed.memory, notices, now) });
   return recall(noticed.memory, notices);
 }
 
@@ -279,10 +303,10 @@ function putAway(id: string) {
   return json({});
 }
 
-async function boxInfo(caller: Caller): Promise<BoxInfo> {
+async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   // Missing in checks on a Mac.
   const backups = fs.existsSync("/etc/erf/backup.json") ? await backupsAtAGlance() : { notices: [], lastBackup: null };
-  const observed = await observe();
+  const observed = await observe(patience);
   const now = observed.at(-1)!;
   const before = observed.length > 1 ? observed[0] : undefined;
   const { version, hostName, dataDir, apps } = readBox();
@@ -291,6 +315,10 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
   const queued = new Map(pending(apps).filter(([, patch]) => !isSetting(patch)));
   const all = statuses();
   const last = new Map(all.filter(({ patch }) => !isSetting(patch ?? {})).map((status) => [status.app, status]));
+  const changed = (id: string) => {
+    const change = all.findLast(({ app, patch, version }) => version !== undefined || (app === id && !isSetting(patch ?? {})));
+    return (change && fs.statSync(join(STATUS, `${change.id}.json`), { throwIfNoEntry: false })?.mtimeMs) ?? 0;
+  };
 
   const using = (id: string, app: App) => {
     const reading = now.readings.get(id);
@@ -312,7 +340,7 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
       path: app.path,
       enabled: app.enabled,
       running: app.running,
-      healthy: app.enabled && app.running ? (now.healthy.get(id) ?? false) : null,
+      healthy: app.enabled && app.running ? healthOf(id, changed(id)) : null,
       ...using(id, app),
       disk: disk.get(app.uid) ?? null,
       busy: busy(id, queued.get(id), last.get(id)),
@@ -322,12 +350,13 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
   const running = versionNow();
   const updates = running && updatesInfo(all, running.version, apps);
   const seen = { full: isFull(), stuck: isStuck(), apps: Object.fromEntries(Object.entries(apps).map(info)), ...(updates && { updates }) };
+  const isSure = Object.values(seen.apps).every(({ enabled, running, healthy }) => !enabled || !running || healthy !== null);
   return {
     version,
     hostName,
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
-    notices: noticesNow(noticesOf(seen, backups.notices)),
+    notices: noticesNow(noticesOf(seen, backups.notices), isSure),
     lastBackup: backups.lastBackup,
     help: helpNow(),
     ...(caller !== "root" && { me: meOf(caller) }),
@@ -339,7 +368,8 @@ async function boxInfo(caller: Caller): Promise<BoxInfo> {
   };
 }
 // Also when nobody looks, or something would be there only since someone did.
-setInterval(() => void boxInfo("root").catch((error: unknown) => console.error("looking for notices:", error)), 60_000);
+// With time for every app to answer, as nobody waits for it.
+setInterval(() => void boxInfo("root", 6000).catch((error: unknown) => console.error("looking for notices:", error)), 60_000);
 
 const metrics = startMetrics(
   process.env.CACHE_DIRECTORY!,
@@ -375,7 +405,7 @@ async function restart(id: string, app: App) {
   restarting.add(id);
   try {
     await exec("systemctl", ["--no-ask-password", "try-restart", app.target]);
-    await wait(async () => ((await answers(app.port, app.path)) ? null : "down"), 60);
+    await wait(async () => ((await ask(id, app)) ? null : "down"), 60);
   } catch (error) {
     console.error(`restarting ${id}:`, error);
   } finally {

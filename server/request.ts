@@ -60,7 +60,7 @@ export type AppInfo = {
   isOwn?: boolean;
   enabled: boolean;
   running: boolean;
-  /** null while the app is not supposed to run. */
+  /** null while the app is not supposed to run, or when it can't be told yet. */
   healthy: boolean | null;
   /** Share of the whole box, 0-1. */
   cpu: number | null;
