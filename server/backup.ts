@@ -15,6 +15,7 @@ import {
   type CodeAnswer,
   type DiskName,
   disks,
+  isClockSet,
   parseSetup,
   type Place,
   type Job,
@@ -897,7 +898,8 @@ async function dropReplaced(path: string) {
 async function dropOldWork() {
   const inside = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).map((name) => join(dir, name)) : []);
   // Named <app>-<Unix seconds>.
-  const isOld = (path: string) => Number(path.split("-").at(-1)) < now() - KEEP_REPLACED_DAYS * 86_400;
+  // Right after a start the clock can be years ahead, and this can be the only place with what people entered last.
+  const isOld = (path: string) => isClockSet() && Number(path.split("-").at(-1)) < now() - KEEP_REPLACED_DAYS * 86_400;
   const unfinished = ["snapshot", "restore"].flatMap((dir) => inside(join(WORK, dir)));
   for (const path of unfinished.flatMap(inside).filter(isSubvolume)) await drop(path);
   for (const path of inside(join(WORK, "replaced")).filter(isOld)) await dropReplaced(path);

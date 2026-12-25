@@ -453,6 +453,7 @@ changing noengine 'systemd.user.services.erf-engine.serviceConfig.ExecStart = li
 changing badkernel "boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;" "uname -r | grep -qx $(uname -r)"
 # With the same image: another one the update would have removed, so that the old version can't run before it is back.
 changing later 'boot.kernelParams = [ "rdinit=/nope" ];' "" busybox
+changing latest 'boot.kernelParams = [ "rdinit=/nope" ];' "" busybox
 changing nokernel 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest; boot.kernelParams = [ "rdinit=/nope" ];'
 uname -r > /root/check-kernel; restarted
 go old; ended applied; runs old
@@ -584,6 +585,24 @@ has_old_data "the box didn't start with this version"; aside
 [ ! -e /data/.backup/before-update/$(cat /root/check-id).json ] || fail "the copies are still there"
 [ ! -e /run/erf-held ] || fail "still holds apps"
 ok "one that worked until the box started again: goes back with its data, and the old app never saw that of the new one"
+EOF
+    box <<'EOF'
+system > /root/check-before
+note; go later; ended applied; first=$id
+go latest; ended applied; until_true grep -qx latest /data/apps/checka/data/starts
+[ -e /data/.backup/before-update/$id/checka ] || fail "no copy from before the second update"
+btrfs subvolume delete /data/.backup/before-update/$first/checka >/dev/null
+d checka exec checka-web-1 sh -c "echo since > /data/since"; sync
+EOF
+    goes_back 240
+    box <<'EOF'
+until_true judged; systemctl start erf-apply; ended reverted "the box didn't start with this version"
+[ "$(cat /etc/check-version)" = old ] || fail "runs $(cat /etc/check-version), not old"
+until_true has_image; until_true answers
+[ "$(d checka exec checka-web-1 cat /data/since)" = since ] && ! ls -d /data/.backup/replaced/checka-* >/dev/null 2>&1 || fail "has the data of the version in between"
+[ -z "$(status $id dataFrom)" ] || fail "says that the data went back: $(status $id dataFrom)"
+ok "back over two updates, without the copy from before the first: the data stays as it is"
+d checka exec checka-web-1 sh -c "echo kept > /data/x"
 EOF
   fi
   box <<'EOF'
