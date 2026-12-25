@@ -113,6 +113,7 @@ services:
     image: $(image busybox)
     restart: unless-stopped
     command: ["httpd", "-f", "-p", "9993", "-h", "/etc"]
+    stop_grace_period: 1s
     ports: ["9993:9993"]
 YML
 # Only its rules are tried, so it is not installed.
@@ -555,6 +556,32 @@ rm /var/lib/check-dead || fail "control: the removal was over before the cut"
 for _ in $(seq 60); do ! answers 9994 || break; sleep 1; done
 answers 9994 || fail "a removal that a power cut interrupted keeps the app down"
 ok "a power cut in the middle of a removal"
+EOF
+  # Docker saves its networks and ports in many steps while it starts and starts an app. Killed after each of them (two
+  # writes a step), what it saved is what a power cut leaves; `boot` is how erf-dockerd knows that there was one. The delay
+  # is to be in time.
+  box <<'EOF'
+strace=$(nix build --no-link --print-out-paths nixpkgs#strace.out)/bin/strace
+home=/data/realms/checkn log=/tmp/check-saved
+engine() { runuser -u erf-checkn -- env XDG_RUNTIME_DIR=/run/user/$(id -u erf-checkn) systemctl --user "$@" erf-engine; }
+saved() { grep -c "fdatasync(.*= 0" $log || true; }
+for step in $(seq 2 2 100); do
+  engine stop; : > $log; engine start --no-block
+  until docker=$(pgrep -u erf-checkn -x dockerd); do :; done
+  kill -STOP $docker
+  $strace -f -p $docker -e trace=fdatasync -e inject=fdatasync:delay_exit=100000 -o $log 2>/dev/null &
+  until grep -q TracerPid:.[1-9] /proc/$docker/status; do sleep 0.02; done
+  kill -CONT $docker
+  for _ in $(seq 600); do [ $(saved) -lt $step ] && ! answers 9993 || break; sleep 0.01; done
+  last=$(saved); kill -KILL $docker; echo cut > $home/boot; wait
+  for _ in $(seq 50); do ! engine is-active -q || break; sleep 0.2; done
+  systemctl restart erf-app-checkn || true
+  for _ in $(seq 10); do ! answers 9993 || break; sleep 0.5; done
+  answers 9993 || fail "cut off after $step writes of starting, the app stays down"
+  [ $last -ge $step ] || break
+done
+[ $step -gt 20 ] && [ $step -lt 100 ] || fail "control: $step writes"
+ok "cut off anywhere in $step writes of starting"
 EOF
   for moment in "during 0.2" "during 0.6" "during 1.5" "after 0" "after 1" "after 4" "after 15"; do
     read -r when seconds <<<"$moment"

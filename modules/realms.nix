@@ -70,9 +70,15 @@ let
     # After a power cut a half-downloaded layer can end in zeros, and containerd continues it without looking, each time
     # again. Once per boot: a download that failed otherwise goes on where it was.
     read -r boot < /proc/sys/kernel/random/boot_id
-    if [ "$(cat "$HOME/boot" 2>/dev/null)" != "$boot" ]; then
-      rm -rf "$HOME/docker/containerd/daemon/io.containerd.content.v1.content/ingest" && echo "$boot" > "$HOME/boot"
+    last=$(cat "$HOME/boot" 2>/dev/null)
+    if [[ $last != "$boot"* ]]; then
+      rm -rf "$HOME/docker/containerd/daemon/io.containerd.content.v1.content/ingest"
+      # Docker saves a network, and a port in use, in more than one step. Cut off in between it keeps the port taken for
+      # nobody, or never starts again: "networks have same bridge name". Compose makes the networks again, see erf-up.
+      [[ $last = *stopped ]] || { touch "$HOME/recreate"; rm -f "$HOME/docker/network/files/local-kv.db"; }
     fi
+    echo "$boot" > "$HOME/boot"
+    sync "$HOME/boot"
     # Not bin/dockerd, which puts its own containerd first.
     export PATH=${containerd}/bin:$PATH
     exec ${pkgs.util-linux}/bin/setpriv --regid 65535 --keep-groups ${pkgs.docker.moby}/libexec/docker/dockerd "$@"
@@ -181,8 +187,12 @@ let
           files+=(-f ${app.compose}/devices.json)
         fi
       ''}
-      exec ${lib.getExe pkgs.docker-compose} --project-directory ${app.dataDir} "''${files[@]}" up -d \
+      # Containers from before erf-dockerd dropped the networks keep looking for those.
+      again=()
+      [ ! -e ${app.realmDir}/recreate ] || again=(--force-recreate)
+      ${lib.getExe pkgs.docker-compose} --project-directory ${app.dataDir} "''${files[@]}" up -d "''${again[@]}" \
         --wait --wait-timeout ${toString app.startTimeout} --remove-orphans --no-build --pull never
+      rm -f ${app.realmDir}/recreate
     '';
 in
 {
@@ -321,6 +331,10 @@ in
         Type = "notify";
         NotifyAccess = "all";
         ExecStart = "${pkgs.docker.moby}/bin/dockerd-rootless --config-file ${daemonConfig} --data-root %h/docker -H unix://%t/docker.sock";
+        # For erf-dockerd: nothing was cut off.
+        ExecStopPost = pkgs.writeShellScript "erf-engine-stopped" ''
+          [ "$SERVICE_RESULT" != success ] || echo stopped >> "$HOME/boot"
+        '';
         Delegate = true;
         KillMode = "mixed";
         Restart = "always";
