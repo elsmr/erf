@@ -34,7 +34,8 @@ backup, wifi and handover take --target too, for when neither works. A target is
 for, or read from ~/.config/erf/secrets/wifi-<name>.
 
 With a key in ~/.config/erf/secrets/<box>-help-key, erf install prepares the box so that its people can let you in from
-outside: sudo erf-help start on the box. The key is from your Tailscale account: it works once, has a tag, is not ephemeral.`;
+outside: an Admin does that in the dashboard, under Settings, Ask for help. The key is from your Tailscale account: it works once,
+has a tag, is not ephemeral.`;
 
 const HOME = homedir();
 const ERF = resolve(import.meta.dirname, "..");
@@ -121,7 +122,7 @@ function tar(dir: string, files: string[]) {
   return status === 0 ? stdout : stop(`cannot read ${dir}`);
 }
 
-/** Nix with access to the platform's private repo. */
+/** Nix with the GitHub token of gh: for private inputs, and because GitHub limits requests without one. */
 const nixEnv = () => {
   const token = spawnSync("gh", ["auth", "token"], { env: ENV, encoding: "utf8" });
   return {
@@ -463,7 +464,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   for (const { name, value } of tokens) onInstaller(`umask 077; cat > /run/erf-install/tokens/${name}`, value);
   if (firstWifi) onInstaller("umask 077; cat > /run/erf-install/first-wifi.json", Buffer.from(firstWifi));
   if (canHelp) onInstaller("umask 077; cat > /run/erf-install/help-key", fs.readFileSync(helpKey));
-  // The one input the machine cannot download: its repo is private.
+  // The platform comes from this computer, the rest the machine downloads.
   const { inputs } = JSON.parse(nix(["flake", "archive", "--json", `path:${source}`])) as { inputs: { erf: { path: string } } };
   nix(["copy", "--no-check-sigs", "--to", `ssh-ng://root@${target.host}`, inputs.erf.path], {
     env: { ...nixEnv(), NIX_SSHOPTS: options.join(" ") },
@@ -728,7 +729,7 @@ async function deploy(box: string, target: Target, direct: boolean, version?: st
   pull(box, target);
   nix(["flake", "lock", `path:${dir}`, ...overrideFor(version)]);
   commitFleet(version === undefined ? `${box}: new inputs` : `${box}: erf ${version}`, dir);
-  // The box cannot fetch the platform itself: its repo is private.
+  // The box gets its inputs from this computer.
   nix(["flake", "archive", "--to", `ssh-ng://admin@${target.host}`, `path:${dir}`], {
     env: { ...nixEnv(), NIX_SSHOPTS: boxOptions(box, target).join(" ") },
     stdio: "inherit",

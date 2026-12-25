@@ -40,7 +40,7 @@ umount -R /mnt 2>/dev/null || true
 mountpoint -q /mnt
 
 next "finding out what to download"
-# The platform's repo is private; the lock file is satisfied by what `erf install` sent.
+# The platform is what `erf install` sent, and satisfies the lock file.
 nix copy --no-check-sigs --to /mnt "$(cat platform)"
 # Only for the screen; whatever is wrong shows in the next step.
 size=$(nix build --store /mnt --dry-run "$source.toplevel" 2>&1 | sed -n 's/.*, \([0-9.]* .iB\) unpacked.*/\1/p' | head -n 1) || true
