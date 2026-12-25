@@ -117,9 +117,7 @@ let
           case $1 in restore*) exec 8>/run/erf-restore.lock; flock 8 ;; esac ;;
         # For the dashboard, over a socket; see erf-recovery-code below. Nothing else that it sends gets any further.
         answer)
-          read -r -t 10 asked given || exit 0
-          # Not as an argument: those are in the list of processes.
-          export ERF_GIVEN_CODE="$given"
+          read -r -t 10 asked || exit 0
           case "$asked" in
             show) ;;
             replace) exec 9>/run/erf-backup.lock; flock -n 9 || asked=busy ;;
@@ -329,8 +327,8 @@ in
       erf-backup-check = lib.recursiveUpdate (job "Check the backups and drop old ones") {
         serviceConfig.ExecStart = "${lib.getExe erf-backup} check";
       };
-      # One for every request. The dashboard asks for someone's password first, but root can't rely on that: see `isOpen` in
-      # server/backup.ts.
+      # One for every request. The dashboard asks for someone's password first. Root can't check that, so whoever takes over
+      # the dashboard itself can get the code too.
       "erf-recovery-code@" = {
         description = "Show or replace the recovery code";
         restartIfChanged = false;

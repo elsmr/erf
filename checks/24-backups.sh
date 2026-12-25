@@ -164,7 +164,7 @@ ok settings
 
 box <<'EOF'
 # The code in the dashboard. sheet <show|replace> [curl option]...: as Ann, with $proof
-sheet() { local what=$1; shift; curl -s "$@" -D /tmp/head -o /tmp/body -w "%{http_code}" -b /root/ann -c /root/ann -H "Origin: http://localhost" -H "X-Erf: 1" -H "X-Erf-Proof: ${proof-}" -H "Content-Type: application/json" -d "{\"code\":\"${given-$(cat $S/recovery-code)}\"}" localhost/api/backup-code/$what || true; }
+sheet() { local what=$1; shift; curl -s "$@" -D /tmp/head -o /tmp/body -w "%{http_code}" -b /root/ann -c /root/ann -H "Origin: http://localhost" -H "X-Erf: 1" -H "X-Erf-Proof: ${proof-}" -H "Content-Type: application/json" -d "{}" localhost/api/backup-code/$what || true; }
 sure() { [ "$(ann password/confirm '{"password":"correct horse battery"}')" = 200 ] || fail "cannot confirm"; proof=$(jq -r .proof /tmp/body); }
 unseen() { curl -sf $SOCK localhost/api/apps | jq 'any(.notices[]; .id == "backup-code-unseen")'; }
 old=$(cat $S/recovery-code)
@@ -176,15 +176,10 @@ proof=; for what in show replace; do [ "$(sheet $what)" = 403 ] && [ "$(jq -r .c
 sure; [ "$(sheet show)" = 200 ] && [ "$(jq -r .code /tmp/body)" = "$old" ] && [ "$(jq '.places | length' /tmp/body)" = 3 ] || fail "does not show the code"
 grep -qi "^cache-control: no-store" /tmp/head || fail "the code can end up in a cache"
 [ "$(unseen)" = false ] || fail "still says that nobody has seen it"; is '.sheetShown != null'
-# As from an hour later on; the dashboard's user can ask root itself, without a password.
-rm /run/erf-recovery-code-open; sure
-[ "$(sheet show)" = 409 ] && [ "$(jq -r .code /tmp/body)" = code-shown-before ] || fail "shows the code again and again"
-[ "$(given=AAAA sheet replace)" = 409 ] && [ "$(cat $S/recovery-code)" = "$old" ] || fail "replaced the code without the one of now"
-for ask in show replace "replace AAAA"; do ! runuser -u erf -- curl -s -m 20 "telnet://x" --unix-socket /run/erf-recovery-code.sock <<< "$ask" | grep -qF "$old" || fail "gives the code for: $ask"; done
-erf-backup code > /dev/null; [ "$(sheet show)" = 200 ] || fail "not even after the admin showed it"
-rm /run/erf-recovery-code-open; login=$(systemctl cat getty@tty2 | grep -o '/nix/store/[^ ]*-erf-login')
-{ sleep 3; printf "\n"; sleep 3; printf "\n"; sleep 2; } | timeout 20 script -qc "$login code" /dev/null | grep "see the recovery code" > /dev/null || fail "the screen says nothing about the recovery code"
-sure; [ "$(sheet show)" = 200 ] || fail "not even for someone at the box's screen"
+# However long ago it was first shown.
+echo 1000000000 > /var/lib/erf/backup/sheet-shown.json; sure
+[ "$(sheet show)" = 200 ] && [ "$(jq -r .code /tmp/body)" = "$old" ] || fail "does not show the code a second time"
+is '.sheetShown > 1000000000'
 sleep 31; [ "$(sheet show)" = 403 ] || fail "a password from a while ago is enough"
 sure; exec 8>/run/erf-backup.lock; flock 8
 [ "$(sheet replace)" = 409 ] && [ "$(jq -r .code /tmp/body)" = backup-running ] || fail "replaced the code during a backup"

@@ -600,8 +600,6 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   }
   if (resource === "backup-code") {
     if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
-    const { sheetShown } = state.backups
-    if (id === "show" && sheetShown !== null && sheetShown < now() - 3600) return json({ error: "shown before", code: "code-shown-before" }, 409)
     saveBackups({ sheetShown: now() })
     const code = id === "replace" ? "W4VN-2HD8-TQ6K-X0ZB-9MFR-3GEA" : "7K3M-9QTX-0F4B-HW2E-RC8N-5YJD"
     return json({ code, places: ["offsite: sftp://u123456-sub1@u123456.your-storagebox.de:23/backups"] })

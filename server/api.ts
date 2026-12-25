@@ -21,7 +21,7 @@ import {
 } from "./backup-api.ts";
 import { logOf } from "./journal.ts";
 import { answers, exec, FOUND, INFLIGHT, INSTALL_ASKED, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
-import { isFromBox, Refused, textOf } from "./codes.ts";
+import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { helpInfo, helpNow, switchHelp } from "./help.ts";
 import { openLive } from "./live.ts";
@@ -420,10 +420,10 @@ const chooseFolder = (id: string, action: "on" | "off", body: Record<string, unk
     ? { status: 503, body: { error: "too many changes are waiting" } }
     : chooseBackup(id, action, body, queue);
 
-async function showCode({ caller, body, request, keepOpen }: Call, isNew: boolean) {
+async function showCode({ caller, request, keepOpen }: Call, isNew: boolean) {
   keepOpen();
   if (isNew) {
-    const replaced = await askForCode("replace", textOf(body.code));
+    const replaced = await askForCode("replace");
     if ("refused" in replaced) return json(replaced.refused, 409);
     console.log(`${nameOf(caller)} replaced the recovery code`);
     // Nobody is there to write it down, so it must not count as shown.

@@ -20,8 +20,8 @@ erf deploy <box> [--version <version>]  the same, then apply the fleet's changes
                                         release (0.4.1), or a branch or commit
 erf claim <box>                         a claim code: whoever uses it within an hour becomes an Admin
 erf backup status|now <box>             is everything backed up; make a backup now
-erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here; the
-                                        dashboard can then show it too, for an hour. --replace makes a new one first
+erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here;
+                                        --replace makes a new one first
 erf backup restore <box> --app <id>     restore an app's data; --list shows the backups there are
 erf backup restore <box> --config       bring a newly installed box back to its settings and apps, without their data;
                                         --from <place> and --backup <id> pick another backup than the newest

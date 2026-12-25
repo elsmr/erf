@@ -313,11 +313,10 @@ export type CodeRequest = "show" | "replace";
 /** From `erf-backup answer`. `sheet`: null after replacing it. */
 export type CodeAnswer = { sheet: RecoverySheet | null } | { refused: { error: string; code: BackupErrorCode | BackupTrouble } };
 
-/** `code`: the one of now, to replace it. */
-export async function askForCode(request: CodeRequest, code = ""): Promise<CodeAnswer> {
+export async function askForCode(request: CodeRequest): Promise<CodeAnswer> {
   const socket = connect(CODE_SOCKET);
   try {
-    socket.write(`${request} ${code.replace(/[^0-9A-Za-z-]/g, "").slice(0, 100)}\n`);
+    socket.write(`${request}\n`);
     const chunks: Buffer[] = [];
     for await (const chunk of socket) chunks.push(chunk as Buffer);
     return JSON.parse(Buffer.concat(chunks).toString()) as CodeAnswer;

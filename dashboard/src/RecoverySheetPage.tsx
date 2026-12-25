@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { ApiError, post } from "@/lib/api"
+import { post } from "@/lib/api"
 import { links } from "@/lib/route"
 import { formatDate, t } from "@/lib/text"
 import type { RecoverySheet } from "../../server/request.ts"
@@ -54,18 +53,13 @@ export function RecoverySheetPage({ boxName }: { boxName: string }) {
   const [problem, setProblem] = useState<string>()
   const [isAsking, setIsAsking] = useState(false)
   const [busy, setBusy] = useState<"show" | "replace">()
-  const [isShownBefore, setIsShownBefore] = useState(false)
-  const [typed, setTyped] = useState("")
   const load = (action: "show" | "replace") => {
     setProblem(undefined)
     setBusy(action)
     // Or someone could print the old one in the meantime.
     setSheet(undefined)
-    post<RecoverySheet>(`backup-code/${action}`, action === "replace" ? { code: sheet?.code ?? typed } : {})
-      .then(setSheet, (cause: Error) => {
-        if (cause instanceof ApiError && cause.code === "code-shown-before") setIsShownBefore(true)
-        else setProblem(cause.message)
-      })
+    post<RecoverySheet>(`backup-code/${action}`, {})
+      .then(setSheet, (cause: Error) => setProblem(cause.message))
       .finally(() => setBusy(undefined))
   }
   return (
@@ -81,30 +75,10 @@ export function RecoverySheetPage({ boxName }: { boxName: string }) {
             <Title>{t("sheet.for", { box: boxName })}</Title>
             <p>{t("sheet.text", { box: boxName })}</p>
           </div>
-          {isShownBefore && !busy ? (
-            <form
-              className="space-y-3"
-              onSubmit={(event) => {
-                event.preventDefault()
-                setIsAsking(true)
-              }}
-            >
-              <p role="status">{t("sheet.before", { box: boxName })}</p>
-              <p>{t("sheet.before.lost", { box: boxName })}</p>
-              <label className="block space-y-1">
-                <span>{t("sheet.before.replace")}</span>
-                <Input required autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
-              </label>
-              <Button type="submit">{t("sheet.replace")}</Button>
-            </form>
-          ) : (
-            <>
-              <p role="status">{t(busy === "replace" ? "sheet.replacing" : "sheet.alone")}</p>
-              <Button disabled={busy !== undefined} onClick={() => load("show")}>
-                {t("sheet.show")}
-              </Button>
-            </>
-          )}
+          <p role="status">{t(busy === "replace" ? "sheet.replacing" : "sheet.alone")}</p>
+          <Button disabled={busy !== undefined} onClick={() => load("show")}>
+            {t("sheet.show")}
+          </Button>
         </div>
       )}
       {problem && (

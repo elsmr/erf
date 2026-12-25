@@ -24,11 +24,6 @@ let
     clear
     ${lib.getExe erf} claim-code --console
     echo
-    # See CODE_OPEN in server/backup.ts: whoever stands here may also have lost the recovery sheet.
-    if [ -e /var/lib/erf/secrets/recovery-code ]; then
-      ${pkgs.coreutils}/bin/cut -d ' ' -f 1 /proc/uptime > /run/erf-recovery-code-open
-      echo "For the next hour, an Admin can also see the recovery code of the backups, under Settings, Backups."
-    fi
     read -rst 600 -p "Press Enter to clear the screen."
   '';
 in

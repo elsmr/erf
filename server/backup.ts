@@ -7,7 +7,6 @@
 
 import * as fs from "node:fs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -51,12 +50,6 @@ const CODE = `${SECRETS}/recovery-code`;
 const NEXT_CODE = `${CODE}.next`;
 // Restored, but not in use before the rest of the box is: with it, this box would add its own empty self to the backups.
 const RESTORED_CODE = `${SECRETS}/.recovery-code-restored`;
-/**
- * Since when the dashboard may show the code, in seconds since the box started: the network can change its clock. Gone with
- * a restart. Also written at the box's screen, see modules/people.nix.
- */
-const CODE_OPEN = "/run/erf-recovery-code-open";
-const OPEN_SECONDS = 3600;
 /** Who may use the dashboard; server/people.ts writes to it all the time. */
 const PEOPLE = "/var/lib/erf/people/people.sqlite";
 const PEOPLE_COPY = "/var/lib/erf/people-backup/people.sqlite";
@@ -380,20 +373,6 @@ async function finishReplacing() {
   fs.rmSync(NEXT_CODE);
 }
 
-/**
- * Whoever broke into the dashboard can ask for the code as well, and with it could read all there is. So it is only shown
- * until an hour after the first time; then again after something that takes root, the old code, or standing at the box.
- */
-function isOpen() {
-  if (!fs.existsSync(SHEET_SHOWN)) return true;
-  const age = fs.existsSync(CODE_OPEN) ? uptime() - Number(readSecret(CODE_OPEN)) : Infinity;
-  return age >= 0 && age < OPEN_SECONDS;
-}
-const openCode = () => fs.writeFileSync(CODE_OPEN, String(uptime()));
-
-/** As people type it. */
-const plainCode = (typed: string) => typed.toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1");
-
 /** For showing to someone: from then on it counts as seen. */
 function recoverySheet(): RecoverySheet {
   const code = currentCode();
@@ -411,15 +390,7 @@ async function answer(request: string | undefined) {
   const answered = async (): Promise<CodeAnswer> => {
     if (request === "busy") return { refused: { error: "a backup is running; try again when it is done", code: "backup-running" } };
     if (!fs.existsSync(CODE)) return { refused: { error: "there is no recovery code yet; the first backup makes it", code: "no-recovery-code" } };
-    if (request === "show") {
-      if (!isOpen()) return { refused: { error: "the recovery code was shown before; type it to make a new one", code: "code-shown-before" } };
-      // Not again and again, or it would stay open.
-      if (!fs.existsSync(SHEET_SHOWN)) openCode();
-      return { sheet: recoverySheet() };
-    }
-    if (plainCode(process.env.ERF_GIVEN_CODE ?? "") !== plainCode(currentCode())) {
-      return { refused: { error: "that is not the recovery code of now", code: "wrong-recovery-code" } };
-    }
+    if (request === "show") return { sheet: recoverySheet() };
     await undoUnfinished();
     await replaceCode();
     return { sheet: null };
@@ -434,7 +405,6 @@ async function answer(request: string | undefined) {
 
 function sheet() {
   const hostname = process.env.RESTIC_HOST;
-  openCode();
   const { code, places } = recoverySheet();
   return `Recovery sheet for ${hostname}, ${new Date().toISOString().slice(0, 10)}
 

@@ -683,9 +683,6 @@ export type BackupErrorCode =
   /** Replacing the recovery code has to wait for it. */
   | "backup-running"
   | "no-recovery-code"
-  /** From an hour after it was first shown: then `/replace` takes the code itself, from the sheet. */
-  | "code-shown-before"
-  | "wrong-recovery-code"
   | "no-place";
 export type BackupState = {
   /** Newest first. */
@@ -741,7 +738,7 @@ export type BackupInfo = {
 };
 
 /**
- * `POST /api/backup-code/show`, and `/replace` `{ code }`, which makes a new code first and can take minutes. Both need
+ * `POST /api/backup-code/show`, and `/replace`, which makes a new code first and can take minutes. Both need
  * `backups.code`, and the password typed just before, whatever was typed earlier. `places`: as restic writes them.
  */
 export type RecoverySheet = { code: string; places: string[] };
