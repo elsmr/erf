@@ -42,6 +42,7 @@ healed() {
 }
 subjects() { git log -n $1 --format=%s; }
 in_switch() { for _ in $(seq 3000); do systemctl is-active -q erf-switch && return; sleep 0.2; done; fail "no switch started"; }
+done_applying() { until [ "$(status $id state)" = applied ]; do sleep 0.1; done; }
 platform() { nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: $1"; { nixos-rebuild switch --flake /etc/nixos#box 2>&1 || true; } | tail -n 1 | cut -c1-120; }
 '
 box() { on_box bash -c "$lib$(cat)"; }
@@ -299,8 +300,9 @@ echo "ok: downloads a missing image at boot"
 EOF
 
 # Power cuts at different moments of an apply. A cut drops whatever the guest had not written out yet.
+# done_applying twice: only from a version that has started, the next one's line in the start menu gets no count.
 running=true
-for moment in in_switch "sleep 0" "sleep 2" "sleep 4" "sleep 6" "sleep 8" "sleep 11" in_switch; do
+for moment in in_switch "sleep 0" "sleep 2" "sleep 4" "sleep 6" "sleep 8" "sleep 11" in_switch done_applying done_applying; do
   [ $running = true ] && running=false || running=true
   vars="id=cut-$(date +%s) running=$running moment='$moment'"
   { echo "$vars"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
