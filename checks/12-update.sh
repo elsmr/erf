@@ -137,7 +137,7 @@ cleanup
 
 box <<'EOF'
 mkdir -p $src/apps/checka; cp $src/apps/jackett/icon.png $src/apps/checka/
-printf '%s\n' 'format = 1' 'name = "checka"' 'port = 9991' 'startTimeout = 60' > $src/apps/checka/app.toml
+printf '%s\n' 'manifestVersion = 1' 'version = "1.0-1"' 'uid = 39991' 'name = "checka"' 'ports.web.port = 9991' 'startTimeout = 60' > $src/apps/checka/app.toml
 cat > $src/apps/checka/compose.yml <<YML
 name: checka
 services:

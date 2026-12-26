@@ -61,6 +61,10 @@ let
     app:
     [ "CAP_NET_BIND_SERVICE" ] ++ lib.optional (app.egress.internet.mode == "listed") "CAP_NET_ADMIN";
 
+  portsOf =
+    protocol: app:
+    map (one: one.port) (lib.filter (one: one.protocol == protocol) (lib.attrValues app.ports));
+
   chain =
     id: app:
     let
@@ -81,12 +85,16 @@ let
         ct direction reply ct state established,related accept
         fib daddr type local tcp dport { ${
           lib.concatMapStringsSep ", " toString (
-            [ app.port ] ++ app.ports ++ map (other: apps.${other}.port) (
+            portsOf "tcp" app
+            ++ map (other: apps.${other}.ports.web.port) (
               # The port of one that is not installed can be another app's.
-              lib.filter (other: apps.${other}.enable or false) app.egress.apps
+              lib.filter (other: apps.${other}.enable or false) (lib.attrNames app.egress.apps)
             )
           )
         } } accept
+        ${lib.optionalString (portsOf "udp" app != [ ])
+          "fib daddr type local udp dport { ${lib.concatMapStringsSep ", " toString (portsOf "udp" app)} } accept"
+        }
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
         ${lib.optionalString (internet.mode != "none") "ip daddr ${resolver app} meta l4proto { tcp, udp } th dport 53 accept"}
         fib daddr type local goto refuse_${id}
@@ -217,25 +225,41 @@ in
     assertions =
       let
         # Not all there are: a new one in the catalog must not get in the way of an own app.
-        ports = lib.concatMap (app: lib.optionals app.enable ([ app.port ] ++ app.ports)) (lib.attrValues apps);
+        used = protocol: lib.concatMap (portsOf protocol) (lib.filter (app: app.enable) (lib.attrValues apps));
       in
       [
         {
-          assertion = lib.allUnique (ports ++ [ cfg.dashboardPort ] ++ config.services.openssh.ports);
+          assertion =
+            lib.allUnique (used "tcp" ++ [ cfg.dashboardPort ] ++ config.services.openssh.ports)
+            # Avahi's, which announces the box's name.
+            && lib.allUnique (used "udp" ++ [ 5353 ]);
           message = "erf: two apps, or an app and the box itself, use the same port";
         }
       ];
 
     # Each part that people chose replaces that of app.toml as a whole.
     erf.apps = lib.mapAttrs (
-      _: chosen: lib.mapAttrs (_: lib.mapAttrs (_: lib.mkForce)) (lib.intersectAttrs { ingress = null; egress = null; } chosen)
+      _: chosen:
+      lib.mapAttrs (
+        _:
+        lib.mapAttrs (
+          part: value: lib.mkForce (if part == "apps" then lib.genAttrs value (_: { }) else value)
+        )
+      ) (lib.intersectAttrs { ingress = null; egress = null; } chosen)
     ) (lib.intersectAttrs cfg.catalog cfg.state.apps);
 
-    networking.firewall.allowedTCPPorts = lib.concatLists (
-      lib.mapAttrsToList (_: app: [ app.port ] ++ app.ports) (
-        lib.filterAttrs (_: app: app.enable && app.ingress.from == "lan") apps
-      )
-    );
+    networking.firewall =
+      let
+        open =
+          protocol:
+          lib.concatMap (portsOf protocol) (
+            lib.filter (app: app.enable && app.ingress.from == "lan") (lib.attrValues apps)
+          );
+      in
+      {
+        allowedTCPPorts = open "tcp";
+        allowedUDPPorts = open "udp";
+      };
 
     systemd.services =
       lib.mapAttrs' (

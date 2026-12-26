@@ -1,13 +1,25 @@
-#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
-format = 1
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "4.0.1-1"
 name = "Immich"
 description = "Photos and videos from your phone"
-port = 2283
+# Its user on the box; never changes.
+uid = 32283
 # Its first start sets up the database.
 startTimeout = 600
 
+[ports.web]
+port = 2283
+
+[links]
+website = "https://immich.app"
+docs = "https://docs.immich.app"
+source = "https://github.com/immich-app/immich"
+releases = "https://github.com/immich-app/immich/releases"
+compose = "https://github.com/immich-app/immich/blob/main/docker/docker-compose.yml"
+
 [secrets]
-DB_PASSWORD = "hex"
+DB_PASSWORD = "${hex:32}"
 
 # What the maker asks for at least.
 [limits]
@@ -16,10 +28,12 @@ memory = "6G"
 [folders.library]
 kind = "data"
 name = "Photos and videos"
+share = "useful"
 
 [folders.postgres]
 kind = "data"
 name = "Albums, people and accounts"
+share = "risky"
 
 [folders.cache]
 kind = "cache"
@@ -29,7 +43,7 @@ name = "Temporary files"
 kind = "cache"
 name = "Models that recognise faces and things"
 
-# The models that recognise faces and things; the photos stay on the box.
 [egress.internet]
 mode = "listed"
 names = ["huggingface.co", "hf.co"]
+reason = "To download the models that recognise faces and things. The photos stay on the box."

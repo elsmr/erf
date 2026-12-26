@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Note, parseNote, planVersion, promote, release, withdraw } from "../cli/release.ts";
+import { checkSchemas, type Note, parseNote, planVersion, promote, release, withdraw } from "../cli/release.ts";
 import { newest } from "../server/versions.ts";
 import { checkFile, offered, openIndex, Refused, RELEASE, type SignedIndex, type Version } from "../server/release.ts";
 
@@ -23,6 +23,30 @@ for (const [bad, why] of [
   [() => note("fixes", "It works.", "restart: maybe\n"), /restart/],
   [() => note("fixes", "It works.", "level: 3\n"), /unknown/],
 ] as const) assert.throws(bad, why);
+
+const repo = fs.mkdtempSync(join(tmpdir(), "erf-schemas-"));
+try {
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=x", "-c", "user.email=x", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).split("\n").filter(Boolean);
+  const commit = (files: Record<string, string | null>) => {
+    for (const [name, text] of Object.entries(files)) text === null ? fs.rmSync(join(repo, "apps", name)) : fs.writeFileSync(join(repo, "apps", name), text);
+    git("add", "-A");
+    git("commit", "-qm", "x");
+  };
+  git("init", "-q");
+  fs.mkdirSync(join(repo, "apps"));
+  commit({ "manifest-1.schema.json": "one" });
+  commit({ "manifest-1.schema.json": "one, before any release" });
+  checkSchemas(git);
+  git("tag", "v0.1.0");
+  commit({ "manifest-2.schema.json": "two", "app.toml": "x" });
+  checkSchemas(git);
+  commit({ "manifest-1.schema.json": "changed" });
+  assert.throws(() => checkSchemas(git), /manifest-1.schema.json, which v0.1.0 has/);
+  commit({ "manifest-1.schema.json": null });
+  assert.throws(() => checkSchemas(git), /manifest-1/, "nor gone");
+} finally {
+  fs.rmSync(repo, { recursive: true });
+}
 
 const version = (number: string, change: Partial<Version> = {}): Version => ({
   version: number, date: "2027-01-11", kind: "fixes", notes: ["It works."], url: "", sha256: "", narHash: "", size: 1, restart: false, boot: ["kernel", "initrd", "drivers"], ...change,

@@ -29,9 +29,8 @@ let
           dataDir
           realmDir
           engineGid
-          port
-          path
           ;
+        inherit (app.ports.web) port path;
         compose = "${app.compose}";
       }) cfg.apps;
     }

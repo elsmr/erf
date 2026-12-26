@@ -115,10 +115,12 @@ services:
     command: ["sh", "-c", "httpd -p 9990 -h /etc; n=0; while :; do n=\$\$((n + 1)); for to in a b; do echo \$\$n > /files/.x; mv /files/.x /files/\$\$to; done; sleep 0.01; done"]
 YML
 cat > /var/lib/erf-src/apps/checkbak/app.toml <<TOML
-format = 1
+manifestVersion = 1
+version = "1.0-1"
+uid = 39990
 name = "checkbak"
-port = 9990
-secrets.TOKEN = "hex"
+ports.web.port = 9990
+secrets.TOKEN = "\${hex:32}"
 folders."files/big".kind = "media"
 TOML
 nix flake update erf --flake /etc/nixos 2>/dev/null

@@ -42,7 +42,7 @@ platform() {
 # app <id> <port> <more lines for app.toml> < compose.yml
 app() {
   mkdir -p $src/apps/$1; cat > $src/apps/$1/compose.yml; cp $src/apps/jackett/icon.png $src/apps/$1/
-  printf "%s\n" "format = 1" "name = \"$1\"" "port = $2" "startTimeout = 60" "$3" > $src/apps/$1/app.toml
+  printf "%s\n" "manifestVersion = 1" "version = \"1.0-1\"" "uid = $((30000 + $2))" "name = \"$1\"" "ports.web.port = $2" "startTimeout = 60" "$3" > $src/apps/$1/app.toml
 }
 # alter <line>: in the app.toml of checka, instead of the one with that key
 alter() { { echo "$1"; grep -v "^${1%% *} " $src/apps/checka/app.toml; } > /tmp/altered.toml; cp /tmp/altered.toml $src/apps/checka/app.toml; }
@@ -71,7 +71,7 @@ cleanup
 
 box <<'EOF'
 # On a compose network, may talk to nobody. Busybox does not stop when asked to.
-app checka 9991 $'limits.memory = "300M"\nsecrets.TOKEN = "hex"' <<YML
+app checka 9991 $'limits.memory = "300M"\nsecrets.TOKEN = "${hex:32}"' <<YML
 name: checka
 services:
   web:
@@ -92,7 +92,7 @@ services:
     command: ["sh", "-c", "until [ -e /tmp/go ]; do sleep 0.2; done; rm /tmp/go; exec tail /dev/zero"]
 YML
 # On the box's network, may talk to nobody either.
-app checkb 9992 'hostNetwork = true' <<YML
+app checkb 9992 'hostNetwork = { }' <<YML
 name: checkb
 services:
   web:
@@ -106,7 +106,7 @@ app checkn 9993 '
 [egress]
 internet = { mode = "listed", names = ["example.com"] }
 lan = { mode = "listed", devices = [{ id = "10.66.0.2" }] }
-apps = ["checka"]' <<YML
+apps.checka = { }' <<YML
 name: checkn
 services:
   web:
@@ -117,7 +117,7 @@ services:
     ports: ["9993:9993"]
 YML
 # Only its rules are tried, so it is not installed.
-app checkhome 9996 'egress = { internet.mode = "open", lan.mode = "all", apps = ["jackett"] }' <<YML
+app checkhome 9996 'egress = { internet.mode = "open", lan.mode = "all", apps.jackett = { } }' <<YML
 name: checkhome
 services: { web: { image: "$(image busybox)" } }
 YML
@@ -305,7 +305,7 @@ rm $media
 change checklink '"enabled":false'
 # It keeps its generated secrets; nobody else can read them.
 token() { d checka exec checka-web-1 printenv TOKEN; }
-before=$(token); [[ $before =~ ^[0-9A-F]{64}$ ]] || fail "the app's secret is \"$before\""
+before=$(token); [[ $before =~ ^[0-9a-f]{64}$ ]] || fail "the app's secret is \"$before\""
 systemctl restart erf-app-checka.target; systemctl start erf-app-checka.service
 [ "$(token)" = "$before" ] || fail "the app's secret changed"
 [ "$(stat -c %U:%a /var/lib/erf/secrets/apps/checka.env)" = root:600 ] || fail "others can read the app's secrets"

@@ -1,9 +1,20 @@
-#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
-format = 1
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "0.25.232-ls73-1"
 name = "Jackett"
 description = "Searches torrent sites for other apps."
+# Its user on the box; never changes.
+uid = 39117
+
+[ports.web]
 port = 9117
 
-# Torrent sites, whichever people pick.
+[links]
+website = "https://github.com/Jackett/Jackett"
+docs = "https://github.com/Jackett/Jackett/wiki"
+source = "https://github.com/Jackett/Jackett"
+releases = "https://github.com/linuxserver/docker-jackett/releases"
+
 [egress.internet]
 mode = "open"
+reason = "The torrent sites that you pick."

@@ -29,12 +29,10 @@ let
         ];
         policy = builtins.toJSON {
           inherit id;
-          inherit (app)
-            dataDir
-            hostNetwork
-            devices
-            ;
-          ports = [ app.port ] ++ app.ports;
+          inherit (app) dataDir;
+          hostNetwork = app.hostNetwork != null;
+          devices = lib.attrNames app.devices;
+          ports = lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") app.ports;
         };
       }
       ''
@@ -128,6 +126,21 @@ let
       btrfs qgroup limit $limit $group ${cfg.dataDir}
     '';
 
+  # The command that prints a new secret of a form such as ${password:32}.
+  makeValue =
+    form:
+    let
+      parts = builtins.match "[$][{](.*):(.*)[}]" form;
+      length = lib.last parts;
+    in
+    {
+      # About one byte in four is a letter or digit.
+      password = "head -c ${toString (1024 + 8 * lib.toInt length)} /dev/urandom | tr -dc A-Za-z0-9 | cut -c 1-${length}";
+      hex = "head -c ${length} /dev/urandom | basenc --base16 -w0 | tr A-F a-f";
+      base64 = "head -c ${length} /dev/urandom | basenc --base64 -w0";
+    }
+    .${lib.head parts};
+
   # As root, so not in erf-app-<id>: that has the secrets in its environment, and bash runs what BASH_ENV says.
   makeSecrets =
     app:
@@ -140,9 +153,9 @@ let
       # A secret that changes locks the app out of its own data, so anything going wrong here must stop the start.
       existing=$'\n'$(cat ${app.secretsFile})
       ${lib.concatStrings (
-        lib.mapAttrsToList (name: format: ''
+        lib.mapAttrsToList (name: form: ''
           if [[ $existing != *$'\n'${lib.escapeShellArg name}=* ]]; then
-            value=$(head -c 32 /dev/urandom | basenc --${if format == "hex" then "base16" else "base64"} -w0)
+            value=$(${makeValue form})
             printf '%s=%s\n' ${lib.escapeShellArg name} "$value" >> ${app.secretsFile}
           fi
         '') app.secrets
@@ -181,9 +194,9 @@ let
       dead=$($docker ps --all --quiet --filter status=dead --filter label=com.docker.compose.project=${id}) || true
       [ -z "$dead" ] || $docker rm --force $dead || true
       files=(-f ${app.compose}/compose.json)
-      ${lib.optionalString (app.devices != [ ]) ''
+      ${lib.optionalString (app.devices != { }) ''
         # A box without the device still runs the app.
-        if ${lib.concatMapStringsSep " && " (device: "[ -e ${device} ]") app.devices}; then
+        if ${lib.concatMapStringsSep " && " (device: "[ -e ${device} ]") (lib.attrNames app.devices)}; then
           files+=(-f ${app.compose}/devices.json)
         fi
       ''}
@@ -238,16 +251,6 @@ in
   };
 
   config = {
-    assertions = lib.mapAttrsToList (id: app: {
-      # They are also in the environment of what starts the app, for some of which that would mean something.
-      assertion = lib.all (
-        name:
-        builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null
-        && builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL" name == null
-      ) (lib.attrNames app.secrets);
-      message = "erf: app '${id}' has a secret whose name is not a plain word, or means something to programs";
-    }) apps;
-
     # Docker saves its databases, not the folders they describe, and counts on ext4, where saving one file also saves what
     # happened before it. btrfs keeps only that file: after a power cut an image or container was known, and gone.
     # With this an fsync saves every folder change up to then, of all apps. Not what is in the files: see containerd above.
@@ -393,7 +396,7 @@ in
             DOCKER_HOST = "unix:///run/user/${toString app.uid}/docker.sock";
             # Not from the app's home, where its containers may have put something.
             DOCKER_CONFIG = "/var/empty";
-            APP_URL = "http://${config.networking.hostName}.local:${toString app.port}";
+            APP_URL = "http://${config.networking.hostName}.local:${toString app.ports.web.port}";
           };
           serviceConfig = {
             Type = "oneshot";

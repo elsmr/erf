@@ -64,6 +64,8 @@ export const en = {
   "app.waiting": "Waiting for its turn…",
   "app.askAdmin": "An Admin can start it.",
   "app.open": "Open",
+  "app.website": "Website",
+  "app.docs": "How to use it",
 
   "category.all": "All",
   "category.documents": "Documents",

@@ -1,16 +1,69 @@
-# app.toml, the file that describes an app: its fields, which are also the options of erf.apps.<id>, and which version of
-# the format this is. After a change here, make apps/app-1.schema.json again; checks/35-own-apps-eval.sh says how.
+# app.toml, the manifest of an app: its fields, which are also the options of erf.apps.<id>, and which version of the
+# manifest this is. After a change here, make apps/manifest-1.schema.json again; checks/35-own-apps-eval.sh says how.
+# Once a release has that file, any change to the fields is a new version of the manifest.
 { lib }:
 let
   inherit (lib) mkOption types;
+  # Below: people (1000-29999), nixbld (30001-30032). Above: systemd's dynamic users, nobody.
+  uids = {
+    min = 31000;
+    max = 59999;
+  };
   size = types.strMatching "[0-9]+[KMGT%]";
-  website = types.strMatching "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]";
+  domain = "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]";
+  website = types.strMatching domain;
   address = types.strMatching "((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])";
 
+  # A set with only names that `isRight` takes, given all of them.
+  named =
+    isRight: type:
+    types.addCheck (types.attrsOf type) (value: lib.isAttrs value && isRight (lib.attrNames value))
+    // {
+      # Nix makes the type of an option with submodules again, and would leave out the check.
+      substSubModules = modules: named isRight (type.substSubModules modules);
+    };
+  words = lib.all (name: builtins.match "[a-z][a-z0-9-]*" name != null);
+  # They end up in restic's patterns, and in tags that are separated by commas.
+  plainPaths =
+    paths:
+    lib.all (
+      path:
+      path == "."
+      ||
+        builtins.match "[A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*" path != null
+        && !lib.any (part: part == "." || part == "..") (lib.splitString "/" path)
+    ) paths
+    && !lib.any (path: lib.any (other: lib.hasPrefix "${path}/" other) paths) paths;
+  # They are also in the environment of what starts the app, for some of which that would mean something.
+  secretNames = lib.all (
+    name:
+    builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null
+    &&
+      builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL" name
+      == null
+  );
+  reason = mkOption {
+    type = types.nullOr (types.strMatching "[^\n]+");
+    default = null;
+    description = "Why the app needs this: one line in plain words, for the box's people.";
+  };
+  link =
+    description:
+    mkOption {
+      type = types.nullOr (types.strMatching "https://${domain}(/[!-~]*)?");
+      default = null;
+      inherit description;
+    };
+
   fields =
-    { config, ... }:
+    { ... }:
     {
       options = {
+        version = mkOption {
+          type = types.strMatching "[0-9A-Za-z][0-9A-Za-z._+-]*-[1-9][0-9]*";
+          example = "4.0.1-2";
+          description = "The maker's version, then our own number for it, from 1: any change to a file of the app is a new version.";
+        };
         name = mkOption {
           type = types.str;
           description = "What people call it.";
@@ -20,37 +73,67 @@ let
           default = "";
           description = "One line under its name.";
         };
-        port = mkOption {
-          type = types.port;
-          description = "Where its web page answers.";
+        ports = mkOption {
+          type = named words (
+            types.submodule (
+              { name, ... }:
+              {
+                options = {
+                  port = mkOption {
+                    type = types.port;
+                    description = "The port on the box, as compose.yml publishes it.";
+                  };
+                  protocol = mkOption {
+                    type = types.enum [
+                      "tcp"
+                      "udp"
+                    ];
+                    default = "tcp";
+                  };
+                  name = mkOption {
+                    type = types.nullOr types.str;
+                    default = null;
+                    example = "Phones that send their photos";
+                    description = "What it is for, for the box's people.";
+                  };
+                  path = mkOption {
+                    # It follows the port in an address, where anything but a slash could make it another host.
+                    type = types.nullOr (types.strMatching "/[!-~]*");
+                    default = if name == "web" then "/" else null;
+                    defaultText = "/ for web";
+                    description = "The page that opens first, if it has pages.";
+                  };
+                };
+              }
+            )
+          );
+          description = "Every port that compose.yml may publish. `web` is the page that Open uses; other apps reach that one only.";
         };
-        path = mkOption {
-          # It follows the port in an address, where anything but a slash could make it another host.
-          type = types.strMatching "/[!-~]*";
-          default = "/";
-          description = "The page that opens first.";
+        links = {
+          website = link "The maker's website.";
+          docs = link "The maker's explanation of how to use it.";
+          source = link "Where its code is.";
+          releases = link "Where the maker says what is new.";
+          compose = link "The maker's own Compose file.";
         };
         uid = mkOption {
-          type = types.int;
-          default = 30000 + config.port;
-          defaultText = "30000 + port";
-          description = "Its user on the box. Never changes: the app's files belong to it. An own app needs one, from 50000 to 59999.";
-        };
-        ports = mkOption {
-          type = types.listOf types.port;
-          default = [ ];
-          description = "Other ports that compose.yml may publish.";
+          type = types.ints.between uids.min uids.max;
+          description = "Its user on the box. Never changes: the app's files belong to it. An own app takes one from 50000 on that no other app has; the catalog has those below.";
         };
         devices = mkOption {
-          type = types.listOf (types.strMatching "/dev/[A-Za-z0-9/_:-]+");
-          default = [ ];
-          example = [ "/dev/dri" ];
+          type = named (lib.all (name: builtins.match "/dev/[A-Za-z0-9/_:-]+" name != null)) (
+            types.submodule { options = { inherit reason; }; }
+          );
+          default = { };
+          example = {
+            "/dev/dri".reason = "To convert films on the graphics chip.";
+          };
           description = "Devices that compose.yml may ask for; left out on a box that doesn't have them.";
         };
         hostNetwork = mkOption {
-          type = types.bool;
-          default = false;
-          description = "May use the box's network directly (network_mode: host), for discovery at home.";
+          type = types.nullOr (types.submodule { options = { inherit reason; }; });
+          default = null;
+          description = "When it is there, compose.yml may use the box's network directly (network_mode: host), for discovery at home.";
         };
         startTimeout = mkOption {
           type = types.ints.positive;
@@ -58,14 +141,12 @@ let
           description = "Seconds until every part of the app must be healthy.";
         };
         secrets = mkOption {
-          type = types.attrsOf (
-            types.enum [
-              "hex"
-              "base64"
-            ]
-          );
+          type = named secretNames (types.strMatching "[$][{](password|hex|base64):[1-9][0-9]{1,2}[}]");
           default = { };
-          description = "Generated once per box, 32 bytes each; compose.yml uses them as \${NAME}.";
+          example = {
+            DB_PASSWORD = "\${password:32}";
+          };
+          description = "Made once by the box, never asked or shown; compose.yml uses them as \${NAME}. \${password:N}: N letters and digits; \${hex:N} and \${base64:N}: N random bytes, written that way. N is 10 to 999.";
         };
         login = mkOption {
           default = null;
@@ -102,7 +183,7 @@ let
           };
         };
         folders = mkOption {
-          type = types.attrsOf (
+          type = named plainPaths (
             types.submodule {
               options = {
                 kind = mkOption {
@@ -120,6 +201,22 @@ let
                   example = "Photos and videos";
                   description = "What it is, for the box's people.";
                 };
+                share = mkOption {
+                  type = types.nullOr (
+                    types.enum [
+                      "useful"
+                      "risky"
+                    ]
+                  );
+                  default = null;
+                  description = "A hint for who thinks of letting other apps use it: useful, as for films, or risky, as for a database. People decide.";
+                };
+                writes = mkOption {
+                  type = types.bool;
+                  default = true;
+                  description = "A hint: false when the app only has to read what is in it.";
+                };
+                inherit reason;
               };
             }
           );
@@ -139,6 +236,7 @@ let
             description = "Which websites it can reach.";
             type = types.submodule {
               options = {
+                inherit reason;
                 mode = mkOption {
                   type = types.enum [
                     "none"
@@ -161,6 +259,7 @@ let
             description = "Other devices at home, not the box itself.";
             type = types.submodule {
               options = {
+                inherit reason;
                 mode = mkOption {
                   type = types.enum [
                     "none"
@@ -192,18 +291,36 @@ let
           };
           apps = mkOption {
             # Also one that is gone: an update that drops an app must not break boxes where another one may use it.
-            type = types.listOf (types.strMatching "[a-z0-9]+");
-            default = [ ];
-            description = "Other apps on the box, each on the port it answers on.";
+            type = named (lib.all (id: builtins.match "[a-z0-9]+" id != null)) (
+              types.submodule { options = { inherit reason; }; }
+            );
+            default = { };
+            example = {
+              jackett.reason = "To search with it.";
+            };
+            description = "Other apps on the box by id, each on its port `web`.";
           };
         };
       };
     };
 
-  format.options.format = mkOption {
-    type = types.enum [ 1 ];
-    description = "The version of this format that the file is written in.";
+  # The newest version of the manifest that this erf knows.
+  newest = 1;
+  about.options.manifestVersion = mkOption {
+    type = types.enum (lib.range 1 newest);
+    description = "The version of the manifest that the file is written in.";
   };
+
+  # What the types above can't say, with what is wrong as the name.
+  rulesOf =
+    { ports, ... }:
+    {
+      "it has no [ports.web], the page that Open uses" = ports ? web;
+      "ports.web is not tcp" = ports.web.protocol or "tcp" == "tcp";
+      "it has a port twice" = lib.allUnique (
+        lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") ports
+      );
+    };
 
   schemaOf =
     type:
@@ -211,6 +328,11 @@ let
       str.type = "string";
       bool.type = "boolean";
       int.type = "integer";
+      intBetween = {
+        type = "integer";
+        minimum = uids.min;
+        maximum = uids.max;
+      };
       positiveInt = {
         type = "integer";
         minimum = 1;
@@ -259,7 +381,7 @@ let
     };
 in
 {
-  inherit fields;
+  inherit fields newest;
 
   # What the file says, without the fields it leaves out. Fails for one that is not entirely as above.
   read =
@@ -271,31 +393,37 @@ in
       };
       checked =
         modules: removeAttrs (lib.evalModules { modules = modules ++ [ content ]; }).config [ "_module" ];
-      # In another format, other fields are to be expected.
+      # In another version, other fields are to be expected.
       isKnown = checked [
-        format
+        about
         { _module.check = false; }
       ];
+      app = checked [
+        fields
+        about
+      ];
+      broken = lib.attrNames (lib.filterAttrs (_: isRight: !isRight) (rulesOf app));
     in
     builtins.deepSeq [
       isKnown
-      (checked [
-        fields
-        format
-      ])
-    ] (removeAttrs content.config [ "format" ]);
+      app
+      (lib.throwIf (broken != [ ]) "${toString file}: ${lib.concatStringsSep "; " broken}" null)
+    ] (removeAttrs content.config [ "manifestVersion" ]);
 
   # For editors, as JSON Schema.
-  schema = {
-    "$schema" = "http://json-schema.org/draft-07/schema#";
-    title = "app.toml, an app for erf";
-  }
-  //
-    objectOf
-      (lib.evalModules {
-        modules = [
-          fields
-          format
-        ];
-      }).options;
+  schema =
+    lib.recursiveUpdate
+      (objectOf
+        (lib.evalModules {
+          modules = [
+            fields
+            about
+          ];
+        }).options
+      )
+      {
+        "$schema" = "http://json-schema.org/draft-07/schema#";
+        title = "app.toml, an app for erf";
+        properties.ports.required = [ "web" ];
+      };
 }

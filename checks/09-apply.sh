@@ -130,7 +130,7 @@ app() {
   dir=/var/lib/erf-src/apps/$1; mkdir -p $dir
   cp /var/lib/erf-src/apps/jackett/icon.png $dir/
   printf 'name: %s\nservices: { web: { image: "%s", restart: unless-stopped, stop_grace_period: 1s, command: [%s] } }\n' $1 $(image busybox) "$3" > $dir/compose.yml
-  printf '%s\n' 'format = 1' "name = \"$1\"" "port = $2" > $dir/app.toml
+  printf '%s\n' 'manifestVersion = 1' 'version = "1.0-1"' "uid = $((30000 + $2))" "name = \"$1\"" "ports.web.port = $2" > $dir/app.toml
 }
 app checkcrash 9993 '"false"'
 app checkdeaf 9995 '"sleep", "infinity"'
@@ -243,9 +243,11 @@ $skopeo --insecure-policy copy -q --all --src-tls-verify=false --dest-tls-verify
 dir=/var/lib/erf-src/apps/checkprivate; mkdir -p $dir; cp /var/lib/erf-src/apps/jackett/icon.png $dir/
 printf 'name: checkprivate\nservices: { web: { image: "localhost:5998/erf/private@%s", ports: ["9996:9996"], command: [httpd, -f, -p, "9996", -h, /bin] } }\n' $digest > $dir/compose.yml
 cat > $dir/app.toml <<TOML
-format = 1
+manifestVersion = 1
+version = "1.0-1"
+uid = 39996
 name = "checkprivate"
-port = 9996
+ports.web.port = 9996
 login = { registry = "localhost:5998", username = "erf", secret = "checkprivate" }
 TOML
 platform "add an app behind a sign-in"

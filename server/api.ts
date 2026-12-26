@@ -95,6 +95,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   compose: string;
   /** What each folder is called, by path. */
   folders: Record<string, string | null>;
+  /** Missing on a box that has not switched to this version yet. */
+  links?: AppDetail["links"];
   network: AppNetwork;
   /** The same as its app.toml has it. */
   standard: AppNetwork;
@@ -452,6 +454,7 @@ function detailOf(id: string, caller: Caller): AppDetail | Response {
     uid: app.uid,
     parts: partsOf(app),
     folders: foldersOf(app),
+    links: app.links,
     network: {
       now: named(app.network),
       standard: named(app.standard),

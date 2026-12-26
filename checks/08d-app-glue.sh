@@ -27,19 +27,19 @@ expect "ignoring unknown app 'gone'" '{"gone":{"enabled":false}}'
 expect " ok" '{"gone":{"enabled":false}}'
 expect "enables unknown app 'gone'" '{"gone":{"enabled":true}}'
 both='{"jackett":{"enabled":true},"norish":{"enabled":true}}'
-expect "share a uid" "$on" "port = 3000"
-expect "use the same port" "$both" "ports = [3000]"
+expect "share a uid" "$on" "uid = 33000"
+expect "use the same port" "$both" "ports.more.port = 3000"
 # Of one that is not installed.
-expect " ok" "$on" "ports = [3000]"
-expect "use the same port" "$on" "ports = [80]"
-expect "use the same port" "$on" "ports = [22]"
-expect "has uid 62400, outside 31000-49999" "$on" "port = 32400"
-expect "has uid 30080, outside 31000-49999" "$on" "port = 80"
-expect " ok" "$on" "port = 32400" "uid = 40000"
+expect " ok" "$on" "ports.more.port = 3000"
+expect " ok" "$both" "ports.more = { port = 3000, protocol = \"udp\" }"
+expect "use the same port" "$on" "ports.more.port = 80"
+expect "use the same port" "$on" "ports.more.port = 22"
+expect "has uid 50001, outside 31000-49999" "$on" "uid = 50001"
+expect " ok" "$on" "uid = 40000"
 expect "nope" "$on" "nope = 1"
 
-for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do expect "has a secret whose name is not a plain word" "$on" "secrets.\"$name\" = \"hex\""; done
-expect " ok" "$on" "secrets.LDAP_ENV = \"hex\""
+expect "is not of type" "$on" "secrets.LD_PRELOAD = '\${hex:32}'"
+expect " ok" "$on" "secrets.LDAP_ENV = '\${hex:32}'"
 
 # state.json of other versions of erf.
 echo '{"version":2,"apps":{}}' > $src/erf/templates/box/state.json
@@ -70,7 +70,7 @@ image=busybox@sha256:$(printf '%064d' 0) none='{}'
 # resolve <service as JSON> [policy] [rest of compose.yml]
 resolve() {
   jq -n --argjson service "$1" --argjson rest "${3:-$none}" --arg image $image '{ name: "x", services: { part: ({ image: $image } + $service) } } + $rest' > $out/in.json
-  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", hostNetwork: false, devices: [], ports: [9000] } + $more')" $out 2>&1
+  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", hostNetwork: false, devices: [], ports: ["9000/tcp", "53/udp"] } + $more')" $out 2>&1
 }
 # refused <words> <service> [policy] [rest]
 refused() {
@@ -88,6 +88,9 @@ for nothing in '{"name":"x"}' '{"name":"x","services":{}}'; do
   echo "$nothing" > $out/in.json; ! text=$($bun /var/lib/erf-src/server/compose.ts $out/in.json '{"id":"x"}' $out 2>&1) && [[ $text == "erf: x can't be installed:"*"nothing to run"* ]] || { echo "FAIL: $nothing: $text"; exit 1; }
 done
 refused "port 9117" '{"ports":[{"target":80,"published":"9117"}]}'
+accepted '{"ports":[{"target":53,"published":"53","protocol":"udp"}]}'
+refused "port 53/tcp" '{"ports":[{"target":53,"published":"53","protocol":"tcp"}]}'
+refused "port 9000/udp" '{"ports":[{"target":80,"published":"9000","protocol":"udp"}]}'
 refused "port of Docker's choice" '{"ports":[{"target":80}]}'
 # Not thought about, so not allowed.
 for key in post_start provider use_api_socket secrets configs logging runtime sysctls device_cgroup_rules deploy credential_spec something_new; do refused "does not know ($key)" '{"'$key'":[]}'; done

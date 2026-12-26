@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Makes releases, in .github/workflows/release.yml.
 //
-//   check <commit>                      do the changes since then have a note in .changes?
+//   check <commit>                      do the changes since then have a note in .changes? And are the manifests that a
+//                                       release has still the same?
 //   plan <dir> [version]                writes <dir>/plan.json: the next version and its notes
 //   publish <dir> <action> <version>    writes <dir>/index.json, signed: release adds <dir>/version.json,
 //                                       promote makes a version stable, withdraw takes it back
@@ -120,8 +121,17 @@ function readNotes(): Record<string, Note> {
   return Object.fromEntries(git("ls-files", CHANGES).filter(isNote).map(read));
 }
 
+/** Versions of an app stay as they are for good, so what they are written in has to as well. */
+export function checkSchemas(run = git) {
+  const changed = run("tag", "--list", "v*").flatMap((tag) =>
+    run("diff", "--name-only", "--no-renames", "--diff-filter=a", tag, "HEAD", "--", "apps/manifest-*.schema.json").map((path) => `${path}, which ${tag} has`),
+  );
+  if (changed.length) throw new Error(`a change to the fields of app.toml needs a new manifestVersion, with a schema of its own; changed:\n${changed.join("\n")}`);
+}
+
 function check(since: string) {
   readNotes();
+  checkSchemas();
   const changed = git("diff", "--name-only", "--diff-filter=d", `${since}...HEAD`);
   const published = git("diff", "--name-only", `${since}...HEAD`).filter((path) => PUBLISHED.test(path));
   if (published.length && !changed.some(isNote)) throw new Error(`no note in ${CHANGES} (see its README.md) about:\n${published.join("\n")}`);

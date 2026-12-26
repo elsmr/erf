@@ -28,15 +28,20 @@ An app that is not in erf's catalog is a folder `boxes/<box>/apps/<id>/` with a 
 erf's `apps/`:
 
 ```toml
-#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
-format = 1
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+# The maker's version, then your own number for it.
+version = "1.4.0-1"
 # Its user on the box: any from 50000 to 59999 that no other app has. It has to stay the same.
 uid = 50001
 name = "Photos"
+
+[ports.web]
 port = 3000
 
-[folders]
-library = { kind = "media", name = "Photos and videos" }
+[folders.library]
+kind = "media"
+name = "Photos and videos"
 ```
 
 The first line lets an editor help with the fields (VS Code: the extension Even Better TOML). Folders that are not in there count

@@ -353,7 +353,7 @@ ok "power cut"
 mark=mark$(openssl rand -hex 6)
 # It cut the box off, above.
 edit '$_ = "" if /openssh.enable/; s|= "raced"|= "used"|'
-add 'erf.apps.jackett.secrets.CHECK = "hex";'
+add 'erf.apps.jackett.secrets.CHECK = "\\\${hex:32}";'
 usb=$(root lsblk -dno UUID /dev/disk/by-label/Backup)
 root cat /etc/nixos/state.json | jq --arg name "$mark" --arg disk "$usb" '.backup.places[$name] = { disk: $disk } | .apps.jackett.backup = { ".": true }' > "$work/state.json"
 root tee /etc/nixos/state.json < "$work/state.json" > /dev/null

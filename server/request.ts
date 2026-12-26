@@ -279,6 +279,8 @@ export type AppDetail = {
    * rest, with the app itself.
    */
   folders?: { path: string; name: string | null; size: number }[];
+  /** Its maker's, all https. */
+  links?: { website?: string; docs?: string };
   dataDir: string;
   uid: number;
   /** The containers it consists of. `image` as in compose.yml, with its digest. */

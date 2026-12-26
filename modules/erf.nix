@@ -27,6 +27,17 @@ let
         ];
       }).config;
   networkOf = app: { inherit (app) ingress egress; };
+  # As in state.json, and without the reasons.
+  networkInfo =
+    { ingress, egress }:
+    {
+      inherit ingress;
+      egress = {
+        internet = removeAttrs egress.internet [ "reason" ];
+        lan = removeAttrs egress.lan [ "reason" ];
+        apps = lib.attrNames egress.apps;
+      };
+    };
 
   icon = id: app: "apps/${id}/${app.icon}";
   withIcon = lib.filterAttrs (_: app: app.icon != null) cfg.apps;
@@ -149,8 +160,6 @@ in
         inherit (app)
           name
           description
-          port
-          path
           running
           target
           slice
@@ -159,8 +168,10 @@ in
           compose
           ;
         folders = lib.mapAttrs (_: folder: folder.name) app.folders;
-        network = networkOf app;
-        standard = networkInFile id;
+        inherit (app.ports.web) port path;
+        links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };
+        network = networkInfo (networkOf app);
+        standard = networkInfo (networkInFile id);
         enabled = app.enable;
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;

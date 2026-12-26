@@ -10,7 +10,7 @@ mkdir -p "$work/base/apps/own"
 cp "$repo"/templates/box/{host.nix,state.json} "$work/base"
 perl -pi -e 's/authorizedKeys = \[ \]/authorizedKeys = [ "ssh-ed25519 AAAA example" ]/; s/^  system.stateVersion/  nixpkgs.hostPlatform = "x86_64-linux";\n$&/' "$work/base/host.nix"
 sed "s|github:elsmr/erf|path:$repo|" "$repo/templates/box/flake.nix" > "$work/base/flake.nix"
-printf '%s\n' 'format = 1' 'uid = 50001' 'name = "Own"' 'port = 3100' > "$work/base/apps/own/app.toml"
+printf '%s\n' 'manifestVersion = 1' 'version = "1.0-1"' 'uid = 50001' 'name = "Own"' 'ports.web.port = 3100' > "$work/base/apps/own/app.toml"
 echo 'services: {}' > "$work/base/apps/own/compose.yml"
 nix flake lock "path:$work/base" 2> /dev/null
 
@@ -40,36 +40,42 @@ is() { if [ "$1" = "$2" ]; then echo "ok    $3"; else echo "FAIL  $3: $1"; faile
 box; expect ok "an own app"
 box 'limits.memory = "25%\nTasksMax=infinity\n[Unit]\nConflicts=erf-dashboard.service"'; off "is not of type" "no more lines in its slice"
 box 'limits.memory = "50%"'; expect ok "a limit"
-box 'devices = ["/dev/null ]; id; [ -e /dev/null"]'; off "is not of type" "no commands in a device"
-box 'devices = ["/dev/dri"]'; expect ok "a device"
-box 'path = "@example.org/"'; off "is not of type" "no other host in its path"
+box 'devices."/dev/null ]; id; [ -e /dev/null" = {}'; off "is not of type" "no commands in a device"
+box 'devices."/dev/dri".reason = "To play films."'; expect ok "a device"
+box 'ports.web.path = "@example.org/"'; off "is not of type" "no other host in its path"
 box 'login = { registry = "registry.example", username = "x", secret = "recovery-code" }'; expect "can only sign in with the secret 'own'" "not the box's recovery code"
 box 'login = { registry = "registry.example", username = "x", secret = "erf-backup-offsite" }'; expect "can only sign in with the secret 'own'" "not the sign-in of a backup"
 box 'login = { registry = "docker.io", username = "x", secret = "own" }'; expect ok "its own sign-in"
 box; ln -s /var/lib/erf/people/people.sqlite "$work/box/apps/own/icon.svg"; is "$(value erf.apps.own.icon)" null "no link as an icon"
 box; echo '<svg/>' > "$work/box/apps/own/icon.svg"; is "$(value erf.apps.own.icon)" '"icon.svg"' "an icon"
 box '' '{}'; mv "$work/box/apps/own" "$work/box/apps/realms"; expect "not be realms" "not the group of all apps"
-box 'egress.apps = ["gone"]'; expect ok "may use an app that is gone"
+box 'egress.apps.gone.reason = "To search with it."'; expect ok "may use an app that is gone"
 box '' '{"own":{"enabled":true,"egress":{"apps":["gone"]}}}'; expect ok "was allowed an app that is gone"
-box 'egress.apps = ["80 } accept"]'; off "is not of type" "no rules in the name of an app"
+box 'egress.apps."80 } accept" = {}'; off "is not of type" "no rules in the name of an app"
 box 'uid = 39117'; expect ok "a catalog app with its uid makes way"
 is "$(value 'erf.apps.jackett' 2> /dev/null || echo gone)" gone "and is not offered"
 box 'uid = 39117' '{"own":{"enabled":true},"jackett":{"enabled":true}}'; expect "two apps share a uid" "unless it is installed"
 
 box 'color = "red"'; off "option \`color' does not exist" "no unknown field"
 off "/apps/own/app.toml'" "and says in which file"
-box 'port = "3100"'; off "option \`port' is not of type" "no wrong type"
-box $'format = 2\ncolor = "red"'; off "option \`format' is not of type" "not another format, before anything else"
-box '# format'; sed -i.bak '/^format/d' "$work/box/apps/own/app.toml"; off "option \`format' was accessed but has no value" "not without a format"
+box 'ports.web.port = "3100"'; off "option \`ports.web.port' is not of type" "no wrong type"
+box $'manifestVersion = 2\ncolor = "red"'; off "option \`manifestVersion' is not of type" "not a newer manifest, before anything else"
+is "$(value erf.apps.own.compose.text)" '"own needs a newer version of erf"' "and says that the box is too old for it"
+box '# manifestVersion'; sed -i.bak '/^manifestVersion/d' "$work/box/apps/own/app.toml"; off "option \`manifestVersion' was accessed but has no value" "not without the version of its manifest"
+box $'format = 1'; off "option \`format' does not exist" "nor with the format of 0.1.0"
+box 'version = "4.0.1"'; off "option \`version' is not of type" "no version without our own number"
+box 'version = "0.25.232-ls73-2"'; expect ok "a maker's version with a dash"
 # Off, but still there: its user, the port that nobody else has, and what of its data belongs in a backup.
-own() { value erf.apps.own | jq -c '[.enable, .uid, .port, .name, .folders.films.kind, .limits.memory]'; }
+own() { nix eval --json "path:$work/box#nixosConfigurations.box.config.erf.apps.own" --apply 'app: with app; [ enable uid ports.web.port name (folders.films.kind or null) limits.memory ]' 2> /dev/null; }
 box $'color = "red"\nlimits.memory = "50%"\nfolders.films.kind = "media"'; is "$(own)" '[true,50001,3100,"Own","media","25%"]' "keeps what its data hangs on, and nothing else"
-is "$(value erf.apps.own.compose.text)" "\"own can't run: there is a mistake in its app.toml, or it is made for another version\"" "nothing of it runs, and it says why"
+is "$(value erf.apps.own.compose.text)" "\"own can't run: there is a mistake in its app.toml\"" "nothing of it runs, and it says why"
 box 'color = "red"' '{}'; is "$(own)" '[false,50001,3100,"Own",null,"25%"]' "also when it isn't installed"
-box '# port'; sed -i.bak '/^port/d' "$work/box/apps/own/app.toml"; off "option \`port' was accessed but has no value" "not without a port"
+box '# port'; sed -i.bak '/^ports/d' "$work/box/apps/own/app.toml"; off "it has no [ports.web]" "not without a port"
 cp -R "$work/box/apps/own" "$work/box/apps/other"; sed -i.bak 's/50001/50002/' "$work/box/apps/other/app.toml"; echo '{"version":1,"apps":{"own":{"enabled":true},"other":{"enabled":true}}}' > "$work/box/state.json"; expect ok "nor two of them"
 # Another uid would stay with its user, also after the file is right again.
 box 'uid = "50001"'; off "option \`uid' is not of type" "no wrong type of uid"
+box 'uid = 62400'; off "option \`uid' is not of type" "nor one that others on the box have"
+box '# uid'; sed -i.bak '/^uid/d' "$work/box/apps/own/app.toml"; off "option \`uid' was accessed but has no value" "nor without one"
 is "$(value erf.apps | jq 'has("own")')" false "and then it has no user"
 box 'uid = "39117"' '{"jackett":{"enabled":true}}'; mv "$work/box/apps/own" "$work/box/apps/jackett"; expect ok "a catalog app that the box has a version of"
 is "$(value erf.apps | jq 'has("jackett")')" false "does not run on the data of that one"
@@ -89,10 +95,35 @@ box 'folders = { a = { kind = "settings" }, b = { kind = "data" }, c = { kind = 
 is "$(value 'environment.etc."erf/backup.json".text' | jq -c 'fromjson.apps.own.folders | map_values([.policy, .on, .name])')" \
   '{".":["required",true,null],"a":["required",true,null],"b":["required",true,null],"c":["optional",false,"Films"],"d":["none",false,null]}' "what is backed up of each kind"
 box 'folders.a.kind = "films"'; off "is not of type" "no other kind"
-box 'folders."../norish".kind = "data"'; expect "not a plain relative path" "no folder of another app"
+box 'folders."../norish".kind = "data"'; off "is not of type" "no folder of another app"
+box 'folders = { a = { kind = "data" }, "a/b" = { kind = "cache" } }'; off "is not of type" "no folder inside another one"
+box 'folders.a = { kind = "data", share = "yes" }'; off "is not of type" "no other hint about sharing"
+box 'folders.a = { kind = "data", share = "risky", writes = false, reason = "To show it." }'; expect ok "hints about a folder"
 
-# For editors, made from the same fields. After changing those: this command, with > apps/app-1.schema.json
+ports() { value erf.apps.own.ports | jq -c 'map_values([.port, .protocol, .name, .path])'; }
+box $'ports.dns = { port = 5300, protocol = "udp", name = "Names" }\nports.more.port = 5300'
+is "$(ports)" '{"dns":[5300,"udp","Names",null],"more":[5300,"tcp",null,null],"web":[3100,"tcp",null,"/"]}' "more ports"
+is "$(value networking.firewall.allowedUDPPorts | jq -c 'map(select(. == 5300))')$(value networking.firewall.allowedTCPPorts | jq -c 'map(select(. == 5300 or . == 3100)) | sort')" '[5300][3100,5300]' "each open for its own protocol"
+box 'ports.mdns = { port = 5353, protocol = "udp" }'; expect "use the same port" "not the port that announces the box"
+box 'ports.more.port = 3100'; off "it has a port twice" "no port twice"
+box 'ports.web = { port = 3100, protocol = "udp" }'; sed -i.bak '/^ports.web.port/d' "$work/box/apps/own/app.toml"; off "ports.web is not tcp" "no page over udp"
+box 'ports.other.port = 3100'; sed -i.bak '/^ports.web.port/d' "$work/box/apps/own/app.toml"; off "it has no [ports.web]" "not without a page"
+box '' '{}'; echo '{ erf.apps.own.ports.web.port = 3200; imports = [ ./host-base.nix ]; }' > "$work/box/host-new.nix"; mv "$work/box/host.nix" "$work/box/host-base.nix"; mv "$work/box/host-new.nix" "$work/box/host.nix"
+is "$(value erf.apps.own | jq -c '[.ports.web.port, .ports.web.path, .uid]')" '[3200,"/",50001]' "another port in host.nix changes nothing else"
+
+for link in http://example.org 'javascript:alert(1)' https://example.org@evil 'https://example.org/ x' https://localhost; do box "links.docs = \"$link\""; off "option \`links.docs' is not of type" "not a link: $link"; done
+box $'links.website = "https://example.org"\nlinks.source = "https://example.org/x?y=1"'
+is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own.links')" '{"website":"https://example.org"}' "links, of which the page gets the two for people"
+for value in hex 'password:32' '${password:4}' '${jwt:32}' '${password:32} x' '${password}'; do box "secrets.TOKEN = '$value'"; off "is not of type" "not a secret: $value"; done
+for value in '${password:32}' '${hex:16}' '${base64:999}'; do box "secrets.TOKEN = '$value'"; expect ok "a secret: $value"; done
+for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do box "secrets.\"$name\" = '\${hex:32}'"; off "option \`secrets' is not of type" "not the name of a secret: $name"; done
+box $'egress.internet = { mode = "open", reason = "Any website." }\negress.apps.jackett.reason = "To search."\nhostNetwork.reason = "To find the TV."' '{"own":{"enabled":true,"egress":{"lan":{"mode":"all"}}}}'
+is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own | [.network, .standard] | map(.egress)')" \
+  '[{"apps":["jackett"],"internet":{"mode":"open","names":[]},"lan":{"devices":[],"mode":"all"}},{"apps":["jackett"],"internet":{"mode":"open","names":[]},"lan":{"devices":[],"mode":"none"}}]' "reasons change nothing in what is allowed"
+box 'egress.internet = { mode = "open", reason = "Two\nlines" }'; off "is not of type" "a reason is one line"
+
+# For editors, made from the same fields. After changing those: this command, with > apps/manifest-1.schema.json
 schema=$(nix eval --json --impure --expr "(import $repo/lib/app-file.nix { inherit ((builtins.getFlake \"path:$repo\").inputs.nixpkgs) lib; }).schema" 2> /dev/null | jq .) || true
-is "$(diff <(echo "$schema") "$repo/apps/app-1.schema.json" > /dev/null 2>&1 && echo same)" same "apps/app-1.schema.json has the same fields"
+is "$(diff <(echo "$schema") "$repo/apps/manifest-1.schema.json" > /dev/null 2>&1 && echo same)" same "apps/manifest-1.schema.json has the same fields"
 [ $failed = 0 ] && echo PASS
 exit $failed

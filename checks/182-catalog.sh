@@ -17,7 +17,7 @@ S=/var/lib/erf/secrets SOCK="--unix-socket /run/erf-dashboard/admin.sock"
 fail() { echo "FAIL: $1"; systemctl --no-pager -n 0 status erf-app-$app | head -n 5; journalctl -u erf-apply -u erf-backup -n 20 --no-pager -o cat; exit 1; }
 idle() { for _ in $(seq 1200); do [ -z "$(ls /run/erf/requests)" ] && [ ! -e /var/lib/erf/inflight.json ] && return; sleep 0.5; done; fail "erf-apply does not finish"; }
 backups() { curl -sf $SOCK localhost/api/backups | jq -e "$1" > /dev/null; }
-port=$(sed -n "s/^port = //p" /var/lib/erf-src/apps/$app/app.toml)
+port=$(jq -r .apps.$app.port /etc/erf/apps.json) uid=$(id -u erf-$app)
 # json <path> [curl option]...: of the app, signed in once there is a $token
 token=
 json() { local path=$1; shift; curl -sSf --max-time 120 -H "Authorization: Bearer $token" "$@" "localhost:$port$path"; }
@@ -66,7 +66,7 @@ box() { on_box bash -c "$lib$(cat)"; }
 
 box <<'EOF'
 idle; ! jq -e ".apps.$app.enabled" /etc/nixos/state.json > /dev/null || set_enabled false
-systemctl stop "user@$((30000 + port)).service" 2>/dev/null || true
+systemctl stop "user@$uid.service" 2>/dev/null || true
 systemctl stop erf-backup erf-backup-config 2>/dev/null || true
 # A box that was never backed up, or it misses the backups it had.
 rm -rf /data/apps/$app /data/.backup /var/cache/erf-backup /var/lib/erf/backup/* /var/lib/check-182 $S/apps/$app.env $S/recovery-code* $S/.recovery* $S/*-backup-*; mkdir -p /var/lib/check-182/box
@@ -118,7 +118,7 @@ EOF
 ok "restored"
 
 box <<'EOF'
-systemctl stop erf-app-$app.target "user@$((30000 + port)).service"
+systemctl stop erf-app-$app.target "user@$uid.service"
 rm -rf /data/apps/$app
 erf-backup restore $app > /tmp/out 2>&1 || { cat /tmp/out; fail "does not restore to a box without its data"; }
 until_ 300 ${app}_has || fail "gone after restoring to a box without its data"

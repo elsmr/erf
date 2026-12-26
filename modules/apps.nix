@@ -27,12 +27,24 @@ let
   # Not with a uid of ours: NixOS never changes that of a user, so it would keep it when the file is right again.
   leftOut = lib.filterAttrs (_: app: !(app ? uid)) broken;
   own = removeAttrs inOwnRepo (lib.attrNames leftOut);
-  mistake = "there is a mistake in its app.toml, or it is made for another version";
+  whyOff =
+    id: app:
+    if app.needsNewer then
+      "${id} needs a newer version of ${config.networking.hostName}"
+    else
+      "${id} can't run: there is a mistake in its app.toml";
   ownUids = lib.mapAttrsToList (_: app: app.uid or null) own;
   inherit (cfg) catalog;
   # app.toml only says what an app starts with: host.nix can change every value, and state.json wins from both.
+  # A port keeps its other fields when host.nix changes one.
   defaults = lib.mapAttrs (
-    _: value: if lib.isAttrs value then lib.mapAttrs (_: lib.mkDefault) value else lib.mkDefault value
+    field: value:
+    if field == "ports" then
+      lib.mapAttrs (_: lib.mapAttrs (_: lib.mkDefault)) value
+    else if lib.isAttrs value then
+      lib.mapAttrs (_: lib.mkDefault) value
+    else
+      lib.mkDefault value
   );
 
   appOptions =
@@ -61,10 +73,16 @@ let
           default = false;
           description = "Its app.toml has a mistake: it stays off, with its data, and most of these options are not what the file says.";
         };
+        needsNewer = mkOption {
+          type = types.bool;
+          internal = true;
+          default = false;
+          description = "It is broken because it is written in a newer version of the manifest.";
+        };
         # Made in realms.nix. As with a compose.yml that is refused: nothing of the app runs, and the dashboard says why.
         compose = mkOption {
           apply =
-            made: if config.isBroken then pkgs.writeTextDir "refused" "${name} can't run: ${mistake}" else made;
+            made: if config.isBroken then pkgs.writeTextDir "refused" (whyOff name config) else made;
         };
         enable = mkOption {
           type = types.bool;
@@ -127,7 +145,7 @@ in
       # One that isn't installed makes way for an own app with its uid, or a new one in the catalog would stop the update.
       default =
         lib.filterAttrs (
-          id: app: cfg.state.apps.${id}.enabled or false || !lib.elem (app.uid or (30000 + app.port)) ownUids
+          id: app: cfg.state.apps.${id}.enabled or false || !lib.elem app.uid ownUids
         ) (removeAttrs published (lib.attrNames leftOut))
         // own;
       description = "What each app starts with.";
@@ -175,10 +193,9 @@ in
             message = "erf: app id '${id}' must match [a-z0-9]+, and not be realms";
           }
           {
-            # Below: people (1000-29999), nixbld (30001-30032). Above: systemd's dynamic users, nobody. The last part is
-            # for own apps, so that a new one in the catalog never meets them.
-            assertion = app.uid >= 31000 && app.uid <= (if app.isOwn then 59999 else 49999);
-            message = "erf: app '${id}' has uid ${toString app.uid}, outside 31000-${if app.isOwn then "59999" else "49999"}; set `uid` in its app.toml";
+            # The rest is for own apps, so that a new one in the catalog never meets them.
+            assertion = app.isOwn || app.uid <= 49999;
+            message = "erf: app '${id}' has uid ${toString app.uid}, outside 31000-49999; set `uid` in its app.toml";
           }
           {
             # The registry gets to see it, and in the same folder are the backups' sign-ins and the recovery code.
@@ -186,11 +203,6 @@ in
               app.login == null
               || app.login.secret == id && !lib.any (place: place.secret == id) (lib.attrValues cfg.backup.active);
             message = "erf: app '${id}' can only sign in with the secret '${id}'";
-          }
-          {
-            # From its port it could be the one of another app, now or after an update, and so own that one's data.
-            assertion = app.isOwn -> own.${id} ? uid;
-            message = "erf: own app '${id}' needs a `uid` in its app.toml, from 50000-59999; a copy of a catalog app keeps that one's, 30000 + its port";
           }
         ]) cfg.apps
       )
@@ -211,6 +223,6 @@ in
           ) "erf: ignoring unknown app '${id}' in state.json"
         ) cfg.state.apps
       )
-      ++ lib.mapAttrsToList (id: _: "erf: app '${id}' is off: ${mistake}") broken;
+      ++ lib.mapAttrsToList (id: app: "erf: app '${id}' is off: ${whyOff id app}") broken;
   };
 }

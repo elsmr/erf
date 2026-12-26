@@ -407,6 +407,7 @@ const detail = (id: string): AppDetail => ({
       { path: ".", name: null, size: 0.2 * GB },
     ],
   }),
+  links: { website: "https://example.org", docs: "https://example.org/docs" },
   dataDir: `/data/apps/${id}`,
   uid: 32000 + Object.keys(apps).indexOf(id),
   parts: ["server", "database"].map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),

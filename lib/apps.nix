@@ -1,15 +1,16 @@
 # The apps in a folder, each <id>/ with app.toml (its fields: app-file.nix), compose.yml and maybe icon.svg or icon.png.
 # Data and no Nix: a folder that comes from someone else can't bring code into the box's build.
 #
-# `mayBreak`: an app.toml with a mistake gives `isBroken` instead of stopping the build. Nix keeps what the mistake is to
-# itself then, and still stops at a file that is no TOML.
+# `mayBreak`: an app.toml with a mistake gives `isBroken` instead of stopping the build, and `needsNewer` as well when it is
+# written in a newer version of the manifest. Nix keeps what the mistake is to itself then, and still stops at a file that
+# is no TOML.
 {
   lib,
   mayBreak ? false,
 }:
 dir:
 let
-  inherit (import ./app-file.nix { inherit lib; }) fields read;
+  inherit (import ./app-file.nix { inherit lib; }) fields newest read;
   ids = lib.attrNames (lib.filterAttrs (_: type: type == "directory") (builtins.readDir dir));
   # The value, or null if it is wrong.
   attempt =
@@ -22,29 +23,34 @@ let
   remainsOf =
     id: file:
     let
-      kept = lib.intersectAttrs {
-        folders = null;
-        name = null;
-        port = null;
-        uid = null;
-      } (lib.importTOML file);
+      content = lib.importTOML file;
       check =
         name: value:
-        (lib.evalModules {
-          modules = [
-            fields
-            { config.${name} = value; }
-          ];
-        }).config.${name};
+        attempt
+          (lib.evalModules {
+            modules = [
+              fields
+              { config.${name} = value; }
+            ];
+          }).config.${name};
       right = lib.filterAttrs (_: value: value != null) (
-        lib.mapAttrs (name: value: attempt (check name value)) kept
+        lib.mapAttrs check (
+          lib.intersectAttrs {
+            folders = null;
+            name = null;
+            uid = null;
+          } content
+        )
       );
+      web = check "ports" { web.port = content.ports.web.port or null; };
+      version = content.manifestVersion or null;
     in
     {
       isBroken = true;
+      needsNewer = lib.isInt version && version > newest;
       name = id;
       # Something no other app has.
-      ${if right ? uid then "port" else null} = right.uid;
+      ${if right ? uid then "ports" else null}.web.port = if web == null then right.uid else web.web.port;
     }
     // right;
   readOwn =

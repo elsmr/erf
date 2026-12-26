@@ -9,13 +9,21 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - Every image with its exact version and `@sha256:` digest, the one of the list with all architectures:
      `docker buildx imagetools inspect <image>:<version>`.
    - Data in folders next to it (`./library:/data`), no named volumes, none inside another.
-   - Passwords as `${NAME}`, with the name under `[secrets]` in `app.toml`. No `.env`, no `container_name`.
+   - Passwords as `${NAME}`, with the name under `[secrets]` in `app.toml` and there what to make: `${password:32}` (letters
+     and digits), `${hex:32}` or `${base64:32}` (random bytes). Boxes that have one keep it, whatever it says later. No
+     `.env`, no `container_name`.
    - A health check for each part that people need, if its image has none.
    - The maker's update check and usage reports off, if there is a setting.
-2. **`app.toml`**: the fields are in `app-1.schema.json`, which most editors show as you type.
+2. **`app.toml`**, the manifest: the fields are in `manifest-1.schema.json`, which most editors show as you type.
+   - `version`: the maker's, then our own number from 1, as in `4.0.1-1`.
+   - `uid`: 30000 + the port, or any other from 31000 to 49999 that no app has. It never changes, also when the port does.
+   - `[ports.web]` is the page that Open uses. Every other port of `compose.yml` has a name of its own there.
+   - `[links]` to the maker: `website` and `docs` are for people, `source`, `releases` and `compose` for whoever updates the app.
    - Every folder of `compose.yml` with a name and a kind. `data` if it can't be had again: people's own photos too, however
      big. `media` for what can be downloaded again, `cache` for what the app makes again by itself.
-   - `egress` as small as it can be, with a comment on what it is for.
+   - Hints for who lets other apps use a folder: `share = "useful"` (films) or `"risky"` (a database), and `writes = false`
+     when the app only reads it. People decide.
+   - `egress` as small as it can be, with a `reason` that people understand. `devices`, `hostNetwork` and folders take one too.
 3. **`icon.svg`** or `icon.png`, from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) or
    [selfh.st/icons](https://github.com/selfhst/icons).
 4. `<app>_fill` and `<app>_has` in `checks/182-catalog.sh`: what puts something in it, and finds it again.
@@ -36,5 +44,11 @@ Docker's own connections to its registry are among the refused ones.
 ## A new version
 
 Read the release notes from the version we have to the new one, and compare the maker's Compose file between the two. A new
-major version of a database gets a change of its own: it often can't read the old data. Change the version and the digest
-together.
+major version of a database gets a change of its own: it often can't read the old data. Change the image's version, its
+digest and `version` in `app.toml` together; any other change to the app's files raises the number after the dash.
+
+## Another field in app.toml
+
+`manifestVersion` says which fields there are. Once a release has `manifest-1.schema.json`, that file stays as it is: a new or
+stricter field, or something else that `compose.yml` may do, is version 2, with a schema of its own. Boxes read all versions
+from 1 on. One that is too old for an app says so, and leaves the rest alone.

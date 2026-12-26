@@ -191,15 +191,6 @@ in
           in
           [
             {
-              # They end up in restic's patterns, and in tags that are separated by commas.
-              assertion = lib.all (
-                folder:
-                builtins.match "[A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*" folder != null
-                && !lib.any (part: part == "." || part == "..") (lib.splitString "/" folder)
-              ) folders;
-              message = "erf: app '${id}' has a backup folder that is not a plain relative path";
-            }
-            {
               assertion = !lib.any (a: lib.any (b: lib.hasPrefix "${a}/" b) folders) folders;
               message = "erf: app '${id}' has a backup folder inside another one";
             }
@@ -232,18 +223,17 @@ in
       apps = lib.mapAttrs (id: app: {
         inherit (app)
           name
-          port
-          path
           target
           slice
           uid
           dataDir
           secretsFile
           ;
+        inherit (app.ports.web) port path;
         shouldRun = app.enable && app.running;
         folders = lib.mapAttrs (
           folder:
-          { kind, name }:
+          { kind, name, ... }:
           {
             inherit name;
             policy = policyOf.${kind};

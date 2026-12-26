@@ -366,6 +366,18 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                 </Shared>
               </Title>
               <p className="text-muted-foreground">{app.description}</p>
+              {(detail?.links?.website || detail?.links?.docs) && (
+                <p className="flex gap-4 text-sm">
+                  {(["website", "docs"] as const).map(
+                    (kind) =>
+                      detail?.links?.[kind] && (
+                        <a key={kind} className="rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={detail.links[kind]} rel="noreferrer">
+                          {t(`app.${kind}`)}
+                        </a>
+                      ),
+                  )}
+                </p>
+              )}
               <AppState app={app} />
             </div>
           </div>

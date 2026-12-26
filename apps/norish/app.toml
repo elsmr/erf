@@ -1,19 +1,29 @@
-#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
-format = 1
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "0.28.0-beta-1"
 name = "Norish"
 description = "Recipes and meal planning"
-port = 3000
+# Its user on the box; never changes.
+uid = 33000
 # Its first start sets up the database.
 startTimeout = 600
 
+[ports.web]
+port = 3000
+
+[links]
+website = "https://github.com/norish-recipes/norish"
+source = "https://github.com/norish-recipes/norish"
+releases = "https://github.com/norish-recipes/norish/releases"
+
 [secrets]
-MASTER_KEY = "base64"
-POSTGRES_PASSWORD = "hex"
-OBSCURA_CDP_TOKEN = "hex"
+MASTER_KEY = "${base64:32}"
+POSTGRES_PASSWORD = "${hex:32}"
+OBSCURA_CDP_TOKEN = "${hex:32}"
 
 [limits]
 memory = "2G"
 
-# Recipes come from any website.
 [egress.internet]
 mode = "open"
+reason = "Recipes come from any website."

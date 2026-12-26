@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import { join, normalize } from "node:path";
 import type { Image } from "./realm.ts";
 
-type Policy = { id: string; dataDir: string; hostNetwork: boolean; devices: string[]; ports: number[] };
+type Policy = { id: string; dataDir: string; hostNetwork: boolean; devices: string[]; /** Such as "53/udp". */ ports: string[] };
 type Volume = { type: string; source?: string; target: string };
 type Service = Record<string, unknown> & {
   image?: string;
@@ -54,8 +54,10 @@ function refusals(service: Service, policy: Policy): string[] {
     ...Object.keys(service).map((key) => !KNOWN.has(key) && !key.startsWith("x-") && `something erf does not know (${key})`),
     ...list("cap_add").map((cap) => !HARMLESS_CAPS.has(cap.replace(/^CAP_/, "")) && `extra rights (cap_add: ${cap})`),
     ...list("security_opt").map((option) => !/^no-new-privileges([:=]true)?$/.test(option) && `less protection (security_opt: ${option})`),
-    ...((service.ports ?? []) as { published?: string }[]).map(
-      ({ published }) => !policy.ports.includes(Number(published)) && `port ${published ?? "of Docker's choice"}; add it to \`ports\``,
+    ...((service.ports ?? []) as { published?: string; protocol?: string }[]).map(
+      ({ published, protocol = "tcp" }) =>
+        !policy.ports.includes(`${published}/${protocol}`) &&
+        `port ${published === undefined ? "of Docker's choice" : `${published}/${protocol}`}; add it to \`ports\``,
     ),
     binds.some((source) => DOCKER_SOCKET.includes(source)) && "control over its own Docker (docker.sock)",
     on("privileged") && "full control over the box (privileged)",
