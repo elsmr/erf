@@ -25,7 +25,7 @@ Actions → Release → Run workflow, on master:
 - **withdraw** `0.4.2`: no box gets it any more; boxes that have it keep it. Until another version is promoted, the channel offers nothing.
 
 A release is first tried on test boxes, which takes about an hour; when a check fails, nothing is published. A promote or
-withdraw waits for that: if it is urgent, cancel the release.
+withdraw does not wait for that. If one fails to push because the other was just published, run its failed job again.
 
 It then waits for approval: the summary says what it is going to publish. With *dry run*, or on another branch, it makes and
 signs everything and publishes nothing; no box accepts what it signed.

@@ -19,8 +19,9 @@ on:
 
 permissions: {}
 
-# One at a time: each index continues the one before it.
-concurrency: release
+# Two groups, so that a withdraw does not wait for a release's checks and approval. Each index continues the one before it:
+# when both publish at the same moment, git refuses the second push, and running that job again is enough.
+concurrency: ${{ inputs.action == 'release' && 'release' || 'channels' }}
 
 env:
   DRY: ${{ inputs.dry_run || github.ref != 'refs/heads/master' }}
@@ -107,6 +108,7 @@ jobs:
             out/plan.json
             out/version.json
 
+  # Runs other people's images: never let a job of this workflow restore a cache, which this one could have written.
   boxes:
     needs: build
     permissions:
