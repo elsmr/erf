@@ -110,6 +110,8 @@ const MIN_FREE = 5 * 2 ** 30;
 
 const PLATFORM_TIMEOUT = 90;
 const APP_TIMEOUT = 180;
+/** An app can be silent for a while, during its backup or right after it started, without being broken. */
+const BUSY_TIMEOUT = 60;
 // Docker waits longer and longer before it starts a container again: this many take half a minute. Fewer are normal for an
 // app that comes up before its database.
 const HOPELESS_RESTARTS = 8;
@@ -222,10 +224,13 @@ function readWanted(): Wanted | null {
 async function claimUpdate(): Promise<Job | null> {
   if (!fs.existsSync(UPDATE)) return null;
   const { apps } = stateAt("HEAD");
-  const works = async ([app, { port, path }]: [string, App]) => shouldRun(apps[app]) && (await answers(port, path));
+  const silence = async ({ port, path }: App) => ((await answers(port, path)) ? null : "it doesn't answer");
+  const works = async ([app, spec]: [string, App]) => shouldRun(apps[app]) && !(await wait(() => silence(spec), BUSY_TIMEOUT));
   const all = Object.entries(CONF.apps);
   const working = await Promise.all(all.map(works));
   const healthy = all.filter((_, index) => working[index]).map(([app]) => app);
+  // One can have begun while the apps had their time.
+  if (await isRestoring()) return null;
   // Only now: another one can come in while the apps answer.
   const id = `update-${now()}`;
   const wanted = readWanted();

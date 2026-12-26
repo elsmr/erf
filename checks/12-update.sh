@@ -211,6 +211,10 @@ done
 [ -n "$seen" ] || fail "the dashboard did not answer during the undo, so this proves nothing"
 ended reverted "checka: the app keeps crashing"; runs one
 ok "a version that breaks a working app: undone, and never called stuck"
+d checka pause checka-web-1 >/dev/null; ! answers || fail "a paused app answers, so this proves nothing"
+{ sleep 20; d checka unpause checka-web-1 >/dev/null; } &
+go noapp; ended reverted "checka: the app keeps crashing"; runs one
+ok "the same while the app is busy, and answers only after 20 seconds"
 
 # As after a power cut during the download, in which the admin also committed something.
 systemctl stop erf-apply.path; systemctl stop erf-apply
@@ -222,7 +226,11 @@ git commit -q --allow-empty -m "by the admin"
 systemctl start erf-apply.path
 ended applied; runs two
 ok "a commit by the admin is not taken for the new version"
-go one; ended applied; runs one
+d checka stop checka-web-1 >/dev/null
+go one; ended applied
+# As its timer does: an update only downloads what worked before it.
+systemctl start erf-apply; runs one
+ok "an app that doesn't work at all: doesn't hold back an update"
 EOF
 
 ! wants list || [[ $target = lima:* ]] || box <<'EOF'
