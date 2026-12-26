@@ -39,6 +39,8 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-24.04
+    outputs:
+      files: ${{ steps.files.outputs.files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,6 +93,12 @@ jobs:
             jq -r '"# \(.version) (\(.kind))", (.notes[] | "- \(.)")' out/version.json
             echo '```json'; cat out/version.json; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # For the jobs after this one: any job of this run can replace the artifact, but not this.
+      - id: files
+        run: |
+          cd out
+          sha256sum erf.tar.gz plan.json version.json > ../files
+          { echo 'files<<END'; cat ../files; echo END; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: version
@@ -99,9 +107,20 @@ jobs:
             out/plan.json
             out/version.json
 
+  boxes:
+    needs: build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/boxes.yml
+    with:
+      files: ${{ needs.build.outputs.files }}
+
   publish:
-    needs: [checks, build]
-    if: ${{ !failure() && !cancelled() }}
+    needs: [checks, build, boxes]
+    # Not failure(): that is false for a job that was cancelled.
+    if: >-
+      ${{ !cancelled() && (inputs.action != 'release' ||
+      (needs.checks.result == 'success' && needs.build.result == 'success' && needs.boxes.result == 'success')) }}
     # In the certificate of what is signed here, so without the approval it is not worth anything.
     environment: ${{ (!inputs.dry_run && github.ref == 'refs/heads/master') && 'release' || '' }}
     permissions:
@@ -119,7 +138,14 @@ jobs:
         if: inputs.action == 'release'
         with:
           name: version
-          path: out
+          path: ${{ runner.temp }}/version
+      - name: Is it what the boxes tried?
+        if: inputs.action == 'release'
+        run: |
+          (cd "$RUNNER_TEMP/version" && sha256sum -c <<< "$FILES")
+          mv "$RUNNER_TEMP"/version/{erf.tar.gz,plan.json,version.json} out
+        env:
+          FILES: ${{ needs.build.outputs.files }}
 
       - name: Sign the next index
         run: |
@@ -138,11 +164,23 @@ jobs:
           name: signed
           path: out
 
+      - name: What its page says
+        if: inputs.action == 'release'
+        # With pipefail, unlike the default.
+        shell: bash
+        run: |
+          {
+            jq -r '.notes[] | "- \(gsub("\\{box\\}"; "The box"))"' out/version.json
+            echo
+            echo "Tried on test boxes before it was published ([log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)):"
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.name | startswith("boxes / ")) | "- \(.name[8:]): \(.conclusion)"' | sort | grep .
+          } | tee notes.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Publish the file
         if: env.DRY == 'false' && inputs.action == 'release'
         run: |
           version=$(jq -r .version out/version.json)
-          jq -r '.notes[] | "- \(gsub("\\{box\\}"; "The box"))"' out/version.json > notes.md
           # There already when this job is run again.
           gh release view "v$version" > /dev/null 2>&1 ||
             gh release create "v$version" out/erf.tar.gz --target "$GITHUB_SHA" --prerelease --title "$version" --notes-file notes.md

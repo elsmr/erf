@@ -100,9 +100,16 @@ give_skoop() {
     on_box bash -c 'mkdir -p /etc/nixos/apps && tar --no-same-owner -xf - -C /etc/nixos/apps'
 }
 
-# source_tar: this worktree as it is, without what git ignores.
+# source_tar: this worktree as it is, without what git ignores. With ERF_FILE, a release's erf.tar.gz: that, and from the
+# worktree only what a release leaves out and the checks need.
 source_tar() (
   cd "$repo"
+  if [ -n "${ERF_FILE:-}" ]; then
+    dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+    chmod 755 "$dir"
+    tar -xzf "$ERF_FILE" --strip-components=1 -C "$dir" && cp -r checks dev "$dir" && COPYFILE_DISABLE=1 tar --no-xattrs -C "$dir" -cf - .
+    exit
+  fi
   git ls-files -zco --exclude-standard | while IFS= read -r -d '' file; do [ ! -e "$file" ] || printf '%s\0' "$file"; done |
     COPYFILE_DISABLE=1 tar --no-xattrs --null -T - -cf -
 )

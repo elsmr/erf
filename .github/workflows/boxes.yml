@@ -14,6 +14,16 @@ on:
         type: choice
         options: [all, 01-skeleton, 08-apps, 09-apply, 12-update, 24-backups, 32-realms]
         default: all
+  # By release.yml: on the file that boxes are going to download, instead of the code.
+  workflow_call:
+    inputs:
+      check:
+        type: string
+        default: release
+      files:
+        description: What sha256sum says of the files in the artifact `version`.
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -36,6 +46,7 @@ jobs:
           ${{ fromJSON('{
             "push": ["08-apps"],
             "all": ["08-apps", "09-apply", "12-update", "24-backups", "32-realms"],
+            "release": ["08-apps", "09-apply", "12-update", "24-backups", "32-realms"],
             "01-skeleton": ["01-skeleton"],
             "08-apps": ["08-apps"],
             "09-apply": ["09-apply"],
@@ -58,6 +69,19 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#bun | sed 's|$|/bin|' >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.check == 'release'
+        with:
+          name: version
+          path: ${{ runner.temp }}/version
+      - name: The file to check
+        if: inputs.check == 'release'
+        run: |
+          cd "$RUNNER_TEMP/version"
+          sha256sum -c <<< "$FILES"
+          echo "ERF_FILE=$PWD/erf.tar.gz" >> "$GITHUB_ENV"
+        env:
+          FILES: ${{ inputs.files }}
       - name: A key for this run only
         run: |
           mkdir -p ~/.ssh
@@ -70,6 +94,8 @@ jobs:
         run: |
           {
             checks/01-skeleton.sh
+            # Only a release has a number.
+            [ -z "${ERF_FILE:-}" ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
             [ "$CHECK" = 01-skeleton ] || "checks/$CHECK.sh"
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
       - name: What went wrong
