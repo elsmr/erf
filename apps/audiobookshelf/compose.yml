@@ -1,0 +1,19 @@
+# The maker's: https://github.com/advplyr/audiobookshelf/blob/master/docker-compose.yml
+# What is new: https://github.com/advplyr/audiobookshelf/releases
+name: audiobookshelf
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:3.0.1@sha256:75bb72d40f0bc36791f24c3a1aef95cd4ddab3e1e39ad5eab9ea4fca91a9ef69
+    restart: unless-stopped
+    ports: ["13378:80"]
+    volumes:
+      - ./audiobooks:/audiobooks
+      - ./podcasts:/podcasts
+      - ./metadata:/metadata
+      - ./config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/healthcheck"]
+      interval: 1m
+      timeout: 15s
+      start_period: 2m
+      start_interval: 3s

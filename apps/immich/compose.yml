@@ -1,0 +1,44 @@
+# The maker's: https://github.com/immich-app/immich/blob/main/docker/docker-compose.yml
+# What is new: https://github.com/immich-app/immich/releases
+name: immich
+services:
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+    restart: always
+    ports: ["2283:2283"]
+    volumes:
+      - ./library:/data
+      - ./cache:/cache
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD}
+      IMMICH_CONFIG_NEW_VERSION_CHECK_ENABLED: "false"
+    depends_on:
+      redis: {condition: service_healthy}
+      database: {condition: service_healthy}
+
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1@sha256:0d8d2f2fcb6da353f4b1ed033300f96748b4a22153bea0d7c47f95053637ccc5
+    restart: always
+    volumes: ["./model-cache:/cache"]
+
+  redis:
+    image: docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 30s
+      start_period: 1m
+      start_interval: 1s
+
+  # Another major version of Postgres can't read the data as it is: https://immich.app/blog/v4-migration
+  database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+    restart: always
+    shm_size: 128mb
+    volumes: ["./postgres:/var/lib/postgresql/data"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: immich
+      # Lets checks and backups notice damage.
+      POSTGRES_INITDB_ARGS: --data-checksums

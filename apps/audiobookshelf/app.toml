@@ -1,0 +1,25 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
+format = 1
+name = "Audiobookshelf"
+description = "Audiobooks and podcasts"
+port = 13378
+
+[folders.audiobooks]
+kind = "media"
+name = "Audiobooks"
+
+[folders.podcasts]
+kind = "media"
+name = "Podcasts"
+
+[folders.metadata]
+kind = "data"
+name = "Covers and details of books"
+
+[folders.config]
+kind = "data"
+name = "Accounts, settings and progress"
+
+# Podcasts can be on any website.
+[egress.internet]
+mode = "open"

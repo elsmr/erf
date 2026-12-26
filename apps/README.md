@@ -1,0 +1,40 @@
+# The catalog
+
+Each app is a folder with two files that we keep up ourselves, and an icon. Nothing in them may depend on another file
+here. The app's id is the folder's name: only a–z and 0–9, and it never changes.
+
+## Adding one
+
+1. **`compose.yml`**: start from the maker's own file, at the version you add. On top, where that file and the release notes are.
+   - Every image with its exact version and `@sha256:` digest, the one of the list with all architectures:
+     `docker buildx imagetools inspect <image>:<version>`.
+   - Data in folders next to it (`./library:/data`), no named volumes, none inside another.
+   - Passwords as `${NAME}`, with the name under `[secrets]` in `app.toml`. No `.env`, no `container_name`.
+   - A health check for each part that people need, if its image has none.
+   - The maker's update check and usage reports off, if there is a setting.
+2. **`app.toml`**: the fields are in `app-1.schema.json`, which most editors show as you type.
+   - Every folder of `compose.yml` with a name and a kind. `data` if it can't be had again: people's own photos too, however
+     big. `media` for what can be downloaded again, `cache` for what the app makes again by itself.
+   - `egress` as small as it can be, with a comment on what it is for.
+3. **`icon.svg`** or `icon.png`, from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) or
+   [selfh.st/icons](https://github.com/selfhst/icons).
+4. `<app>_fill` and `<app>_has` in `checks/182-catalog.sh`: what puts something in it, and finds it again.
+5. A note in `.changes/`.
+
+## What to check
+
+```sh
+dev/lab-vm.sh create myapp
+ERF_TARGET=lab:myapp checks/182-catalog.sh myapp   # installs it, restarts, backs up, restores
+ERF_TARGET=lab:myapp checks/08d-app-glue.sh        # ports and users that two apps share
+```
+
+Then use it for a moment and see what it reached and what it was refused, on the box:
+`curl -s --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps/<app>/destinations`. Right after a download,
+Docker's own connections to its registry are among the refused ones.
+
+## A new version
+
+Read the release notes from the version we have to the new one, and compare the maker's Compose file between the two. A new
+major version of a database gets a change of its own: it often can't read the old data. Change the version and the digest
+together.

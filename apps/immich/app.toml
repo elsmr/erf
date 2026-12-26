@@ -1,0 +1,35 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
+format = 1
+name = "Immich"
+description = "Photos and videos from your phone"
+port = 2283
+# Its first start sets up the database.
+startTimeout = 600
+
+[secrets]
+DB_PASSWORD = "hex"
+
+# What the maker asks for at least.
+[limits]
+memory = "6G"
+
+[folders.library]
+kind = "data"
+name = "Photos and videos"
+
+[folders.postgres]
+kind = "data"
+name = "Albums, people and accounts"
+
+[folders.cache]
+kind = "cache"
+name = "Temporary files"
+
+[folders.model-cache]
+kind = "cache"
+name = "Models that recognise faces and things"
+
+# The models that recognise faces and things; the photos stay on the box.
+[egress.internet]
+mode = "listed"
+names = ["huggingface.co", "hf.co"]
