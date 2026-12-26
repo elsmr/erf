@@ -12,7 +12,7 @@ on:
     inputs:
       check:
         type: choice
-        options: [all, 01-skeleton, 08-apps, 09-apply, 12-update, 24-backups, 32-realms]
+        options: [all, 01-skeleton, 08-apps, 09-apply, 12-update, 13-install, 24-backups, 32-realms]
         default: all
   # By release.yml: on the file that boxes are going to download, instead of the code.
   workflow_call:
@@ -45,12 +45,13 @@ jobs:
         check: >-
           ${{ fromJSON('{
             "push": ["08-apps"],
-            "all": ["08-apps", "09-apply", "12-update", "24-backups", "32-realms"],
+            "all": ["08-apps", "09-apply", "12-update", "13-install", "24-backups", "32-realms"],
             "release": ["08-apps", "09-apply", "12-update", "24-backups", "32-realms"],
             "01-skeleton": ["01-skeleton"],
             "08-apps": ["08-apps"],
             "09-apply": ["09-apply"],
             "12-update": ["12-update"],
+            "13-install": ["13-install"],
             "24-backups": ["24-backups"],
             "32-realms": ["32-realms"]
           }')[inputs.check || (github.event_name == 'schedule' && 'all' || 'push')] }}
@@ -88,14 +89,15 @@ jobs:
           ssh-keygen -q -t ed25519 -N '' -C erf-ci -f "$ERF_KEY"
           sed -i "s|ssh-ed25519 [^\"]*|$(cat "$ERF_KEY.pub")|" dev/test-vm.nix
       - name: Make and start the VM
+        # That one installs its own.
+        if: matrix.check != '13-install'
         run: dev/lab-vm.sh create ci
       - name: Check
         # The others need a box that 01 has been on.
         run: |
           {
-            checks/01-skeleton.sh
-            # Only a release has a number.
-            [ -z "${ERF_FILE:-}" ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
+            "all": ["08-apps", "09-apply", "12-update", "13-install", "24-backups", "32-realms"],
+            "release": ["08-apps", "09-apply", "12-update", "24-backups", "32-realms"],
             [ "$CHECK" = 01-skeleton ] || "checks/$CHECK.sh"
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
       - name: What went wrong
@@ -105,11 +107,12 @@ jobs:
           [ -s "$log" ] || echo "the VM does not start: see the log of this job" > "$log"
           echo "::error title=$CHECK::$(grep -m 1 FAIL "$log" || tail -n 1 "$log")"
           { echo "### $CHECK"; echo '```'; tail -n 60 "$log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$CHECK" != 13-install ] || { sudo journalctl -u erf-test-check-13 -o cat --no-pager | tail -n 150; exit; }
           . checks/target.sh
           on_box bash -c 'systemctl --failed --no-pager; df -h / /data; free -m; journalctl -b -p warning --no-pager | tail -n 60; journalctl -u erf-apply -o cat --no-pager | tail -n 60' ||
             sudo journalctl -u erf-test-ci -o cat --no-pager | tail -n 150
       - name: What the apps and backups say
-        if: failure()
+        if: failure() && matrix.check != '13-install'
         run: |
           . checks/target.sh
           on_box bash -c "$realm_lib"'

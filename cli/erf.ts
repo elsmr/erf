@@ -276,30 +276,13 @@ function create(box: string, apps: string[]) {
 
 // --- installer ---
 
-/** Built in the Lima box: a Mac cannot build for Linux itself. */
+/** Built on lab: a Mac cannot build for Linux itself. */
 function iso(system: string) {
-  const key = fs.readFileSync(`${KEY}.pub`, "utf8").trim();
-  const vm = (script: string, options: SpawnSyncOptions = {}) =>
-    must("limactl", ["shell", "--workdir", "/", "erf", "--", "bash", "-eo", "pipefail", "-c", script], options);
-  const source = vm("mktemp -d /var/tmp/erf-iso.XXXXXX");
   const file = join(HOME, "Downloads", `erf-installer-${system.split("-")[0]}.iso`);
-  try {
-    vm(`tar -x -C ${source}`, { input: tar(ERF, git(ERF, "ls-files").split("\n")), stdio: ["pipe", "pipe", "inherit"] });
-    const expression = `
-      let erf = builtins.getFlake "path:${source}"; in
-      (erf.inputs.nixpkgs.lib.nixosSystem {
-        modules = [
-          erf.nixosModules.installer
-          { nixpkgs.hostPlatform = "${system}"; users.users.root.openssh.authorizedKeys.keys = [ "${key}" ]; }
-        ];
-      }).config.system.build.isoImage`;
-    const image = vm(`nix build --impure --no-link --print-out-paths --expr ${quote(expression)}`);
-    const fd = fs.openSync(file, "w");
-    vm(`cat ${image}/iso/*.iso`, { stdio: ["ignore", fd, "inherit"] });
-    fs.closeSync(fd);
-  } finally {
-    vm(`rm -rf ${source}`);
-  }
+  const fd = fs.openSync(`${file}.part`, "w");
+  must(join(ERF, "dev/lab-vm.sh"), ["iso", `${KEY}.pub`, system], { stdio: ["ignore", fd, "inherit"] });
+  fs.closeSync(fd);
+  fs.renameSync(`${file}.part`, file);
   console.log(`${file} (${git(ERF, "describe", "--always", "--dirty")})
 Write it to a USB stick with balenaEtcher, or find the stick with \`diskutil list external\` and then (this erases it):
   diskutil unmountDisk /dev/diskN && sudo dd if=${file} of=/dev/rdiskN bs=4m && diskutil eject /dev/diskN`);
