@@ -29,7 +29,8 @@ const ICONS = { exposure: WhoIcon, internet: InternetIcon, lan: HomeIcon, apps: 
 /** On an app's page, before and after installing. Each line leads to where it can be changed. */
 export function NetworkSection({ id, app, info, change, box, boxName }: SectionProps) {
   const network = withChange(info, change)
-  const mayChange = may(box, "apps.network")
+  const mayChange = info.canChange === true && may(box, "apps.network")
+  const standard = partsOf(info.standard)
   const line = (part: Part) => {
     const off = hintsFor(part, info.hints).filter((hint) => !isGiven(hint, network, box))
     const missing = off.filter(({ isNeeded }) => isNeeded).map(({ name }) => name)
@@ -41,6 +42,11 @@ export function NetworkSection({ id, app, info, change, box, boxName }: SectionP
           <span className="line-clamp-3 block text-xs [overflow-wrap:anywhere] text-muted-foreground">
             {part === "exposure" ? t(`exposure.${network.exposure}.text`) : summary(part, network, box)}
           </span>
+          {!isEqual(network[part], standard[part]) && (
+            <span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground">
+              {t("reach.standard", { what: summary(part, standard, box) })}
+            </span>
+          )}
           {missing.length > 0 && (
             <span className="block text-xs text-destructive">{t("network.missing", { app: app.name, what: missing.join(", ") })}</span>
           )}

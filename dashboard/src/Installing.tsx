@@ -85,9 +85,15 @@ export function BeforeInstalling({ detail, app, box, boxName }: BeforeProps) {
   return (
     <Section title={t("before.title")}>
       <Rows>
-        {download !== undefined && (
+        {(download !== undefined || free !== undefined) && (
           <Fact
-            title={download === 0 ? t("before.downloaded") : t("before.download", { size: formatBytes(download) })}
+            title={
+              download === undefined
+                ? t("before.downloadUnknown")
+                : download === 0
+                  ? t("before.downloaded")
+                  : t("before.download", { size: formatBytes(download) })
+            }
             text={
               free === undefined
                 ? undefined

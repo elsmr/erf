@@ -116,9 +116,11 @@ export const en = {
   "reach.title": "What it can reach",
   "reach.needed": "Needs this",
   "reach.rest": "{box} blocks everything else.",
+  "reach.standard": "Changed. It came with: {what}",
 
   "before.title": "Good to know",
   "before.download": "Downloads {size}",
+  "before.downloadUnknown": "How much it downloads is not known beforehand",
   "before.downloaded": "Nothing to download",
   "before.free": "{box} has {size} left.",
   "before.tooBig": "{box} has only {size} left. Make space first.",

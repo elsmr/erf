@@ -322,7 +322,8 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
   }, [isChanging, load])
   const own = notices.filter((notice) => "app" in notice && notice.app === id)
   const names = { app: app.name, box: boxName }
-  if (tab === "settings" && part && isPart(part) && may(box, "apps.network")) {
+  const isOnlyShown = detail?.network && !detail.network.canChange
+  if (tab === "settings" && part && isPart(part) && may(box, "apps.network") && !isOnlyShown) {
     if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
     const save = (changed: NetworkChange) => {
       if (isOnHome) return send(`apps/${id}/network`, changed, t("cant.network", names)).finally(load)

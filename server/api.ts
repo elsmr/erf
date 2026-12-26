@@ -63,10 +63,14 @@ import { provider } from "./oauth-config.ts";
 import {
   type Action,
   ACTIONS,
+  type AppDetail,
   type AppInfo,
+  type AppNetwork,
   type AppPatch,
   type ApplyStatus,
+  type Blocked,
   type BoxInfo,
+  DOMAIN,
   isSetting,
   type Notice,
   type NoticeMemory,
@@ -86,12 +90,21 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   target: string;
   slice: string;
   uid: number;
+  dataDir: string;
+  /** The folder with what modules/realms.nix made of its compose.yml. */
+  compose: string;
+  /** What each folder is called, by path. */
+  folders: Record<string, string | null>;
+  network: AppNetwork;
+  /** The same as its app.toml has it. */
+  standard: AppNetwork;
 };
 /** `dataDir`: missing in checks on a Mac. */
 type Box = { version: number; hostName: string; names: string[]; dataDir?: string; apps: Record<string, App> };
 
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
 const DISK_USAGE = "/run/erf/disk.csv";
+const FOLDER_SIZES = "/run/erf/folders";
 const MAX_QUEUED = 20;
 // Less than this on / and changes start to fail.
 const MIN_FREE = 2 ** 30;
@@ -153,6 +166,19 @@ function diskUsage() {
   if (!fs.existsSync(DISK_USAGE)) return new Map<number, number>();
   const rows = fs.readFileSync(DISK_USAGE, "utf8").split("\n").map((line) => line.split(","));
   return new Map(rows.map(([uid, bytes]) => [Number(uid), Number(bytes)]));
+}
+
+/** Written every hour by erf-folder-sizes. */
+function foldersOf({ uid, folders }: App): AppDetail["folders"] {
+  if (!fs.existsSync(FOLDER_SIZES)) return undefined;
+  const measured = fs.readFileSync(FOLDER_SIZES, "utf8").split("\n").flatMap((line) => {
+    const [, owner, size, path] = line.match(/^(\d+) (\d+) (.+)$/) ?? [];
+    return path !== undefined && Number(owner) === uid ? [{ path, name: folders[path] ?? null, size: Number(size) }] : [];
+  });
+  const all = diskUsage().get(uid);
+  if (measured.length === 0 || all === undefined) return undefined;
+  const rest = measured.reduce((left, { size }) => left - size, all);
+  return [...measured, { path: ".", name: null, size: Math.max(0, rest) }];
 }
 
 function isFull() {
@@ -399,6 +425,45 @@ function metricsFor(id: string | null, query: URLSearchParams) {
 
 const isKnown = (id: string) => Object.hasOwn(readBox().apps, id);
 
+/** Only names and images: the rest of compose.json can hold passwords. None for an app that is refused. */
+const partsOf = ({ compose }: App) =>
+  Object.entries(readIfThere<{ services: Record<string, { image: string }> }>(join(compose, "compose.json"))?.services ?? {}).map(
+    ([name, { image }]) => ({ name, image }),
+  );
+
+/** Without what is no website or device, which nobody could allow. */
+const blockedOf = (id: string): Blocked[] =>
+  networkLog.destinations(id).flatMap(({ to, id: place, name, times, last, isAllowed }) =>
+    !isAllowed && ((to === "internet" && DOMAIN.test(place)) || (to === "lan" && isIP(place) !== 0)) ? [{ to, id: place, name, times, last }] : [],
+  );
+
+/** Devices don't need a name in state.json. */
+const named = ({ ingress, egress }: AppNetwork): AppNetwork => ({
+  ingress,
+  egress: { ...egress, lan: { mode: egress.lan.mode, devices: egress.lan.devices.map(({ id, name }) => ({ id, name: name || id })) } },
+});
+
+function detailOf(id: string, caller: Caller): AppDetail | Response {
+  const { apps } = readBox();
+  if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
+  const app = apps[id]!;
+  return {
+    dataDir: app.dataDir,
+    uid: app.uid,
+    parts: partsOf(app),
+    folders: foldersOf(app),
+    network: {
+      now: named(app.network),
+      standard: named(app.standard),
+      isChanging: false,
+      hints: [],
+      blocked: mayDo(caller, "apps.logs") ? blockedOf(id) : [],
+      exposures: ["lan"],
+      link: null,
+    },
+  };
+}
+
 // --- changes ---
 
 async function restart(id: string, app: App) {
@@ -580,6 +645,7 @@ const answered = ({ status, body }: Answer) => json(body, status);
 const ROUTES: Record<string, Route> = {
   "GET apps": { needs: "status.read", run: ({ caller }) => boxInfo(caller) },
   "GET metrics": { needs: "status.read", run: ({ query }) => metricsFor(null, query) },
+  "GET apps/:id": { needs: "apps.install", run: ({ id, caller }) => detailOf(id, caller) },
   "GET apps/:id/metrics": { needs: "status.read", run: ({ id, query }) => metricsFor(id, query) },
   "GET live": {
     needs: "status.read",

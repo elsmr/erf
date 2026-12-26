@@ -10,6 +10,24 @@ let
   # A release brings them built: nothing from npm on the box.
   built = dir: if builtins.pathExists (dir + "/built") then dir + "/built" else pkgs.callPackage dir { };
 
+  # What app.toml says, without what host.nix and people changed.
+  networkInFile =
+    id:
+    networkOf
+      (lib.evalModules {
+        modules = [
+          (import ../lib/app-file.nix { inherit lib; }).fields
+          (networkOf (
+            {
+              ingress = { };
+              egress = { };
+            }
+            // cfg.catalog.${id} or { }
+          ))
+        ];
+      }).config;
+  networkOf = app: { inherit (app) ingress egress; };
+
   icon = id: app: "apps/${id}/${app.icon}";
   withIcon = lib.filterAttrs (_: app: app.icon != null) cfg.apps;
 
@@ -137,7 +155,12 @@ in
           target
           slice
           uid
+          dataDir
+          compose
           ;
+        folders = lib.mapAttrs (_: folder: folder.name) app.folders;
+        network = networkOf app;
+        standard = networkInFile id;
         enabled = app.enable;
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;
@@ -216,6 +239,62 @@ in
       timerConfig = {
         OnActiveSec = 5;
         OnUnitActiveSec = 60;
+      };
+    };
+
+    # The dashboard can't look into the apps' data. Lines of "<uid> <bytes> <folder>": the folders that an app.toml or
+    # compose.yml names, never what an app itself made up.
+    systemd.services.erf-folder-sizes = {
+      unitConfig.RequiresMountsFor = cfg.dataDir;
+      serviceConfig = {
+        Type = "oneshot";
+        LogLevelMax = "warning";
+        # It reads every folder there is.
+        Nice = 19;
+        IOSchedulingClass = "idle";
+        CapabilityBoundingSet = [ "CAP_DAC_READ_SEARCH" ];
+        ProtectSystem = "strict";
+        ReadWritePaths = [ "/run/erf" ];
+        ProtectHome = true;
+        PrivateNetwork = true;
+        NoNewPrivileges = true;
+      };
+      script = ''
+        export LC_ALL=C
+        # measure <uid> <its data> <its compose> <folder>...
+        measure() {
+          cd "$2" 2>/dev/null || return 0
+          # What is inside another one first: du counts everything once.
+          { printf '%s\n' "''${@:4}"; ${pkgs.gnused}/bin/sed -n "s|^[^ ]* $2/||p" "$3/directories" 2>/dev/null; } | sort -ru |
+            while read -r folder; do [ ! -d "$folder" ] || printf '%s\0' "$folder"; done |
+            # Fails when a file goes away meanwhile.
+            { du --block-size=1 --summarize --files0-from=- 2>/dev/null || true; } |
+            while read -r size folder; do echo "$1 $size $folder"; done
+        }
+        {
+          ${lib.concatStrings (
+            lib.mapAttrsToList (_: app: ''
+              measure ${
+                lib.escapeShellArgs (
+                  [
+                    app.uid
+                    app.dataDir
+                    app.compose
+                  ]
+                  ++ lib.attrNames app.folders
+                )
+              }
+            '') cfg.apps
+          )}
+        } > /run/erf/folders.tmp
+        mv /run/erf/folders.tmp /run/erf/folders
+      '';
+    };
+    systemd.timers.erf-folder-sizes = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnActiveSec = 60;
+        OnUnitActiveSec = 3600;
       };
     };
 

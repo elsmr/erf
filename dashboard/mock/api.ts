@@ -382,6 +382,7 @@ const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInf
   return {
     now: chosen,
     standard,
+    canChange: true,
     isChanging,
     hints: HINTS[id] ?? [],
     blocked:

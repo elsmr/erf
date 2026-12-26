@@ -34,7 +34,7 @@ reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
 jq '.apps = { jackett: { enabled: false }, norish: { enabled: false, egress: { apps: ["jackett"] } } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
-rm -f /var/lib/erf/apply/*.json /tmp/check-10
+rm -f /var/lib/erf/apply/*.json /tmp/check-10 /tmp/check-10-member
 ! command -v erf >/dev/null || erf people remove --all
 git diff --quiet || git commit -qam "box: reset for checks/10"
 EOF
@@ -54,6 +54,31 @@ head -c 20000000 /dev/urandom > /data/apps/jackett/config/check-10
 sync; systemctl start erf-disk-usage
 eventually jackett '.memory > 10000000 and .cpu != null and .cpu >= 0 and .cpu <= 1 and .disk > 20000000'
 echo "ok: install; $(app jackett '"cpu \(.cpu) memory \(.memory) disk \(.disk)"')"
+
+# detail <cookies> <id> <jq filter>
+detail() { curl -s -b $1 localhost/api/apps/$2 | jq -r "$3"; }
+# shows <id> <jq condition>
+shows() { [ "$(detail /tmp/check-10 $1 "$2")" = true ] || fail "the details of $1 are not $2: $(detail /tmp/check-10 $1 .)"; }
+systemctl start erf-folder-sizes || fail "cannot measure folders"
+shows jackett '.uid == 39117 and .dataDir == "/data/apps/jackett" and (.parts | map(.name)) == ["jackett"] and (.parts[0].image | test("@sha256:[0-9a-f]{64}$"))'
+shows jackett '(.folders | map(.path)) == ["config", "."] and (.folders[0].size | . >= 20000000 and . < 100000000) and .folders[1].size > 0'
+# Norish got Jackett in state.json, which the catalog does not give it.
+shows norish '.network | .now.egress.apps == ["jackett"] and .standard.egress.apps == [] and .now.egress.internet.mode == "open" and .standard.egress.internet.mode == "open"'
+shows norish '.network | .now.egress.lan.mode == "none" and .now.ingress.from == "lan" and .exposures == ["lan"] and (.isChanging | not)'
+shows norish '(.parts | map(.name)) == ["chromium", "db", "flaresolverr", "norish", "obscura", "valkey"] and (.parts | all(keys == ["image", "name"]))'
+shows norish '[.. | strings | select(test("PASSWORD|MASTER_KEY|TOKEN|postgres://"))] == []'
+shows nope '.error == "unknown app"'
+shows constructor '.error == "unknown app"'
+# A refused connection of Jackett.
+d jackett exec jackett-jackett-1 curl -s -m 5 -o /dev/null http://192.168.77.1/ || true
+for _ in $(seq 20); do [ "$(detail /tmp/check-10 jackett '.network.blocked | any(.to == "lan" and .id == "192.168.77.1" and .times > 0)')" = true ] && break; sleep 1; done
+shows jackett '.network.blocked | any(.to == "lan" and .id == "192.168.77.1")'
+root() { curl -sf --unix-socket /run/erf-dashboard/admin.sock -H "Content-Type: application/json" -d "$2" localhost/api/$1; }
+invite=$(root people/add '{"name":"Member","role":"member"}' | jq -r .code)
+curl -sf -o /dev/null -c /tmp/check-10-member -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$invite\",\"password\":\"correct horse battery\",\"device\":\"member\"}" localhost/api/codes/use || fail "the member cannot sign in"
+code=$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/check-10-member localhost/api/apps/jackett); [ $code = 403 ] || fail "a member's request for the details returned $code"
+code=$(curl -s -o /dev/null -w "%{http_code}" localhost/api/apps/jackett); [ $code = 401 ] || fail "the details without signing in returned $code"
+echo "ok: details; $(detail /tmp/check-10 jackett '[.folders[] | "\(.path) \(.size)"] | join(", ")')"
 
 act jackett stop
 [ "$(app jackett '.enabled and (.running | not) and .healthy == null and .memory == null and .disk > 20000000')" = true ] || fail "after stop: $(app jackett .)"

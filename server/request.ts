@@ -258,14 +258,20 @@ export const recall = (memory: NoticeMemory, notices: Notice[]): Notice[] =>
     .filter(({ id, canDismiss }) => !(canDismiss && memory[id]?.isAway))
     .map((notice) => (notice.kind === "backup-late" ? notice : { ...notice, since: notice.since ?? memory[notice.id]?.since ?? null }));
 
-/** `GET /api/apps/<id>`, not built yet: what only the app's own page shows, for people who want to know how it is put together. */
+/**
+ * `GET /api/apps/<id>`, with `apps.install`: what only the app's own page shows, for people who want to know how it is put
+ * together. server/api.ts does not send `version`, `download` and `update` yet.
+ */
 export type AppDetail = {
   version?: string;
   /** Bytes to download before it can start; 0 when that is done. */
   download?: number;
   /** Without it, the box does not limit what this app reaches, so the page promises nothing. */
   network?: AppNetworkInfo;
-  /** What its data consists of. `name`: for people, from the catalog; null for what has none. "." is the rest. */
+  /**
+   * What takes its space, at most an hour old. `name`: for people, from the catalog; null for what has none. "." is the
+   * rest, with the app itself.
+   */
   folders?: { path: string; name: string | null; size: number }[];
   dataDir: string;
   uid: number;
@@ -395,9 +401,13 @@ export type Blocked = { to: "internet" | "lan"; name: string; id: string; times:
 export type AppNetworkInfo = {
   /** As chosen, also while that is still being applied. */
   now: AppNetwork;
+  /** As the app came. */
   standard: AppNetwork;
+  /** Missing as long as `POST /api/apps/<id>/network` is not built: then the page only shows it. */
+  canChange?: true;
   isChanging: boolean;
   hints: NetworkHint[];
+  /** Empty without `apps.logs`. */
   blocked: Blocked[];
   /** What this box can do; `private` takes a VPN, `public` a tunnel. */
   exposures: Exposure[];
