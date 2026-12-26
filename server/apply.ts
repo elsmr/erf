@@ -181,8 +181,7 @@ const hasStarted = (system: string) => startedSystems().includes(system);
 function stopCounting(systems: string[]) {
   try {
     for (const { name, text } of entries()) {
-      const isWanted = /^title .*\[before-update\]/m.test(text) || systems.includes(systemOf(text));
-      if (!isWanted || !/\+[1-9]/.test(name)) continue;
+      if (!systems.includes(systemOf(text)) || !/\+[1-9]/.test(name)) continue;
       const uncounted = join(ENTRIES, name.replace(/\+.*/, ".conf"));
       fs.renameSync(join(ENTRIES, name), uncounted);
       // The file as well as its directory: on FAT a renamed file is an empty one until then, and the box starts an older system.

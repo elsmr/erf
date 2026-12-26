@@ -727,7 +727,11 @@ EOF
   box <<'EOF'
 make menu older 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;'; pack menu
 [ "$(cat /etc/check-version)" = one ] || { go one; ended applied; }
-runs one; uname -r > /root/check-kernel; restarted; system > /root/check-before
+EOF
+  # Only a version that has started loses its count.
+  reboot_box
+  box <<'EOF'
+until_true judged; runs one; uname -r > /root/check-kernel; restarted; system > /root/check-before
 go menu
 EOF
   finished
@@ -754,9 +758,12 @@ nix-env -p /nix/var/nix/profiles/system --delete-generations old
 go noapp; ended reverted "checka: the app keeps crashing"
 [ "$(system)" = "$(cat /root/check-before)" ] || fail "the undo went to another system"
 ok "from there, an update that is undone goes back to it"
-go one; ended applied; runs one; before=$(system)
-go two; ended applied; runs two
-change_apps 1; way_back $before
+go one; ended applied; runs one; system > /root/check-before
+EOF
+  reboot_box
+  box <<'EOF'
+until_true judged; go two; ended applied; runs two
+change_apps 1; way_back $(cat /root/check-before)
 ok "after other updates: the system from before the last one, and no longer the first"
 EOF
 fi
@@ -788,17 +795,25 @@ system > /root/check-before
 go nostart; ended applied; runs nostart; counted $(system) 3
 ok "the same version again, because someone asks: installed, and its starts count again"
 go one; ended applied
+# As on a box where nobody has changed an app yet: only then is its first system below the one from before the update in the menu.
+rm -r /nix/var/nix/profiles/{system,system-*-link,system-profiles}
+nix-env -p /nix/var/nix/profiles/system --set $(system); $(system)/bin/switch-to-configuration boot >/dev/null 2>&1
+EOF
+  reboot_box
+  box <<'EOF'
+until_true judged; uncounted $(system)
+go nostart; ended applied
 go newapp; ended applied; runs newapp
 rm -f /var/lib/erf/apply/checknew.json
 runuser -u erf -- sh -c 'echo "{\"app\":\"checkb\",\"enabled\":true}" > /run/erf/requests/checknew.json'
 until_true grep -qsE '"(applied|failed|reverted)"' /var/lib/erf/apply/checknew.json; settled
 [ "$(status checknew state)" = applied ] || fail "checkb: $(status checknew reason)"
 EOF
-  goes_back 240
+  goes_back 480
   box <<'EOF'
 went_back "the box didn't start with this version. What was changed in apps after that update is undone too: it didn't work with the version from before"
 [ "$(jq .apps.checkb /etc/nixos/state.json)" = null ] || fail "git still has an app that this version doesn't know"
-ok "changes that the version from before can't have: it runs without them, and says so"
+ok "two versions in a row that can't start, then a change that the version from before can't have: it runs without them, and says so"
 go kernelnostart
 until_true test -e /var/lib/erf/inflight.json
 EOF
