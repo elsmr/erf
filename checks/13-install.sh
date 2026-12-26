@@ -158,10 +158,15 @@ if os.waitpid(pid, os.WNOHANG)[0]: sys.exit(seen.decode(errors="replace") + "\ne
 os.write(terminal, b"\x03")
 end = time.time() + 15
 try:
-    while time.time() < end: seen += os.read(terminal, 4096)
+    while time.time() < end and (more := os.read(terminal, 4096)): seen += more
 except OSError: pass
 print(seen.decode(errors="replace"))
-sys.exit(os.waitpid(pid, os.WNOHANG)[0] != pid)
+# It lets go of the terminal a moment before it has ended.
+ended = 0
+while not ended and time.time() < end:
+    time.sleep(0.1)
+    ended = os.waitpid(pid, os.WNOHANG)[0]
+sys.exit(ended != pid)
 PY
 [ "$(installer systemctl is-active erf-install)" = active ] || fail "the install stopped with this computer"
 # Any machine can say that it is installing this box. Only the one that was confirmed gets its keys into the fleet.
