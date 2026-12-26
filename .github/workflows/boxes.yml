@@ -96,8 +96,9 @@ jobs:
         # The others need a box that 01 has been on.
         run: |
           {
-            "all": ["08-apps", "09-apply", "12-update", "13-install", "24-backups", "32-realms"],
-            "release": ["08-apps", "09-apply", "12-update", "24-backups", "32-realms"],
+            [ "$CHECK" = 13-install ] || checks/01-skeleton.sh
+            # Only a release has a number.
+            [ -z "${ERF_FILE:-}" ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
             [ "$CHECK" = 01-skeleton ] || "checks/$CHECK.sh"
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
       - name: What went wrong
