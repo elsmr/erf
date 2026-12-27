@@ -74,7 +74,7 @@ function signIn({ registry, username, passwordFile }: NonNullable<App["login"]>)
   return { auths: { [server]: { auth } } };
 }
 
-const isBusy = (log: string) => /too ?many ?requests/i.test(log);
+const isBusy = (log: string) => /too ?many ?requests|retry-after:/i.test(log);
 
 function downloadFailed({ login }: App, log: string) {
   if (isBusy(log)) return new Failed("too many downloads at the moment; try again later", log);
