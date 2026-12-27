@@ -72,8 +72,8 @@ for slot in 0 1 2; do
   port=$((22000 + slot * 10))
   grep -qsx $port $dir/*.port || break
 done
-# Keeps it from being garbage-collected while this VM's disk builds on it.
-nix build --out-link $dir/$name.base $(readlink -f $base)
+# Keeps it from being garbage-collected while this VM's disk builds on it. On GitHub it is not in the store.
+[[ $(readlink -f $base) != /nix/store/* ]] || nix build --out-link $dir/$name.base $(readlink -f $base)
 [ -z "$iso" ] || nix build --out-link $dir/$name.iso "${iso%/iso/*}"
 echo $port > $dir/$name.port
 
@@ -94,7 +94,7 @@ else
   disk=virtio-blk-pci cpus=2 memory=3072
   set --
 fi
-forward=$(i=0; for to in 22 80 9117 5700; do printf ',hostfwd=tcp:127.0.0.1:%s-:%s' $((port + i)) $to; i=$((i + 1)); done)
+forward=$(i=0; for to in 22 80 9117 5700 8080; do printf ',hostfwd=tcp:127.0.0.1:%s-:%s' $((port + i)) $to; i=$((i + 1)); done)
 exec $base/qemu/bin/qemu-system-x86_64 -M q35 -accel kvm -cpu host -smp $cpus -m $memory -display none -monitor none -serial stdio \
   -drive if=pflash,unit=0,format=raw,readonly=on,file=$base/firmware/FV/OVMF_CODE.fd -drive if=pflash,unit=1,format=raw,file=vars.fd \
   -drive if=none,id=disk,format=qcow2,discard=unmap,detect-zeroes=unmap,file=disk.qcow2 -device $disk,drive=disk,bootindex=1 \

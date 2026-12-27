@@ -66,7 +66,7 @@ jobs:
       CHECK: ${{ matrix.check }}
       ERF_LAB: localhost
       ERF_TARGET: lab:ci
-      ERF_KEY: /home/runner/.ssh/erf_ci
+      ERF_KEY: /var/lib/erf-base/key
     defaults:
       run:
         # With pipefail, unlike the default.
@@ -76,7 +76,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#bun | sed 's|$|/bin|' >> "$GITHUB_PATH"
+        if: matrix.check != '01-skeleton'
+      - if: matrix.check != '01-skeleton'
+        run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#bun | sed 's|$|/bin|' >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.check == 'release'
         with:
@@ -91,20 +93,19 @@ jobs:
         env:
           FILES: ${{ inputs.files }}
       - name: A key for this run only
+        if: matrix.check == '13-install'
         run: |
-          mkdir -p ~/.ssh
+          sudo install -d -o "$USER" "${ERF_KEY%/*}"
           ssh-keygen -q -t ed25519 -N '' -C erf-ci -f "$ERF_KEY"
-          sed -i "s|ssh-ed25519 [^\"]*|$(cat "$ERF_KEY.pub")|" dev/test-vm.nix
       - name: The dashboard, which this one runs here first
         if: matrix.check == '16-sign-in'
         run: |
           PATH=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#{nodejs,pnpm} | sed 's|$|/bin|' | paste -sd:):$PATH
           (cd server && npm ci --ignore-scripts)
           cd dashboard && pnpm install --frozen-lockfile --ignore-scripts && pnpm build
-      - name: Make and start the VM
+      - uses: ./.github/actions/box
         # That one installs its own.
         if: matrix.check != '13-install'
-        run: dev/lab-vm.sh create ci
       - name: Check
         # The others need a box that 01 has been on.
         run: |
