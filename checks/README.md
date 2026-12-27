@@ -26,12 +26,13 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 ## On GitHub
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: `08` on each push to master; `08`, `09`,
-`12`, `13`, `24` and `32` each night; before a release all of these but `13`, on its own file (`ERF_FILE`). What failed is on the
-run's page, and the logs are public. One check on a branch, for who may push to it (a newer run of the same check on that
-branch cancels the older):
+`12`, `24` and `32` before a release, on its own file (`ERF_FILE`); each night these and `10`, `13`, `14`, `16`, `19`, `34`,
+`35` and `182`, that one for each app in `apps/` but Jackett and Norish. What failed is on the run's page, and the logs are
+public. One check on a branch, for who may push to it (a newer run of the same check on that branch cancels the older):
 
 ```sh
 gh workflow run boxes.yml --ref mybranch -f check=09-apply
+gh workflow run boxes.yml --ref mybranch -f check="182-catalog immich"   # without an app: all of them
 ```
 
 `13` runs there without skoop. Not there: `08b` and `11`, which need it.

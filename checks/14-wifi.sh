@@ -55,7 +55,7 @@ trap cleanup EXIT
 cleanup
 # How the CLI gets to it: with an address only.
 case $target in
-  lab:*) "${lab_ssh[@]}" -N -L "2299:127.0.0.1:$target_port" "$lab_host" & way=$!; address=127.0.0.1:2299 ;;
+  lab:*) if [ "$lab_host" = localhost ]; then address=127.0.0.1:$target_port; else "${lab_ssh[@]}" -N -L "2299:127.0.0.1:$target_port" "$lab_host" & way=$!; address=127.0.0.1:2299; fi ;;
   lima:*) address=$target_host:${target_ssh[1]} ;;
   *) address=$target_host ;;
 esac

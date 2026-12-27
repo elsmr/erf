@@ -11,8 +11,8 @@ on:
   workflow_dispatch:
     inputs:
       check:
-        type: choice
-        options: [all, 01-skeleton, 08-apps, 09-apply, 12-update, 13-install, 24-backups, 32-realms]
+        description: A script in checks/ without .sh, 182-catalog with or without an app, or all
+        type: string
         default: all
   # By release.yml: on the file that boxes are going to download, instead of the code.
   workflow_call:
@@ -33,28 +33,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  box:
+  list:
     if: github.repository == 'elsmr/erf'
+    runs-on: ubuntu-24.04
+    outputs:
+      checks: ${{ steps.list.outputs.checks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        shell: bash
+        run: |
+          # From the folders, so that a new app can't be forgotten. These two are in the other checks.
+          mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vxE 'jackett|norish' | sed 's/^/182-catalog /')
+          case $CHECK in
+            push) checks=(08-apps) ;;
+            release) checks=(08-apps 09-apply 12-update 24-backups 32-realms) ;;
+            all) checks=(08-apps 09-apply 10-api 12-update 13-install 14-wifi 16-sign-in 19-help 24-backups 32-realms 34-metrics 35-own-apps "${catalog[@]}") ;;
+            182-catalog) checks=("${catalog[@]}") ;;
+            *) checks=("$CHECK") ;;
+          esac
+          echo "checks=$(printf '%s\n' "${checks[@]}" | jq -Rnc '[inputs]')" | tee -a "$GITHUB_OUTPUT"
+        env:
+          CHECK: ${{ inputs.check || (github.event_name == 'schedule' && 'all' || 'push') }}
+
+  box:
+    needs: list
     name: ${{ matrix.check }}
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:
-        # What is not in this list does not run.
-        check: >-
-          ${{ fromJSON('{
-            "push": ["08-apps"],
-            "all": ["08-apps", "09-apply", "12-update", "13-install", "24-backups", "32-realms"],
-            "release": ["08-apps", "09-apply", "12-update", "24-backups", "32-realms"],
-            "01-skeleton": ["01-skeleton"],
-            "08-apps": ["08-apps"],
-            "09-apply": ["09-apply"],
-            "12-update": ["12-update"],
-            "13-install": ["13-install"],
-            "24-backups": ["24-backups"],
-            "32-realms": ["32-realms"]
-          }')[inputs.check || (github.event_name == 'schedule' && 'all' || 'push')] }}
+        check: ${{ fromJSON(needs.list.outputs.checks) }}
     env:
       CHECK: ${{ matrix.check }}
       ERF_LAB: localhost
@@ -88,6 +100,12 @@ jobs:
           mkdir -p ~/.ssh
           ssh-keygen -q -t ed25519 -N '' -C erf-ci -f "$ERF_KEY"
           sed -i "s|ssh-ed25519 [^\"]*|$(cat "$ERF_KEY.pub")|" dev/test-vm.nix
+      - name: The dashboard, which this one runs here first
+        if: matrix.check == '16-sign-in'
+        run: |
+          PATH=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#{nodejs,pnpm} | sed 's|$|/bin|' | paste -sd:):$PATH
+          (cd server && npm ci --ignore-scripts)
+          cd dashboard && pnpm install --frozen-lockfile --ignore-scripts && pnpm build
       - name: Make and start the VM
         # That one installs its own.
         if: matrix.check != '13-install'
@@ -95,11 +113,12 @@ jobs:
       - name: Check
         # The others need a box that 01 has been on.
         run: |
+          read -r script app <<< "$CHECK"
           {
             [ "$CHECK" = 13-install ] || checks/01-skeleton.sh
             # Only a release has a number.
             [ -z "${ERF_FILE:-}" ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
-            [ "$CHECK" = 01-skeleton ] || "checks/$CHECK.sh"
+            [ "$CHECK" = 01-skeleton ] || "checks/$script.sh" $app
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
       - name: What went wrong
         if: failure()

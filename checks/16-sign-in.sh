@@ -464,7 +464,7 @@ rm -rf $work
 # What takes a server with other numbers in it. Strangers together: 8 tries a minute instead of 60, as this Mac has only two
 # addresses.
 changed='
-cp $dir/server/api.js $dir/server/api.good.js; sed -i "" "s/MAX_TOTAL = 60/MAX_TOTAL = 8/" $dir/server/api.js; restart
+cp $dir/server/api.js $dir/server/api.good.js; sed -i.bak "s/MAX_TOTAL = 60/MAX_TOTAL = 8/" $dir/server/api.js; restart
 '"${steps%%erf people remove --all; restart*}"'
 expect 200 "claiming" use known $(claim) "$good" Ann
 for n in $(seq 10); do expect 200 "signing in often" in_as known$n Ann; done
@@ -478,7 +478,7 @@ logged "too many tries with a password, from all devices together" || fail "stra
 echo "ok: strangers together cannot keep out who is known"
 
 # When a last day passes: for good after 4 seconds instead of 10 minutes.
-sed -i "" -e "s/CHECK_EVERY = [^;]*;/CHECK_EVERY = 1000;/" -e "s/FOR_GOOD_AFTER = [^;]*;/FOR_GOOD_AFTER = 4000;/" $dir/server/api.js; via=; restart
+sed -i.bak -e "s/CHECK_EVERY = [^;]*;/CHECK_EVERY = 1000;/" -e "s/FOR_GOOD_AFTER = [^;]*;/FOR_GOOD_AFTER = 4000;/" $dir/server/api.js; via=; restart
 left() { sql "select (select count(*) from session where userId = \"$1\") || \" \" || (select count(*) from erf_code where person = \"$1\")"; }
 use sam $(erf people add Sam | found) "$good" >/dev/null; erf people reset Sam >/dev/null; sam=$(id Sam)
 over() { sql "update user set endsAt = unixepoch() + $1 where name = \"Sam\""; }
@@ -502,7 +502,7 @@ local_box() {
   start_local_box
   (eval "$steps") || { tail -n 20 "$dir/log"; exit 1; }
   (eval "$changed") || { tail -n 20 "$dir/log"; exit 1; }
-  address=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')")
+  address=$(bun -e 'console.log(Object.values(require("node:os").networkInterfaces()).flat().find((one) => one.family === "IPv4" && !one.internal).address)')
   [ "$(curl -s -o /dev/null -w "%{http_code}" "http://$address:$port/api/session")" = 403 ] || { echo "FAIL: the API answers the box's own address"; exit 1; }
   [ -n "${PLAYWRIGHT:-}" ] || return 0
   for browser in chromium webkit firefox; do erf people remove --all; restart; URL=http://127.0.0.1:$port SERVER=$dir node "$repo/checks/16-browsers.mjs" $browser; done

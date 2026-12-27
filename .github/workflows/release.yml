@@ -176,7 +176,7 @@ jobs:
             echo
             echo "Tried on test boxes before it was published ([log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)):"
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
-              --jq '.jobs[] | select(.name | startswith("boxes / ")) | "- \(.name[8:]): \(.conclusion)"' | sort | grep .
+              --jq '.jobs[] | select(.name | test("^boxes / [0-9]")) | "- \(.name[8:]): \(.conclusion)"' | sort | grep .
           } | tee notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the file

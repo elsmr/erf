@@ -11,7 +11,7 @@ start_local_box() {
   # The paths of a box, moved.
   [ -d "$repo/server/node_modules/better-auth" ] || { echo "run npm ci in server/ first"; exit 1; }
   cp -R "$repo/server" "$dir/server"
-  sed -i '' -e "s#\"/etc/erf/#\"$dir/etc/#" -e "s#\"/run/#\"$dir/run/#" -e "s#\"/var/lib/erf/#\"$dir/lib/#" "$dir"/server/*.ts
+  sed -i.bak -e "s#\"/etc/erf/#\"$dir/etc/#" -e "s#\"/run/#\"$dir/run/#" -e "s#\"/var/lib/erf/#\"$dir/lib/#" "$dir"/server/*.ts
   cp -R "$repo/dashboard/dist/." "$repo/dashboard/mock/apps" "$dir/site/"
   # As on a box: one file, and nothing to get from npm.
   bun build "$dir/server/api.ts" --target=bun --outfile="$dir/server/api.js" >/dev/null; rm -r "$dir/server/node_modules"
