@@ -145,7 +145,7 @@ services:
   web:
     image: $(image busybox)
     restart: unless-stopped
-    command: ["httpd", "-f", "-p", "9991", "-h", "/etc"]
+    command: ["sh", "-c", "[ ! -e /data/crash ] || { httpd -p 9991 -h /etc; sleep 5; exit 1; }; exec httpd -f -p 9991 -h /etc"]
     ports: ["9991:9991"]
     volumes: ["./data:/data"]
     healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9991/passwd"], interval: 2s }
@@ -153,6 +153,7 @@ services:
 YML
 make one busybox; pack one
 make two older; pack two
+make still busybox; pack still
 make nodashboard older 'systemd.services.erf-dashboard.serviceConfig.ExecStart = lib.mkForce "/run/current-system/sw/bin/false";'; pack nodashboard
 make noapp older; sed -i 's|"wget", .*\]|"false"]|' /tmp/erf-noapp/apps/checka/compose.yml; pack noapp
 
@@ -228,6 +229,13 @@ d checka pause checka-web-1 >/dev/null; ! answers || fail "a paused app answers,
 { sleep 20; d checka unpause checka-web-1 >/dev/null; } &
 go noapp; ended reverted "checka: the app keeps crashing"; runs one
 ok "the same while the app is busy, and answers only after 20 seconds"
+# Then Docker waits 50 seconds between two tries.
+worn() { [ "$(d checka inspect -f '{{.RestartCount}}' checka-web-1)" -ge 9 ]; }
+touch /data/apps/checka/data/crash; d checka restart checka-web-1 >/dev/null
+until_true worn; until_true answers
+go still; ended applied
+rm /data/apps/checka/data/crash; go one; ended applied; runs one
+ok "an app that keeps crashing and answers in between: doesn't hold back an update"
 
 # As after a power cut during the download, in which the admin also committed something.
 systemctl stop erf-apply.path; systemctl stop erf-apply
@@ -815,26 +823,20 @@ ok "a version that can't start: after three tries the box runs the one from befo
 system > /root/check-before
 go nostart; ended applied; runs nostart; counted $(system) 3
 ok "the same version again, because someone asks: installed, and its starts count again"
-go one; ended applied
-# As on a box where nobody has changed an app yet: only then is its first system below the one from before the update in the menu.
-rm -r /nix/var/nix/profiles/{system,system-*-link,system-profiles}
-nix-env -p /nix/var/nix/profiles/system --set $(system); $(system)/bin/switch-to-configuration boot >/dev/null 2>&1
-EOF
-  reboot_box
-  box <<'EOF'
-until_true judged; uncounted $(system)
-go nostart; ended applied
 go newapp; ended applied; runs newapp
 rm -f /var/lib/erf/apply/checknew.json
 runuser -u erf -- sh -c 'echo "{\"app\":\"checkb\",\"enabled\":true}" > /run/erf/requests/checknew.json'
 until_true grep -qsE '"(applied|failed|reverted)"' /var/lib/erf/apply/checknew.json; settled
 [ "$(status checknew state)" = applied ] || fail "checkb: $(status checknew reason)"
+# As many as the menu keeps.
+change_apps 10
+grep -q "init=$(cat /root/check-before)/" /boot/loader/entries/*.conf || fail "the start menu lost the last version that did start"
 EOF
-  goes_back 480
+  goes_back 1800
   box <<'EOF'
 went_back "the box didn't start with this version. What was changed in apps after that update is undone too: it didn't work with the version from before"
 [ "$(jq .apps.checkb /etc/nixos/state.json)" = null ] || fail "git still has an app that this version doesn't know"
-ok "two versions in a row that can't start, then a change that the version from before can't have: it runs without them, and says so"
+ok "two versions in a row that can't start, then more changes than the menu keeps, with one that the version from before can't have: it runs without them, and says so"
 go kernelnostart
 until_true test -e /var/lib/erf/inflight.json
 EOF

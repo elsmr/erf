@@ -246,7 +246,7 @@ async function claimUpdate(): Promise<Job | null> {
   if (!fs.existsSync(UPDATE)) return null;
   const { apps } = stateAt("HEAD");
   const silence = async ({ port, path }: App) => ((await answers(port, path)) ? null : "it doesn't answer");
-  const works = async ([app, spec]: [string, App]) => shouldRun(apps[app]) && !(await wait(() => silence(spec), BUSY_TIMEOUT));
+  const works = async ([app, spec]: [string, App]) => shouldRun(apps[app]) && !(await wait(() => silence(spec), BUSY_TIMEOUT)) && (await restarts(spec)) < HOPELESS_RESTARTS;
   const all = Object.entries(CONF.apps);
   const working = await Promise.all(all.map(works));
   const healthy = all.filter((_, index) => working[index]).map(([app]) => app);
@@ -868,7 +868,7 @@ async function processUpdate(job: Job, wanted: Update) {
   if (hasChanged && needsRestart() && restarting?.system !== fs.realpathSync(CURRENT)) return restart({ ...latest(), ...(why && { undoing: why }) });
   if (!failure) {
     // Not sooner: when this update is undone, the way back is still the system from before the last one.
-    if (hasChanged) await keepBeforeUpdate(job.system);
+    if (hasChanged && hasStarted(job.system)) await keepBeforeUpdate(job.system);
     // Not before the restart: undoing the update takes the images of before.
     const conf = runningConf();
     for (const app of accepted(healthy, conf)) await prune(specOf(app, conf));
