@@ -2,12 +2,8 @@
 name: Boxes
 run-name: Boxes${{ inputs.check && format(' ({0})', inputs.check) || '' }}
 
-# No pull_request: only who may push to this repo gets to start a VM.
+# By hand and before a release only: together they take hours.
 on:
-  push:
-    branches: [master]
-  schedule:
-    - cron: "23 1 * * *"
   workflow_dispatch:
     inputs:
       check:
@@ -29,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: boxes-${{ github.ref }}-${{ inputs.check || github.event_name }}
+  group: boxes-${{ github.ref }}-${{ inputs.check }}
   cancel-in-progress: true
 
 jobs:
@@ -48,7 +44,6 @@ jobs:
           # From the folders, so that a new app can't be forgotten. These two are in the other checks.
           mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vxE 'jackett|norish' | sed 's/^/182-catalog /')
           case $CHECK in
-            push) checks=(08-apps) ;;
             release) checks=(08-apps 09-apply 12-update 24-backups 32-realms) ;;
             all) checks=(08-apps 09-apply 10-api 12-update 13-install 14-wifi 16-sign-in 19-help 24-backups 32-realms 34-metrics 35-own-apps "${catalog[@]}") ;;
             182-catalog) checks=("${catalog[@]}") ;;
@@ -56,7 +51,7 @@ jobs:
           esac
           echo "checks=$(printf '%s\n' "${checks[@]}" | jq -Rnc '[inputs]')" | tee -a "$GITHUB_OUTPUT"
         env:
-          CHECK: ${{ inputs.check || (github.event_name == 'schedule' && 'all' || 'push') }}
+          CHECK: ${{ inputs.check }}
 
   box:
     needs: list

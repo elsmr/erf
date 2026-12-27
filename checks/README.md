@@ -25,10 +25,11 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 
 ## On GitHub
 
-`.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: `08` on each push to master; `08`, `09`,
-`12`, `24` and `32` before a release, on its own file (`ERF_FILE`); each night these and `10`, `13`, `14`, `16`, `19`, `34`,
-`35` and `182`, that one for each app in `apps/` but Jackett and Norish. What failed is on the run's page, and the logs are
-public. One check on a branch, for who may push to it (a newer run of the same check on that branch cancels the older):
+`.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: `08`, `09`, `12`, `24` and `32` before a release,
+on its own file (`ERF_FILE`), and by hand whatever you ask for. `all` is these and `10`, `13`, `14`, `16`, `19`, `34`, `35` and
+`182`, that one for each app in `apps/` but Jackett and Norish: hours of work, so not without a reason. What failed is on the
+run's page, and the logs are public. Only who may push can start one, and a newer run of the same check on that branch cancels
+the older:
 
 ```sh
 gh workflow run boxes.yml --ref mybranch -f check=09-apply
