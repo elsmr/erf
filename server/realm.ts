@@ -48,7 +48,10 @@ const docker = ({ uid }: App, args: string[], config = "/var/empty", timeout = T
   );
 
 async function startEngine(app: App) {
-  const { ok, log } = await run("systemctl", "start", engineOf(app));
+  // Without this systemd leaves out the one of a stopped app, whose containers may have to go. See modules/realms.nix.
+  const asked = `/run/erf/engine-${app.uid}`;
+  fs.writeFileSync(asked, "");
+  const { ok, log } = await run("systemctl", "start", engineOf(app)).finally(() => fs.rmSync(asked, { force: true }));
   if (!ok) throw new Failed(TROUBLE, log);
 }
 

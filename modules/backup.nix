@@ -230,7 +230,8 @@ in
           secretsFile
           ;
         inherit (app.ports.web) port path;
-        shouldRun = app.enable && app.running;
+        # Unless someone stopped it; see readConf in server/backup-api.ts.
+        shouldRun = app.enable;
         folders = lib.mapAttrs (
           folder:
           { kind, name, ... }:
@@ -354,6 +355,7 @@ in
         "/etc/nixos/.git/logs/HEAD"
         "/var/lib/erf/secrets"
         "/var/lib/erf/people"
+        "/var/lib/erf/stopped"
       ];
     };
 

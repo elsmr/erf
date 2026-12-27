@@ -1,10 +1,8 @@
 // Help from outside, see modules/help.nix. As root, before and after it is on: `help.ts begin <seconds>` decides whether it
 // may start, whoever asked for it, and `help.ts end` writes down how long it was on. The dashboard only reads.
 import * as fs from "node:fs";
-import { connect } from "node:net";
 import { uptime } from "node:os";
-import { text } from "node:stream/consumers";
-import { readJson, write } from "./lib.ts";
+import { askOver, readJson, write } from "./lib.ts";
 import type { BoxInfo, HelpInfo } from "./request.ts";
 
 const USES = "/var/lib/erf/help.json";
@@ -88,9 +86,7 @@ export function helpInfo(): HelpInfo {
 
 /** Also resolves when it may not start yet, as after `mayStartAt`. */
 export async function switchHelp(asked: "start" | "stop") {
-  const socket = connect("/run/erf-help-ask.sock");
-  socket.write(`${asked}\n`);
-  if ((await text(socket)).trim() !== "done") throw new Error(`help from outside: could not ${asked}`);
+  await askOver("/run/erf-help-ask.sock", asked);
 }
 
 // Not import.meta.main: this is also in the dashboard's one file.

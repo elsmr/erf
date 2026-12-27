@@ -126,6 +126,9 @@ let
       btrfs qgroup limit $limit $group ${cfg.dataDir}
     '';
 
+  # Someone stopped it: see STOPPED_APPS in server/lib.ts.
+  stopped = id: "/var/lib/erf/stopped/${id}";
+
   # The command that prints a new secret of a form such as ${password:32}.
   makeValue =
     form:
@@ -354,7 +357,7 @@ in
 
     systemd.services =
       lib.mapAttrs' (
-        _: app:
+        id: app:
         lib.nameValuePair "user@${toString app.uid}" {
           overrideStrategy = "asDropin";
           partOf = [ app.target ];
@@ -364,7 +367,14 @@ in
             "erf-egress.service"
             "erf-data.service"
           ];
-          unitConfig.RequiresMountsFor = cfg.dataDir;
+          unitConfig = {
+            RequiresMountsFor = cfg.dataDir;
+            # Its Docker starts containers by itself. The second is startEngine in server/realm.ts, which may.
+            ConditionPathExists = [
+              "|!${stopped id}"
+              "|/run/erf/engine-${toString app.uid}"
+            ];
+          };
           restartTriggers = [ config.systemd.user.units."erf-engine.service".unit ];
           serviceConfig = {
             LogNamespace = "erf-apps";
@@ -386,8 +396,11 @@ in
           partOf = [ app.target ];
           requires = [ "user@${toString app.uid}.service" ];
           after = [ "user@${toString app.uid}.service" ];
-          # See erf-hold in apply.nix.
-          unitConfig.ConditionPathExists = "!/run/erf-held/${id}";
+          unitConfig.ConditionPathExists = [
+            # See erf-hold in apply.nix.
+            "!/run/erf-held/${id}"
+            "!${stopped id}"
+          ];
           # Restarting it only recreates the containers that changed.
           stopIfChanged = false;
           # newuidmap
@@ -417,7 +430,11 @@ in
 
     systemd.targets = lib.mapAttrs' (
       id: app:
-      lib.nameValuePair "erf-app-${id}" { wantedBy = lib.optional app.running "multi-user.target"; }
+      lib.nameValuePair "erf-app-${id}" {
+        wantedBy = [ "multi-user.target" ];
+        # Not only what it wants: that would look like an app that runs.
+        unitConfig.ConditionPathExists = "!${stopped id}";
+      }
     ) installed;
   };
 }

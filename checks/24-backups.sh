@@ -486,7 +486,7 @@ rm -r /var/lib/erf-src/apps/checkgone
 cp $S/recovery-code /root/sheet; git log -1 --format=%H > /root/head
 systemctl stop 'erf-app-*.target' 'user@[345]????.service'
 systemctl stop erf-dashboard; rm -rf /var/lib/erf/people
-rm -rf /etc/nixos/.git /var/lib/erf/backup/* $S/recovery-code /data/apps/* /data/.backup /var/cache/erf-backup
+rm -rf /etc/nixos/.git /var/lib/erf/stopped /var/lib/erf/backup/* $S/recovery-code /data/apps/* /data/.backup /var/cache/erf-backup
 # As if the app had already run here.
 cp $S/apps/checkbak.env /root/token; echo TOKEN=other > $S/apps/checkbak.env
 echo '{ "version": 1, "apps": {} }' > /etc/nixos/state.json
@@ -526,7 +526,7 @@ systemctl start erf-backup
 erf-backup restore jackett; up
 [ "$(sqlite3 $D/check.db "select group_concat(n) from t")" = 1 ] || fail "not its data"
 is '.apps.jackett.waiting | not'
-[ "$(git show HEAD:state.json | jq .apps.jackett.running)" = true ] || fail "jackett will not start again after a reboot"
+[ ! -e /var/lib/erf/stopped/jackett ] || fail "jackett will not start again after a reboot"
 erf-backup restore checkbak; up 9990; [ "TOKEN=$(token)" = "$(cat /root/token)" ] || fail "not the password that its data has"
 systemctl start erf-backup; is '[.apps.jackett, .apps.checkbak] | all(.warning == null)'
 act checkbak remove

@@ -160,7 +160,6 @@ in
         inherit (app)
           name
           description
-          running
           target
           slice
           uid

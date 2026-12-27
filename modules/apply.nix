@@ -51,6 +51,7 @@ in
     "d /run/erf/requests 0770 root erf"
     "d /var/lib/erf/apply 0750 root erf"
     "d /var/lib/erf/secrets 0700 root root"
+    "d /var/lib/erf/stopped 0755 root root"
     # At boot only. A power cut can damage Nix's cache, and then no change can be built any more; Nix makes a new one.
     "R! /root/.cache/nix"
   ];
@@ -86,6 +87,54 @@ in
       RestartSec = 30;
       RestartSteps = 5;
       RestartMaxDelaySec = "10min";
+    };
+  };
+
+  # 0.1.0 keeps in state.json which apps are stopped. Before any unit starts, and also when the box went back to 0.1.0 and
+  # comes again: what is different there since the last time was chosen there.
+  system.activationScripts.erf-stopped-apps =
+    let
+      isStopped = id: !(cfg.state.apps.${id}.running or true);
+    in
+    ''
+      dir=/var/lib/erf/stopped now=" ${toString (lib.filter isStopped (lib.attrNames cfg.apps))} "
+      before=" $(cat $dir/.state 2>/dev/null || true) "
+      if [ "$before" != "$now" ]; then
+        mkdir -p $dir
+        for app in $before; do [[ $now = *" $app "* ]] || rm -f $dir/$app; done
+        for app in $now; do [[ $before = *" $app "* ]] || touch $dir/$app; done
+        sync $dir
+        echo $now > $dir/.state.tmp; sync $dir/.state.tmp; mv $dir/.state.tmp $dir/.state; sync $dir
+      fi
+    '';
+
+  # For the dashboard, beside erf-apply, which can be busy for an hour. Not a polkit rule, for the same reason as in help.nix.
+  systemd.sockets.erf-run = {
+    wantedBy = [ "sockets.target" ];
+    socketConfig = {
+      ListenStream = "/run/erf-run.sock";
+      SocketUser = "erf";
+      SocketMode = "0600";
+      Accept = true;
+      MaxConnections = 16;
+    };
+  };
+  systemd.services."erf-run@" = {
+    description = "Start or stop an app";
+    restartIfChanged = false;
+    # A failed unit would make every `erf deploy` undo itself.
+    unitConfig.CollectMode = "inactive-or-failed";
+    # Which apps there are, apply.ts knows.
+    script = ''
+      IFS=' ' read -r -t 10 -n 100 asked app || exit 0
+      case "$asked" in
+        start | stop) exec ${lib.getExe pkgs.bun} --no-install ${../server}/apply.ts ${conf} "$asked" "$app" ;;
+      esac
+    '';
+    serviceConfig = {
+      StandardInput = "socket";
+      StandardOutput = "journal";
+      StandardError = "journal";
     };
   };
 

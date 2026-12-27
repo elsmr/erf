@@ -1,6 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
+import { connect } from "node:net";
 import { basename, dirname, join } from "node:path";
+import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -17,6 +19,12 @@ export const FOUND = "/var/lib/erf/updates.json";
  */
 export const LOOK_ASKED = `${REQUESTS}/look-for-updates`;
 export const INSTALL_ASKED = `${REQUESTS}/install-newest`;
+
+/**
+ * A file for each app that someone stopped. Only root can change it, and systemd looks there before it starts anything of an
+ * app: see modules/realms.nix.
+ */
+export const STOPPED_APPS = "/var/lib/erf/stopped";
 
 /** The API without signing in, for root: the directory is closed to everyone else. */
 export const ADMIN_SOCKET = "/run/erf-dashboard/admin.sock";
@@ -39,6 +47,20 @@ export function write(path: string, value: unknown) {
   fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { flush: true });
   fs.renameSync(tmp, path);
   syncDir(dirname(path));
+}
+
+export const isStopped = (app: string) => fs.existsSync(join(STOPPED_APPS, app));
+export function setStopped(app: string, stopped: boolean) {
+  if (stopped) fs.writeFileSync(join(STOPPED_APPS, app), "");
+  else fs.rmSync(join(STOPPED_APPS, app), { force: true });
+  syncDir(STOPPED_APPS);
+}
+
+/** For the dashboard: one line to a socket behind which root does what it may ask for. */
+export async function askOver(path: string, line: string) {
+  const socket = connect(path);
+  socket.write(`${line}\n`);
+  if ((await text(socket)).trim() !== "done") throw new Error(`the box did not do it: ${line}`);
 }
 
 /** For what the unprivileged dashboard left for root: nothing about the file can be assumed. */

@@ -308,7 +308,8 @@ for moment in in_switch "sleep 0" "sleep 2" "sleep 4" "sleep 6" "sleep 8" "sleep
   [ $running = true ] && running=false || running=true
   vars="id=cut-$(date +%s) running=$running moment='$moment'"
   { echo "$vars"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
-request $id "{\"app\":\"jackett\",\"running\":$running}"
+# Without the second there would be no new system.
+request $id "{\"app\":\"jackett\",\"running\":$running,\"backup\":{\".\":$running}}"
 until [ -n "$(status $id state)" ]; do sleep 0.1; done
 $moment
 echo cue

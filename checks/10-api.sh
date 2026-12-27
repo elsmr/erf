@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drives the dashboard's API in the test box over HTTP: install, stop, start, restart, remove, usage numbers, requests
-# other websites could make a browser send, and what the server's user cannot do. How changes get applied: checks/09.
+# other websites could make a browser send, what the server's user cannot do, and stop and start during an install. How changes get applied: checks/09.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
@@ -34,7 +34,7 @@ reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
 jq '.apps = { jackett: { enabled: false }, norish: { enabled: false, egress: { apps: ["jackett"] } } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
-rm -f /var/lib/erf/apply/*.json /tmp/check-10 /tmp/check-10-member
+rm -f /var/lib/erf/apply/*.json /tmp/check-10 /tmp/check-10-member; systemctl stop 'check-silent-*'
 ! command -v erf >/dev/null || erf people remove --all
 git diff --quiet || git commit -qam "box: reset for checks/10"
 EOF
@@ -146,7 +146,88 @@ for path in /etc/nixos/state.json /var/lib/erf/apply/x /data/apps/x /run/erf/x; 
   ! in_server touch $path 2>/dev/null || fail "the server may write $path"
 done
 in_server test -w /run/erf/requests || fail "the server cannot write to the spool"
+for name in jackett .state; do
+  ! in_server touch /var/lib/erf/stopped/$name 2>/dev/null || fail "the server may write which apps are stopped"
+done
 echo "ok: the server's user"
+EOF
+
+# Starting and stopping, while another app installs that never gets its image.
+box <<'EOF'
+bun=$(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun
+# silent <port>: takes connections there and never says anything.
+silent() { systemd-run -q --collect --unit check-silent-$1 $bun -e "Bun.listen({ hostname: '127.0.0.1', port: $1, socket: { data() {} } })"; }
+dir=/var/lib/erf-src/apps/checkslow; mkdir -p $dir
+cp /var/lib/erf-src/apps/jackett/icon.png $dir/
+printf 'name: checkslow\nservices: { web: { image: "localhost:5998/check/slow@sha256:%064d" } }\n' 0 > $dir/compose.yml
+printf '%s\n' 'manifestVersion = 1' 'version = "1.0-1"' 'uid = 39993' 'name = "checkslow"' 'ports.web.port = 9993' > $dir/app.toml
+nix flake update erf --flake /etc/nixos 2>/dev/null; git commit -qam "box: add checkslow"
+nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1
+act jackett install
+silent 5998
+
+now() { date +%s%N | cut -c1-13; }
+downloading() { [ "$(app checkslow '.busy.action == "install" and (.busy.queued | not)')" = true ] && nft list set inet erf downloading | grep -q elements; }
+runs() { grep -qs "populated 1" $(slice jackett)/cgroup.events; }
+# within <seconds> <what> <command>: since `start`
+within() {
+  until "${@:3}"; do [ $(($(now) - start)) -lt $(($1 * 1000)) ] || fail "$2 took more than $1 s"; sleep 0.1; done
+  echo "$2: $(($(now) - start)) ms"
+}
+stopped() { ! runs && [ "$(app jackett '.enabled and (.running | not) and .busy == null and .failure == null')" = true ]; }
+up() { [ "$(app jackett '.running and .healthy and .busy == null and .failure == null')" = true ]; }
+is_same() { [ "$(git rev-parse HEAD) $(readlink /nix/var/nix/profiles/system)" = "$same" ] && git diff --quiet || fail "$1 made a commit or a system"; }
+code=$(post checkslow/install); [ $code = 202 ] || fail "installing checkslow returned $code"
+for _ in $(seq 60); do ! downloading || break; sleep 0.5; done
+same="$(git rev-parse HEAD) $(readlink /nix/var/nix/profiles/system)"
+for _ in 1 2; do
+  start=$(now); code=$(post jackett/stop); [ $code = 202 ] || fail "stop returned $code"
+  # Docker gives a container 10 s, and Jackett needs them when it has only just started.
+  within 20 "stop during an install" stopped
+  downloading || fail "control: nothing was being installed"
+  start=$(now); code=$(post jackett/start); [ $code = 202 ] || fail "start returned $code"
+  within 30 "start during an install" up
+  downloading || fail "control: nothing was being installed"
+done
+is_same "starting and stopping"
+# In a hurry: the last one counts.
+for action in stop start stop start stop; do post jackett/$action > /dev/null; done
+start=$(now); within 20 "five in a row" stopped
+
+downloading || fail "control: nothing was being installed"
+systemctl stop check-silent-5998
+for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 0.5; done
+[ "$(app checkslow .failure.action)" = install ] || fail "control: checkslow was installed"
+stopped || fail "stopped jackett runs after the install: $(app jackett .)"
+is_same "the install that failed"
+
+# What would start it: a switch, everything a start of the box wants, and its parts one by one.
+/run/current-system/bin/switch-to-configuration switch 2>/dev/null
+systemctl start multi-user.target erf-app-jackett.target erf-app-jackett.service user@39117.service
+sleep 2; stopped || fail "something started stopped jackett: $(app jackett .)"
+echo "ok: starting and stopping during an install"
+
+# Something else has its port, and doesn't answer.
+silent 9117
+post jackett/start > /dev/null
+start=$(now); within 90 "an app that doesn't come up shows as not answering" eval '[ "$(app jackett ".running and .healthy == false and .busy == null")" = true ]'
+systemctl stop check-silent-9117
+start=$(now); within 90 "and works again once it can" up
+post jackett/stop > /dev/null; start=$(now); within 20 "stop" stopped
+echo "ok: an app that does not come up"
+
+# ask <user> <line>: prints what it answers
+ask() { printf '%b\n' "$2" | runuser -u $1 -- $bun -e 'const s = require("net").connect("/run/erf-run.sock"); s.on("error", (e) => console.log(e.code)); process.stdin.pipe(s); s.pipe(process.stdout)'; }
+before=$(ls -lA --time-style=full-iso /var/lib/erf/stopped)
+[ "$(ask nobody 'start jackett')" = EACCES ] || fail "anyone may start an app"
+for line in 'start' 'start nope' 'start constructor' 'stop checkslow' 'start ../stopped/jackett' 'stop /etc/x' 'start jackett norish' 'start jackett;reboot' 'start $(reboot)' 'restart jackett' 'hold' "start $(printf 'x%.0s' $(seq 300))" ' ' '\0'; do
+  [ "$(ask erf "$line")" != "done" ] || fail "the socket did something for \"$line\""
+done
+[ "$(ls -lA --time-style=full-iso /var/lib/erf/stopped)" = "$before" ] && stopped || fail "the socket changed something"
+[ -z "$(systemctl list-units --failed --no-legend 'erf-run@*')" ] || fail "a refusal leaves a failed unit, which undoes a deploy"
+[ "$(ask erf 'start jackett')" = "done" ] || fail "control: the socket does not start jackett"
+start=$(now); within 30 "over the socket" up
+echo "ok: the socket takes only an app and start or stop"
 EOF
 
 echo PASS

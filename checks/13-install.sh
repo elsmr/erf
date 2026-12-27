@@ -260,9 +260,11 @@ succeeds jackett install
 [ "$(app jackett '.enabled and .running and .healthy')" = true ] || fail "jackett is installed but not healthy"
 opens $((port + 2)) || fail "jackett does not open after installing it"
 succeeds jackett stop
-erf pull $at
-[ "$(jq .apps.jackett.running "$box/state.json")" = false ] || fail "pull did not bring the box's state"
 succeeds jackett start
+succeeds jackett remove
+erf pull $at
+[ "$(jq .apps.jackett.enabled "$box/state.json")" = false ] || fail "pull did not bring the box's state"
+succeeds jackett install
 ok "the dashboard removes, installs, stops and starts an app; a failed install is undone; pull"
 
 add 'environment.etc.check-13.text = "deployed";'
@@ -270,7 +272,7 @@ edit 's|^  imports = \[|$& ./media.nix|'
 echo '{ environment.etc.check-13-media.text = "one"; }' > "$box/media.nix"
 erf deploy $at 2>/dev/null
 [ "$(root cat /etc/check-13 /etc/check-13-media)" = deployedone ] || fail "deploy did not change the box"
-[ "$(jq .apps.jackett.running "$box/state.json")" = true ] || fail "deploy went by an old state"
+[ "$(jq .apps.jackett.enabled "$box/state.json")" = true ] || fail "deploy went by an old state"
 root git -C /etc/nixos log -1 --format=%s | grep -qx "box: deploy" || fail "the box did not record the deploy"
 
 # settled: what runs is what boots.
@@ -311,7 +313,7 @@ erf deploy $at > "$out" 2>/dev/null
 grep -q "on the box, .*: a file the box made" "$out" || fail "deploy does not say what had changed on the box: $(cat "$out")"
 [ "$(root cat /etc/check-13)" = together ] || fail "the admin's change is not on the box"
 [ "$(root cat /etc/nixos/note.txt)" = "from the box" ] && [ "$(from_box note.txt)" = "from the box" ] || fail "the box's file got lost"
-[ "$(from_box state.json | jq -c '.apps.jackett | [.enabled, .running]')" = '[true,false]' ] && [ "$(app jackett .running)" = false ] || fail "deploy went over the box's apps"
+[ "$(from_box state.json | jq .apps.jackett.enabled)" = true ] && [ "$(app jackett .running)" = false ] || fail "deploy went over the box's apps"
 settled; in_step
 # The same line: nothing happens to the box until the admin chose.
 on_box <<<'cd /etc/nixos; sed -i "s/= \"together\"/= \"box\"/" host.nix; git -c user.name=x -c user.email=x commit -qam "the same line"'

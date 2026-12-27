@@ -89,11 +89,6 @@ let
           readOnly = true;
           default = cfg.state.apps.${name}.enabled or false;
         };
-        running = mkOption {
-          type = types.bool;
-          readOnly = true;
-          default = cfg.state.apps.${name}.running or true;
-        };
         target = mkOption {
           type = types.str;
           readOnly = true;
@@ -153,7 +148,7 @@ in
     apps = mkOption {
       type = types.attrsOf (types.submodule appOptions);
       default = { };
-      description = "All apps that the box can have; enable/running come from state.json.";
+      description = "All apps that the box can have; `enable` comes from state.json.";
     };
   };
 

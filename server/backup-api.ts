@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { uptime } from "node:os";
 import { join } from "node:path";
-import { CODE_SOCKET, exec, jsonFiles, readJson } from "./lib.ts";
+import { CODE_SOCKET, exec, isStopped, jsonFiles, readJson } from "./lib.ts";
 import {
   type AppPatch,
   type Backup,
@@ -99,7 +99,11 @@ export type Report = {
 export type Job = "config" | "data" | "check";
 
 // Read every time: switching to a new system replaces it.
-export const readConf = () => readJson<Conf>("/etc/erf/backup.json");
+export function readConf(): Conf {
+  const conf = readJson<Conf>("/etc/erf/backup.json");
+  const apps = Object.entries(conf.apps).map(([id, app]) => [id, { ...app, shouldRun: app.shouldRun && !isStopped(id) }]);
+  return { ...conf, apps: Object.fromEntries(apps) };
+}
 
 export function readReport(job: Job, conf: Conf): Report | null {
   if (!fs.existsSync(`${STATE}/${job}.json`)) return null;

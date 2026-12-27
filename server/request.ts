@@ -3,6 +3,7 @@
 
 export type AppPatch = {
   enabled?: boolean;
+  /** Not kept in state.json, though 0.1.0 did: see STOPPED_APPS in lib.ts. */
   running?: boolean;
   /** Folder of the app's data -> whether to back it up, where that differs from what the catalog says. */
   backup?: Record<string, boolean>;

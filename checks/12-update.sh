@@ -237,6 +237,18 @@ go still; ended applied
 rm /data/apps/checka/data/crash; go one; ended applied; runs one
 ok "an app that keeps crashing and answers in between: doesn't hold back an update"
 
+run_app() { curl -sf -o /dev/null --unix-socket /run/erf-dashboard/admin.sock -H "Content-Type: application/json" -d "{}" localhost/api/apps/checka/$1 || fail "cannot $1 checka"; }
+stays_stopped() { sleep 3; [ "$(cat /etc/check-version)" = $1 ] && ! answers && ! grep -qs "populated 1" $(slice checka)/cgroup.events || fail "stopped checka runs: $2"; }
+run_app stop
+go two; ended applied; stays_stopped two "after an update"
+go nodashboard; ended reverted "the dashboard stopped answering"; stays_stopped two "after an update that was undone"
+# Docker first starts the container of before the update, until Compose replaces it.
+run_app start; until_true has_image; runs two
+go one; until_true test -e /var/lib/erf/inflight.json; run_app stop
+ended applied; stays_stopped one "stopped during an update"
+run_app start; until_true has_image; runs one
+ok "an app that is stopped stays that way"
+
 # As after a power cut during the download, in which the admin also committed something.
 systemctl stop erf-apply.path; systemctl stop erf-apply
 jq -n --arg commit "$(git rev-parse HEAD)" --arg system "$(system)" --arg source "$(url two)" --arg hash "$(cat $made/two.hash)" '

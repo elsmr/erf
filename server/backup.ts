@@ -31,7 +31,7 @@ import {
   WAITING,
   waitingApps,
 } from "./backup-api.ts";
-import { answers, exec, INFLIGHT, jsonFiles, readJson, readSpooled, REQUESTS, STATUS, syncDir, wait, write } from "./lib.ts";
+import { answers, exec, INFLIGHT, isStopped, jsonFiles, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, write } from "./lib.ts";
 import {
   ACTIONS,
   type AppPatch,
@@ -56,7 +56,7 @@ const PEOPLE = "/var/lib/erf/people/people.sqlite";
 const PEOPLE_COPY = "/var/lib/erf/people-backup/people.sqlite";
 /** Restored, but not in use yet, like RESTORED_CODE. */
 const RESTORED_PEOPLE = "/var/lib/erf/people-restored/people.sqlite";
-const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY];
+const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY, STOPPED_APPS];
 const KNOWN = `${STATE}/known.json`;
 const KNOWN_HOSTS = `${STATE}/known_hosts`;
 const DEPLOY = "/var/lib/erf/deploy";
@@ -610,7 +610,7 @@ const head = async () => (await exec("git", ["-C", REPO, "rev-parse", "HEAD"])).
 
 /** What the settings backup has in it; a change during a backup would otherwise wait for the night. */
 const version = async () => {
-  const changed = [SECRETS, PEOPLE].map((path) => fs.statSync(path, { throwIfNoEntry: false })?.mtimeMs);
+  const changed = [SECRETS, PEOPLE, STOPPED_APPS].map((path) => fs.statSync(path, { throwIfNoEntry: false })?.mtimeMs);
   return [await head(), ...changed].join();
 };
 
@@ -853,11 +853,16 @@ async function startApp({ target }: App) {
 async function startStopped() {
   if (!fs.existsSync(STOPPED)) return;
   for (const id of fs.readdirSync(STOPPED)) {
+    // First: a start that is asked for as long as it is there counts on this.
+    fs.rmSync(join(STOPPED, id));
     const app = readConf().apps[id];
     if (app?.shouldRun) await startApp(app);
-    fs.rmSync(join(STOPPED, id));
   }
 }
+
+/** Then only the choice to start or stop it is kept, and counts once the restore is done. */
+export const isBeingRestored = (id: string) =>
+  fs.existsSync(join(STOPPED, id)) || (fs.existsSync(JOURNAL) && readJson<Journal>(JOURNAL).app === id);
 
 /** After anything that ended halfway. At boot this runs before the apps start. */
 async function undoUnfinished() {
@@ -1092,7 +1097,7 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   // Not when they share files. An undo needs nothing: what the app has counts from its next start.
   if (kept.length === 0 && fs.existsSync(old)) await leaveLimit(old, app.uid);
 
-  if (app.shouldRun) {
+  if (!isStopped(id) && app.shouldRun) {
     await startStopped();
     const down = await wait(async () => ((await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
     if (down) throw new Problem("unknown", `${app.name} does not work with that data, so it has what it had before again`);
@@ -1103,6 +1108,7 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   forgetMoves();
   fs.rmSync(oldSecrets, { force: true });
   await startStopped();
+  if (isStopped(id)) await exec("systemctl", ["stop", app.target]);
   if (!isWaiting) return;
   // Only now: from here on it counts as an app like any other.
   write(WAITING, readJson<string[]>(WAITING).filter((other) => other !== id));
@@ -1110,7 +1116,7 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   if (failure) throw new Problem("unknown", `the data is back, but the app does not start: ${failure}`);
 }
 
-/** Has erf-apply change state.json, like the dashboard does. Resolves to why that did not work. */
+/** Has erf-apply do it, with the download that it may need. Resolves to why that did not work. */
 async function apply(app: string, patch: AppPatch): Promise<string | null> {
   const request = randomUUID();
   const tmp = join(REQUESTS, `.${request}.tmp`);
@@ -1167,11 +1173,13 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
       (await savedAt(name, "data", code)).flatMap((backup) => [...tagged(backup, "app"), ...tagged(backup, `${INCOMPLETE}app`)]),
     );
     const stillWaiting = fs.existsSync(join(dir, WAITING)) ? readJson<string[]>(join(dir, WAITING)) : [];
-    const waiting = !isNew ? [] : Object.entries(state.apps).flatMap(([id, { enabled, running = true }]) =>
-      enabled && ((running && withData.has(id)) || stillWaiting.includes(id)) ? [id] : [],
+    // 0.1.0 had it in state.json.
+    const savedStops = join(dir, STOPPED_APPS);
+    const wasRunning = (id: string) => (fs.existsSync(savedStops) ? !fs.existsSync(join(savedStops, id)) : (state.apps[id]!.running ?? true));
+    const waiting = !isNew ? [] : Object.entries(state.apps).flatMap(([id, { enabled }]) =>
+      enabled && ((wasRunning(id) && withData.has(id)) || stillWaiting.includes(id)) ? [id] : [],
     );
-    const apps = Object.entries(state.apps).map(([id, entry]) => [id, waiting.includes(id) ? { ...entry, running: false } : entry]);
-    fs.writeFileSync(stateFile, `${JSON.stringify({ ...state, backup: choices, apps: Object.fromEntries(apps) }, null, 2)}\n`);
+    fs.writeFileSync(stateFile, `${JSON.stringify({ ...state, backup: choices }, null, 2)}\n`);
     await git("add", "-A");
     await git("commit", "-q", "--allow-empty", "-m", `box: restored from the backup of ${dateOf(backup)}`);
     const system = `git+file://${DEPLOY}#nixosConfigurations.box.config.system.build.toplevel`;
@@ -1181,6 +1189,8 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
 
     if (isNew) {
       write(WAITING, waiting);
+      if (fs.existsSync(savedStops)) await exec("cp", ["-a", `${savedStops}/.`, STOPPED_APPS]);
+      for (const id of waiting) setStopped(id, true);
       fs.rmSync(join(dir, CODE), { force: true });
       writeSecret(RESTORED_CODE, `${code}\n`);
     }

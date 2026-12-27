@@ -1,5 +1,5 @@
 // The dashboard's web server: the built UI, app icons and the API. Runs as `erf`, which can do few things to the box:
-// queue a request for erf-apply, try-restart an app, start a backup, and start and stop help from outside. Only people who signed in may use the API (see people.ts), and other
+// queue a request for erf-apply, start, stop and try-restart an app, start a backup, and start and stop help from outside. Only people who signed in may use the API (see people.ts), and other
 // websites open in their browsers may not (see `isAllowedHost` and `isFromDashboard`). Root gets in through a socket.
 
 import { randomUUID } from "node:crypto";
@@ -21,7 +21,7 @@ import {
   savePlaceRequest,
 } from "./backup-api.ts";
 import { logOf } from "./journal.ts";
-import { answers, exec, FOUND, INFLIGHT, INSTALL_ASKED, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
+import { answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { helpInfo, helpNow, switchHelp } from "./help.ts";
@@ -112,7 +112,10 @@ const MAX_QUEUED = 20;
 const MIN_FREE = 2 ** 30;
 
 // Read on every request: switching to a new system replaces it, and must not have to restart this server.
-const readBox = () => readJson<Box>("/etc/erf/apps.json");
+function readBox(): Box {
+  const box = readJson<Box>("/etc/erf/apps.json");
+  return { ...box, apps: Object.fromEntries(Object.entries(box.apps).map(([id, app]) => [id, { ...app, running: !isStopped(id) }])) };
+}
 
 // --- observed state ---
 
@@ -248,7 +251,8 @@ const askInstall = ({ version }: Record<string, unknown>) =>
     ? askRoot(INSTALL_ASKED, version)
     : json({ error: "say which version you saw" }, 400);
 
-const restarting = new Set<string>();
+/** What is done without erf-apply. */
+const working = new Map<string, { action: "restart" | "start" | "stop" }>();
 
 function pending(apps: Box["apps"]) {
   return jsonFiles(REQUESTS).flatMap((path) => {
@@ -280,7 +284,8 @@ const actionOf = (patch: AppPatch): Action => {
 function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | undefined): AppInfo["busy"] {
   if (last?.state === "applying") return { action: actionOf(last.patch ?? {}), queued: false };
   if (queued) return { action: actionOf(queued), queued: true };
-  return restarting.has(id) ? { action: "restart", queued: false } : null;
+  const { action } = working.get(id) ?? {};
+  return action ? { action, queued: false } : null;
 }
 
 const failure = (last: ApplyStatus | undefined): AppInfo["failure"] =>
@@ -469,16 +474,20 @@ function detailOf(id: string, caller: Caller): AppDetail | Response {
 
 // --- changes ---
 
-async function restart(id: string, app: App) {
-  restarting.add(id);
+/** Done once systemd knows. An app that has to come up shows as busy until it answers, or takes too long. */
+async function work(id: string, app: App, action: "restart" | "start" | "stop") {
+  const mine = { action };
+  const isMine = () => working.get(id) === mine;
+  const end = () => void (isMine() && working.delete(id));
+  working.set(id, mine);
   try {
-    await exec("systemctl", ["--no-ask-password", "try-restart", app.target]);
-    await wait(async () => ((await ask(id, app)) ? null : "down"), 60);
+    await (action === "restart" ? exec("systemctl", ["--no-ask-password", "try-restart", app.target]) : askOver("/run/erf-run.sock", `${action} ${id}`));
   } catch (error) {
-    console.error(`restarting ${id}:`, error);
-  } finally {
-    restarting.delete(id);
+    end();
+    throw error;
   }
+  if (action === "stop") return end();
+  void wait(async () => (!isMine() || (await ask(id, app)) ? null : "down"), 60).finally(end);
 }
 
 function queue(app: string, patch: AppPatch) {
@@ -488,16 +497,20 @@ function queue(app: string, patch: AppPatch) {
   fs.renameSync(tmp, join(REQUESTS, `${id}.json`));
 }
 
-function change(id: string, action: Action | "restart"): Response {
+async function change(id: string, action: Action | "restart"): Promise<Response> {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
   if (action === "restart") {
     if (!app.enabled || !app.running) return json({ error: "the app is not running" }, 409);
-    if (!restarting.has(id)) void restart(id, app);
+    if (!working.has(id)) void work(id, app, action).catch((error: unknown) => console.error(`restarting ${id}:`, error));
     return json({}, 202);
   }
-  if (!app.enabled && (action === "start" || action === "stop")) return json({ error: "the app is not installed" }, 409);
+  if (action === "start" || action === "stop") {
+    if (!app.enabled) return json({ error: "the app is not installed" }, 409);
+    await work(id, app, action);
+    return json({}, 202);
+  }
   if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
   queue(id, ACTIONS[action]);
   return json({}, 202);

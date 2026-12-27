@@ -7,6 +7,8 @@
 // that has another kernel. It also downloads what the running apps are missing: at boot and every 10 minutes
 // (erf-apply.timer).
 //
+// The dashboard starts and stops apps through this too, in a process of its own: see `startOrStop`.
+//
 // Before all of that it looks whether the box started an older system by itself, and then makes that the one in git.
 
 import { execFileSync } from "node:child_process";
@@ -20,11 +22,13 @@ import {
   answers,
   Failed,
   INFLIGHT,
+  isStopped,
   jsonFiles,
   readJson,
   readSpooled,
   REQUESTS,
   run,
+  setStopped,
   STATUS,
   stepFailed,
   syncDir,
@@ -33,7 +37,7 @@ import {
   write,
 } from "./lib.ts";
 import { isClockSet } from "./backup-api.ts";
-import { drop, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
+import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { type App, clear, download, forget, halt, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
@@ -69,6 +73,8 @@ type Job = {
   commit: string;
   system: string;
   requests: Claimed[];
+  /** The apps that were stopped before it. */
+  stopped?: string[];
   /** Whether the version in git has started well before. If not, the start menu keeps counting its starts. */
   hasStarted?: boolean;
   /** Before the requests, which are then those that were waiting when the box had to restart. */
@@ -227,6 +233,7 @@ const newJob = (requests: Claimed[]): Job => ({
   // Not of what runs: that is an older one when the version in git did not start.
   hasStarted: hasStarted(fs.realpathSync(join(PROFILES, "system"))),
   requests,
+  stopped: Object.keys(CONF.apps).filter(isStopped),
 });
 
 /** Null without a hash: Nix would then install whatever is there. */
@@ -246,7 +253,7 @@ async function claimUpdate(): Promise<Job | null> {
   if (!fs.existsSync(UPDATE)) return null;
   const { apps } = stateAt("HEAD");
   const silence = async ({ port, path }: App) => ((await answers(port, path)) ? null : "it doesn't answer");
-  const works = async ([app, spec]: [string, App]) => shouldRun(apps[app]) && !(await wait(() => silence(spec), BUSY_TIMEOUT)) && (await restarts(spec)) < HOPELESS_RESTARTS;
+  const works = async ([app, spec]: [string, App]) => shouldRun(app, apps[app]) && !(await wait(() => silence(spec), BUSY_TIMEOUT)) && (await restarts(spec)) < HOPELESS_RESTARTS;
   const all = Object.entries(CONF.apps);
   const working = await Promise.all(all.map(works));
   const healthy = all.filter((_, index) => working[index]).map(([app]) => app);
@@ -327,14 +334,14 @@ function commit(app: string, entry: Entry, message: string) {
   git("commit", "-q", "-m", message, "--", "state.json");
 }
 
-// Same defaults as erf.apps.<id>.enable and .running.
-const shouldRun = (entry: Entry) => (entry?.enabled ?? false) && (entry?.running ?? true);
+const shouldRun = (app: string, entry: Entry) => (entry?.enabled ?? false) && !isStopped(app);
 
 /** Makes start and stop take effect now instead of after the build; units of a new app don't exist yet. */
-const setRuntime = (app: string, entry: Entry) =>
-  shouldRun(entry)
-    ? run("systemctl", "start", "--no-block", specOf(app).target)
-    : run("systemctl", "stop", specOf(app).target);
+async function setRuntime(app: string, entry: Entry) {
+  if (!shouldRun(app, entry)) await run("systemctl", "stop", specOf(app).target);
+  // Not `else`: someone can have started it in the meantime. One that was stopped in the meantime, systemd doesn't start.
+  if (shouldRun(app, entry)) await run("systemctl", "start", "--no-block", specOf(app).target);
+}
 
 // --- system ---
 
@@ -408,31 +415,34 @@ function hasFailed(app: App, since: number) {
 
 const isUp = async (app: App) => unitState(serviceOf(app)) === "active" && (await answers(app.port, app.path));
 
-async function appFailure(app: App, entry: Entry, since: number): Promise<Failed | null> {
+async function appFailure(id: string, app: App, entry: Entry, since: number): Promise<Failed | null> {
   const { target, slice } = app;
   const failure = (reason: string) =>
     new Failed(reason, output("journalctl", "--namespace=+erf-apps", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`));
-  if (!shouldRun(entry)) {
+  if (!shouldRun(id, entry)) {
+    await run("systemctl", "stop", target);
     const problem = await wait(async () => (unitState(target) === "active" ? "active" : null), APP_TIMEOUT);
     return problem ? failure("the app didn't stop") : null;
   }
   // Until its service is done, which has a time limit of its own.
   if (!hasFailed(app, since)) await run("systemctl", "start", target, serviceOf(app));
   const isHopeless = async () => hasFailed(app, since) || (await restarts(app)) >= HOPELESS_RESTARTS;
-  await wait(async () => ((await isUp(app)) || (await isHopeless()) ? null : "unhealthy"), APP_TIMEOUT);
-  if (await isUp(app)) return null;
+  await wait(async () => (isStopped(id) || (await isUp(app)) || (await isHopeless()) ? null : "unhealthy"), APP_TIMEOUT);
+  // Someone who stops it meanwhile must not undo an update with that.
+  if (isStopped(id) || (await isUp(app))) return null;
   if ((await missingImages(app)).length > 0) return failure("the app needs to be downloaded again; stop it, then start it");
   const isCrashing = unitState(serviceOf(app)) !== "active" || (await restarts(app)) > 1;
   return failure(isCrashing ? "the app keeps crashing" : "the app started but doesn't respond");
 }
 
-type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean };
+type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean };
 
 async function undo(changes: Change[], failures: Map<string, Failed>) {
-  for (const { app, before, message, settingOnly } of changes) {
+  for (const { app, before, message, settingOnly, running, wasStopped } of changes) {
     const failure = failures.get(app);
     if (!failure) continue;
     commit(app, before, `Revert "${message}"\n\n${failure.message}`);
+    if (running !== undefined && before?.enabled) setStopped(app, wasStopped);
     if (!settingOnly) await setRuntime(app, before);
   }
 }
@@ -451,10 +461,10 @@ const failuresOf = async (changes: Change[], check: (change: Change) => Promise<
 async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> {
   if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
   // Not after the downloads: stopping an app should not wait for another one's.
-  for (const { app, wanted, settingOnly } of changes) if (!settingOnly && !shouldRun(wanted)) await setRuntime(app, wanted);
+  for (const { app, wanted, settingOnly } of changes) if (!settingOnly && !shouldRun(app, wanted)) await setRuntime(app, wanted);
 
   const missing = await failuresOf(changes, async ({ app, wanted, settingOnly }) =>
-    shouldRun(wanted) && !settingOnly ? download(specOf(app)) : null,
+    shouldRun(app, wanted) && !settingOnly ? download(specOf(app)) : null,
   );
   const ready = changes.filter(({ app }) => !missing.has(app));
   // Only an interrupted attempt has anything to undo here.
@@ -469,7 +479,7 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
   }
   await switchTo(await build(), !job.hasStarted);
   const unhealthy = await failuresOf(ready, async ({ app, wanted, settingOnly }) =>
-    settingOnly ? null : appFailure(specOf(app), wanted, since),
+    settingOnly ? null : appFailure(app, specOf(app), wanted, since),
   );
   if (unhealthy.size > 0) {
     await undo(changes, unhealthy);
@@ -755,7 +765,7 @@ async function update(job: Job, wanted: Update) {
   await copyData(job, wanted, next);
   const since = now();
   await switchTo(system, true);
-  await checkAll(apps, (app) => appFailure(specOf(app, next), ACTIONS.install, since));
+  await checkAll(apps, (app) => appFailure(app, specOf(app, next), ACTIONS.install, since));
 }
 
 const bootId = () => fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
@@ -792,9 +802,9 @@ async function afterRestart({ attempt }: Job, system: string, healthy: string[])
   if (problem) throw new Failed(problem);
   const apps = accepted(healthy, CONF);
   // They all start at once, without the order that Compose keeps, so on a slow box some need a few tries of their own.
-  await wait(async () => ((await Promise.all(apps.map((app) => isUp(specOf(app))))).every(Boolean) ? null : "starting"), APP_TIMEOUT);
+  await wait(async () => ((await Promise.all(apps.map((app) => isStopped(app) || isUp(specOf(app))))).every(Boolean) ? null : "starting"), APP_TIMEOUT);
   const since = now();
-  await checkAll(apps, (app) => appFailure(specOf(app), ACTIONS.install, since));
+  await checkAll(apps, (app) => appFailure(app, specOf(app), ACTIONS.install, since));
 }
 
 /** Shows with the app. Resolves to whether there was something to tell. */
@@ -837,8 +847,8 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
   // After a restart CONF is that of the version that is being undone.
   const conf = runningConf();
   // The images can be gone too, see forget in realm.ts.
-  const check = async (app: App) => (await download(app)) ?? appFailure(app, ACTIONS.install, now());
-  const failures = await Promise.all(healthy.map((app) => check(specOf(app, conf)).catch(asFailed)));
+  const check = async (app: string, spec: App) => (await download(spec)) ?? appFailure(app, spec, ACTIONS.install, now());
+  const failures = await Promise.all(healthy.filter((app) => !isStopped(app)).map((app) => check(app, specOf(app, conf)).catch(asFailed)));
   for (const failure of failures) if (failure) console.log(`after undoing the update: ${failure.message}`);
 }
 
@@ -899,14 +909,16 @@ async function processUpdate(job: Job, wanted: Update) {
   await tryTidyCopies();
 }
 
-async function tidy(app: App, entry: Entry, hasBeenUndone: boolean) {
+async function tidy(id: string, app: App, entry: Entry, hasBeenUndone: boolean) {
   if (!entry?.enabled) await (hasBeenUndone ? leave(app, true) : clear(app));
-  else if (!shouldRun(entry)) await leave(app, false);
+  else if (isStopped(id)) await leave(app, false);
   else if (!hasBeenUndone) await prune(app);
 }
 
 async function processJob(claimed: Job) {
   const job = { ...claimed, attempt: claimed.attempt + 1 };
+  // Only at the first attempt: after that it can be what someone chose since.
+  if (!job.update && claimed.attempt === 0) for (const { app, patch } of job.requests) if (patch.running !== undefined && Object.hasOwn(CONF.apps, app)) setStopped(app, !patch.running);
   write(INFLIGHT, job);
   if (job.attempt > 1) await recover();
   if (job.update) return processUpdate(job, job.update);
@@ -920,14 +932,17 @@ async function processJob(claimed: Job) {
   const changes = unique(known.map(({ app }) => app)).map((app): Change => {
     const requests = known.filter((request) => request.app === app);
     const patch = requests.map((request) => request.patch).reduce(mergePatch);
+    const { running, ...kept } = patch;
     const what = Object.entries(patch).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
     const by = unique(requests.map((request) => request.by));
     return {
       app,
       before: entryOf(state, app),
-      wanted: mergePatch(entryOf(state, app) ?? {}, patch),
+      wanted: mergePatch(entryOf(state, app) ?? {}, kept),
       message: `${app}: ${what.join(", ")} (by ${by.join(", ")})`,
       settingOnly: isSetting(patch),
+      running,
+      wasStopped: job.stopped?.includes(app) ?? false,
     };
   });
 
@@ -937,7 +952,7 @@ async function processJob(claimed: Job) {
 
   for (const { app, before, wanted, settingOnly } of changes) {
     if (settingOnly) continue;
-    await tidy(specOf(app), failures.has(app) ? before : wanted, failures.has(app)).catch((error: unknown) => {
+    await tidy(app, specOf(app), failures.has(app) ? before : wanted, failures.has(app)).catch((error: unknown) => {
       // Not worth holding up every other change; clearUnused tries again.
       console.log(`tidying up ${app}: ${asFailed(error).message}`);
     });
@@ -946,7 +961,8 @@ async function processJob(claimed: Job) {
     const failure = failures.get(request.app);
     const change = changes.find(({ app }) => app === request.app)!;
     if (failure) {
-      const state = isDeepStrictEqual(change.wanted, change.before) ? "failed" : "reverted";
+      const isSame = isDeepStrictEqual(change.wanted, change.before) && change.running !== change.wasStopped;
+      const state = isSame ? "failed" : "reverted";
       setStatus({ ...request, state, reason: failure.message, log: failure.log });
     } else {
       setStatus({ ...request, state: "applied" });
@@ -963,11 +979,13 @@ async function downloadMissing() {
   const { apps } = readJson<State>("/etc/erf/apps.json");
   for (const [app, spec] of Object.entries(CONF.apps)) {
     // An engine that does not start shows as an app that is down; here it must not stop the other apps.
-    if (!shouldRun(apps[app]) || tellRefusal(app, spec) || (await missingImages(spec).catch(() => [])).length === 0) continue;
+    if (!shouldRun(app, apps[app]) || tellRefusal(app, spec) || (await missingImages(spec).catch(() => [])).length === 0) continue;
     // Not `applying`, which would lock the app's controls for good if the power went out now.
     const status = { id: `download-${app}`, state: "failed", app, patch: ACTIONS.start } as const;
     setStatus({ ...status, reason: "it has to be downloaded again, which is happening now" });
     const failure = await download(spec).catch(asFailed);
+    // Which ends its download.
+    if (isStopped(app)) continue;
     if (failure) setStatus({ ...status, reason: failure.message, log: failure.log });
     // It may be waiting for its next try.
     else await run("systemctl", "restart", "--no-block", serviceOf(spec));
@@ -983,10 +1001,49 @@ async function clearUnused() {
   }
 }
 
+/** What someone chose for an app while it was being changed counts from now on. */
+async function settle() {
+  const { apps } = readJson<State>("/etc/erf/apps.json");
+  for (const app of Object.keys(CONF.apps)) if (apps[app]?.enabled && !isBeingRestored(app)) await setRuntime(app, apps[app]);
+}
+
+function isBeingChanged(app: string) {
+  try {
+    const { update, requests } = latest();
+    if (update || requests.some((request) => request.app === app && !isSetting(request.patch))) return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return isBeingRestored(app);
+}
+
+/** For the dashboard, see erf-run in modules/apply.nix. Beside whatever else is going on, so it builds and downloads nothing. */
+async function startOrStop(action: string, app: string) {
+  const { apps } = readJson<State>("/etc/erf/apps.json");
+  if (!Object.hasOwn(CONF.apps, app) || !apps[app]?.enabled) throw new Error("no such app here");
+  const patch = action === "start" ? ACTIONS.start : ACTIONS.stop;
+  // Before looking what else is going on: whatever that is reads this when it is done.
+  setStopped(app, !patch.running);
+  console.log(`${app}: running=${patch.running} (by erf)`);
+  if (!isBeingChanged(app)) {
+    const reason = patch.running ? refusal(specOf(app))?.message : undefined;
+    setStatus({ id: `run-${app}`, app, patch, by: "erf", ...(reason ? { state: "failed", reason } : { state: "applied" }) });
+    await setRuntime(app, apps[app]);
+    // Its image can be gone.
+    if (patch.running) await run("systemctl", "start", "--no-block", "erf-apply.service");
+  }
+  // The socket: what goes to stdout is in the journal.
+  fs.writeSync(0, "done");
+}
+
 const isRestoring = async () => !(await run("flock", "-n", "/run/erf-restore.lock", "true")).ok;
 
 if (process.argv[3] === "hold") {
   hold();
+  process.exit();
+}
+if (process.argv[3] === "start" || process.argv[3] === "stop") {
+  await startOrStop(process.argv[3], process.argv[4] ?? "");
   process.exit();
 }
 for (;;) {
@@ -1005,6 +1062,7 @@ for (;;) {
   }
   if (!job) break;
   await processJob(job);
+  if (!fs.existsSync(INFLIGHT)) await settle();
   // CONF is of the previous version. erf-apply.path starts the new one if there is more to do. Not after going back:
   // then it is of this one, whose images the update removed.
   if (job.update && !job.wentBack) process.exit();
