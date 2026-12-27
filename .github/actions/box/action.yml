@@ -51,6 +51,8 @@ runs:
     - name: Start it
       shell: bash
       run: |
+        # The VM has a user of its own. Installing Nix does this too, but that is skipped with an image from the cache.
+        sudo chmod 666 /dev/kvm
         dir=/var/lib/erf-base
         sudo tar -xPf $dir/qemu.tar --skip-old-files
         sudo mkdir -p /var/lib/erf-test
