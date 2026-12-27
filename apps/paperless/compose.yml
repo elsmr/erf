@@ -1,0 +1,35 @@
+# The maker's: https://github.com/paperless-ngx/paperless-ngx/blob/main/docker/compose/docker-compose.sqlite.yml
+# What is new: https://github.com/paperless-ngx/paperless-ngx/releases
+name: paperless
+services:
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.6.3@sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517
+    restart: unless-stopped
+    ports: ["8000:8000"]
+    volumes:
+      - ./data:/usr/src/paperless/data
+      - ./media:/usr/src/paperless/media
+      - ./consume:/usr/src/paperless/consume
+    environment:
+      PAPERLESS_SECRET_KEY: ${SECRET_KEY}
+      PAPERLESS_REDIS: redis://broker:6379
+      # The maker prefers Postgres for many people at once. This has no database to upgrade by hand.
+      PAPERLESS_DBENGINE: sqlite
+    healthcheck:
+      test: ["CMD", "curl", "-fsSL", "--max-time", "2", "-o", "/dev/null", "http://localhost:8000"]
+      interval: 30s
+      timeout: 10s
+      start_period: 5m
+      start_interval: 3s
+    depends_on:
+      broker: {condition: service_healthy}
+
+  broker:
+    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
+    restart: unless-stopped
+    volumes: ["./broker:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 30s
+      start_period: 1m
+      start_interval: 1s

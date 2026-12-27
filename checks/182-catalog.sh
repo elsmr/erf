@@ -19,8 +19,8 @@ idle() { for _ in $(seq 1200); do [ -z "$(ls /run/erf/requests)" ] && [ ! -e /va
 backups() { curl -sf $SOCK localhost/api/backups | jq -e "$1" > /dev/null; }
 port=$(jq -r .apps.$app.port /etc/erf/apps.json) uid=$(id -u erf-$app)
 # json <path> [curl option]...: of the app, signed in once there is a $token
-token=
-json() { local path=$1; shift; curl -sSf --max-time 120 -H "Authorization: Bearer $token" "$@" "localhost:$port$path"; }
+scheme=Bearer token=
+json() { local path=$1; shift; curl -sSf --max-time 120 -H "Authorization: $scheme $token" "$@" "localhost:$port$path"; }
 post() { local path=$1 body=$2; shift 2; json "$path" -H "Content-Type: application/json" -d "$body" "$@"; }
 # until_ <seconds> <command>...
 until_() { local n=$1; shift; for _ in $(seq $n); do ! "$@" > /dev/null 2>&1 || return 0; sleep 1; done; return 1; }
@@ -61,6 +61,46 @@ immich_has() {
   json /api/assets/$(cat /root/check-182-photo)/thumbnail > /dev/null
   json /api/assets/$(cat /root/check-182-photo)/original | cmp - /root/check-182-file
 }
+
+# page <path> [curl option]...: for apps without an API to sign in to, with cookies as a browser has them
+page() { json "$@" -L -b /root/check-182-cookies -c /root/check-182-cookies; }
+
+paperless_sign_in() { scheme=Bearer; token=$(post /api/token/ "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -r .token); scheme=Token; }
+paperless_fill() {
+  rm -f /root/check-182-cookies
+  local csrf; csrf=$(page /accounts/signup/ | grep -oP "csrfmiddlewaretoken\" value=\"\K[^\"]+" | head -n 1)
+  page /accounts/signup/ -d "csrfmiddlewaretoken=$csrf" -d username=ann -d email=ann@example.com --data-urlencode "password1=correct horse" --data-urlencode "password2=correct horse" > /dev/null
+  paperless_sign_in
+  paperless_scan "Invoice from the plumber" > /root/check-182-file
+  json /api/documents/post_document/ -F "document=@/root/check-182-file;filename=plumber.png" > /dev/null
+  paperless_scan "Letter from the school" | d $app exec -i $app-webserver-1 sh -c "cat > /tmp/school.png; chown paperless: /tmp/school.png; mv /tmp/school.png ../consume/"
+}
+paperless_scan() {
+  d $app exec $app-webserver-1 python3 -c "
+import sys; from PIL import Image, ImageDraw, ImageFont
+page = Image.new(\"RGB\", (1240, 1754), \"white\"); ImageDraw.Draw(page).text((100, 200), sys.argv[1], \"black\", ImageFont.load_default(60)); page.save(sys.stdout.buffer, \"PNG\", dpi=(150, 150))" "$1"
+}
+paperless_has() {
+  paperless_sign_in
+  json "/api/documents/?query=school" | jq -e ".count == 1" > /dev/null &&
+    json /api/documents/$(json "/api/documents/?query=plumber" | jq -er ".results[0].id")/download/?original=true | cmp - /root/check-182-file
+}
+
+freshrss_csrf() { grep -oP "csrf\":\"\K[^\"]+"; }
+freshrss_sign_in() {
+  rm -f /root/check-182-cookies; csrf=$(page "/i/?c=auth&a=login" | freshrss_csrf)
+  csrf=$(page "/i/?c=auth&a=login" -d "_csrf=$csrf" -d username=ann --data-urlencode "passwordPlain=correct horse" | freshrss_csrf)
+}
+freshrss_fill() {
+  rm -f /root/check-182-cookies; page /i/ > /dev/null
+  page "/i/?step=0" -d language=en > /dev/null
+  page "/i/?step=2" -d type=sqlite > /dev/null
+  page "/i/?step=3" -d default_user=ann -d auth_type=form --data-urlencode "passwordPlain=correct horse" > /dev/null
+  page "/i/?step=5" > /dev/null
+  freshrss_sign_in
+  page "/i/?c=feed&a=add" -d "_csrf=$csrf" --data-urlencode url_rss=https://nixos.org/blog/announcements-rss.xml > /dev/null
+}
+freshrss_has() { freshrss_sign_in; page "/i/?a=normal&get=a&state=3" | grep "NixOS [0-9.]* released" > /dev/null; }
 '
 box() { on_box bash -c "$lib$(cat)"; }
 

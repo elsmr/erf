@@ -1,0 +1,30 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "1.31.1-1"
+name = "FreshRSS"
+description = "News and blogs that you follow, in one place"
+# Its user on the box; never changes.
+uid = 38080
+
+[ports.web]
+port = 8080
+
+[links]
+website = "https://freshrss.org"
+docs = "https://freshrss.github.io/FreshRSS/en/"
+source = "https://github.com/FreshRSS/FreshRSS"
+releases = "https://github.com/FreshRSS/FreshRSS/releases"
+compose = "https://github.com/FreshRSS/FreshRSS/blob/edge/Docker/freshrss/docker-compose.yml"
+
+[folders.data]
+kind = "data"
+name = "Accounts, feeds and articles"
+share = "risky"
+
+[folders.extensions]
+kind = "data"
+name = "Extensions"
+
+[egress.internet]
+mode = "open"
+reason = "The sites that you follow can be anywhere."

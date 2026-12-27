@@ -1,0 +1,45 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "3.6.3-1"
+name = "Paperless-ngx"
+description = "Letters and other papers, scanned and easy to find"
+# Its user on the box; never changes.
+uid = 38000
+# Its first start sets up the database.
+startTimeout = 600
+
+[ports.web]
+port = 8000
+
+[links]
+website = "https://docs.paperless-ngx.com"
+docs = "https://docs.paperless-ngx.com/usage/"
+source = "https://github.com/paperless-ngx/paperless-ngx"
+releases = "https://github.com/paperless-ngx/paperless-ngx/releases"
+compose = "https://github.com/paperless-ngx/paperless-ngx/blob/main/docker/compose/docker-compose.sqlite.yml"
+
+[secrets]
+SECRET_KEY = "${hex:32}"
+
+[limits]
+memory = "3G"
+
+[folders.media]
+kind = "data"
+name = "Documents"
+share = "useful"
+
+[folders.data]
+kind = "data"
+name = "Accounts, tags and the search index"
+share = "risky"
+
+[folders.consume]
+kind = "data"
+name = "Scans to import"
+share = "useful"
+reason = "What is put in here is added to the documents, and then removed from here."
+
+[folders.broker]
+kind = "cache"
+name = "Work that is waiting"
