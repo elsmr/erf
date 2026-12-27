@@ -245,6 +245,8 @@ go nodashboard; ended reverted "the dashboard stopped answering"; stays_stopped 
 # Docker first starts the container of before the update, until Compose replaces it.
 run_app start; until_true has_image; runs two
 go one; until_true test -e /var/lib/erf/inflight.json; run_app stop
+busy=$(curl -sf --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq -c .apps.checka.busy)
+[ "$busy" = '{"action":"stop","queued":true}' ] || fail "the dashboard doesn't say that stopping waits for the update: $busy"
 ended applied; stays_stopped one "stopped during an update"
 run_app start; until_true has_image; runs one
 ok "an app that is stopped stays that way"

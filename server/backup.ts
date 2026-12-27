@@ -1099,7 +1099,8 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
 
   if (!isStopped(id) && app.shouldRun) {
     await startStopped();
-    const down = await wait(async () => ((await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
+    // Someone who stops it meanwhile must not undo the restore with that.
+    const down = await wait(async () => (isStopped(id) || (await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
     if (down) throw new Problem("unknown", `${app.name} does not work with that data, so it has what it had before again`);
   }
   // An update that is undone would put its copy of the data next to the passwords of this backup.

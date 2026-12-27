@@ -228,6 +228,20 @@ done
 [ "$(ask erf 'start jackett')" = "done" ] || fail "control: the socket does not start jackett"
 start=$(now); within 30 "over the socket" up
 echo "ok: the socket takes only an app and start or stop"
+
+# As with a full disk: its result can't be written.
+status=/var/lib/erf/apply/.run-jackett.json.tmp
+mkdir -p $status; start=$(now); code=$(post jackett/stop); rmdir $status
+[ $code = 202 ] || fail "stop without a result returned $code"
+within 20 "stop without a result" stopped
+codes=$(for _ in $(seq 12); do post jackett/start & done; wait)
+[ "$codes" = "$(printf '202%.0s' $(seq 12))" ] || fail "12 starts at once returned $codes"
+start=$(now); within 30 "12 starts at once" up
+# As when the power went out halfway a stop.
+touch /var/lib/erf/stopped/jackett /run/erf/engine-39117; systemctl start erf-apply
+start=$(now); within 20 "stop that was cut off" stopped
+[ ! -e /run/erf/engine-39117 ] || fail "what lets a stopped app's Docker start is still there"
+echo "ok: a full disk, two at once, and a stop that was cut off"
 EOF
 
 echo PASS

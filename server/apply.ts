@@ -978,8 +978,10 @@ async function downloadMissing() {
   // Of the running system, which is not always the one HEAD describes.
   const { apps } = readJson<State>("/etc/erf/apps.json");
   for (const [app, spec] of Object.entries(CONF.apps)) {
+    // One that runs anyway, for instance because a stop was cut off: the dashboard doesn't show that.
+    if (apps[app]?.enabled && isStopped(app)) await setRuntime(app, apps[app]);
     // An engine that does not start shows as an app that is down; here it must not stop the other apps.
-    if (!shouldRun(app, apps[app]) || tellRefusal(app, spec) || (await missingImages(spec).catch(() => [])).length === 0) continue;
+    if (!shouldRun(app, apps[app]) || isBeingRestored(app) || tellRefusal(app, spec) || (await missingImages(spec).catch(() => [])).length === 0) continue;
     // Not `applying`, which would lock the app's controls for good if the power went out now.
     const status = { id: `download-${app}`, state: "failed", app, patch: ACTIONS.start } as const;
     setStatus({ ...status, reason: "it has to be downloaded again, which is happening now" });
@@ -1027,8 +1029,13 @@ async function startOrStop(action: string, app: string) {
   console.log(`${app}: running=${patch.running} (by erf)`);
   if (!isBeingChanged(app)) {
     const reason = patch.running ? refusal(specOf(app))?.message : undefined;
-    setStatus({ id: `run-${app}`, app, patch, by: "erf", ...(reason ? { state: "failed", reason } : { state: "applied" }) });
     await setRuntime(app, apps[app]);
+    try {
+      setStatus({ id: `run-${app}`, app, patch, by: "erf", ...(reason ? { state: "failed", reason } : { state: "applied" }) });
+    } catch (error) {
+      // On a full disk, or when two people do this at once.
+      console.log(`${app}: not written down: ${error}`);
+    }
     // Its image can be gone.
     if (patch.running) await run("systemctl", "start", "--no-block", "erf-apply.service");
   }
@@ -1046,6 +1053,8 @@ if (process.argv[3] === "start" || process.argv[3] === "stop") {
   await startOrStop(process.argv[3], process.argv[4] ?? "");
   process.exit();
 }
+// Left behind by a crash, one lets the Docker of a stopped app start: see startEngine in realm.ts.
+for (const name of fs.readdirSync("/run/erf")) if (name.startsWith("engine-")) fs.rmSync(join("/run/erf", name));
 for (;;) {
   // The update first: app changes come from the dashboard, and one that was broken into could keep them coming.
   const inflight = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : null;

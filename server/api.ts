@@ -200,7 +200,7 @@ function readIfThere<T>(path: string): T | null {
 }
 
 /** What erf-apply is working on. */
-type Inflight = { undoing?: { isStuck: boolean }; update?: { version: string } };
+type Inflight = { undoing?: { isStuck: boolean }; update?: { version: string }; stopped?: string[] };
 const isStuck = () => readIfThere<Inflight>(INFLIGHT)?.undoing?.isStuck ?? false;
 
 // --- updates ---
@@ -286,6 +286,14 @@ function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | unde
   if (queued) return { action: actionOf(queued), queued: true };
   const { action } = working.get(id) ?? {};
   return action ? { action, queued: false } : null;
+}
+
+/** A start or stop that someone chose during an update: it counts once that is done, see isBeingChanged in apply.ts. */
+function chosenInUpdate(id: string): AppPatch | undefined {
+  const { update, stopped } = readIfThere<Inflight>(INFLIGHT) ?? {};
+  const isOff = isStopped(id);
+  if (!update || !stopped || stopped.includes(id) === isOff) return undefined;
+  return isOff ? ACTIONS.stop : ACTIONS.start;
 }
 
 const failure = (last: ApplyStatus | undefined): AppInfo["failure"] =>
@@ -376,7 +384,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       healthy: app.enabled && app.running ? healthOf(id, changed(id)) : null,
       ...using(id, app),
       disk: disk.get(app.uid) ?? null,
-      busy: busy(id, queued.get(id), last.get(id)),
+      busy: busy(id, queued.get(id) ?? chosenInUpdate(id), last.get(id)),
       failure: failure(last.get(id)),
     },
   ];
