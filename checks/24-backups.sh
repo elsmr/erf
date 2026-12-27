@@ -476,7 +476,7 @@ ok "a new recovery code, failing places, old backups"
 box <<'EOF'
 settle; cd /etc/nixos
 # With an app that the catalog drops afterwards.
-cp -r /var/lib/erf-src/apps/checkbak /var/lib/erf-src/apps/checkgone; sed -i 's/^port = 9990/port = 9989/' /var/lib/erf-src/apps/checkgone/app.toml; sed -i 's/checkbak/checkgone/; s/9990/9989/g' /var/lib/erf-src/apps/checkgone/compose.yml
+cp -r /var/lib/erf-src/apps/checkbak /var/lib/erf-src/apps/checkgone; sed -i 's/9990/9989/' /var/lib/erf-src/apps/checkgone/app.toml; sed -i 's/checkbak/checkgone/; s/9990/9989/g' /var/lib/erf-src/apps/checkgone/compose.yml
 nix flake update erf --flake /etc/nixos 2>/dev/null; jq '.apps.checkgone = { enabled: true, running: false }' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git commit -qam "box: an app that will go"
 nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1; settle; [ -e /var/lib/erf-src/apps/checkgone ] && jq -e '.apps | has("checkgone")' /etc/erf/backup.json > /dev/null || fail "no such app"
