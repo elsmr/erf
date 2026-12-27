@@ -1,0 +1,47 @@
+# The maker's: https://github.com/rommapp/romm/blob/master/examples/docker-compose.example.yml
+# What is new: https://github.com/rommapp/romm/releases
+name: romm
+services:
+  romm:
+    image: docker.io/rommapp/romm:5.5.2@sha256:2a25d29b01e74189b6d64565a9a71ca4c5bd578a2acf45abdc13477599da7076
+    restart: unless-stopped
+    ports: ["8380:8080"]
+    volumes:
+      - ./library:/romm/library
+      - ./assets:/romm/assets
+      - ./config:/romm/config
+      - ./resources:/romm/resources
+      - ./redis:/redis-data
+    environment:
+      ROMM_BASE_URL: ${APP_URL}
+      ROMM_AUTH_SECRET_KEY: ${AUTH_SECRET_KEY}
+      DB_HOST: db
+      DB_NAME: romm
+      DB_USER: romm
+      DB_PASSWD: ${DB_PASSWORD}
+      # Needs no account, unlike most of its databases of games.
+      HASHEOUS_API_ENABLED: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://127.0.0.1:8080/api/heartbeat"]
+      interval: 30s
+      timeout: 10s
+      start_period: 5m
+      start_interval: 3s
+    depends_on:
+      db: {condition: service_healthy}
+
+  db:
+    image: docker.io/library/mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021
+    restart: unless-stopped
+    volumes: ["./db:/var/lib/mysql"]
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: romm
+      MARIADB_USER: romm
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 30s
+      timeout: 5s
+      start_period: 2m
+      start_interval: 2s

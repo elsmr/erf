@@ -144,6 +144,32 @@ karakeep_has() {
   json "/api/v1/bookmarks/search?q=reproducible" | jq -e ".bookmarks | length == 1" > /dev/null &&
     json /api/assets/$(cat /root/check-182-picture) | cmp - /root/check-182-file
 }
+
+romm_sign_in() { scheme=Basic token=$(printf "ann:correct horse" | base64); json /api/users/me; }
+romm_user() { post /api/users "{\"username\":\"$1\",\"email\":\"$1@example.com\",\"password\":\"correct horse\",\"role\":\"admin\"}"; }
+romm_fill() {
+  rm -rf /root/check-182-*
+  romm_user ann > /dev/null; ! romm_user bob > /dev/null 2>&1 || { echo "lets in who comes second"; return 1; }
+  romm_sign_in > /dev/null
+  json /api/setup/platforms -H "Content-Type: application/json" -d "[\"gb\"]" > /dev/null
+  local platform upload; platform=$(post /api/platforms "{\"fs_slug\":\"gb\"}" | jq -er .id)
+  head -c 32768 /dev/urandom > /root/check-182-file
+  upload=$(json /api/roms/upload/start -X POST -H "x-upload-platform: $platform" -H "x-upload-filename: garden.gb" -H "x-upload-total-size: 32768" -H "x-upload-total-chunks: 1" | jq -er .upload_id)
+  json /api/roms/upload/$upload -X PUT -H "x-chunk-index: 0" -H "Content-Type: application/octet-stream" --data-binary @/root/check-182-file > /dev/null
+  json /api/roms/upload/$upload/complete -X POST > /dev/null
+  # As its page does after an upload.
+  post /api/tasks/scan "{\"type\":\"quick\"}" > /dev/null
+  until_ 60 romm_game .id || return
+  d $app exec $app-romm-1 python3 -c "import sys; from PIL import Image; Image.new(\"RGB\", (600, 800), \"green\").save(sys.stdout.buffer, \"PNG\")" > /root/check-182-cover.png
+  json /api/roms/$(romm_game .id) -X PUT -F "artwork=@/root/check-182-cover.png" > /dev/null
+  json $(romm_game .path_cover_large) > /root/check-182-cover
+}
+romm_game() { json /api/roms | jq -er ".items[] | select(.fs_name == \"garden.gb\") | $1 | select(. != \"\")" | cut -d "?" -f 1; }
+romm_has() {
+  romm_sign_in > /dev/null
+  json /api/roms/$(romm_game .id)/content/garden.gb | cmp - /root/check-182-file &&
+    json $(romm_game .path_cover_large) | cmp - /root/check-182-cover
+}
 '
 box() { on_box bash -c "$lib$(cat)"; }
 

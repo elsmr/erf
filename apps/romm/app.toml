@@ -1,0 +1,58 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "5.5.2-1"
+name = "RomM"
+description = "Your old console games, to look through and play in the browser"
+# Its user on the box; never changes.
+uid = 38380
+# Its first start sets up the database.
+startTimeout = 600
+
+[ports.web]
+port = 8380
+
+[links]
+website = "https://romm.app"
+docs = "https://docs.romm.app/latest/"
+source = "https://github.com/rommapp/romm"
+releases = "https://github.com/rommapp/romm/releases"
+compose = "https://github.com/rommapp/romm/blob/master/examples/docker-compose.example.yml"
+
+[secrets]
+AUTH_SECRET_KEY = "${hex:32}"
+DB_PASSWORD = "${hex:32}"
+DB_ROOT_PASSWORD = "${hex:32}"
+
+[limits]
+memory = "3G"
+
+[folders.library]
+kind = "media"
+name = "Games"
+share = "useful"
+
+[folders.assets]
+kind = "data"
+name = "Saved games and screenshots"
+
+[folders.db]
+kind = "data"
+name = "Database"
+share = "risky"
+
+[folders.config]
+kind = "settings"
+name = "Settings"
+
+[folders.resources]
+kind = "data"
+name = "Covers and pictures of games"
+
+[folders.redis]
+kind = "cache"
+name = "Work that is waiting"
+
+[egress.internet]
+mode = "listed"
+names = ["hasheous.org", "images.igdb.com", "thumbnails.libretro.com"]
+reason = "To find out what your games are, with their covers."
