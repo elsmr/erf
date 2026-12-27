@@ -37,7 +37,7 @@ runs:
         mkdir -p $dir/box/image
         sudo "$base/qemu/bin/qemu-img" convert -W -m 8 -c -o compression_type=zstd -O qcow2 /var/lib/erf-test/make/disk.qcow2 $dir/box/image/main.qcow2
         cp -P "$base/qemu" "$base/firmware" $dir/box/
-        tar -cPf $dir/qemu.tar $(nix-store -qR "$base/qemu" "$base/firmware")
+        tar -cPf $dir/qemu.tar $(nix-store -qR "$(readlink -f "$base/qemu")" "$(readlink -f "$base/firmware")")
         basename /var/lib/erf-test/.base-* > $dir/name
         dev/lab-vm.sh destroy make
         ls -lR $dir
