@@ -91,7 +91,8 @@ const story = {
     await readsNews();
   },
   "stops it": async () => {
-    await ann.goto(`${HOME}/#/app/freshrss`);
+    await ann.goto(HOME);
+    await ann.getByRole("link", { name: "Manage FreshRSS" }).click();
     await button(ann, "Stop").click();
     await button(ann, "Start").and(ann.locator(":enabled")).waitFor();
     expect(!(await answers(await open(), NEWS)), "it still answers");
@@ -105,7 +106,7 @@ const story = {
     bash("reboot_box");
     await until("the dashboard does not answer", () => answers(ann, HOME));
     await inside(ann);
-    await ann.goto(`${HOME}/#/app/freshrss`);
+    await ann.getByRole("link", { name: "Manage FreshRSS" }).click();
     await ann.getByRole("link", { name: "Open", exact: true }).waitFor();
     await readsNews();
   },

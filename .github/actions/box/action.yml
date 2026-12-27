@@ -4,6 +4,9 @@ description: Starts the test VM `ci` as checks/01 leaves one, from the cache if 
 runs:
   using: composite
   steps:
+    - name: Where the cache may write
+      shell: bash
+      run: sudo install -d -o "$USER" /var/lib/erf-base
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: cache
       with:
@@ -16,7 +19,6 @@ runs:
       shell: bash
       # Anyone can read it in the cache. It only opens VMs that nothing but their own runner can reach.
       run: |
-        sudo install -d -o "$USER" "${ERF_KEY%/*}"
         [ -e "$ERF_KEY" ] || ssh-keygen -q -t ed25519 -N '' -C erf-ci -f "$ERF_KEY"
         sed -i "s|ssh-ed25519 [^\"]*|$(cat "$ERF_KEY.pub")|" dev/test-vm.nix
     - name: Make the image
