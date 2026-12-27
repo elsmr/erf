@@ -124,7 +124,7 @@ function readNotes(): Record<string, Note> {
 /** Versions of an app stay as they are for good, so what they are written in has to as well. */
 export function checkSchemas(run = git) {
   const changed = run("tag", "--list", "v*").flatMap((tag) =>
-    run("diff", "--name-only", "--no-renames", "--diff-filter=a", tag, "HEAD", "--", "apps/manifest-*.schema.json").map((path) => `${path}, which ${tag} has`),
+    run("diff", "--name-only", "--no-renames", "--diff-filter=a", tag, "HEAD", "--", "apps/manifest-*.schema.json", "apps/app-*.schema.json").map((path) => `${path}, which ${tag} has`),
   );
   if (changed.length) throw new Error(`a change to the fields of app.toml needs a new manifestVersion, with a schema of its own; changed:\n${changed.join("\n")}`);
 }

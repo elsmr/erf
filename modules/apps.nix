@@ -36,12 +36,12 @@ let
   ownUids = lib.mapAttrsToList (_: app: app.uid or null) own;
   inherit (cfg) catalog;
   # app.toml only says what an app starts with: host.nix can change every value, and state.json wins from both.
-  # A port keeps its other fields when host.nix changes one.
+  # A port keeps its other fields when host.nix changes one; hostNetwork as a whole, for null to turn it off.
   defaults = lib.mapAttrs (
     field: value:
     if field == "ports" then
       lib.mapAttrs (_: lib.mapAttrs (_: lib.mkDefault)) value
-    else if lib.isAttrs value then
+    else if lib.isAttrs value && field != "hostNetwork" then
       lib.mapAttrs (_: lib.mkDefault) value
     else
       lib.mkDefault value

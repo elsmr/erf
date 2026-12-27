@@ -10,7 +10,7 @@
 }:
 dir:
 let
-  inherit (import ./app-file.nix { inherit lib; }) fields newest read;
+  inherit (import ./app-file.nix { inherit lib; }) fields newest read upgraded;
   ids = lib.attrNames (lib.filterAttrs (_: type: type == "directory") (builtins.readDir dir));
   # The value, or null if it is wrong.
   attempt =
@@ -23,7 +23,7 @@ let
   remainsOf =
     id: file:
     let
-      content = lib.importTOML file;
+      content = upgraded (lib.importTOML file);
       check =
         name: value:
         attempt

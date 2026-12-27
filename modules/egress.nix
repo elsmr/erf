@@ -11,6 +11,7 @@
   ...
 }:
 let
+  inherit (import ../lib/app-file.nix { inherit lib; }) boxPorts;
   cfg = config.erf;
   apps = cfg.apps;
 
@@ -230,9 +231,10 @@ in
       [
         {
           assertion =
-            lib.allUnique (used "tcp" ++ [ cfg.dashboardPort ] ++ config.services.openssh.ports)
-            # Avahi's, which announces the box's name.
-            && lib.allUnique (used "udp" ++ [ 5353 ]);
+            lib.allUnique (
+              used "tcp" ++ boxPorts.tcp ++ [ cfg.dashboardPort ] ++ config.services.openssh.ports
+            )
+            && lib.allUnique (used "udp" ++ boxPorts.udp);
           message = "erf: two apps, or an app and the box itself, use the same port";
         }
       ];

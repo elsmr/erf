@@ -21,7 +21,7 @@ compose = "https://github.com/immich-app/immich/blob/main/docker/docker-compose.
 [secrets]
 DB_PASSWORD = "${hex:32}"
 
-# What the maker asks for at least.
+# The most it gets; the maker asks for at least this.
 [limits]
 memory = "6G"
 

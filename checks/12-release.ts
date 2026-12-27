@@ -35,7 +35,7 @@ try {
   git("init", "-q");
   fs.mkdirSync(join(repo, "apps"));
   commit({ "manifest-1.schema.json": "one" });
-  commit({ "manifest-1.schema.json": "one, before any release" });
+  commit({ "manifest-1.schema.json": "one, before any release", "app-1.schema.json": "of 0.1.0" });
   checkSchemas(git);
   git("tag", "v0.1.0");
   commit({ "manifest-2.schema.json": "two", "app.toml": "x" });
@@ -44,6 +44,8 @@ try {
   assert.throws(() => checkSchemas(git), /manifest-1.schema.json, which v0.1.0 has/);
   commit({ "manifest-1.schema.json": null });
   assert.throws(() => checkSchemas(git), /manifest-1/, "nor gone");
+  commit({ "manifest-1.schema.json": "one, before any release", "app-1.schema.json": null });
+  assert.throws(() => checkSchemas(git), /app-1/, "also the one of 0.1.0, which own apps point to");
 } finally {
   fs.rmSync(repo, { recursive: true });
 }

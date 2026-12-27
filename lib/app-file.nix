@@ -9,6 +9,14 @@ let
     min = 31000;
     max = 59999;
   };
+  # Of the box itself: looking up names, for the apps as well (egress.nix), and Avahi, which announces the box's name.
+  boxPorts = {
+    tcp = [ 53 ];
+    udp = [
+      53
+      5353
+    ];
+  };
   size = types.strMatching "[0-9]+[KMGT%]";
   domain = "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]";
   website = types.strMatching domain;
@@ -322,6 +330,68 @@ let
       );
     };
 
+  # 0.1.0 has `format = 1` instead, from before the manifest had a version. What is no list or text there stays as it is,
+  # for the types above to refuse. It didn't look at the protocol of a port, nor at the box's own ones, which never worked:
+  # without those here, or they would stop the update.
+  upgraded =
+    old:
+    let
+      isTexts = value: lib.isList value && lib.all lib.isString value;
+      asSet = value: if isTexts value then lib.genAttrs value (_: { }) else value;
+      more = old.ports or [ ];
+    in
+    if old.format or null != 1 || old ? manifestVersion then
+      old
+    else
+      removeAttrs old [
+        "format"
+        "port"
+        "path"
+        "hostNetwork"
+      ]
+      // {
+        manifestVersion = 1;
+        version = "0-1";
+        ports =
+          if lib.isList more && lib.all lib.isInt more then
+            lib.listToAttrs (
+              lib.concatMap
+                (
+                  protocol:
+                  map (port: {
+                    name = "${protocol}-${toString port}";
+                    value = { inherit port protocol; };
+                  }) (lib.subtractLists boxPorts.${protocol} more)
+                )
+                [
+                  "tcp"
+                  "udp"
+                ]
+            )
+            // {
+              web = lib.filterAttrs (_: value: value != null) {
+                port = old.port or null;
+                path = old.path or null;
+              };
+            }
+          else
+            more;
+      }
+      // lib.optionalAttrs (old.hostNetwork or false != false) {
+        hostNetwork = if old.hostNetwork == true then { } else old.hostNetwork;
+      }
+      // lib.optionalAttrs (old ? devices) { devices = asSet old.devices; }
+      // lib.optionalAttrs (lib.isAttrs (old.secrets or null)) {
+        secrets = lib.mapAttrs (
+          _: form: if form == "hex" || form == "base64" then "\${${form}:32}" else form
+        ) old.secrets;
+      }
+      // lib.optionalAttrs (lib.isAttrs (old.egress or null) && old.egress ? apps) {
+        egress = old.egress // {
+          apps = asSet old.egress.apps;
+        };
+      };
+
   schemaOf =
     type:
     {
@@ -381,7 +451,12 @@ let
     };
 in
 {
-  inherit fields newest;
+  inherit
+    boxPorts
+    fields
+    newest
+    upgraded
+    ;
 
   # What the file says, without the fields it leaves out. Fails for one that is not entirely as above.
   read =
@@ -389,7 +464,7 @@ in
     let
       content = {
         _file = toString file;
-        config = lib.importTOML file;
+        config = upgraded (lib.importTOML file);
       };
       checked =
         modules: removeAttrs (lib.evalModules { modules = modules ++ [ content ]; }).config [ "_module" ];

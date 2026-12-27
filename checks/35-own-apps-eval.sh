@@ -62,7 +62,7 @@ box 'ports.web.port = "3100"'; off "option \`ports.web.port' is not of type" "no
 box $'manifestVersion = 2\ncolor = "red"'; off "option \`manifestVersion' is not of type" "not a newer manifest, before anything else"
 is "$(value erf.apps.own.compose.text)" '"own needs a newer version of erf"' "and says that the box is too old for it"
 box '# manifestVersion'; sed -i.bak '/^manifestVersion/d' "$work/box/apps/own/app.toml"; off "option \`manifestVersion' was accessed but has no value" "not without the version of its manifest"
-box $'format = 1'; off "option \`format' does not exist" "nor with the format of 0.1.0"
+box $'format = 1'; off "option \`format' does not exist" "nor with the format of 0.1.0 as well"
 box 'version = "4.0.1"'; off "option \`version' is not of type" "no version without our own number"
 box 'version = "0.25.232-ls73-2"'; expect ok "a maker's version with a dash"
 # Off, but still there: its user, the port that nobody else has, and what of its data belongs in a backup.
@@ -104,12 +104,49 @@ ports() { value erf.apps.own.ports | jq -c 'map_values([.port, .protocol, .name,
 box $'ports.dns = { port = 5300, protocol = "udp", name = "Names" }\nports.more.port = 5300'
 is "$(ports)" '{"dns":[5300,"udp","Names",null],"more":[5300,"tcp",null,null],"web":[3100,"tcp",null,"/"]}' "more ports"
 is "$(value networking.firewall.allowedUDPPorts | jq -c 'map(select(. == 5300))')$(value networking.firewall.allowedTCPPorts | jq -c 'map(select(. == 5300 or . == 3100)) | sort')" '[5300][3100,5300]' "each open for its own protocol"
-box 'ports.mdns = { port = 5353, protocol = "udp" }'; expect "use the same port" "not the port that announces the box"
+for port in 5353/udp 53/udp 53/tcp; do box "ports.more = { port = ${port%/*}, protocol = \"${port#*/}\" }"; expect "use the same port" "not a port of the box itself: $port"; done
 box 'ports.more.port = 3100'; off "it has a port twice" "no port twice"
 box 'ports.web = { port = 3100, protocol = "udp" }'; sed -i.bak '/^ports.web.port/d' "$work/box/apps/own/app.toml"; off "ports.web is not tcp" "no page over udp"
 box 'ports.other.port = 3100'; sed -i.bak '/^ports.web.port/d' "$work/box/apps/own/app.toml"; off "it has no [ports.web]" "not without a page"
 box '' '{}'; echo '{ erf.apps.own.ports.web.port = 3200; imports = [ ./host-base.nix ]; }' > "$work/box/host-new.nix"; mv "$work/box/host.nix" "$work/box/host-base.nix"; mv "$work/box/host-new.nix" "$work/box/host.nix"
 is "$(value erf.apps.own | jq -c '[.ports.web.port, .ports.web.path, .uid]')" '[3200,"/",50001]' "another port in host.nix changes nothing else"
+
+box 'hostNetwork.reason = "To find the TV."' '{}'; cp "$work/box/host.nix" "$work/box/host-base.nix"; echo '{ erf.apps.own.hostNetwork = null; imports = [ ./host-base.nix ]; }' > "$work/box/host.nix"
+is "$(value erf.apps.own.hostNetwork)" null "host.nix can turn off hostNetwork"
+
+# As 0.1.0 had it, from before manifestVersion: kept, as people have files like this one.
+box '' '{"own":{"enabled":true},"jackett":{"enabled":true}}'
+cat > "$work/box/apps/own/app.toml" <<'TOML'
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/app-1.schema.json
+format = 1
+uid = 35700
+name = "Own"
+description = "Movies and shows"
+port = 5700
+path = "/web"
+ports = [5701, 5353]
+devices = ["/dev/dri"]
+hostNetwork = true
+secrets = { KEY = "base64", TOKEN = "hex" }
+limits.memory = "50%"
+
+[login]
+registry = "docker.io"
+username = "x"
+secret = "own"
+
+[egress]
+internet.mode = "open"
+lan.mode = "all"
+apps = ["jackett"]
+
+[folders]
+media = { kind = "media", name = "Movies and shows" }
+TOML
+expect ok "a file of 0.1.0"
+is "$(nix eval --json "path:$work/box#nixosConfigurations.box.config.erf.apps.own" --apply 'app: with app; { inherit isBroken uid secrets; ports = builtins.mapAttrs (_: port: [ port.port port.protocol port.path ]) ports; asks = [ (hostNetwork != null) (builtins.attrNames devices) (builtins.attrNames egress.apps) egress.internet.mode egress.lan.mode ]; kept = [ limits.memory login.username folders.media.kind ]; }' 2> /dev/null)" \
+  '{"asks":[true,["/dev/dri"],["jackett"],"open","all"],"isBroken":false,"kept":["50%","x","media"],"ports":{"tcp-5353":[5353,"tcp",null],"tcp-5701":[5701,"tcp",null],"udp-5701":[5701,"udp",null],"web":[5700,"tcp","/web"]},"secrets":{"KEY":"${base64:32}","TOKEN":"${hex:32}"},"uid":35700}' "says the same as before"
+sed -i.bak 's/^ports = .*/ports = ["5701"]/' "$work/box/apps/own/app.toml"; off "is not of type" "a mistake in a file of 0.1.0"
 
 for link in http://example.org 'javascript:alert(1)' https://example.org@evil 'https://example.org/ x' https://localhost; do box "links.docs = \"$link\""; off "option \`links.docs' is not of type" "not a link: $link"; done
 box $'links.website = "https://example.org"\nlinks.source = "https://example.org/x?y=1"'
