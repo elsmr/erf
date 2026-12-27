@@ -1,0 +1,38 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "0.36.0-1"
+name = "Karakeep"
+description = "Web pages, notes and pictures that you want to keep"
+# Its user on the box; never changes.
+uid = 33400
+
+[ports.web]
+port = 3400
+
+[links]
+website = "https://karakeep.com"
+docs = "https://docs.karakeep.com"
+source = "https://github.com/karakeep-app/karakeep"
+releases = "https://github.com/karakeep-app/karakeep/releases"
+compose = "https://github.com/karakeep-app/karakeep/blob/main/docker/docker-compose.yml"
+
+[secrets]
+NEXTAUTH_SECRET = "${base64:36}"
+MEILI_MASTER_KEY = "${password:32}"
+
+[limits]
+memory = "3G"
+
+[folders.data]
+kind = "data"
+name = "Saved pages, notes and accounts"
+share = "risky"
+
+[folders.meilisearch]
+kind = "data"
+name = "Search index"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "The pages that you save can be anywhere."

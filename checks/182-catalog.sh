@@ -124,6 +124,26 @@ forgejo_has() {
   forgejo_git clone -q "$(jq -r .ssh_url /root/check-182-repo)" /root/check-182-clone && cmp /root/check-182-clone/plan /root/check-182-file &&
     json /ann/garden/raw/branch/main/plan | cmp - /root/check-182-file
 }
+
+karakeep_sign_in() {
+  # A name can be used once.
+  token=$(post /api/trpc/apiKeys.exchange "{\"json\":{\"keyName\":\"$(date +%s%N)\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}}" | jq -er .result.data.json.key)
+}
+karakeep_fill() {
+  rm -rf /root/check-182-*
+  post /api/auth/sign-up/email "{\"name\":\"ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -e ".user.role == \"admin\"" > /dev/null || { echo "the first does not manage it"; return 1; }
+  karakeep_sign_in
+  post /api/v1/bookmarks "{\"type\":\"link\",\"url\":\"https://nixos.org/\"}" | jq -er .id > /root/check-182-page
+  until_ 180 karakeep_saved || { json /api/v1/bookmarks/$(cat /root/check-182-page); return 1; }
+  json /api/assets/$(cat /root/check-182-picture) > /root/check-182-file
+}
+# With a picture of it, which takes its browser.
+karakeep_saved() { json /api/v1/bookmarks/$(cat /root/check-182-page) | jq -er ".content | select(.crawlStatus == \"success\") | .screenshotAssetId // empty" > /root/check-182-picture; }
+karakeep_has() {
+  karakeep_sign_in
+  json "/api/v1/bookmarks/search?q=reproducible" | jq -e ".bookmarks | length == 1" > /dev/null &&
+    json /api/assets/$(cat /root/check-182-picture) | cmp - /root/check-182-file
+}
 '
 box() { on_box bash -c "$lib$(cat)"; }
 

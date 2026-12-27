@@ -1,0 +1,53 @@
+# The maker's: https://github.com/karakeep-app/karakeep/blob/main/docker/docker-compose.yml
+# What is new: https://github.com/karakeep-app/karakeep/releases
+name: karakeep
+services:
+  web:
+    image: ghcr.io/karakeep-app/karakeep:0.36.0@sha256:b6edd18580d4db13093fcddc6cd1fafc9787524a265c4060352f34c91ca8c9d2
+    restart: unless-stopped
+    ports: ["3400:3000"]
+    volumes: ["./data:/data"]
+    environment:
+      DATA_DIR: /data
+      MEILI_ADDR: http://meilisearch:7700
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      BROWSER_WEB_URL: http://chrome:9222
+      NEXTAUTH_URL: ${APP_URL}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      DISABLE_NEW_RELEASE_CHECK: "true"
+    depends_on:
+      meilisearch: {condition: service_healthy}
+
+  chrome:
+    # Has versions of its own; this is the maker's `release` when Karakeep 0.36.0 was the newest.
+    image: ghcr.io/karakeep-app/karakeep-chrome:159.0.8154.112-r1@sha256:262d67285177e3cb00dd3746a5eb863330847f4826fb1888624396eeea6a78fc
+    restart: unless-stopped
+    init: true
+    command:
+      - --disable-gpu
+      - --disable-dev-shm-usage
+      - --hide-scrollbars
+      - --disable-blink-features=AutomationControlled
+      - --window-size=1440,900
+      # Ours: or Chrome calls on a dozen of Google's servers at every start.
+      - --disable-background-networking
+      - --disable-component-update
+      - --disable-extensions
+      - --disable-sync
+      - --disable-features=OptimizationHints
+      - about:blank
+
+  meilisearch:
+    # A newer one doesn't open this one's data:
+    # https://github.com/karakeep-app/karakeep/blob/main/docs/docs/06-administration/10-meilisearch-upgrade.md
+    image: docker.io/getmeili/meilisearch:v1.55.0@sha256:ff546679970126f8822e15d1b6a06bfbff1f2ce2e43f810cfb5258012f92de5c
+    restart: unless-stopped
+    volumes: ["./meilisearch:/meili_data"]
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      MEILI_NO_ANALYTICS: "true"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:7700/health"]
+      interval: 30s
+      start_period: 1m
+      start_interval: 1s
