@@ -6,7 +6,7 @@ Each script runs from the Mac against a test box and prints `PASS`. They overwri
 
 | `ERF_TARGET` | Box |
 |---|---|
-| `lima:<vm>` (default `lima:erf`) | Lima VM on the Mac, ARM |
+| `lima:<vm>` | Lima VM on the Mac, ARM |
 | `lab:<name>` | disposable x86 VM on lab |
 | `ssh:<user@host>` | any x86 test box with sudo; refused if its `/etc/nixos` is not from `checks/01` |
 

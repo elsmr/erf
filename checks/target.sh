@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Sourced by the checks: which box they run on, from ERF_TARGET. See README.md.
-target=${ERF_TARGET:-lima:erf}
+target=${ERF_TARGET:?set it to lab:<name>, see checks/README.md}
 target_name=${target#*:}
 repo=${repo:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 
