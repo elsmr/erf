@@ -101,6 +101,29 @@ freshrss_fill() {
   page "/i/?c=feed&a=add" -d "_csrf=$csrf" --data-urlencode url_rss=https://nixos.org/blog/announcements-rss.xml > /dev/null
 }
 freshrss_has() { freshrss_sign_in; page "/i/?a=normal&get=a&state=3" | grep "NixOS [0-9.]* released" > /dev/null; }
+
+forgejo_git() { GIT_SSH_COMMAND="ssh -i /root/check-182-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/check-182-known" git -c user.name=ann -c user.email=ann@example.com "$@"; }
+forgejo_register() { page /user/sign_up -d user_name=$1 -d email=$1@example.com --data-urlencode "password=correct horse" --data-urlencode "retype=correct horse"; }
+forgejo_sign_in() { scheme=Basic token=$(printf "%s:correct horse" $1 | base64); }
+forgejo_fill() {
+  rm -rf /root/check-182-*
+  forgejo_register ann > /dev/null; rm -f /root/check-182-cookies; forgejo_register bob > /dev/null
+  forgejo_sign_in bob; ! json /api/v1/user > /dev/null 2>&1 || { echo "lets in who comes second"; return 1; }
+  forgejo_sign_in ann; json /api/v1/user | jq -e .is_admin > /dev/null || { echo "the first does not manage it"; return 1; }
+  ssh-keygen -q -t ed25519 -N "" -f /root/check-182-key
+  post /api/v1/user/keys "{\"title\":\"laptop\",\"key\":\"$(cat /root/check-182-key.pub)\"}" > /dev/null
+  post /api/v1/user/repos "{\"name\":\"garden\"}" > /root/check-182-repo
+  [ "$(jq -r .clone_url /root/check-182-repo)" = "http://$(hostname).local:$port/ann/garden.git" ] || { echo "shows another address"; return 1; }
+  head -c 300000 /dev/urandom > /root/check-182-file
+  git init -q -b main /root/check-182-work; cp /root/check-182-file /root/check-182-work/plan
+  forgejo_git -C /root/check-182-work add plan; forgejo_git -C /root/check-182-work commit -qm plan
+  forgejo_git -C /root/check-182-work push -q "$(jq -r .ssh_url /root/check-182-repo)" main
+}
+forgejo_has() {
+  rm -rf /root/check-182-clone; forgejo_sign_in ann
+  forgejo_git clone -q "$(jq -r .ssh_url /root/check-182-repo)" /root/check-182-clone && cmp /root/check-182-clone/plan /root/check-182-file &&
+    json /ann/garden/raw/branch/main/plan | cmp - /root/check-182-file
+}
 '
 box() { on_box bash -c "$lib$(cat)"; }
 

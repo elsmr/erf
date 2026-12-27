@@ -1,0 +1,29 @@
+# The maker's: https://forgejo.org/docs/latest/admin/installation/docker/
+# What is new: https://codeberg.org/forgejo/forgejo/releases
+name: forgejo
+services:
+  server:
+    image: codeberg.org/forgejo/forgejo:17.0.5@sha256:cc87192575a363d76959d00d45a59d6412e965b48f06d43dca326fbbfaa0a8c5
+    restart: unless-stopped
+    ports: ["3300:3000", "2222:2222"]
+    volumes: ["./data:/data"]
+    environment:
+      # With a key it skips its installer, which asks about databases and paths. The first to register manages it.
+      SECRET_KEY: ${SECRET_KEY}
+      # Anyone at home can open the page, so who comes after that waits for a yes.
+      FORGEJO__service__REGISTER_MANUAL_CONFIRM: "true"
+      # The addresses that people copy. Empty: the name in ROOT_URL.
+      FORGEJO__server__ROOT_URL: ${APP_URL}/
+      FORGEJO__server__SSH_DOMAIN: ""
+      SSH_PORT: "2222"
+      # Instead of a page about what Forgejo is; it also has the link to register.
+      FORGEJO__server__LANDING_PAGE: login
+      # As its installer would.
+      FORGEJO__server__LFS_START_SERVER: "true"
+      FORGEJO__cron_0X2E_update_checker__ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:3000/api/healthz"]
+      interval: 30s
+      timeout: 10s
+      start_period: 2m
+      start_interval: 2s

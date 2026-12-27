@@ -1,0 +1,37 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "17.0.5-1"
+name = "Forgejo"
+description = "Your code and its history, as on GitHub"
+# Its user on the box; never changes.
+uid = 33300
+
+[ports.web]
+port = 3300
+
+[ports.ssh]
+port = 2222
+name = "Git over SSH"
+
+[links]
+website = "https://forgejo.org"
+docs = "https://forgejo.org/docs/latest/user/"
+source = "https://codeberg.org/forgejo/forgejo"
+releases = "https://codeberg.org/forgejo/forgejo/releases"
+compose = "https://forgejo.org/docs/latest/admin/installation/docker/"
+
+[secrets]
+SECRET_KEY = "${hex:32}"
+
+[limits]
+memory = "2G"
+
+[folders.data]
+kind = "data"
+name = "Code, accounts and settings"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["codeberg.org", "github.com", "githubusercontent.com", "gitlab.com"]
+reason = "To copy projects from there."
