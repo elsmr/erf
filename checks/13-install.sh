@@ -448,6 +448,8 @@ sign_in "$out" || fail "the code from the handover does not work"
 ok "handover, with a power cut halfway"
 
 # Last, as what runs from here on is not this worktree.
+# That erf may not know how a password is written here.
+edit '$_ = "" if /secrets.CHECK/'
 version=${VERSION:-master} old_lock=$(git -C "$ERF_FLEET" rev-parse HEAD)
 before=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
 erf deploy $at --version "$version"
