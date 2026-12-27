@@ -16,6 +16,8 @@ git config --global core.excludesFile "$HOME/ignore"; echo '*.local' > "$HOME/ig
 
 cat > "$work/bin/ssh" <<'SH'
 #!/bin/bash
+asked "$*"
+[ ! -e "$HOME/another-box" ] || { cat "$HOME/another-box" >&2; exit 255; }
 script=${*: -1}
 script=${script//\/etc\/nixos/$BOX/etc/nixos}
 exec bash -c "${script//\/var\/lib\/erf/$BOX/var/lib/erf}"
@@ -24,10 +26,16 @@ printf '#!/bin/bash\nexec "$@"\n' > "$work/bin/sudo"
 printf '#!/bin/bash\nexit 1\n' > "$work/bin/gh"
 cat > "$work/bin/nix" <<'SH'
 #!/bin/bash
+[[ $* != *ssh-ng* ]] || asked "$NIX_SSHOPTS $*"
 case "$1 $2 ${4:-}" in
   build*) [ ! -e "$HOME/build-fails" ] && ln -sfn "$PWD" "$3" ;;
   "flake lock --override-input") printf '{"nodes":{"erf":{"locked":{"url":"%s"}},"root":{}}}\n' "$6" > "${3#path:}/flake.lock" ;;
 esac
+SH
+# Whom, and by which key.
+cat > "$work/bin/asked" <<'SH'
+#!/bin/bash
+tr '\n' ' ' <<< "$1" | grep -oE 'HostKeyAlias=[^ ]+|admin@[^ :/]+' | paste -sd' ' - >> "$HOME/asked"
 SH
 chmod +x "$work/bin/"*
 sed -e "s|PATH: \`/usr/bin:|PATH: \`$work/bin:/usr/bin:|" \
@@ -45,7 +53,7 @@ lock() { printf '{"nodes":{"erf":{"locked":{%s,"rev":"%s"}},"root":{}}}\n' "${2:
 released() { printf '{"nodes":{"erf":{"locked":{"lastModified":1,"narHash":"sha256-x","type":"tarball","url":"%s"%s}%s},"root":{}}}\n' "$1" "${2:-}" "${3:-}"; }
 # Makes a box and a fleet that are in step.
 fresh() {
-  rm -rf "$work/box" "$work/fleet" "$HOME/ran" "$HOME/build-fails" "$work/bin/git"
+  rm -rf "$work/box" "$work/fleet" "$HOME/ran" "$HOME/build-fails" "$HOME/another-box" "$HOME/asked" "$work/bin/git"
   export BOX=$work/box ERF_FLEET=$work/fleet
   mkdir -p "$BOX/etc/nixos" "$BOX/var/lib/erf" "$ERF_FLEET/boxes"
   git init -q "$BOX/etc/nixos"
@@ -313,6 +321,54 @@ t_a_git_that_is_too_old_stops_first() {
   done
   in_fleet add -A; in_fleet commit -qm mine
   for version in 2.45.0 "2.50.1 (Apple Git-155)" 2.100.0 3.0.0; do is "$version"; erf pull || no "refuses $version"; done
+}
+# By the name it has at home, but known by the key of its directory: another home can have a box with that name.
+at_home() { bun "$cli" "$@" < /dev/null > "$work/out" 2>&1; }
+only_asked() { [ "$(sort -u "$HOME/asked")" = "HostKeyAlias=b.local admin@$1" ] || no "asked another one than $1: $(cat "$HOME/asked")"; }
+t_new_with_another_name_at_home() {
+  touch "$ERF_KEY.pub"
+  at_home new arjan --name home-13 || no "new failed"
+  grep -q 'hostName = "home-13"' "$ERF_FLEET/boxes/arjan/host.nix" || no "it has another name at home"
+  at_home new cabin && grep -q 'hostName = "cabin"' "$ERF_FLEET/boxes/cabin/host.nix" || no "without --name it is not the box's"
+  at_home new other --name home-13 || no "two homes can't both have a home-13"
+  for name in erf-installer 'x"y' ''; do ! at_home new wrong --name "$name" && [ ! -e "$ERF_FLEET/boxes/wrong" ] || no "takes the name '$name'"; done
+  ! at_home pull b --name x && grep -q '^erf new <box>' "$work/out" || no "pull ignores --name"
+}
+t_found_by_its_name_at_home() {
+  echo '  networking.hostName = "home-13";' >> "$BOX/etc/nixos/host.nix"; box_commit; erf pull || no "pull failed"
+  rm "$HOME/asked"; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"
+  at_home deploy b || no "deploy failed"
+  grep -q fleet "$BOX/etc/nixos/host.nix" || no "the change is not on the box"
+  only_asked home-13.local
+}
+t_found_by_its_directory_otherwise() {
+  at_home pull b || no "pull failed"
+  printf '  networking = { hostName = "b"; };\n  containers.x.config = {\n    networking.hostName = "container";\n  };\n' >> "$BOX/etc/nixos/host.nix"; box_commit
+  at_home pull b && at_home pull b || no "pull failed"
+  only_asked b.local
+  printf '  networking.hostName = "%s";\n' one other >> "$dir/host.nix"; in_fleet commit -qam "which is it"
+  ! at_home pull b && grep -q "more than one networking.hostName" "$work/out" || no "guesses"
+  erf pull || no "--target does not help"
+}
+t_another_box_with_that_name_is_refused() {
+  echo '  networking.hostName = "home-13";' >> "$BOX/etc/nixos/host.nix"; box_commit; erf pull || no "pull failed"
+  echo "wifi password" > "$HOME/secrets/wifi-x"
+  local before; before=$(in_fleet rev-parse HEAD)
+  refuses() {
+    for command in "check b" "pull b" "deploy b" "claim b" "wifi b x" "handover b" "backup status b" "backup now b" "backup code b" \
+      "backup restore b --app x" "backup restore b --config"; do
+      rm -f "$HOME/asked"
+      ! at_home $command || no "$command goes on"
+      grep -q "$1" "$work/out" || no "$command does not say why"
+      only_asked home-13.local
+      [ "$(wc -l < "$HOME/asked")" -eq 1 ] || no "$command tries again: $(cat "$HOME/asked")"
+    done
+  }
+  echo "Host key verification failed." > "$HOME/another-box"; refuses "home-13.local is not b"
+  printf 'No ED25519 host key is known for b.local and you have requested strict checking.\nHost key verification failed.\n' > "$HOME/another-box"
+  refuses "has no key for b"
+  [ "$(in_fleet rev-parse HEAD)" = "$before" ] || no "changed the fleet"
+  rm "$HOME/secrets/wifi-x"
 }
 t_secrets_are_refused() {
   echo "a secret of this computer" > "$HOME/secrets/token"; cp "$HOME/secrets/token" "$BOX/etc/nixos/oops"; box_commit

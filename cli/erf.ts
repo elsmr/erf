@@ -9,7 +9,8 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-const USAGE = `erf new <box> [--apps a,b]              add a box to the fleet
+const USAGE = `erf new <box> [--apps a,b]              add a box to the fleet; --name <name> gives it another name in its own
+                                        home than here. More than one box can be called "home" there
 erf iso [--system aarch64-linux]        build the installer for a USB stick
 erf install <box> --target <host>       ERASE the machine running the installer and install the box on it; with
                                         --wifi <name> the box works without a cable afterwards; --version as for deploy
@@ -29,9 +30,10 @@ erf handover <box>                      ERASE everything people left on it, to g
                                         apps stored, backup places, passwords, Wi-Fi networks, history. They start with a
                                         code that works for 30 days. Interrupted? Run it again
 
-A box is found as <box>.internal where the network knows that name, else as <box>.local. check, pull, deploy, claim,
-backup, wifi and handover take --target too, for when neither works. A target is <host[:port]>. Wi-Fi passwords are asked
-for, or read from ~/.config/erf/secrets/wifi-<name>.
+A box is found as <name>.internal where the network knows that name, else as <name>.local. <name> is <box>, unless erf new
+got --name. When another box with that name answers, erf sees that by its key, and leaves it alone. check, pull, deploy,
+claim, backup, wifi and handover take --target too, for when neither works. A target is <host[:port]>. Wi-Fi passwords are
+asked for, or read from ~/.config/erf/secrets/wifi-<network>.
 
 With a key in ~/.config/erf/secrets/<box>-help-key, erf install prepares the box so that its people can let you in from
 outside: an Admin does that in the dashboard, under Settings, Ask for help. The key is from your Tailscale account: it works once,
@@ -66,6 +68,7 @@ type Block = {
   children?: Block[];
 };
 type Plan = {
+  hostName: string;
   disks: { device: string; destroy: boolean }[];
   secrets: Record<string, { enable: boolean; secret: string | null }>;
 };
@@ -146,6 +149,7 @@ const sshOptions = ({ port }: Target, hostKey: string[]) => [
   ...["IdentitiesOnly=yes", "IdentityAgent=none", "ConnectTimeout=10", "LogLevel=ERROR", "ServerAliveInterval=15"].flatMap((o) => ["-o", o]),
   ...hostKey.flatMap((o) => ["-o", o]),
 ];
+// Known by its directory: more than one can have the same name at home.
 const boxOptions = (box: string, target: Target) =>
   sshOptions(target, [`UserKnownHostsFile=${KNOWN_HOSTS}`, "StrictHostKeyChecking=yes", `HostKeyAlias=${box}.local`]);
 
@@ -217,6 +221,29 @@ const dirOf = (box: string) => {
   return fs.existsSync(join(dir, "host.nix")) ? dir : stop(`there is no box ${box} in ${FLEET}`);
 };
 
+/**
+ * dirOf, and stops when another box answers. Asked first, as some commands hide what ssh says, and it makes this look like
+ * an attack. A box that does not answer at all is for the command itself.
+ */
+function reach(box: string, target: Target) {
+  const dir = dirOf(box);
+  const { stderr } = spawnSync("ssh", [...boxOptions(box, target), `admin@${target.host}`, "true"], { env: ENV, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+  if (!/host key verification failed/i.test(stderr ?? "")) return dir;
+  if (/host key is known for/i.test(stderr)) stop(`${KNOWN_HOSTS} has no key for ${box}, so it is not sure that ${target.host} is that box. Nothing was done to it`);
+  return stop(`${target.host} is not ${box}: it has another key than ${box} in ${KNOWN_HOSTS}. Nothing was done to it.
+It may be another box with the same name. If you know the address of ${box}, use --target`);
+}
+
+/** What the box is called in its own home, where it is <name>.local. In the fleet it is always its directory. */
+function homeOf(box: string) {
+  const file = join(FLEET, "boxes", box, "host.nix");
+  const host = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  // Further to the right it would be a container's.
+  const names = [...new Set([...host.matchAll(/^ {0,2}networking\.hostName\s*=\s*"([a-z0-9-]+)"\s*;/gm)].map(([, name]) => name!))];
+  if (names.length === 0 || names.includes(box)) return box;
+  return names.length === 1 ? names[0]! : stop(`${file} has more than one networking.hostName, so it is not sure what ${box} is called at home; use --target`);
+}
+
 function commitFleet(message: string, ...paths: string[]) {
   git(FLEET, "config", "core.hooksPath", "hooks");
   git(FLEET, "add", "--", ...paths);
@@ -242,12 +269,12 @@ function replaceOnce(text: string, from: string, to: string) {
 }
 
 function checkName(box: string) {
-  // What a host name can be; it ends up in <box>.local.
+  // What a host name can be; it ends up in <name>.local.
   if (!/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(box)) stop("a box's name has only a-z, 0-9 and -, and starts with a letter");
   if (box === "erf-installer") stop("that is the installer's name");
 }
 
-function create(box: string, apps: string[]) {
+function create(box: string, home: string, apps: string[]) {
   const unknown = apps.filter((app) => !/^[a-z0-9]+$/.test(app) || !fs.existsSync(join(ERF, "apps", app)));
   if (unknown.length > 0) stop(`not in the catalog: ${unknown.join(", ")}`);
   const dir = join(FLEET, "boxes", box);
@@ -261,7 +288,7 @@ function create(box: string, apps: string[]) {
   const template = (file: string) => fs.readFileSync(join(ERF, "templates/box", file), "utf8");
   const key = fs.readFileSync(`${KEY}.pub`, "utf8").trim();
   const host = replaceOnce(
-    replaceOnce(template("host.nix"), 'hostName = "erf"', `hostName = "${box}"`),
+    replaceOnce(template("host.nix"), 'hostName = "erf"', `hostName = "${home}"`),
     "authorizedKeys = [ ]",
     `authorizedKeys = [ "${key}" ]`,
   );
@@ -304,6 +331,7 @@ function describe(disk: Block) {
 const planOf = (dir: string): Plan & { system: string } =>
   JSON.parse(
     nix(["eval", "--json", `path:${dir}#nixosConfigurations.box.config`, "--apply", `config: {
+      inherit (config.networking) hostName;
       disks = map (disk: { inherit (disk) device destroy; }) (builtins.attrValues config.disko.devices.disk);
       secrets = builtins.mapAttrs (_: app: { inherit (app) enable; secret = app.login.secret or null; }) config.erf.apps
         // builtins.listToAttrs (map (name: {
@@ -316,12 +344,14 @@ const planOf = (dir: string): Plan & { system: string } =>
   );
 
 /** Sign-ins for the backups, and the tokens of every app that needs one: the box's people can install it later, without this computer. */
-const tokensFor = ({ secrets }: Plan) =>
+const tokensFor = (box: string, { hostName, secrets }: Plan) =>
   Object.entries(secrets).flatMap(([app, { enable, secret }]) => {
     if (!secret) return [];
     // A box can change its own host.nix, and here are those of all boxes. A Mac finds a file in any case.
     if (/-(recovery-code|help-key)$/i.test(secret)) stop(`${app} asks for ${secret}, which is no sign-in`);
-    const file = join(SECRETS, secret);
+    // The box names its backups' sign-ins after itself, and here another box can have that name.
+    const own = `${hostName}-backup-`;
+    const file = join(SECRETS, secret.startsWith(own) ? `${box}-backup-${secret.slice(own.length)}` : secret);
     if (fs.existsSync(file)) return [{ name: secret, value: fs.readFileSync(file) }];
     if (enable) stop(`${app} needs a token in ${file}`);
     console.log(`note: no token in ${file}, so ${app} cannot be installed on this box`);
@@ -338,6 +368,7 @@ async function install(box: string, target: Target, wifiName: string | undefined
 }
 
 async function installFrom(work: string, box: string, dir: string, target: Target, firstWifi: string | null, version: string | undefined) {
+  const home = homeOf(box);
   // The installer has a new key on every boot: whatever answers first is what we stay with, and its screen shows the same.
   const installerKey = join(work, "known_hosts");
   const options = sshOptions(target, [`UserKnownHostsFile=${installerKey}`, "StrictHostKeyChecking=accept-new"]);
@@ -363,7 +394,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
     }
     console.log(`${target.host} is installing ${box} already (key ${fingerprint}); watching that`);
     if (firstWifi) console.log("note: it goes on with the Wi-Fi it was started with, not the one from now; erf wifi can add that one later");
-    collectKeys(box, onInstaller, confirmed !== null);
+    collectKeys(box, home, onInstaller, confirmed !== null);
     return watchInstall(box, dir, target, options);
   }
   // A copy: what is shown below is what gets installed, whatever happens to the fleet meanwhile. And nothing from the
@@ -405,13 +436,14 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   };
 
   const first = planOf(source);
+  if (first.hostName !== home) stop(`the box would be called ${first.hostName} at home, but erf reads ${home} in host.nix; write it there as networking.hostName = "${first.hostName}";`);
   const undecided = first.disks.some(({ device }) => device === NO_DISK);
   if (undecided) {
     const host = join(source, "host.nix");
     fs.writeFileSync(host, replaceOnce(fs.readFileSync(host, "utf8"), NO_DISK, chooseDisk()));
   }
   const plan = undecided ? planOf(source) : first;
-  const tokens = tokensFor(plan);
+  const tokens = tokensFor(box, plan);
   const helpKey = join(SECRETS, `${box}-help-key`);
   const canHelp = fs.existsSync(helpKey);
   if (!canHelp) console.log(`note: no key in ${helpKey}, so ${box}'s people can't let you in from outside`);
@@ -456,9 +488,9 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   onInstaller(`echo ${inputs.erf.path} > /run/erf-install/platform; cat > /run/erf-install/install.sh`, fs.readFileSync(join(ERF, "cli/install.sh")));
   // Its keys first: known here before the install starts, they cannot get lost when this computer goes away.
   onInstaller(`cd /run/erf-install && bash install.sh keys ${box}`);
-  collectKeys(box, onInstaller, false);
+  collectKeys(box, home, onInstaller, false);
   onInstaller(`systemd-run --quiet --collect --unit=erf-install --setenv=PATH=/run/current-system/sw/bin --setenv=HOME=/root \
-    --property=OOMScoreAdjust=-500 bash /run/erf-install/install.sh install ${box}`);
+    --property=OOMScoreAdjust=-500 bash /run/erf-install/install.sh install ${box} ${home}`);
   console.log("The machine now installs itself, which takes 10 to 20 minutes. Its screen shows how far it is.");
   await watchInstall(box, dir, target, options);
 }
@@ -474,19 +506,19 @@ function saveKey(names: string, key: string | null) {
 }
 
 /** `again`: they were collected before, so they have to be the same. */
-function collectKeys(box: string, onInstaller: (script: string) => string, again: boolean) {
+function collectKeys(box: string, home: string, onInstaller: (script: string) => string, again: boolean) {
   const [publicKey = "", setupCode = ""] = onInstaller("cat /run/erf-install/host-key.pub /run/erf-install/setup-code").split("\n");
   const key = publicKey.split(" ").slice(0, 2).join(" ");
   if (!/^ssh-ed25519 [A-Za-z0-9+/=]+$/.test(key) || !/^[0-9A-Z]{5}-[0-9A-Z]{5}$/.test(setupCode)) stop("the machine did not give the keys of the box");
   const before = keyOf(`${box}.local`);
   if (again && before && before !== key) stop(`the machine gives another key for ${box} than when the install started; do not use it`);
   saveKey(`${box}.local,${box}.internal`, key);
-  console.log(`\n${stickerOf(box, setupCode)}\n`);
+  console.log(`\n${stickerOf(home, setupCode)}\n`);
 }
 
-const stickerOf = (box: string, setupCode: string) => `For a sticker on the box:
-  ${box}.local
-  No network? After 3 minutes it opens its own Wi-Fi: connect a phone to ${`${box}-setup`.slice(-32)}, password ${setupCode}`;
+const stickerOf = (home: string, setupCode: string) => `For a sticker on the box:
+  ${home}.local
+  No network? After 3 minutes it opens its own Wi-Fi: connect a phone to ${`${home}-setup`.slice(-32)}, password ${setupCode}`;
 
 /** Also for an install that was started before. Ctrl-C ends the watching, not the install. */
 async function watchInstall(box: string, dir: string, target: Target, options: string[]) {
@@ -629,6 +661,7 @@ function pull(box: string, target: Target, message = "from the box") {
   const dir = dirOf(box);
   const path = `boxes/${box}`;
   if (git(FLEET, "status", "--porcelain", "--", dir)) stop(`commit your changes to ${path} in the fleet repo first`);
+  reach(box, target);
   must("git", ["-C", FLEET, "-c", "fetch.fsckObjects=true", "fetch", "-q", "--no-tags", "--upload-pack=sudo git-upload-pack", `admin@${target.host}:/etc/nixos`, `+HEAD:refs/erf/${box}`], {
     env: { ...ENV, GIT_SSH_COMMAND: ["ssh", ...boxOptions(box, target)].map(quote).join(" "), GIT_SSH_VARIANT: "ssh" },
   });
@@ -878,7 +911,7 @@ const FORGET_WIFI = `trap 'systemctl reboot' EXIT
 
 async function handover(box: string, target: Target, direct: boolean) {
   needGit();
-  const dir = dirOf(box);
+  const dir = reach(box, target);
   const look = onBox(box, target, `! systemctl is-active -q handover || { echo "it is still erasing, and restarts after that" >&2; exit 1; }
     cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *) 2>/dev/null | tr '\\t' ' ' || true`);
   if (!look.ok) stop(`cannot start on ${box} now; run this again in a few minutes`);
@@ -918,17 +951,17 @@ dashboard (erf claim ${box}), then run it again. That erases everything once mor
   }
 
   const code = onBox(box, target, "erf claim-code 720");
-  const more = onBox(box, target, `cat /var/lib/erf/setup-code
+  const more = onBox(box, target, `hostname; cat /var/lib/erf/setup-code
     curl -s -m 20 --unix-socket /run/erf-wifi/socket http://box/info | grep -q '"cable":false' && echo wifi || echo cable
     find /var/lib/erf/secrets -maxdepth 1 -type f`);
   if (!code.ok || !more.ok) stop("could not make a code; run it again");
-  const [setupCode, network, ...signIns] = more.out.split("\n");
+  const [home, setupCode, network, ...signIns] = more.out.split("\n");
   console.log(plain(`
 For whoever gets the box:
 
 ${code.out}
 
-${stickerOf(box, setupCode!)}
+${stickerOf(home!, setupCode!)}
   (the password on an older sticker does not work any more)
 
 They still have to choose where its backups go: until then there are none. And without a cable, its Wi-Fi.
@@ -953,7 +986,7 @@ With special tools, some of what was erased may still be read from the disk. If 
 }
 
 function claim(box: string, target: Target) {
-  dirOf(box);
+  reach(box, target);
   const { ok, out } = onBox(box, target, "erf claim-code");
   if (!ok) stop(`could not get a code from ${box}`);
   console.log(out);
@@ -1023,7 +1056,7 @@ async function restoreConfig(box: string, target: Target, direct: boolean, { fro
 }
 
 async function backup(action: string, box: string, target: Target, direct: boolean, options: Which & { app?: string; config?: boolean; list?: boolean; replace?: boolean }) {
-  dirOf(box);
+  reach(box, target);
   // They end up in a command for the box.
   if ([options.app, options.from, options.backup].some((value) => value !== undefined && !LETTERS.test(value))) stop(USAGE);
   const show = (script: string) => onBox(box, target, script, { stdio: "inherit" }).ok;
@@ -1052,28 +1085,29 @@ const addressOf = (name: string) =>
   );
 
 /** The box's name becomes the address people type and bookmark, so it has to be the only one. */
-async function claimName(box: string, installing: boolean) {
-  console.log(`${box} will be the box's address in the home: http://${box}.local`);
-  const local = await addressOf(`${box}.local`);
+async function claimName(home: string, installing: boolean) {
+  console.log(`${home} will be the box's address in the home: http://${home}.local`);
+  const local = await addressOf(`${home}.local`);
   if (local) {
-    const taken = `something on this network is already called ${box}.local (${local})`;
+    const taken = `something on this network is already called ${home}.local (${local})`;
     if (installing) stop(`${taken}; switch it off, or give one of them another name`);
     console.log(`note: ${taken}. Two in one home do not work; choose another name if this box goes on the same network`);
   }
-  const internal = await addressOf(`${box}.internal`);
+  const internal = await addressOf(`${home}.internal`);
   if (!internal) return;
   // Routers keep the names of devices that are gone, such as this box before it was installed again.
-  console.log(`note: this network's router has a ${box}.internal (${internal}). If that is another device, choose another name`);
+  console.log(`note: this network's router has a ${home}.internal (${internal}). If that is another device, choose another name`);
 }
 
-const nameOf = (box: string) =>
-  addressOf(`${box}.internal`).then((address) => (address ? `${box}.internal` : `${box}.local`));
+const nameOf = (home: string) =>
+  addressOf(`${home}.internal`).then((address) => (address ? `${home}.internal` : `${home}.local`));
 
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       apps: { type: "string" },
+      name: { type: "string" },
       target: { type: "string" },
       version: { type: "string" },
       wifi: { type: "string" },
@@ -1090,27 +1124,30 @@ async function main() {
   const [command, box = "", ...rest] = action === undefined ? positionals : ["backup", ...positionals.slice(2)];
   if (rest.length !== (command === "wifi" ? 1 : 0) || (command !== "iso" && !box)) stop(USAGE);
   if (values.version !== undefined && command !== "deploy" && command !== "install") stop(USAGE);
+  if (values.name !== undefined && command !== "new") stop(USAGE);
   if (command === "new") {
+    const home = values.name ?? box;
     checkName(box);
-    await claimName(box, false);
-    return create(box, values.apps?.split(",").filter(Boolean) ?? []);
+    checkName(home);
+    await claimName(home, false);
+    return create(box, home, values.apps?.split(",").filter(Boolean) ?? []);
   }
   if (command === "iso") return iso(values.system ?? "x86_64-linux");
-  const target = parseTarget(values.target ?? (await nameOf(box)));
+  const target = parseTarget(values.target ?? (await nameOf(homeOf(box))));
   const direct = values.target === undefined;
   switch (command) {
     case "install":
       if (!values.target) stop("which machine? --target erf-installer.local, or its address");
       dirOf(box);
-      await claimName(box, true);
+      await claimName(homeOf(box), true);
       return install(box, target, values.wifi, values.version);
     case "check":
-      dirOf(box);
+      reach(box, target);
       return check(box, target, direct, 60);
     case "pull":
       return pull(box, target);
     case "wifi":
-      dirOf(box);
+      reach(box, target);
       return wifi(box, target, rest[0]!);
     case "deploy":
       return deploy(box, target, direct, values.version);

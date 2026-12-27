@@ -6,13 +6,18 @@ first, then puts yours on the box; when both changed the same lines, it stops an
 `flake.lock` are always the box's: change apps on its dashboard, and give it another erf with
 `erf deploy <box> --version <version>`.
 
+A box can have another name at home than here: `erf new arjan --name home` makes `boxes/arjan`, for a box that is `home.local`
+there. Here, in `known_hosts` and in `~/.config/erf/secrets` it is `arjan`, so other homes can have a `home` as well.
+
 `known_hosts` holds the boxes' public host keys: push after an install, or losing this computer means losing them.
 
 No secrets in here; `hooks/pre-commit` refuses the obvious ones. After cloning, turn it on with
 `git config core.hooksPath hooks`. Secrets live in `~/.config/erf/secrets/<name>`. To replace one on a box:
 
-    ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=known_hosts admin@<box>.local \
+    ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=known_hosts -o HostKeyAlias=<box>.local admin@<name at home>.local \
       'sudo sh -c "umask 077; cat > /var/lib/erf/secrets/<name>"' < ~/.config/erf/secrets/<name>
+
+On the box, the names of its backups' secrets begin with its name at home: `home-backup-offsite` there is `arjan-backup-offsite` here.
 
 In `host.nix`, `erf.admin`, `erf.apps.<id>`, `erf.backup`, `erf.disk` and `erf.extraNames` keep working in later versions, or say
 what to change. Everything else of NixOS can go in there too, at your own risk.

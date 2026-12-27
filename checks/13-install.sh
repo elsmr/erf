@@ -67,7 +67,7 @@ add() { edit "s|^  system.stateVersion|  $1\n\$&|"; }
 
 # The platform comes from a private repo that the box cannot read: only what the install copied can satisfy this lock file,
 # which names a commit that does not exist. A new one every time: Nix remembers what it saw in a commit.
-erf new --apps jackett
+erf new --apps jackett --name home-13
 if [ -n "$with_skoop" ]; then
   mkdir "$box/apps"; cp -R "$skoop" "$box/apps/"
   jq '.apps.skoop = { enabled: true }' "$box/state.json" > "$work/state.json"; mv "$work/state.json" "$box/state.json"
@@ -118,6 +118,14 @@ cp "$work/host.nix" "$box/host.nix"
 edit 's|erf.disk.device = .*|erf.disk.device = "/dev/disk/by-id/nvme-gone";|'
 ! echo testbox | erf install $at > "$out" 2>&1 || fail "installed on a disk that is not there"
 grep -q "nvme-gone from the configuration is not a disk in this machine" "$out" || fail "wrong refusal: $(cat "$out")"
+cp "$work/host.nix" "$box/host.nix"
+# Another box that is called home-13 has its sign-in there under its own name.
+add 'erf.backup.places.offsite.repository = "sftp://x@example.org/x";'
+mkdir "$work/sign-ins"; echo x > "$work/sign-ins/home-13-backup-offsite"
+! echo testbox | ERF_SECRETS=$work/sign-ins erf install $at > "$out" 2>&1 && grep -q "needs a token in .*/testbox-backup-offsite" "$out" || fail "takes another box's sign-in: $(cat "$out")"
+cp "$work/host.nix" "$box/host.nix"
+edit 's|networking.hostName = .*|networking = { hostName = "home-13"; };|'
+! echo testbox | erf install $at > "$out" 2>&1 && grep -q "would be called home-13 at home" "$out" || fail "installs a box that it can't find afterwards: $(cat "$out")"
 cp "$work/host.nix" "$box/host.nix"
 [ "$(lab du -k "$on_lab/disk.qcow2" | cut -f1)" -lt 10000 ] || fail "wrote to the disk before confirmation"
 # Ctrl-C at the question, from a terminal.
@@ -186,7 +194,7 @@ cp "$work/known_hosts" "$ERF_FLEET/known_hosts"
 erf install $at < /dev/null > "$work/again.log" 2>&1 || { touch "$work/done"; grep -m 3 -A 12 "^error" "$work/again.log" || true; tail -n 5 "$work/again.log"; fail "the install failed"; }
 ! grep -q installing "$ERF_FLEET/known_hosts" || fail "the installer's key is still in the fleet repo"
 grep -q "is installing testbox already" "$work/again.log" || fail "started over instead of looking at what was going on"
-grep -q "connect a phone to testbox-setup, password [0-9A-Z]*-[0-9A-Z]*$" "$work/again.log" || fail "no text for a sticker"
+grep -q "connect a phone to home-13-setup, password [0-9A-Z]*-[0-9A-Z]*$" "$work/again.log" || fail "no text for a sticker"
 touch "$work/done"
 [ ! -e "$work/leaked" ] || fail "secrets were copied to a temporary directory"
 [ "$(leftovers)" = "$before" ] || fail "temporary files left behind"
@@ -201,7 +209,7 @@ healthy 20
 [ "$(root cat /var/lib/erf/first-wifi.json | jq -r .name)" = "Home 13" ] || fail "the box did not get the Wi-Fi network"
 [ "$(root stat -c %a /etc/wpa_supplicant)$(root stat -c %a /var/lib/erf/first-wifi.json)" = 700600 ] || fail "everyone on the box can read the Wi-Fi password"
 ! grep -rq "wifi password" "$ERF_FLEET" || fail "the Wi-Fi password ended up in the fleet repo"
-[ "$(root hostname)" = testbox ] || fail "wrong machine"
+[ "$(root hostname)" = home-13 ] || fail "wrong machine"
 root findmnt -no FSTYPE /data | grep -qx btrfs || fail "/data is not set up"
 [ "$(root stat -c %U:%a /var/lib/erf/secrets /etc/ssh/ssh_host_ed25519_key ${with_skoop:+/var/lib/erf/secrets/skoop} | paste -sd' ' -)" = "root:700 root:600${with_skoop:+ root:600}" ] || fail "secrets are readable"
 [ -z "$with_skoop" ] || root cat /var/lib/erf/secrets/skoop | cmp -s - "$token" || fail "the token did not arrive"
@@ -211,6 +219,14 @@ root findmnt -no FSTYPE /data | grep -qx btrfs || fail "/data is not set up"
 [ -z "$(git -C "$ERF_FLEET" status --short)" ] || fail "the install left the fleet repo dirty"
 ssh-keygen -F testbox.local -f "$ERF_FLEET/known_hosts" >/dev/null || fail "the host key is not known as testbox.local"
 ! erf install $at < /dev/null 2>/dev/null || fail "would reinstall a running box"
+# As if this were the box of another home, that has the same name there.
+commit=$(git -C "$ERF_FLEET" rev-parse HEAD)
+perl -pi -e "s|^testbox.local,.*|testbox.local,testbox.internal $other|" "$ERF_FLEET/known_hosts"
+for command in check pull deploy claim handover; do
+  ! echo testbox | erf $command $at > "$out" 2>&1 && grep -q "127.0.0.1 is not testbox" "$out" || fail "$command goes to another box: $(cat "$out")"
+done
+git -C "$ERF_FLEET" diff --quiet "$commit" -- boxes || fail "another box changed the fleet"
+git -C "$ERF_FLEET" reset -q --hard "$commit"
 ok "first boot, jackett${with_skoop:+ and skoop} up"
 
 # What a user's browser does, from outside the box.
@@ -349,7 +365,7 @@ on_box <<BOX
 set -e
 mark=$mark
 erf people add \$mark > /dev/null
-echo \$mark > /var/lib/erf/secrets/testbox-backup-\$mark
+echo \$mark > /var/lib/erf/secrets/home-13-backup-\$mark
 printf 'network={\n ssid="%s"\n psk="%s-password"\n}\n' \$mark \$mark | tee -a /etc/wpa_supplicant/imperative.conf > /etc/wpa_supplicant/imperative.conf.tmp
 echo \$mark > /var/lib/dhcpcd/wlan0-\$mark.lease
 for home in /root /home/admin; do echo "ssh \$mark" >> \$home/.bash_history; done
@@ -424,7 +440,7 @@ found=$(left)
 root cat /var/lib/erf/secrets/apps/jackett.env | grep -q ^CHECK= || fail "jackett has no new password"
 root test -e /data/apps/jackett/config/Jackett || fail "jackett did not start over"
 [ -z "$with_skoop" ] || root test -e /data/apps/skoop/config/config.toml || fail "skoop did not start over"
-grep -qF "password $(root cat /var/lib/erf/setup-code)" "$out" || fail "no text for a new sticker: $(cat "$out")"
+grep -q "^  home-13.local$" "$out" && grep -qF "home-13-setup, password $(root cat /var/lib/erf/setup-code)" "$out" || fail "no text for a new sticker: $(cat "$out")"
 [ -z "$with_skoop" ] || grep -q "secrets/skoop" "$out" || fail "does not say that skoop's sign-in stays: $(cat "$out")"
 in_step; settled; healthy 5
 ! app jackett .enabled 2>/dev/null || fail "someone from before the handover is still signed in"

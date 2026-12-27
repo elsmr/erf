@@ -19,6 +19,7 @@ if [ "$what" = keys ]; then
   exit
 fi
 
+home=$3
 source="git+file://$PWD/box#nixosConfigurations.box.config.system.build"
 steps=5
 step=0
@@ -78,7 +79,7 @@ fi
 sync
 cd /run/erf-install
 rm -rf tokens first-wifi.json help-key host-key
-say "Done. $name is installed." "" "1. This machine turns itself off within a minute." "2. Take the USB stick out." "3. Turn it on: it becomes $name.local"
+say "Done. $name is installed." "" "1. This machine turns itself off within a minute." "2. Take the USB stick out." "3. Turn it on: it becomes $home.local"
 echo "done" > outcome
 # Off, not a restart: with the stick still in, many machines would start the installer again. The minute is for `erf
 # install`, to see that it is done.
