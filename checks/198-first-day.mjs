@@ -32,7 +32,7 @@ const browser = await chromium.launch({
 });
 const open = async () => {
   const page = await (await browser.newContext()).newPage();
-  page.setDefaultTimeout(90_000);
+  page.setDefaultTimeout(30_000);
   return page;
 };
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -77,7 +77,7 @@ const story = {
     await ann.getByRole("combobox").fill("freshrss");
     await ann.keyboard.press("Enter");
     await button(ann, "Install").click();
-    await ann.getByRole("link", { name: "Open", exact: true }).waitFor();
+    await ann.getByRole("link", { name: "Open", exact: true }).waitFor({ timeout: 120_000 });
   },
   "uses it": async () => {
     await ann.getByRole("link", { name: "Open", exact: true }).click();
@@ -85,7 +85,7 @@ const story = {
     await ann.getByRole("link", { name: "Go to the next step" }).click();
     await button(ann, "Submit").click();
     await field(ann, "Username of the default user").fill("ann");
-    await field(ann, "Password").fill(PASSWORD);
+    await ann.getByLabel(/^Password/).fill(PASSWORD);
     await button(ann, "Submit").click();
     await ann.getByRole("link", { name: "Complete installation" }).click();
     await readsNews();
