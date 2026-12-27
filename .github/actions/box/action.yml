@@ -4,9 +4,12 @@ description: Starts the test VM `ci` as checks/01 leaves one, from the cache if 
 runs:
   using: composite
   steps:
-    - name: Where the cache may write
+    - name: A place in memory for the image
       shell: bash
-      run: sudo install -d -o "$USER" /var/lib/erf-base
+      # The disk of the runner takes 20 seconds longer to unpack it, and to start from it.
+      run: |
+        sudo mkdir -p /var/lib/erf-base
+        sudo mount -t tmpfs -o "size=6G,uid=$(id -u)" tmpfs /var/lib/erf-base
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: cache
       with:
