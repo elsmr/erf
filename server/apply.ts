@@ -121,6 +121,27 @@ const NO_RULES = "the rules for what apps can reach do not load";
 const ATTEMPTS = 2;
 const KEEP_STATUS = 100;
 
+/**
+ * Nix unpacks a file before it compares the hash, and holds or caches all of it meanwhile. With the cache in memory, one
+ * limit is for both, and nothing stays behind. A version needs about 130 MB.
+ */
+const LIMITED = [
+  ..."--unit=erf-download --collect --wait --pipe --service-type=exec -E HOME -E PATH".split(" "),
+  "--property=BindsTo=erf-apply.service",
+  "--property=MemoryMax=512M",
+  "--property=MemorySwapMax=0",
+  "--property=RuntimeMaxSec=10min",
+  // Not smaller than the memory: a full one looks like a full disk.
+  "--property=TemporaryFileSystem=/root/.cache:size=100%",
+];
+/** The first puts it in the store, or the build would download it without these limits. The second doesn't look there, and downloads it again. */
+const LOCK_SOURCE = 'nix flake prefetch "$0" && nix flake lock --override-input erf "$0" "$1"';
+const DOWNLOAD_FAILURES: [sign: RegExp, reason: (version: string) => string][] = [
+  [/hash mismatch/i, (version) => `version ${version} is not the one that was published`],
+  [/result: oom-kill/, (version) => `version ${version} is far larger than it should be`],
+  [/result: timeout/, (version) => `downloading version ${version} took too long`],
+];
+
 const now = () => Math.floor(Date.now() / 1000);
 const unique = <T>(values: T[]) => [...new Set(values)];
 const specOf = (app: string, conf = CONF) => conf.apps[app]!;
@@ -722,8 +743,8 @@ async function update(job: Job, wanted: Update) {
   git("checkout", "-q", "HEAD", "--", LOCK);
   if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
   if (!isCommitted(job, wanted)) {
-    const { ok, log } = await run("nix", "flake", "lock", "--override-input", "erf", source, REPO);
-    if (!ok) throw stepFailed(/hash mismatch/i.test(log) ? `version ${version} is not the one that was published` : `couldn't download version ${version}`, log);
+    const { ok, log } = await run("systemd-run", ...LIMITED, "/bin/sh", "-c", LOCK_SOURCE, source, REPO);
+    if (!ok) throw stepFailed(DOWNLOAD_FAILURES.find(([sign]) => sign.test(log))?.[1](version) ?? `couldn't download version ${version}`, log);
     if (git("status", "--porcelain", "--", LOCK) === "") return;
     git("commit", "-q", "-m", subjectOf(version), "--", LOCK);
   }

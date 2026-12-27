@@ -115,7 +115,8 @@ wants() { [[ " $sections " == *" $1 "* ]]; }
 cleanup() {
   box <<'EOF'
 [ -e /etc/nixos/state.json ] || exit 0
-systemctl stop check-github check-restore 2>/dev/null || true
+systemctl stop check-github check-restore check-endless 2>/dev/null || true
+rm -rf /run/systemd/system/erf-download.service.d
 settled
 jq 'del(.apps.checka, .apps.checkb, .backup.places.checkmenu, .backup.places.checkwaiting)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git commit -qam "box: drop check apps" || true
@@ -180,6 +181,18 @@ go two $(cat $made/one.hash); ended failed "version two is not the one that was 
 untouched "a file with another hash"
 mv $made/two.tar.gz $made/away; go two; ended failed "couldn't download version two"; mv $made/away $made/two.tar.gz
 untouched "a file that isn't there"
+mkdir /tmp/erf-huge; truncate -s 4G /tmp/erf-huge/zeros; tar -czf $made/huge.tar.gz -C /tmp erf-huge; rm -r /tmp/erf-huge
+used=$(df --output=used -m / | tail -n 1)
+go huge $(cat $made/one.hash); ended failed "version huge is far larger than it should be"
+[ $(($(df --output=used -m / | tail -n 1) - used)) -lt 100 ] || fail "the file is still on the disk"
+untouched "4 MB that unpack to 4 GB"
+# One byte a second. Without the limit of 10 minutes, which is too long for here.
+systemd-run -q --collect --unit=check-endless "$(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun" -e 'Bun.serve({ port: 5998, idleTimeout: 0, fetch: () => new Response(new ReadableStream({ async pull(to) { to.enqueue(new Uint8Array([31])); await Bun.sleep(1000); } })) })'
+limit=/run/systemd/system/erf-download.service.d; mkdir -p $limit; printf '[Service]\nRuntimeMaxSec=20\n' > $limit/check.conf
+until_true bash -c '</dev/tcp/localhost/5998' 2>/dev/null
+settled; ask_update endless http://localhost:5998/endless.tar.gz $(cat $made/one.hash); ended failed "downloading version endless took too long"
+systemctl stop check-endless; rm -r $limit
+untouched "a file that never ends"
 go two ""; ended rejected "this doesn't say which version to install"
 untouched "a version without a hash"
 touch /var/lib/erf/update; ended rejected "this doesn't say which version to install"
