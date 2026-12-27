@@ -68,7 +68,8 @@ reboot_box() {
   local before
   case $target in
     lima:*) limactl stop "$target_name" >/dev/null 2>&1; limactl start "$target_name" >/dev/null 2>&1 ;;
-    *) before=$(boot_id); on_box systemctl reboot >/dev/null 2>&1 || true; wait_for_box "$before" ;;
+    # A moment later: when it goes down before this session has closed, ssh waits two minutes for it.
+    *) before=$(boot_id); on_box systemd-run -q --on-active=1 --timer-property=AccuracySec=100ms systemctl reboot; wait_for_box "$before" ;;
   esac
 }
 
