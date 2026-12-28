@@ -14,6 +14,24 @@ services:
       # It would look for one on the box. People can still add theirs.
       ENABLE_OLLAMA_API: "false"
       ENABLE_VERSION_UPDATE_CHECK: "false"
+      OPENID_PROVIDER_URL: ${SIGN_IN_URL}/.well-known/openid-configuration
+      OPENID_REDIRECT_URI: ${APP_URL}/oauth/oidc/login/callback
+      OAUTH_CLIENT_ID: ${SIGN_IN_ID}
+      OAUTH_CLIENT_SECRET: ${SIGN_IN_SECRET}
+      OAUTH_PROVIDER_NAME: ${SIGN_IN_ID:+the box}
+      OAUTH_CODE_CHALLENGE_METHOD: ${SIGN_IN_ID:+S256}
+      OAUTH_SCOPES: ${SIGN_IN_ID:+openid profile email groups}
+      ENABLE_OAUTH_SIGNUP: ${SIGN_IN_ID:+true}
+      ENABLE_OAUTH_ROLE_MANAGEMENT: ${SIGN_IN_ID:+true}
+      OAUTH_ROLES_CLAIM: ${SIGN_IN_ID:+groups}
+      OAUTH_ALLOWED_ROLES: ${SIGN_IN_ID:+member,admin}
+      OAUTH_ADMIN_ROLES: ${SIGN_IN_ID:+admin}
+      ENABLE_OAUTH_BACKCHANNEL_LOGOUT: ${SIGN_IN_ID:+true}
+      OAUTH_AUTO_REDIRECT: ${SIGN_IN_ID:+true}
+      ENABLE_LOGIN_FORM: ${SIGN_IN_ID:+false}
+      # Whoever is first would be its admin, also a Member. Nobody gets this account.
+      WEBUI_ADMIN_EMAIL: ${SIGN_IN_ID:+nobody@people.invalid}
+      WEBUI_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:8080/health"]
       interval: 30s

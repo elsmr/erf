@@ -15,25 +15,27 @@ services:
         cd /app && /opt/mealie/bin/python -c '
         import os
         from mealie.core.config import get_app_settings
-        from mealie.core.security import hash_password
         settings = get_app_settings()
         # With the usual address its page would show the usual password.
         settings._DEFAULT_EMAIL = "admin@example.com"
         settings._DEFAULT_PASSWORD = os.environ["PASSWORD"]
-        from mealie.db.db_setup import session_context
         from mealie.db.init_db import main
-        from mealie.repos.repository_factory import AllRepositories
         main()
-        with session_context() as session:
-            users = AllRepositories(session, group_id=None, household_id=None).users
-            admin = users.get_one("admin", "username")
-            admin and users.update_password(admin.id, hash_password(os.environ["PASSWORD"]))
         ' || exit
         unset PASSWORD
         exec /app/run.sh
     environment:
       PASSWORD: ${PASSWORD}
       BASE_URL: ${APP_URL}
+      OIDC_AUTH_ENABLED: ${SIGN_IN_ID:+true}
+      OIDC_CONFIGURATION_URL: ${SIGN_IN_URL}/.well-known/openid-configuration
+      OIDC_CLIENT_ID: ${SIGN_IN_ID}
+      OIDC_CLIENT_SECRET: ${SIGN_IN_SECRET}
+      OIDC_PROVIDER_NAME: ${SIGN_IN_ID:+the box}
+      OIDC_ADMIN_GROUP: ${SIGN_IN_ID:+admin}
+      OIDC_USER_GROUP: ${SIGN_IN_ID:+member}
+      OIDC_AUTO_REDIRECT: ${SIGN_IN_ID:+true}
+      ALLOW_PASSWORD_LOGIN: ${SIGN_IN_ID:+false}
     healthcheck:
       test: ["CMD", "/app/healthcheck.sh"]
       interval: 30s

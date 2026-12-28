@@ -22,8 +22,13 @@ source = "https://github.com/open-webui/open-webui"
 releases = "https://github.com/open-webui/open-webui/releases"
 compose = "https://github.com/open-webui/open-webui/blob/main/docker-compose.yaml"
 
+[signIn]
+callbacks = ["/oauth/oidc/login/callback"]
+signOut = "/oauth/backchannel-logout"
+
 [secrets]
 SECRET_KEY = "${hex:32}"
+ADMIN_PASSWORD = "${password:32}"
 
 [limits]
 memory = "3G"

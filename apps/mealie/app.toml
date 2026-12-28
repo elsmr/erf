@@ -25,11 +25,11 @@ compose = "https://docs.mealie.io/documentation/getting-started/installation/sql
 [limits]
 memory = "1G"
 
-[inputs.PASSWORD]
-kind = "secret"
-name = "Password for Mealie"
-description = "You make it up here. Sign in to Mealie with the name admin and this password. To change it, do that here, not in Mealie."
-required = true
+[signIn]
+callbacks = ["/login"]
+
+[secrets]
+PASSWORD = "${password:20}"
 
 [folders.data]
 kind = "data"

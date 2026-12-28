@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One account for the box and its apps: Ann installs Immich and is in it as its admin, Bob as an ordinary user, and out of it
-# when she removes him. Immich's server reaches the box for that, and nothing else of it. Needs a box that checks/01 has been on.
+# when she removes him. With `openwebui` or `mealie` after it: the same of that app, shorter. Immich's server reaches the box for that, and nothing else of it. Needs a box that checks/01 has been on.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
 read -r -d '' home_lib <<'EOF' || true
-box=$(hostname).local port=2283 me=10.66.9.1
+box=$(hostname).local me=10.66.9.1
 # Another device at home: the box refuses to show itself its page for signing in.
 ip netns add check-home 2>/dev/null || true
 ip link add checkhome type veth peer name eth0 netns check-home 2>/dev/null || true
@@ -28,10 +28,45 @@ opens_immich() {
   [[ $back = "http://$box:$port/auth/login?"*code=* ]] || fail "the box doesn't send $1 back: $back"
   web $1 -H "Content-Type: application/json" -d "{\"url\":\"$back\"}" http://$box:$port/api/oauth/callback > /tmp/$1.json
 }
+# goes_by <person> <page that sends to the box>: prints with what code the box sends back
+goes_by() {
+  local start; start=$(web $1 -o /dev/null -w "%{redirect_url}" "http://$box:$port$2")
+  [[ $start = "http://$box/auth/oauth2/authorize?"* ]] || { echo "$app does not send $1 to the box: $start" >&2; return 1; }
+  web $1 -o /dev/null -w "%{redirect_url}" "$start"
+}
+# <app>_opens <person>: prints admin, user or nothing
+openwebui_opens() {
+  web $1 -o /dev/null "$(goes_by $1 /oauth/oidc/login)"
+  web $1 -H "Authorization: Bearer $(awk "\$6 == \"token\" { print \$7 }" /root/web-$1)" http://$box:$port/api/v1/auths/ | jq -r ".role // empty"
+}
+mealie_opens() {
+  local back token; back=$(goes_by $1 /api/auth/oauth)
+  token=$(web $1 "http://$box:$port/api/auth/oauth/callback?${back#*\?}" | jq -r ".access_token // empty")
+  web $1 -H "Authorization: Bearer $token" http://$box:$port/api/users/self | jq -r "if .id then (if .admin then \"admin\" else \"user\" end) else empty end"
+}
 is_in() { [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/api/users/me)" = 200 ]; }
 EOF
-lib="$realm_lib$story_lib$home_lib"$'\n'
+app=${1:-immich} port=$(sed -n '/^\[ports.web\]/,/^port/s/^port = //p' "$repo/apps/${1:-immich}/app.toml")
+lib="app=$app port=$port; $realm_lib$story_lib$home_lib"$'\n'
 box() { on_box bash -c "$lib$(cat)"; }
+
+if [ $app != immich ]; then
+  box <<'EOF'
+adds() {
+  local code; code=$(erf people add $1 | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}" | head -n 1)
+  [ "$(curl -s -o /tmp/body -w "%{http_code}" -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"device\":\"laptop\"}" localhost/api/codes/use)" = 200 ] || fail "$1: $(cat /tmp/body)"
+}
+claims; adds Bob; acts $app install
+did "installs $app"
+# He comes first, and still doesn't manage it.
+for who in Bob:user Ann:admin Bob:user; do
+  signs_in ${who%:*}; is=$(${app}_opens ${who%:*}); [ "$is" = ${who#*:} ] || fail "${who%:*} is \"$is\" in $app"
+done
+did "manages $app, and Bob only uses it"
+acts $app remove; confirms; does apps/$app/delete-data "{}"
+EOF
+  echo PASS; exit
+fi
 
 box <<'EOF'
 claims

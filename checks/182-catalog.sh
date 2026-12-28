@@ -320,15 +320,12 @@ n8n_fill() {
 }
 n8n_has() { n8n_sign_in; page /rest/workflows | jq -e ".data[] | select(.name == \"Garden\")" > /dev/null; }
 
-mealie_chooses() { echo "{\"PASSWORD\":\"first horse\"}"; }
-mealie_sign_in() { token=$(json /api/auth/token -d username=admin --data-urlencode "password=${1:-$(cat /root/check-182-password)}" | jq -er .access_token); }
+mealie_sign_in() { token=$(json /api/auth/token -d username=admin -d "password=$(grep -oP "^PASSWORD=\K.*" $S/apps/$app.env)" | jq -er .access_token); }
 mealie_fill() {
   ! json /api/auth/token -d username=changeme@example.com -d password=MyPassword > /dev/null 2>&1 || { echo "lets in with the usual password"; return 1; }
-  echo "first horse" > /root/check-182-password; mealie_sign_in; post /api/recipes "{\"name\":\"Garden soup\"}" > /dev/null
+  mealie_sign_in; post /api/recipes "{\"name\":\"Garden soup\"}" > /dev/null
 }
 mealie_has() { mealie_sign_in; json /api/recipes/garden-soup | jq -e ".name == \"Garden soup\"" > /dev/null; }
-mealie_replaces() { echo "second horse" > /root/check-182-password; echo "{\"PASSWORD\":\"second horse\"}"; }
-mealie_replaced() { ! mealie_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }; }
 
 kavita_fill() { post /api/account/register "{\"username\":\"ann\",\"password\":\"Correct horse 1\",\"email\":\"ann@example.com\"}" > /dev/null; }
 kavita_has() { post /api/account/login "{\"username\":\"ann\",\"password\":\"Correct horse 1\"}" | jq -e ".token | length > 0" > /dev/null; }
@@ -390,6 +387,8 @@ EOF
 ok "a box with a backup place"
 
 box <<'EOF'
+# As one that was there before it had the box's accounts: checks/209-sign-in.sh is about those.
+[ "$(jq -c .apps.$app.signIn /etc/erf/apps.json)" = null ] || btrfs subvolume create /data/apps/$app > /dev/null
 if has_inputs; then asks install "{\"enabled\":true,\"inputs\":$(${app}_chooses)}"; else set_enabled true; fi
 systemctl is-active -q erf-app-$app || fail "$app does not run"
 if has_account; then
