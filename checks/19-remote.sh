@@ -206,7 +206,11 @@ expect 403 "a Member" post member apps/checkout/network "{\"ingress\":{\"from\":
 expect 400 "to everyone" post admin apps/checkout/network "{\"ingress\":{\"from\":\"public\"}}"
 change private; for _ in $(seq 5); do ! web $(box_ip 0) || break; done; web $(box_ip 0) || fail "not open outside"
 ! reach $(box_ip 0) 8097 || fail "another port opened with it"
+mkfifo hold; limit=90 computer nc $(box_ip 0) 9981 < hold > /dev/null 2>&1 & open=$!
+exec 9> hold; printf "GET " >&9; sleep 2; kill -0 $open || fail "control: nothing stays open"
 change lan; ! web $(box_ip 0) && ! web $(box_ip 1) || fail "still open outside"
+(printf x >&9) 2>/dev/null || true; sleep 3; ! kill -0 $open 2>/dev/null || fail "what was open outside stays open"
+exec 9>&-; rm hold
 curl -sf -o /dev/null http://localhost:9981/hostname || fail "closed at home too"
 '
 ok "an app opens outside when an Admin chooses that, and closes again"

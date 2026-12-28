@@ -32,19 +32,19 @@ let
   ]
   ++ lib.concatLists (
     lib.mapAttrsToList (id: app: [
-      (site "${id}.${address}" (proxied app))
+      (site "${id}.${address}" ''
+        reverse_proxy ${at app} {
+          # Or each change to another app would end what people are watching.
+          stream_close_delay 24h
+        }
+      '')
       (site "${id}.${address}:${toString outsidePort}" (
-        if app.ingress.from == "private" then proxied app else onlyAtHome app
+        if app.ingress.from == "private" then "reverse_proxy ${at app}" else onlyAtHome app
       ))
     ]) (lib.filterAttrs (_: app: app.enable) cfg.apps)
   );
   dashboard = "reverse_proxy unix//run/erf-https/dashboard.sock";
-  proxied = app: ''
-    reverse_proxy 127.0.0.1:${toString app.ports.web.port} {
-      # Or each change to another app would end what people are watching.
-      stream_close_delay 24h
-    }
-  '';
+  at = app: "127.0.0.1:${toString app.ports.web.port}";
   onlyAtHome =
     app:
     let

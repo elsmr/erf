@@ -28,7 +28,10 @@ let
       *filter
       :erf-lan - [0:0]
       -A erf-lan -i lo -j RETURN
-      -A erf-lan -m conntrack --ctstate ESTABLISHED,RELATED,UNTRACKED -j RETURN
+      -A erf-lan ! -i erf-remote -m conntrack --ctstate ESTABLISHED,RELATED,UNTRACKED -j RETURN
+      # From outside only answers to the box itself: closing an app there also ends what is open.
+      -A erf-lan -i erf-remote -m conntrack --ctstate RELATED -j RETURN
+      -A erf-lan -i erf-remote -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j RETURN
       ${lib.concatMapStringsSep "\n" (
         { protocol, port, ... }: "-A erf-lan -i erf-remote -p ${protocol} --dport ${toString port} -j RETURN"
       ) outside}

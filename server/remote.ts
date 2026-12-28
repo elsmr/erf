@@ -105,8 +105,10 @@ async function look(before: string, asked: { at: number }): Promise<string> {
   const kept = readIfThere<Kept>(ON);
   if (!kept) return before;
   const isRunning = status.BackendState === "Running";
-  const own = isRunning ? ownNow() : kept.own;
-  if (own?.route !== kept.own?.route) await tailscale("set", `--advertise-routes=${own?.route ?? ""}`);
+  const wanted = isRunning ? ownNow() : kept.own;
+  const isSet = wanted?.route === kept.own?.route || (await tailscale("set", `--advertise-routes=${wanted?.route ?? ""}`).then(() => true, (error: unknown) => console.error("asking for the way to the box:", error)));
+  // Otherwise it tries again.
+  const own = isSet ? wanted : kept.own;
   const { info, kept: now } = infoOf(status, { ...kept, own });
   if (JSON.stringify(now) !== JSON.stringify(kept)) write(ON, now);
   if (now.account !== kept.account) record({ what: "remote-on", account: now.account!, by: now.by });
