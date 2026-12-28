@@ -215,7 +215,7 @@ root '
 domain=lab.brabo.test ip=10.66.0.1 pem=/var/lib/erf/tls/box.pem
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout own.key -out own.pem -days 30 -subj /CN=$domain -addext "subjectAltName=DNS:$domain,DNS:*.$domain" 2>/dev/null
 cat own.pem own.key > $pem; chgrp caddy $pem; chmod 640 $pem
-echo "{\"state\":\"on\",\"domain\":\"$domain\",\"zone\":\"brabo.test\",\"ip\":\"$ip\",\"until\":null}" > /run/erf/address.json
+echo "{\"state\":\"on\",\"domain\":\"$domain\",\"zone\":\"brabo.test\",\"ip\":\"$ip\",\"until\":null}" > /var/lib/erf/address-now.json
 switched() {
   (cd /etc/nixos; jq "$1" state.json > state.new; mv state.new state.json; git -c user.name=erf -c user.email=erf@localhost commit -qam "check 19"
   env -u SSL_CERT_FILE nixos-rebuild switch --flake /etc/nixos#box) > $dir/switch 2>&1 || fail "the switch: $(tail -n 5 $dir/switch)"
@@ -239,7 +239,7 @@ change private; [ "$(secure checkout.$domain /hostname)" = 200 ] || fail "not op
 change lan; [ "$(secure checkout.$domain /hostname)" = 403 ] || fail "still open outside"
 for port in 8097 8099 9981 65443; do ! reach $ip $port || fail "port $port is open at the address"; done
 ip netns exec erf-home curl -s -m 5 -k -o /dev/null https://10.66.0.1:65444 && fail "the door for outside is open at home"
-echo "{\"state\":\"off\"}" > /run/erf/address.json; switched "del(.address)"
+echo "{\"state\":\"off\"}" > /var/lib/erf/address-now.json; switched "del(.address)"
 becomes .own null; ! reach $ip 22 || fail "the way there is still open"
 [ "$(iptables -t nat -S erf-outside | wc -l)" = 1 ] || fail "the rule is still there"
 systemctl stop check-way; rm $pem

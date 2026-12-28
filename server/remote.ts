@@ -52,20 +52,16 @@ function readIfThere<T>(path: string): T | null {
   }
 }
 
-/**
- * The box's address with HTTPS leads to where it is at home, so devices elsewhere need a way there: to the box alone. As it is
- * now when that isn't known, as just after a start.
- */
-function ownNow(kept: Kept | null): Own | undefined {
-  const info = readIfThere<AddressInfo>("/run/erf/address.json");
-  if (info?.state === "on" && info.ip) return { address: info.domain, route: `${info.ip}/32` };
-  return info || readJson<{ address?: string | null }>("/etc/erf/apps.json").address == null ? undefined : kept?.own;
+/** The box's address with HTTPS leads to where it is at home, so devices elsewhere need a way there: to the box alone. */
+function ownNow(): Own | undefined {
+  const info = readIfThere<AddressInfo>("/var/lib/erf/address-now.json");
+  return info?.state === "on" && info.ip ? { address: info.domain, route: `${info.ip}/32` } : undefined;
 }
 
 /** Ends without waiting for someone to open the link: tailscaled does that. */
 const signIn = (...more: string[]) =>
   // --reset: everything that is not here is off, such as routes and an exit node.
-  tailscale("up", "--reset", "--netfilter-mode=off", "--accept-dns=false", "--accept-routes=false", "--timeout=5s", `--hostname=${process.env.ERF_NAME}`, `--login-server=${process.env.ERF_SERVER}`, `--advertise-routes=${ownNow(readIfThere<Kept>(ON))?.route ?? ""}`, ...more).catch(() => {});
+  tailscale("up", "--reset", "--netfilter-mode=off", "--accept-dns=false", "--accept-routes=false", "--timeout=5s", `--hostname=${process.env.ERF_NAME}`, `--login-server=${process.env.ERF_SERVER}`, `--advertise-routes=${ownNow()?.route ?? ""}`, ...more).catch(() => {});
 
 export function infoOf({ BackendState, AuthURL, Self, User, CurrentTailnet }: Status, kept: Kept): { info: RemoteInfo; kept: Kept } {
   const link = AuthURL.startsWith("https://") ? AuthURL : null;
@@ -109,7 +105,7 @@ async function look(before: string, asked: { at: number }): Promise<string> {
   const kept = readIfThere<Kept>(ON);
   if (!kept) return before;
   const isRunning = status.BackendState === "Running";
-  const own = isRunning ? ownNow(kept) : kept.own;
+  const own = isRunning ? ownNow() : kept.own;
   if (own?.route !== kept.own?.route) await tailscale("set", `--advertise-routes=${own?.route ?? ""}`);
   const { info, kept: now } = infoOf(status, { ...kept, own });
   if (JSON.stringify(now) !== JSON.stringify(kept)) write(ON, now);
