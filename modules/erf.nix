@@ -165,6 +165,7 @@ in
           uid
           dataDir
           compose
+          inputs
           ;
         folders = lib.mapAttrs (_: folder: folder.name) app.folders;
         inherit (app.ports.web) port path;

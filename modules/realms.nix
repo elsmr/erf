@@ -33,6 +33,7 @@ let
           hostNetwork = app.hostNetwork != null;
           devices = lib.attrNames app.devices;
           ports = lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") app.ports;
+          entered = lib.attrNames (lib.filterAttrs (_: input: input.kind == "secret") app.inputs);
         };
       }
       ''
@@ -120,11 +121,14 @@ let
         # When it was last used; see clearUnused in server/apply.ts.
         touch $dir
       done
-      ${lib.optionalString (app.secrets != { }) (makeSecrets app)}
+      ${lib.optionalString (hasSecrets app) (makeSecrets app)}
       limit=${app.limits.disk}
       case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * ''${limit%\%})) ;; esac
       btrfs qgroup limit $limit $group ${cfg.dataDir}
     '';
+
+  # What people entered is in the same file; see server/inputs.ts.
+  hasSecrets = app: app.secrets != { } || app.inputs != { };
 
   # Someone stopped it: see STOPPED_APPS in server/lib.ts.
   stopped = id: "/var/lib/erf/stopped/${id}";
@@ -187,6 +191,12 @@ let
     id: app:
     pkgs.writeShellScript "erf-up" ''
       set -euo pipefail
+      # Such as after someone wrote state.json by hand. Without its password an app could be open to all.
+      ${lib.concatStrings (
+        lib.mapAttrsToList (name: input: ''
+          [ -n "''${${name}}" ] || { echo ${lib.escapeShellArg "it needs something that nobody entered: ${input.name}"}; exit 1; }
+        '') (lib.filterAttrs (_: input: input.required) app.inputs)
+      )}
       # Compose makes the new version of a container under another name first. Interrupted there, by a power cut or a
       # restart, it trips over that the next time.
       docker=${pkgs.docker-client}/bin/docker
@@ -264,6 +274,11 @@ in
     # With this an fsync saves every folder change up to then, of all apps. Not what is in the files: see containerd above.
     # flushoncommit doesn't promise that either, and can deadlock with a clone of a small file (d70033b25409 in Linux).
     fileSystems.${cfg.dataDir}.options = [ "notreelog" ];
+
+    # systemd-coredump writes the environment of what crashed in the journal, so also what people entered for an app, and
+    # keeps its memory for two weeks.
+    systemd.coredump.enable = false;
+    boot.kernel.sysctl."kernel.core_pattern" = "|${pkgs.coreutils}/bin/false";
 
     # An engine at rest is mostly memory nobody touches.
     zramSwap.enable = lib.mkDefault true;
@@ -415,14 +430,23 @@ in
             # Not from the app's home, where its containers may have put something.
             DOCKER_CONFIG = "/var/empty";
             APP_URL = "http://${config.networking.hostName}.local:${toString app.ports.web.port}";
-          };
+          }
+          # EnvironmentFile goes before these.
+          // lib.mapAttrs (
+            _:
+            { kind, default, ... }:
+            if default != null then
+              lib.replaceStrings [ "%" ] [ "%%" ] default
+            else
+              lib.optionalString (kind == "yes-no") "false"
+          ) app.inputs;
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
             User = "erf-${id}";
             Slice = app.slice;
             ExecStartPre = makeDirectories app;
-            EnvironmentFile = lib.optional (app.secrets != { }) app.secretsFile;
+            EnvironmentFile = lib.optional (hasSecrets app) app.secretsFile;
             ExecStart = up id app;
             TimeoutStartSec = app.startTimeout + 60;
             Restart = "on-failure";

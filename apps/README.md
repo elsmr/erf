@@ -12,6 +12,9 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - Passwords as `${NAME}`, with the name under `[secrets]` in `app.toml` and there what to make: `${password:32}` (letters
      and digits), `${hex:32}` or `${base64:32}` (random bytes). Boxes that have one keep it, whatever it says later. No
      `.env`, no `container_name`.
+   - What only people know, such as a key or a password that they sign in with: also `${NAME}`, with a question under
+     `[inputs]`. A new version of an app can't have a new one that is `required` and has no `default`: boxes that have the app
+     don't have it. `kind = "secret"` only works in `environment`.
    - A health check for each part that people need, if its image has none.
    - The maker's update check and usage reports off, if there is a setting.
 2. **`app.toml`**, the manifest: the fields are in `manifest-1.schema.json`, which most editors show as you type.

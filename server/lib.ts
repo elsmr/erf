@@ -56,11 +56,14 @@ export function setStopped(app: string, stopped: boolean) {
   syncDir(STOPPED_APPS);
 }
 
-/** For the dashboard: one line to a socket behind which root does what it may ask for. */
-export async function askOver(path: string, line: string) {
+/** For the dashboard: one line to a socket behind which root answers what it may ask for. */
+export function answerOver(path: string, line: string): Promise<string> {
   const socket = connect(path);
   socket.write(`${line}\n`);
-  if ((await text(socket)).trim() !== "done") throw new Error(`the box did not do it: ${line}`);
+  return text(socket);
+}
+export async function askOver(path: string, line: string) {
+  if ((await answerOver(path, line)).trim() !== "done") throw new Error(`the box did not do it: ${line}`);
 }
 
 /** For what the unprivileged dashboard left for root: nothing about the file can be assumed. */

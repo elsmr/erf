@@ -181,6 +181,62 @@
       "required": [],
       "type": "object"
     },
+    "inputs": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "description": "As the app gets it. Not for a secret.",
+            "pattern": "^([^\n]+)$",
+            "type": "string"
+          },
+          "description": {
+            "description": "What it is for, and what happens without it.",
+            "pattern": "^([^\n]+)$",
+            "type": "string"
+          },
+          "kind": {
+            "description": "secret: a password or key, never shown again; choice and choices: one, or one or more, of `options`.",
+            "enum": [
+              "secret",
+              "text",
+              "choice",
+              "choices",
+              "yes-no"
+            ]
+          },
+          "link": {
+            "description": "Where to get it.",
+            "pattern": "^(https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](/[!-~]*)?)$",
+            "type": "string"
+          },
+          "name": {
+            "description": "What it is, for the box's people.",
+            "pattern": "^([^\n]+)$",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "pattern": "^([^\n]+)$",
+              "type": "string"
+            },
+            "description": "What there is to choose from: as the app gets it, and what people see.",
+            "type": "object"
+          },
+          "required": {
+            "description": "Without it, or a default, the app can't be installed.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "description": "What only the box's people know, asked when installing; compose.yml uses it as ${NAME}: choices with a space in between, yes-no as true or false, and empty when there is nothing. A secret one only in `environment`.",
+      "type": "object"
+    },
     "limits": {
       "additionalProperties": false,
       "properties": {

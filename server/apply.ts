@@ -38,12 +38,15 @@ import {
 } from "./lib.ts";
 import { isClockSet } from "./backup-api.ts";
 import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
+import { askedBy, enter, enteredIn, forgetAsked, keepAsked, takeBack } from "./inputs.ts";
 import { type App, clear, download, forget, halt, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
   ACTIONS,
   type AppPatch,
   type ApplyStatus,
+  inputProblem,
+  type InputValues,
   PLACE,
   type PlaceSetting,
   isAboutNetwork,
@@ -51,6 +54,7 @@ import {
   mergePatch,
   parseRequest,
   REQUEST_ID,
+  withoutValues,
 } from "./request.ts";
 
 type Conf = {
@@ -173,11 +177,24 @@ function userName(uid: number) {
   }
 }
 
-function readRequest(path: string): Omit<Claimed, "id"> {
-  // A hundred websites are more than the usual limit.
+/** Null when it can't be now, which shows with the app. */
+function readRequest(path: string, id: string): Claimed | null {
+  // A hundred websites, or what people enter, can be more than the usual limit.
   const { text, uid } = readSpooled(path, 2 ** 16);
-  const { app, ...patch } = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
-  return { app, patch, by: userName(uid) };
+  const request = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
+  const { app, inputs = {}, enabled } = request;
+  if (!app.startsWith(PLACE) && (request.inputs || enabled)) {
+    const there = enteredIn(specOf(app));
+    const problem = inputProblem(specOf(app).inputs, inputs, (name) => !enabled || Object.hasOwn(there, name));
+    if (problem) throw new Error(problem);
+    if (request.inputs && isBeingRestored(app)) {
+      const reason = "the app is being put back from a backup; enter it again after that";
+      setStatus({ id, app, patch: withoutValues(request), by: userName(uid), state: "failed", reason });
+      return null;
+    }
+  }
+  if (request.inputs) keepAsked(id, inputs);
+  return { id, app, patch: withoutValues(request), by: userName(uid) };
 }
 
 const setStatus = (status: Omit<ApplyStatus, "time">) =>
@@ -285,7 +302,7 @@ function claim(jobOf = newJob): Job | null {
       return [];
     }
     try {
-      return [{ id, ...readRequest(path) }];
+      return [readRequest(path, id)].filter((request) => request !== null);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       console.log(`rejecting request ${id}: ${reason}`);
@@ -443,15 +460,22 @@ async function appFailure(id: string, app: App, entry: Entry, since: number): Pr
   return failure(isCrashing ? "the app keeps crashing" : "the app started but doesn't respond");
 }
 
-type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** What it can reach, or who can open it. */ network: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean };
+type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** What it can reach, or who can open it. */ network: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean; /** Never to be logged, or written anywhere but by inputs.ts. */ inputs?: InputValues; /** Nothing else changes, so there is nothing to build. */ inputsOnly: boolean };
+
+/** The app gets what someone entered when it starts. One that is being installed starts after the build. */
+async function startAgain(app: string, before: Entry) {
+  if (shouldRun(app, before)) await run("systemctl", "restart", "--no-block", serviceOf(specOf(app)));
+}
 
 async function undo(changes: Change[], failures: Map<string, Failed>) {
-  for (const { app, before, message, settingOnly, running, wasStopped } of changes) {
+  for (const { app, before, message, settingOnly, running, wasStopped, inputs } of changes) {
     const failure = failures.get(app);
     if (!failure) continue;
     commit(app, before, `Revert "${message}"\n\n${failure.message}`);
     if (running !== undefined && before?.enabled) setStopped(app, wasStopped);
+    if (inputs) takeBack(app, specOf(app));
     if (!settingOnly) await setRuntime(app, before);
+    if (inputs) await startAgain(app, before);
   }
 }
 
@@ -481,21 +505,25 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
 
   // From here on: an app that waited for its image may have failed during the download.
   const since = now();
-  for (const { app, wanted, message, settingOnly } of ready) {
+  for (const { app, wanted, message, settingOnly, inputs } of ready) {
+    if (inputs) enter(app, specOf(app), inputs);
     commit(app, wanted, message);
     if (!settingOnly) await setRuntime(app, wanted);
   }
   // One that didn't work before may need what it gets now, and more time than this.
   const working = await Promise.all(ready.map(async ({ app, network }) => network && (await isUp(specOf(app)))));
-  await switchTo(await build(), !job.hasStarted);
+  const isSameSystem = changes.every(({ inputsOnly }) => inputsOnly);
+  if (!isSameSystem) await switchTo(await build(), !job.hasStarted);
+  // Not sooner: it can need what it may reach from now on to start with what someone entered.
+  for (const { app, before, inputs } of ready) if (inputs) await startAgain(app, before);
   const unhealthy = await failuresOf(ready, async (change) =>
     change.settingOnly && !working[ready.indexOf(change)] ? null : appFailure(change.app, specOf(change.app), change.wanted, since),
   );
   if (unhealthy.size > 0) {
     await undo(changes, unhealthy);
-    await switchTo(await build(), !job.hasStarted);
-    // What exited because of the change does not always come back by itself.
-    for (const { app, settingOnly } of ready) if (settingOnly && unhealthy.has(app)) await run("systemctl", "restart", "--no-block", serviceOf(specOf(app)));
+    if (!isSameSystem) await switchTo(await build(), !job.hasStarted);
+    // What exited because it could not reach something does not always come back by itself.
+    for (const { app, before, network } of ready) if (network && unhealthy.has(app)) await startAgain(app, before);
   }
   return new Map([...missing, ...unhealthy]);
 }
@@ -944,7 +972,7 @@ async function processJob(claimed: Job) {
   const changes = unique(known.map(({ app }) => app)).map((app): Change => {
     const requests = known.filter((request) => request.app === app);
     const patch = requests.map((request) => request.patch).reduce(mergePatch);
-    const { running, ...kept } = patch;
+    const { running, inputs, ...kept } = patch;
     const what = Object.entries(patch).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
     const by = unique(requests.map((request) => request.by));
     return {
@@ -957,6 +985,8 @@ async function processJob(claimed: Job) {
       network: isAboutNetwork(patch),
       running,
       wasStopped: job.stopped?.includes(app) ?? false,
+      ...(inputs && { inputs: askedBy(requests.map(({ id }) => id)) }),
+      inputsOnly: isDeepStrictEqual(Object.keys(patch), ["inputs"]),
     };
   });
 
@@ -975,7 +1005,7 @@ async function processJob(claimed: Job) {
     const failure = failures.get(request.app);
     const change = changes.find(({ app }) => app === request.app)!;
     if (failure) {
-      const isSame = isDeepStrictEqual(change.wanted, change.before) && change.running !== change.wasStopped;
+      const isSame = !change.inputs && isDeepStrictEqual(change.wanted, change.before) && change.running !== change.wasStopped;
       const state = isSame ? "failed" : "reverted";
       setStatus({ ...request, state, reason: failure.message, log: failure.log });
     } else {
@@ -1057,6 +1087,12 @@ async function startOrStop(action: string, app: string) {
   fs.writeSync(0, "done");
 }
 
+function tellInputs(app: string) {
+  if (!Object.hasOwn(CONF.apps, app)) throw new Error("no such app here");
+  // The socket: what goes to stdout is in the journal.
+  fs.writeSync(0, JSON.stringify(enteredIn(specOf(app))));
+}
+
 const isRestoring = async () => !(await run("flock", "-n", "/run/erf-restore.lock", "true")).ok;
 
 if (process.argv[3] === "hold") {
@@ -1067,11 +1103,16 @@ if (process.argv[3] === "start" || process.argv[3] === "stop") {
   await startOrStop(process.argv[3], process.argv[4] ?? "");
   process.exit();
 }
+if (process.argv[3] === "inputs") {
+  tellInputs(process.argv[4] ?? "");
+  process.exit();
+}
 // Left behind by a crash, one lets the Docker of a stopped app start: see startEngine in realm.ts.
 for (const name of fs.readdirSync("/run/erf")) if (name.startsWith("engine-")) fs.rmSync(join("/run/erf", name));
 for (;;) {
   // The update first: app changes come from the dashboard, and one that was broken into could keep them coming.
   const inflight = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : null;
+  if (!inflight) forgetAsked();
   const back = await goingBack(inflight).catch(async (error: unknown) => {
     await release();
     throw error;

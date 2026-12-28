@@ -65,6 +65,12 @@ box '# manifestVersion'; sed -i.bak '/^manifestVersion/d' "$work/box/apps/own/ap
 box $'format = 1'; off "option \`format' does not exist" "nor with the format of 0.1.0 as well"
 box 'version = "4.0.1"'; off "option \`version' is not of type" "no version without our own number"
 box 'version = "0.25.232-ls73-2"'; expect ok "a maker's version with a dash"
+box 'inputs.KEY = { kind = "secret", name = "Key", link = "https://example.com" }'; expect ok "asks for a key"
+box 'inputs.KEY = { kind = "secret", name = "Key", default = "x" }'; off "a default that it can't have" "no secret for everyone to read"
+box 'inputs.A = { kind = "choices", name = "A", options = { x = "X", y = "Y" }, default = "x z" }'; off "a default that it can't have" "no default that is no choice"
+box 'inputs.A = { kind = "choice", name = "A" }'; off "has no options" "no choice without choices"
+box $'secrets.A = "${password:32}"\ninputs.A = { kind = "text", name = "A" }'; off "the name of a secret" "no input that is a secret as well"
+box 'inputs.PATH = { kind = "text", name = "A" }'; off "is not of type" "nor one that changes what starts the app"
 # Off, but still there: its user, the port that nobody else has, and what of its data belongs in a backup.
 own() { nix eval --json "path:$work/box#nixosConfigurations.box.config.erf.apps.own" --apply 'app: with app; [ enable uid ports.web.port name (folders.films.kind or null) limits.memory ]' 2> /dev/null; }
 box $'color = "red"\nlimits.memory = "50%"\nfolders.films.kind = "media"'; is "$(own)" '[true,50001,3100,"Own","media","25%"]' "keeps what its data hangs on, and nothing else"

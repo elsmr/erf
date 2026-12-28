@@ -7,7 +7,7 @@ import { uptime } from "node:os";
 import { join } from "node:path";
 import { CODE_SOCKET, exec, isStopped, jsonFiles, readJson } from "./lib.ts";
 import {
-  type AppPatch,
+  type AppRequest,
   type Backup,
   type BackupDisk,
   type BackupErrorCode,
@@ -338,7 +338,7 @@ export function chooseBackup(
   id: string,
   action: "on" | "off",
   body: Record<string, unknown>,
-  queue: (app: string, patch: AppPatch) => void,
+  queue: (app: string, patch: Omit<AppRequest, "app">) => void,
 ): Answer {
   const { apps } = readConf();
   const app = Object.hasOwn(apps, id) ? apps[id]! : null;

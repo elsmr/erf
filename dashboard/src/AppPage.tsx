@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch"
 import { ApiError, get } from "@/lib/api"
 import { appUrl, isHere } from "@/lib/app"
 import { DiskIcon, LogIcon, MemoryIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon } from "@/lib/icons"
+import { missingIn, toSend } from "@/lib/inputs"
 import { EVERYTHING, useLive } from "@/lib/live"
 import { isPart, mergeChanges } from "@/lib/network"
 import { may } from "@/lib/people"
@@ -12,7 +13,8 @@ import { go, links } from "@/lib/route"
 import { shareOfApp } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
-import type { AppDetail, AppInfo, BoxInfo, Busy, LogPage, MetricsRange, NetworkChange, Notice, Permission } from "../../server/request.ts"
+import type { AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission } from "../../server/request.ts"
+import { InputsBefore, InputsSection } from "./AppInputs.tsx"
 import { AppLog, Lines } from "./AppLog.tsx"
 import { NetworkPage, NetworkSection } from "./AppNetwork.tsx"
 import { AppTraffic, Destinations } from "./AppTraffic.tsx"
@@ -177,7 +179,8 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
 
 type Loaded = { detail?: AppDetail; status: "loading" | "done" | "failed" }
 
-function useDetail(id: string, mayLoad: boolean) {
+/** Again when the box is done with the app, which can have changed all of it. */
+function useDetail(id: string, mayLoad: boolean, isBusy: boolean) {
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" })
   const load = useCallback(
     () =>
@@ -189,7 +192,7 @@ function useDetail(id: string, mayLoad: boolean) {
       ),
     [id],
   )
-  useEffect(() => void (mayLoad && load()), [load, mayLoad])
+  useEffect(() => void (mayLoad && load()), [load, mayLoad, isBusy])
   return { ...loaded, load }
 }
 
@@ -253,6 +256,7 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load }:
   const keep = (isKept: boolean) => void send(`apps/${id}/keep-version`, { isKept }, t("cant.keep")).finally(load)
   return (
     <div className="max-w-2xl space-y-10">
+      {detail?.inputs && <InputsSection id={id} app={app} inputs={detail.inputs} send={send} load={load} />}
       {detail?.network && <NetworkSection id={id} app={app} info={detail.network} change={{}} box={box} boxName={boxName} />}
       {may(box, "backups.manage") && <AppBackupSection id={id} name={app.name} boxName={boxName} send={send} />}
       {detail?.update && may(box, "settings.manage") && (
@@ -312,7 +316,10 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load }:
 }
 
 export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, change, setChange, range, setRange, tab, part }: Props) {
-  const { detail, status, load } = useDetail(id, may(box, "apps.install"))
+  const { detail, status, load } = useDetail(id, may(box, "apps.install"), app.busy !== null)
+  // In memory only, as there can be a password in it.
+  const [values, setValues] = useState<InputValues>({})
+  const [missing, setMissing] = useState<string[]>([])
   const isOnHome = isHere(app)
   const isChanging = detail?.network?.isChanging ?? false
   useEffect(() => {
@@ -322,6 +329,13 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
   }, [isChanging, load])
   const own = notices.filter((notice) => "app" in notice && notice.app === id)
   const names = { app: app.name, box: boxName }
+  const install = () => {
+    const empty = missingIn(detail?.inputs ?? [], values).map((input) => input.id)
+    setMissing(empty)
+    if (empty[0]) return document.getElementById(empty[0])?.focus()
+    act(id, "install", { network: change, inputs: toSend(values) })
+    setValues({})
+  }
   const isOnlyShown = detail?.network && !detail.network.canChange
   if (tab === "settings" && part && isPart(part) && may(box, "apps.network") && !isOnlyShown) {
     if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
@@ -382,7 +396,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Actions app={app} box={box} act={(action) => act(id, action, action === "install" ? { network: change } : {})} />
+            <Actions app={app} box={box} act={(action) => (action === "install" ? install() : act(id, action))} />
           </div>
         </div>
         {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
@@ -398,6 +412,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
             )}
             {detail && app.busy?.action !== "install" && (
               <>
+                {detail.inputs && <InputsBefore app={app} inputs={detail.inputs} values={values} setValues={setValues} missing={missing} />}
                 {detail.network && <NetworkSection id={id} app={app} info={detail.network} change={change} box={box} boxName={boxName} />}
                 <BeforeInstalling detail={detail} app={app} box={box} boxName={boxName} />
                 <Technical app={app} detail={detail} status={status} />

@@ -50,8 +50,11 @@ let
       builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL" name
       == null
   );
+  # Nor one of the variables of erf-up in modules/realms.nix.
+  inputNames = names: secretNames names && lib.all (name: lib.toUpper name == name) names;
+  line = types.strMatching "[^\n]+";
   reason = mkOption {
-    type = types.nullOr (types.strMatching "[^\n]+");
+    type = types.nullOr line;
     default = null;
     description = "Why the app needs this: one line in plain words, for the box's people.";
   };
@@ -155,6 +158,56 @@ let
             DB_PASSWORD = "\${password:32}";
           };
           description = "Made once by the box, never asked or shown; compose.yml uses them as \${NAME}. \${password:N}: N letters and digits; \${hex:N} and \${base64:N}: N random bytes, written that way. N is 10 to 999.";
+        };
+        inputs = mkOption {
+          type = named inputNames (
+            types.submodule {
+              options = {
+                kind = mkOption {
+                  type = types.enum [
+                    "secret"
+                    "text"
+                    "choice"
+                    "choices"
+                    "yes-no"
+                  ];
+                  description = "secret: a password or key, never shown again; choice and choices: one, or one or more, of `options`.";
+                };
+                name = mkOption {
+                  type = line;
+                  example = "Languages of your papers";
+                  description = "What it is, for the box's people.";
+                };
+                description = mkOption {
+                  type = types.nullOr line;
+                  default = null;
+                  description = "What it is for, and what happens without it.";
+                };
+                link = link "Where to get it.";
+                required = mkOption {
+                  type = types.bool;
+                  default = false;
+                  description = "Without it, or a default, the app can't be installed.";
+                };
+                options = mkOption {
+                  type = named (lib.all (value: builtins.match "[A-Za-z0-9._:/+-]+" value != null)) line;
+                  default = { };
+                  example = {
+                    nld = "Dutch";
+                  };
+                  description = "What there is to choose from: as the app gets it, and what people see.";
+                };
+                default = mkOption {
+                  type = types.nullOr line;
+                  default = null;
+                  example = "eng nld";
+                  description = "As the app gets it. Not for a secret.";
+                };
+              };
+            }
+          );
+          default = { };
+          description = "What only the box's people know, asked when installing; compose.yml uses it as \${NAME}: choices with a space in between, yes-no as true or false, and empty when there is nothing. A secret one only in `environment`.";
         };
         login = mkOption {
           default = null;
@@ -321,8 +374,37 @@ let
 
   # What the types above can't say, with what is wrong as the name.
   rulesOf =
-    { ports, ... }:
     {
+      ports,
+      secrets,
+      inputs,
+      ...
+    }:
+    let
+      isRightDefault =
+        {
+          kind,
+          options,
+          default,
+          ...
+        }:
+        default == null
+        || {
+          secret = false;
+          text = true;
+          choice = options ? ${default};
+          choices = lib.all (one: options ? ${one}) (lib.splitString " " default);
+          yes-no = default == "true" || default == "false";
+        }
+        .${kind};
+      hasOptions = { kind, options, ... }: (options != { }) == (kind == "choice" || kind == "choices");
+    in
+    {
+      "it has an input with the name of a secret" = lib.intersectAttrs secrets inputs == { };
+      "an input has a default that it can't have" = lib.all isRightDefault (lib.attrValues inputs);
+      "an input to choose has no options, or another one has them" = lib.all hasOptions (
+        lib.attrValues inputs
+      );
       "it has no [ports.web], the page that Open uses" = ports ? web;
       "ports.web is not tcp" = ports.web.protocol or "tcp" == "tcp";
       "it has a port twice" = lib.allUnique (

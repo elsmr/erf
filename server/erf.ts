@@ -3,8 +3,10 @@
 
 import { hostname } from "node:os";
 import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
+import { text } from "node:stream/consumers";
 import { ADMIN_SOCKET } from "./lib.ts";
-import { type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session } from "./request.ts";
+import { type AppDetail, type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session } from "./request.ts";
 import { currentVersion, findVersions, install, isNewer, isOld } from "./versions.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
@@ -17,6 +19,8 @@ erf people role <name> <${ROLE_NAMES}>
 erf people last-day <name> <yyyy-mm-dd>|none    from the day after, they can't sign in and are signed out
 erf people remove <name>|--all          and sign them out
 erf people sign-out <device>            by its id
+erf inputs <app>                        what an app asks for, and what is set
+erf inputs <app> <NAME>                 asks for it and restarts the app; empty takes it away. Also from a pipe
 erf claim-code [hours]                  a code that makes a new Admin, by default within an hour
 erf update                              the newer versions of erf, and what changes in them
 erf update <version>                    install that one; undone if the box or an app doesn't work with it`;
@@ -116,6 +120,37 @@ async function people([action, name, value, ...rest]: string[]) {
   else throw new Error(USAGE);
 }
 
+/** Never as an argument: everyone on the box can see those. */
+async function askValue(question: string, isSecret: boolean) {
+  if (!process.stdin.isTTY) return (await text(process.stdin)).replace(/\r?\n$/, "");
+  const silent = new Writable({ write: (_chunk, _encoding, done) => done() });
+  const terminal = createInterface({ input: process.stdin, output: isSecret ? silent : process.stdout, terminal: true });
+  if (isSecret) process.stdout.write(question);
+  const answer = await terminal.question(isSecret ? "" : question);
+  terminal.close();
+  if (isSecret) console.log();
+  return answer;
+}
+
+async function inputs([app, name, ...rest]: string[]) {
+  if (!app || rest.length > 0) throw new Error(USAGE);
+  const asked = (await call<AppDetail>(`apps/${app}`)).inputs ?? [];
+  if (name === undefined) {
+    const lines = asked.map(({ id, name, kind, isSet, value, default: standard }) => {
+      const now = kind === "secret" || !isSet ? (isSet ? "set" : (standard ?? "not set")) : value;
+      return `${id}  ${name}: ${now}`;
+    });
+    return console.log(lines.join("\n") || `${app} asks for nothing`);
+  }
+  const wanted = asked.find(({ id }) => id === name);
+  if (!wanted) throw new Error(`${app} does not ask for ${name}`);
+  const options = Object.entries(wanted.options).map(([value, label]) => `  ${value}  ${label}\n`).join("");
+  const isSecret = wanted.kind === "secret";
+  const value = await askValue(`${options}${wanted.name}${isSecret ? " (not shown while you type)" : ""}${wanted.isSet ? "; empty takes away what is set" : ""}: `, isSecret);
+  await call(`apps/${app}/inputs`, { [name]: value || null });
+  console.log(`${app} restarts with it. If it doesn't work then, the old one comes back; erf inputs ${app} shows what is set.`);
+}
+
 async function listVersions() {
   const index = await findVersions();
   const { channels, versions } = index.erf;
@@ -145,6 +180,7 @@ async function update([version, ...rest]: string[]) {
 async function main([command, ...args]: string[]) {
   if (command === "people") await people(args);
   else if (command === "claim-code" && args[0] === "--console") await atConsole();
+  else if (command === "inputs") await inputs(args);
   else if (command === "update") await update(args);
   else if (command === "claim-code" && args.length <= 1) await claimCode(Number(args[0] ?? 1));
   else throw new Error(USAGE);

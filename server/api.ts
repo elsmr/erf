@@ -21,7 +21,7 @@ import {
   savePlaceRequest,
 } from "./backup-api.ts";
 import { logOf } from "./journal.ts";
-import { answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
+import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { helpInfo, helpNow, switchHelp } from "./help.ts";
@@ -65,12 +65,18 @@ import {
   ACTIONS,
   type AppDetail,
   type AppInfo,
+  type AppInput,
   type AppNetwork,
   type AppPatch,
+  type AppRequest,
   type ApplyStatus,
   type Blocked,
   type BoxInfo,
+  type Busy,
   DOMAIN,
+  inputProblem,
+  type InputSpec,
+  type InputValues,
   isAboutNetwork,
   isSetting,
   type NetworkChange,
@@ -85,6 +91,7 @@ import {
   remember,
   SOME_PLACES,
   type Updates,
+  withoutValues,
 } from "./request.ts";
 import type { Found } from "./updates.ts";
 import { currentVersion, isNewer } from "./versions.ts";
@@ -100,6 +107,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   folders: Record<string, string | null>;
   /** Missing on a box that has not switched to this version yet. */
   links?: AppDetail["links"];
+  /** Missing then too. */
+  inputs?: Record<string, InputSpec>;
   network: AppNetwork;
   /** The same as its app.toml has it. */
   standard: AppNetwork;
@@ -260,8 +269,8 @@ const working = new Map<string, { action: "restart" | "start" | "stop" }>();
 function pending(apps: Box["apps"]) {
   return jsonFiles(REQUESTS).flatMap((path) => {
     try {
-      const { app, ...patch } = parseRequest(fs.readFileSync(path, "utf8"), (id) => Object.hasOwn(apps, id));
-      return [[app, patch] as const];
+      const request = parseRequest(fs.readFileSync(path, "utf8"), (id) => Object.hasOwn(apps, id));
+      return [[request.app, withoutValues(request)] as const];
     } catch {
       // Claimed by erf-apply in the meantime.
       return [];
@@ -279,14 +288,20 @@ function statuses() {
   });
 }
 
-const actionOf = (patch: AppPatch): Action => {
+const actionOf = (patch: AppPatch): Action | "inputs" => {
   if (patch.enabled !== undefined) return patch.enabled ? "install" : "remove";
+  if (patch.running === undefined) return "inputs";
   return patch.running ? "start" : "stop";
 };
 
+function doing(patch: AppPatch): Busy["action"] {
+  const action = actionOf(patch);
+  return action === "inputs" ? "restart" : action;
+}
+
 function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | undefined): AppInfo["busy"] {
-  if (last?.state === "applying") return { action: actionOf(last.patch ?? {}), queued: false };
-  if (queued) return { action: actionOf(queued), queued: true };
+  if (last?.state === "applying") return { action: doing(last.patch ?? {}), queued: false };
+  if (queued) return { action: doing(queued), queued: true };
   const { action } = working.get(id) ?? {};
   return action ? { action, queued: false } : null;
 }
@@ -463,7 +478,19 @@ const named = ({ ingress, egress }: AppNetwork): AppNetwork => ({
   egress: { ...egress, lan: { mode: egress.lan.mode, devices: egress.lan.devices.map(({ id, name }) => ({ id, name: name || id })) } },
 });
 
-function detailOf(id: string, caller: Caller): AppDetail | Response {
+/** What someone entered for an app, which only root can read; of a secret only that it is there. */
+const enteredFor = async (id: string, { inputs = {} }: App): Promise<Record<string, string | true>> =>
+  Object.keys(inputs).length === 0 ? {} : JSON.parse(await answerOver("/run/erf-run.sock", `inputs ${id}`));
+
+async function inputsOf(id: string, app: App): Promise<AppInput[]> {
+  const entered = await enteredFor(id, app);
+  return Object.entries(app.inputs ?? {}).map(([one, spec]) => {
+    const value = entered[one];
+    return { id: one, ...spec, isSet: value !== undefined, ...(typeof value === "string" && { value }) };
+  });
+}
+
+async function detailOf(id: string, caller: Caller): Promise<AppDetail | Response> {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
@@ -472,7 +499,9 @@ function detailOf(id: string, caller: Caller): AppDetail | Response {
   const applying = statuses().flatMap(({ app: one, state, patch }) => (one === id && state === "applying" && patch ? [patch] : []));
   const changes = [...applying, ...queued].filter(isAboutNetwork);
   const standard = named(app.standard);
+  const inputs = await inputsOf(id, app);
   return {
+    ...(inputs.length > 0 && { inputs }),
     dataDir: app.dataDir,
     uid: app.uid,
     parts: partsOf(app),
@@ -509,10 +538,10 @@ async function work(id: string, app: App, action: "restart" | "start" | "stop") 
   void wait(async () => (!isMine() || (await ask(id, app)) ? null : "down"), 60).finally(end);
 }
 
-function queue(app: string, patch: AppPatch) {
+function queue(app: string, patch: Omit<AppRequest, "app">) {
   const id = randomUUID();
   const tmp = join(REQUESTS, `.${id}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify({ app, ...patch }));
+  fs.writeFileSync(tmp, JSON.stringify({ app, ...patch }), { mode: 0o600 });
   fs.renameSync(tmp, join(REQUESTS, `${id}.json`));
 }
 
@@ -528,7 +557,7 @@ function networkPatch(id: string, chosen: unknown): NetworkChange {
   }
 }
 
-function changeNetwork(id: string, chosen: unknown, more: AppPatch = {}): Response {
+function changeNetwork(id: string, chosen: unknown, more: Omit<AppRequest, "app"> = {}): Response {
   if (!isKnown(id)) return json({ error: "unknown app" }, 404);
   const wanted = { ...more, ...networkPatch(id, chosen) };
   if (Object.keys(wanted).length === 0) return json({ error: "say what to change" }, 400);
@@ -537,7 +566,35 @@ function changeNetwork(id: string, chosen: unknown, more: AppPatch = {}): Respon
   return json({}, 202);
 }
 
-async function change(id: string, action: Action | "restart"): Promise<Response> {
+/** Root checks the same again. Here, so that whoever asked hears it at once. */
+async function checkInputs(id: string, app: App, asked: unknown, isInstall: boolean, confirm = () => {}): Promise<InputValues> {
+  const entered = await enteredFor(id, app);
+  const values = () => {
+    try {
+      return parseRequest(JSON.stringify({ app: id, inputs: asked }), isKnown).inputs!;
+    } catch (error) {
+      throw new Refused(400, (error as Error).message);
+    }
+  };
+  const inputs = values();
+  const problem = inputProblem(app.inputs ?? {}, inputs, (name) => !isInstall || Object.hasOwn(entered, name));
+  if (problem) throw new Refused(400, problem);
+  if (Object.keys(inputs).some((name) => Object.hasOwn(entered, name))) confirm();
+  return inputs;
+}
+
+async function changeInputs(id: string, body: Record<string, unknown>): Promise<Response> {
+  const app = readBox().apps[id];
+  if (!isKnown(id) || !app) return json({ error: "unknown app" }, 404);
+  if (!app.enabled) return json({ error: "the app is not installed" }, 409);
+  const inputs = await checkInputs(id, app, body, false);
+  if (Object.keys(inputs).length === 0) return json({ error: "say what to change" }, 400);
+  if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
+  queue(id, { inputs });
+  return json({}, 202);
+}
+
+async function change(id: string, action: Action | "restart", body: Record<string, unknown> = {}, confirm?: () => void): Promise<Response> {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
@@ -551,7 +608,8 @@ async function change(id: string, action: Action | "restart"): Promise<Response>
     await work(id, app, action);
     return json({}, 202);
   }
-  return changeNetwork(id, undefined, ACTIONS[action]);
+  const inputs = action === "install" ? await checkInputs(id, app, body.inputs ?? {}, true, confirm) : {};
+  return changeNetwork(id, body.network, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }) });
 }
 
 // --- backups ---
@@ -734,14 +792,17 @@ const ROUTES: Record<string, Route> = {
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
   "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },
   "POST apps/:id/stop": { needs: "apps.run", run: ({ id }) => change(id, "stop") },
+  // The password: not for a first install. After removing the app, this can replace what was entered before.
   "POST apps/:id/install": {
     needs: "apps.install",
-    run: ({ id, body, caller }) =>
+    run: ({ id, body, caller, request }) =>
       isAboutNetwork(body.network ?? {}) && !mayDo(caller, "apps.network")
         ? json({ error: "You can’t do that here. Ask an Admin" }, 403)
-        : changeNetwork(id, body.network, ACTIONS.install),
+        : change(id, "install", body, () => refuseUnconfirmed(caller, request)),
   },
   "POST apps/:id/network": { needs: "apps.network", run: ({ id, body }) => changeNetwork(id, body) },
+  // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
+  "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body }) => changeInputs(id, body) },
   "POST apps/:id/remove": { needs: "apps.remove", run: ({ id }) => change(id, "remove") },
   "GET backups": { needs: "status.read", run: ({ caller }) => backups(caller) },
   "GET backups/disks": { needs: "backups.manage", run: listDisks },

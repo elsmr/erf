@@ -7,6 +7,7 @@ import {
   type AppConnection,
   type AppDetail,
   type AppInfo,
+  type AppInput,
   type AppNetwork,
   type AppNetworkInfo,
   type BackupDisk,
@@ -14,6 +15,9 @@ import {
   type BackupPlace,
   type BoxInfo,
   type HelpInfo,
+  inputProblem,
+  type InputSpec,
+  type InputValues,
   type CodeInfo,
   type ConnectedApp,
   type ConsentRequest,
@@ -44,7 +48,7 @@ import { themeCss } from "../../server/look.ts"
 import { connections, destinations, live, log, metrics } from "./history.ts"
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const now = () => Math.floor(Date.now() / 1000)
@@ -83,6 +87,8 @@ const apps = {
   nextcloud: app("Nextcloud", "Files, calendars and contacts", 8443, { ...available, category: "documents" }),
   syncthing: app("Syncthing", "The same folders on all your computers", 8384, { ...available, category: "documents" }),
   freshrss: app("FreshRSS", "News from sites you follow", 8081, { ...available, category: "tools" }),
+  hermes: app("Hermes", "An AI assistant that remembers and does things for you", 9120, { ...available, category: "tools" }),
+  karakeep: app("Karakeep", "Web pages, notes and pictures that you want to keep", 3400, { ...available, category: "tools" }),
   grocy: app("Grocy", "What is in the house, and what is almost finished", 9283, { ...available, category: "food" }),
   photoframe: app("Photo frame", "Shows our photos on the old tablet", 8090, { ...available, isOwn: true, category: "photos" }),
 } satisfies Record<string, AppInfo>
@@ -413,6 +419,29 @@ const detail = (id: string): AppDetail => ({
   uid: 32000 + Object.keys(apps).indexOf(id),
   parts: ["server", "database"].map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),
 })
+const input = (kind: InputSpec["kind"], name: string, description: string, more: Partial<InputSpec> = {}): InputSpec => ({
+  ...{ kind, name, description, link: null, required: false, options: {}, default: null },
+  ...more,
+})
+const INPUTS: Record<string, Record<string, InputSpec>> = {
+  hermes: { PASSWORD: input("secret", "Password for Hermes", "You sign in to Hermes with the name hermes and this password.", { required: true }) },
+  karakeep: {
+    OPENAI_API_KEY: input("secret", "OpenAI key", "For tags that AI makes. Without it you add tags yourself.", { link: "https://platform.openai.com/api-keys" }),
+    SIGNUPS: input("yes-no", "Others can make an account", "Turn it off once everyone at home has one.", { default: "true" }),
+  },
+  paperless: {
+    LANGUAGES: input("choices", "Languages of your papers", "So that you can find them by what is in them.", {
+      required: true,
+      options: { deu: "German", eng: "English", fra: "French", ita: "Italian", nld: "Dutch", pol: "Polish", spa: "Spanish" },
+      default: "eng nld",
+    }),
+  },
+}
+const inputsOf = (id: string, { entered = {} }: Scenario): AppInput[] =>
+  Object.entries(INPUTS[id] ?? {}).map(([one, spec]) => {
+    const value = entered[id]?.[one] ?? null
+    return { id: one, ...spec, isSet: value !== null, ...(value !== null && spec.kind !== "secret" && { value }) }
+  })
 const drawnIcon = (id: string) =>
   new Response(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="hsl(${(id.charCodeAt(0) * 47 + id.length * 31) % 360} 60% 40%)"/><text x="16" y="22" font-family="sans-serif" font-weight="600" font-size="17" text-anchor="middle" fill="#fff">${id[0]!.toUpperCase()}</text></svg>`,
@@ -430,7 +459,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     if (action === "network") return "apps.network"
     if (action === "restart") return "apps.restart"
     if (action === "start" || action === "stop") return "apps.run"
-    return action === "install" || action === "cancel" ? "apps.install" : "apps.remove"
+    return action === "install" || action === "cancel" || action === "inputs" ? "apps.install" : "apps.remove"
   }
   const others: Record<string, Permission> = {
     backups: "backups.manage",
@@ -523,7 +552,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "connections") return json(connections(id, asked))
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), network: networkOf(id, state), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), network: networkOf(id, state), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -803,6 +832,22 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (action === "network") {
       applyNetwork(body as NetworkChange)
       return json({}, 202)
+    }
+    if (action === "install" || action === "inputs") {
+      const values = (action === "install" ? (body.inputs ?? {}) : body) as InputValues
+      const had = state.entered?.[id] ?? {}
+      const problem = inputProblem(INPUTS[id] ?? {}, values, (one) => action === "inputs" || typeof had[one] === "string")
+      if (problem) return json({ error: problem }, 400)
+      const enter = (entered: InputValues) => save({ entered: { ...(states.get(name) ?? state).entered, [id]: entered } })
+      // Type "wrong" to see it being undone.
+      const isWrong = action === "inputs" && Object.values(values).includes("wrong")
+      if (!isWrong) enter({ ...had, ...values })
+      if (action === "inputs") {
+        const failure = { action, code: "app-crashes", reason: "the app keeps crashing", reverted: true, time: now() } as const
+        saveApp(id, { busy: { action: "restart", queued: false } })
+        setTimeout(() => saveApp(id, { busy: null, failure: isWrong ? failure : null }), 3000)
+        return json({}, 202)
+      }
     }
     if (action === "install" && body.network) applyNetwork(body.network as NetworkChange)
     if (action === "cancel") {

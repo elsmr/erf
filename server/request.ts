@@ -9,12 +9,31 @@ export type AppPatch = {
   backup?: Record<string, boolean>;
   /** Not of an app: see PLACE. null takes it away. */
   place?: PlaceSetting | null;
+  /** Names of what someone entered. Not kept in state.json, and the values nowhere but in the app's own secrets: see inputs.ts. */
+  inputs?: string[];
 } & NetworkChange;
+/**
+ * What an app asks for that only its people know, by name: `inputs` in its app.toml. `options`: what the app gets, and what
+ * people see. `default`: as the app gets it.
+ */
+export type InputSpec = {
+  kind: "secret" | "text" | "choice" | "choices" | "yes-no";
+  name: string;
+  description: string | null;
+  link: string | null;
+  required: boolean;
+  options: Record<string, string>;
+  default: string | null;
+};
+/** As the app gets them: choices with a space in between, yes-no as true or false. null: nothing any more, or its default. */
+export type InputValues = Record<string, string | null>;
+/** One in AppDetail. `value`: what someone entered, never there for a secret. */
+export type AppInput = InputSpec & { id: string; isSet: boolean; value?: string };
 /** As in erf.backup.places.<name>, without its sign-in. `removed`: not to be used though host.nix has it. */
 export type PlaceSetting = { repository: string } | { disk: string } | { removed: true };
 /** With a name after it: what a request has as its `app` when it is about a backup place. */
 export const PLACE = "backup:";
-export type AppRequest = AppPatch & { app: string };
+export type AppRequest = Omit<AppPatch, "inputs"> & { app: string; inputs?: InputValues };
 
 export type ApplyStatus = {
   id: string;
@@ -85,7 +104,7 @@ export type Busy = {
   canCancel?: boolean;
 };
 /** `reason`: English, for clients that have no words of their own for `code`. */
-export type Failure = { action: Action | "network"; code?: ReasonCode; reason: string; reverted: boolean; time: number };
+export type Failure = { action: Action | "network" | "inputs"; code?: ReasonCode; reason: string; reverted: boolean; time: number };
 export type ReasonCode =
   | "app-crashes"
   | "app-doesnt-answer"
@@ -280,6 +299,11 @@ export type AppDetail = {
    * rest, with the app itself.
    */
   folders?: { path: string; name: string | null; size: number }[];
+  /**
+   * Missing for an app that asks for nothing. `POST /api/apps/<id>/inputs`, with InputValues of what changes, restarts the
+   * app, and is undone when that doesn't work. An install takes the same as `{ inputs }`.
+   */
+  inputs?: AppInput[];
   /** Its maker's, all https. */
   links?: { website?: string; docs?: string };
   dataDir: string;
@@ -780,13 +804,14 @@ export type RecoverySheet = { code: string; places: string[] };
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** Changes only how erf treats the app: nothing to start or download. */
-export const isSetting = ({ enabled, running }: AppPatch) => enabled === undefined && running === undefined;
+export const isSetting = ({ enabled, running, inputs }: AppPatch) => enabled === undefined && running === undefined && inputs === undefined;
 
 export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...first,
   ...second,
   ...(second.backup && { backup: { ...first.backup, ...second.backup } }),
   ...(second.egress && { egress: { ...first.egress, ...second.egress } }),
+  ...(second.inputs && { inputs: [...new Set([...(first.inputs ?? []), ...second.inputs])] }),
 });
 
 export const isAboutNetwork = ({ ingress, egress }: NetworkChange) => ingress !== undefined || egress !== undefined;
@@ -810,6 +835,36 @@ const isPartOf: Record<keyof Egress, (value: unknown) => boolean> = {
 const isEgress = (value: unknown) =>
   hasOnly(value, Object.keys(isPartOf)) &&
   Object.entries(value).every(([part, chosen]) => chosen === null || isPartOf[part as keyof Egress](chosen));
+
+/** For everything that is kept, logged or shown. */
+export const withoutValues = ({ app: _, inputs, ...patch }: AppRequest): AppPatch => ({ ...patch, ...(inputs && { inputs: Object.keys(inputs) }) });
+
+// It becomes a line in a file that systemd reads.
+const ONE_LINE = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,2000}$/u;
+const INPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+const isInputs = (value: unknown): value is InputValues =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.entries(value).every(([name, one]) => INPUT_NAME.test(name) && (one === null || (typeof one === "string" && ONE_LINE.test(one))));
+
+function fits({ kind, options }: InputSpec, value: string) {
+  const chosen = kind === "choices" ? value.split(" ") : [value];
+  if (kind === "yes-no") return value === "true" || value === "false";
+  if (kind === "secret" || kind === "text") return ONE_LINE.test(value) && value.trim() !== "";
+  return new Set(chosen).size === chosen.length && chosen.every((one) => Object.hasOwn(options, one));
+}
+
+/** For the user, and never with a value in it. `isThere`: whether the app has it from before. */
+export function inputProblem(specs: Record<string, InputSpec>, values: InputValues, isThere: (name: string) => boolean): string | null {
+  for (const [name, value] of Object.entries(values)) {
+    if (!Object.hasOwn(specs, name)) return "the app does not ask for that";
+    if (value !== null && !fits(specs[name]!, value)) return `the app can't use what you entered for "${specs[name]!.name}"`;
+  }
+  const has = (name: string) => (Object.hasOwn(values, name) ? values[name] !== null : isThere(name));
+  const missing = Object.entries(specs).find(([name, spec]) => spec.required && spec.default === null && !has(name));
+  return missing ? `the app needs "${missing[1].name}"` : null;
+}
 
 // Only one from the catalog has any effect; this keeps odd things out of state.json.
 const FOLDER = /^[A-Za-z0-9._ /-]{1,200}$/;
@@ -888,10 +943,10 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     return { app, place };
   }
   if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
-  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "ingress", "egress"].includes(key))) {
-    throw new Error("expected app plus enabled, running, backup, ingress and/or egress");
+  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "ingress", "egress"].includes(key))) {
+    throw new Error("expected app plus enabled, running, backup, inputs, ingress and/or egress");
   }
-  const { backup, ingress, egress, ...switches } = patch;
+  const { backup, inputs, ingress, egress, ...switches } = patch;
   if (!Object.values(switches).every((value) => typeof value === "boolean")) {
     throw new Error("enabled and running must be booleans");
   }
@@ -900,5 +955,6 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     throw new Error("this box can only open apps to the home network");
   }
   if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
+  if (inputs !== undefined && !isInputs(inputs)) throw new Error("inputs must be names with one line of text, of at most 2000 characters");
   return { app, ...patch };
 }

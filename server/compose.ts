@@ -16,6 +16,8 @@ type Policy = {
   devices: string[];
   /** Such as "53/udp". */
   ports: string[];
+  /** Names of the secrets that people enter. */
+  entered: string[];
 };
 type Volume = { type: string; source?: string; target: string };
 type Service = Record<string, unknown> & {
@@ -70,6 +72,8 @@ function refusals(service: Service, policy: Policy): string[] {
   const group = Number(/^\d+:(\d+)$/.exec(service.user ?? "")?.[1] ?? ENGINE_GID);
   const binds = (service.volumes ?? []).filter(({ type }) => type === "bind").map(({ source }) => source!);
   const list = (key: string) => (service[key] ?? []) as string[];
+  // In a command, all programs on the box could read it. With $$ it is only the name, for a shell in the container.
+  const elsewhere = JSON.stringify({ ...service, environment: undefined });
   return [
     ...Object.keys(service).map((key) => !KNOWN.has(key) && !key.startsWith("x-") && `something erf does not know (${key})`),
     ...list("cap_add").map((cap) => !HARMLESS_CAPS.has(cap.replace(/^CAP_/, "")) && `extra rights (cap_add: ${cap})`),
@@ -79,6 +83,7 @@ function refusals(service: Service, policy: Policy): string[] {
         !policy.ports.includes(`${published}/${protocol}`) &&
         `port ${published === undefined ? "of Docker's choice" : `${published}/${protocol}`}; add it to \`ports\``,
     ),
+    ...policy.entered.map((name) => new RegExp(`(?<!\\$)(\\$\\$)*\\$\\{?${name}\\b`).test(elsewhere) && `what someone entered (${name}) elsewhere than in \`environment\``),
     binds.some((source) => DOCKER_SOCKET.includes(source)) && "control over its own Docker (docker.sock)",
     on("privileged") && "full control over the box (privileged)",
     shares("pid") && "to see all programs on the box (pid: host)",

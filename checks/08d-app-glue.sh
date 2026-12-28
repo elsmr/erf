@@ -70,7 +70,7 @@ image=busybox@sha256:$(printf '%064d' 0) none='{}'
 # resolve <service as JSON> [policy] [rest of compose.yml]
 resolve() {
   jq -n --argjson service "$1" --argjson rest "${3:-$none}" --arg image $image '{ name: "x", services: { part: ({ image: $image } + $service) } } + $rest' > $out/in.json
-  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", source: "/nonexistent", hostNetwork: false, devices: [], ports: ["9000/tcp", "53/udp"] } + $more')" $out 2>&1
+  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", source: "/nonexistent", hostNetwork: false, devices: [], ports: ["9000/tcp", "53/udp"], entered: ["KEY"] } + $more')" $out 2>&1
 }
 # refused <words> <service> [policy] [rest]
 refused() {
@@ -141,6 +141,9 @@ for path in link dir/passwd; do
   accepted "$(volume /data/apps/x/$path)" "$brings"
   [ "$(jq -r '.services.part.volumes[0].source' $out/compose.json)" = /data/apps/x/$path ] || { echo "FAIL: follows a link: $path"; exit 1; }
 done
+refused "someone entered (KEY)" '{"command":["x","--key=${KEY}"]}'
+refused "someone entered (KEY)" '{"healthcheck":{"test":"x $$$KEY"}}'
+accepted '{"command":["sh","-c","x < $$KEY"],"environment":{"KEY":"${KEY}","KEYS":"${KEY:-}"},"labels":{"a":"${KEYS}"}}'
 refused "can change" '{"image":"busybox:latest"}'
 
 on_box='{"hostNetwork":true}'

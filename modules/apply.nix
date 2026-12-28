@@ -29,6 +29,8 @@ let
           dataDir
           realmDir
           engineGid
+          inputs
+          secretsFile
           ;
         inherit (app.ports.web) port path;
         compose = "${app.compose}";
@@ -120,7 +122,7 @@ in
     };
   };
   systemd.services."erf-run@" = {
-    description = "Start or stop an app";
+    description = "Start, stop or look at an app for the dashboard";
     restartIfChanged = false;
     # A failed unit would make every `erf deploy` undo itself.
     unitConfig.CollectMode = "inactive-or-failed";
@@ -128,7 +130,7 @@ in
     script = ''
       IFS=' ' read -r -t 10 -n 100 asked app || exit 0
       case "$asked" in
-        start | stop) exec ${lib.getExe pkgs.bun} --no-install ${../server}/apply.ts ${conf} "$asked" "$app" ;;
+        start | stop | inputs) exec ${lib.getExe pkgs.bun} --no-install ${../server}/apply.ts ${conf} "$asked" "$app" ;;
       esac
     '';
     serviceConfig = {

@@ -96,7 +96,7 @@ const warningOf = (error: unknown): BackupWarning =>
 const now = () => Math.floor(Date.now() / 1000);
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function writeSecret(path: string, text: string) {
+export function writeSecret(path: string, text: string) {
   const tmp = join(dirname(path), `.${basename(path)}.tmp`);
   fs.writeFileSync(tmp, text, { mode: 0o600, flush: true });
   fs.renameSync(tmp, path);

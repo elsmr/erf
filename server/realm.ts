@@ -3,6 +3,7 @@
 
 import * as fs from "node:fs";
 import { join } from "node:path";
+import type { InputSpec } from "./request.ts";
 import { Failed, jsonFiles, readJson, REQUESTS, run, stepFailed, wait } from "./lib.ts";
 
 /** An app, as in /etc/erf/apply.json. */
@@ -17,6 +18,9 @@ export type App = {
   realmDir: string;
   /** What its Docker, and nothing else of it, talks to the network as; see egress.nix. */
   engineGid: number;
+  inputs: Record<string, InputSpec>;
+  /** Of root: what the box made for the app, and what people entered. */
+  secretsFile: string;
   /** Output of compose.ts. */
   compose: string;
 };
