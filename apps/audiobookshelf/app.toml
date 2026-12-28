@@ -20,6 +20,7 @@ compose = "https://github.com/audiobookshelf/audiobookshelf/blob/master/docker-c
 kind = "media"
 name = "Audiobooks"
 share = "useful"
+writes = false
 
 [folders.podcasts]
 kind = "media"
