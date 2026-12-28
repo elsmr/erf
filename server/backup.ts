@@ -61,6 +61,7 @@ import {
   type RecoverySheet,
   SHARED_FOLDER,
   type SharedFolderSetting,
+  withoutPublic,
 } from "./request.ts";
 
 const REPO = "/etc/nixos";
@@ -1378,7 +1379,8 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     // This erf can be newer than the backup, and refuses a state.json that wants an app it doesn't have.
     const isGone = (id: string) => !(id in readConf().apps) && !fs.existsSync(join(DEPLOY, "apps", id));
     const gone = Object.keys(old.apps).filter((id) => old.apps[id]!.enabled && isGone(id));
-    const state = { ...old, apps: Object.fromEntries(Object.entries(old.apps).map(([id, entry]) => [id, gone.includes(id) ? { ...entry, enabled: false } : entry])) };
+    // Nobody may remember what was open to everyone back then.
+    const state = { ...old, apps: Object.fromEntries(Object.entries(withoutPublic(old.apps)).map(([id, entry]) => [id, gone.includes(id) ? { ...entry, enabled: false } : entry])) };
     // Someone may have had to enter the way to the backups on this box.
     const { places } = current.backup ?? {};
     const choices = { ...state.backup, places: { ...state.backup?.places, ...places } };

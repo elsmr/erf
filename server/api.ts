@@ -159,6 +159,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   /** Missing then too. */
   signIn?: { callbacks: string[]; signOut: string | null; door?: boolean; header?: string | null } | null;
   signsIn?: boolean;
+  sharesLinks?: boolean;
   hasAccount?: boolean;
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
@@ -647,6 +648,17 @@ function sharingOf(id: string, app: App, apps: Box["apps"]): AppSharing {
   };
 }
 
+const publicLink = ({ ingress: { from, name } }: AppNetwork) => (from === "public" && name ? `https://${name}` : null);
+
+function exposuresOf({ enabled, sharesLinks }: App): Pick<AppNetworkInfo, "exposures" | "publicNeeds"> {
+  const address = addressInfo();
+  const needs = !enabled || !sharesLinks ? "links" : address.state !== "on" ? "address" : address.hasTunnel ? null : "tunnel";
+  return {
+    exposures: ["lan", ...(["on", "wireguard"].includes(remoteInfo().state) ? ["private" as const] : []), ...(needs ? [] : ["public" as const])],
+    ...(needs && { publicNeeds: needs }),
+  };
+}
+
 async function detailOf(id: string, caller: Caller): Promise<AppDetail | Response> {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
@@ -671,8 +683,8 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       isChanging: changesOf(id, apps).some(isAboutNetwork),
       hints: [],
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
-      exposures: ["on", "wireguard"].includes(remoteInfo().state) ? ["lan", "private"] : ["lan"],
-      link: null,
+      ...exposuresOf(app),
+      link: publicLink(networkNow(id, apps)),
       ...(isForApps && { forApps: `http://${id}` }),
     },
   };
@@ -714,6 +726,8 @@ function networkPatch(id: string, chosen: unknown): NetworkChange {
     throw new Refused(400, (error as Error).message);
   }
 }
+
+const isOpening = (id: string, { ingress }: { ingress?: { from?: unknown } | null }) => ingress?.from === "public" && networkNow(id, readBox().apps).ingress.from !== "public";
 
 function changeNetwork(id: string, chosen: unknown, by: By, more: Omit<AppRequest, "app"> = {}): Response {
   if (!isKnown(id)) return json({ error: "unknown app" }, 404);
@@ -968,7 +982,7 @@ function addressPage(): AddressPage {
   return { ...addressInfo(), restarts: running.filter(knowsIt).map(({ name }) => name), closes: running.filter(wantsDoor).map(({ name }) => name) };
 }
 
-async function switchAddress(action: "on" | "again" | "off", { domain, key, goOn }: Record<string, unknown>, caller: Caller) {
+async function switchAddress(action: "on" | "again" | "off" | "tunnel", { domain, key, goOn }: Record<string, unknown>, caller: Caller) {
   const asked = { action, domain: textOf(domain).trim().toLowerCase(), key: textOf(key).trim(), goOn: goOn === true };
   const answer = await askAddress({ ...asked, by: byOf(caller) });
   console.log(`${nameOf(caller)} asked for the address ${asked.domain}: ${action}`);
@@ -1129,7 +1143,19 @@ const ROUTES: Record<string, Route> = {
         ? json({ error: "You can’t do that here. Ask an Admin" }, 403)
         : change(id, "install", installerOf(caller), body, () => refuseUnconfirmed(caller, request)),
   },
-  "POST apps/:id/network": { needs: "apps.network", run: ({ id, body, caller }) => changeNetwork(id, body, byOf(caller)) },
+  // The password: an app gets to see the cookie, and could open itself to everyone with it.
+  "POST apps/:id/network": {
+    needs: "apps.network",
+    run: async ({ id, body, caller, request }) => {
+      if (isKnown(id) && isOpening(id, body)) {
+        if (!mayDo(caller, "apps.public")) throw new Refused(403, "Only an Admin can open an app to everyone");
+        refuseUnconfirmed(caller, request);
+        const { problem, about } = await askAddress({ action: "open", app: id, by: byOf(caller) });
+        if (problem) return json({ error: problem === "name-in-use" ? `${about} is in use already at Cloudflare. Remove its record there` : "Cloudflare doesn’t answer, or no longer knows the key. Look under Address" }, 409);
+      }
+      return changeNetwork(id, body, byOf(caller));
+    },
+  },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
   // Whoever has the cookie could sign in to the app with it.
@@ -1176,6 +1202,7 @@ const ROUTES: Record<string, Route> = {
   "POST address/on": { needs: "network.manage", asksPassword: "now", run: ({ body, caller }) => switchAddress("on", body, caller) },
   "POST address/again": { needs: "network.manage", run: ({ body, caller }) => switchAddress("again", body, caller) },
   "POST address/off": { needs: "network.manage", run: ({ body, caller }) => switchAddress("off", body, caller) },
+  "POST address/tunnel": { needs: "network.manage", asksPassword: "now", run: ({ body, caller }) => switchAddress("tunnel", body, caller) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
   "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },

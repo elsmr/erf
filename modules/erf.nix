@@ -32,7 +32,7 @@ let
   networkInfo =
     { ingress, egress }:
     {
-      inherit ingress;
+      ingress = lib.filterAttrs (_: value: value != null) ingress;
       egress = {
         internet = removeAttrs egress.internet [ "reason" ];
         lan = removeAttrs egress.lan [ "reason" ];
@@ -199,6 +199,7 @@ in
         enabled = app.enable;
         inherit (app) signIn signsIn hasDoor;
         hasAccount = app.account != null;
+        ${if app.public.paths or [ ] != [ ] then "sharesLinks" else null} = true;
         ${if cfg.address != null then "url" else null} = "https://${id}.${cfg.address}";
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;

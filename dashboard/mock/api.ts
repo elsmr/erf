@@ -546,6 +546,7 @@ const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInf
         : [],
     used: destinations(id).flatMap(({ to, id: place, isAllowed }) => (to === "internet" && isAllowed ? [place] : [])),
     exposures,
+    ...(!exposures.includes("public") && { publicNeeds: "tunnel" as const }),
     link: chosen.ingress.from === "public" ? `https://${id}-maple.example.com` : null,
   }
 }
@@ -709,6 +710,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (resource === "folders" && !isOld) return json(sharedOf(state))
     if (resource === "wifi" && !isOld) return json(state.wifi)
     if (resource === "remote" && !isOld) return json(state.remote ?? { state: "off" })
+    if (resource === "address" && !isOld) return json({ state: "on", domain: "maple.example.com", zone: "example.com", ip: "192.168.1.24", until: ago(-24 * 60), restarts: [], closes: [], ...(state.exposures.includes("public") && { hasTunnel: true }) } satisfies AddressPage)
     if (resource === "backups" && id === "disks" && !isOld) {
       return json([{ disk: "8f1c-22", label: "Photos", model: "Samsung T7", size: 1000 * GB }] satisfies BackupDisk[])
     }

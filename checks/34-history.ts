@@ -1,7 +1,9 @@
 // bun checks/34-history.ts   What the graphs are made of: server/history.ts and the counting in server/metrics.ts.
 import assert from "node:assert/strict";
+import { reachChanged } from "../server/changes.ts";
 import { emptyHistory, metricsOf, type Numbers, pack, record, unpack } from "../server/history.ts";
 import { numbersOf, pathOfSlice } from "../server/metrics.ts";
+import { type Exposure, publicName, withoutPublic } from "../server/request.ts";
 
 const numbers = (cpu: number | null): Numbers => ({ cpu, memory: 1000, received: null, sent: 5, read: 0, written: 0 });
 const T = 1_800_000_000;
@@ -53,3 +55,11 @@ assert.equal(numbersOf(undefined, reading, 10).cpu, null);
 assert.equal(pathOfSlice("erf-app-jackett.slice"), "/sys/fs/cgroup/erf.slice/erf-app.slice/erf-app-jackett.slice");
 assert.equal(pathOfSlice("user-31000.slice"), "/sys/fs/cgroup/user.slice/user-31000.slice");
 console.log("ok");
+
+// What a line says when someone opens an app, and what must not come back with a restore.
+const network = (from: Exposure) => ({ ingress: { from }, egress: { internet: { mode: "none" as const, names: [] }, lan: { mode: "none" as const, devices: [] }, apps: [] } });
+assert.deepEqual(reachChanged(network("lan"), network("public"), String), { from: "public" });
+assert.deepEqual(reachChanged(network("public"), network("public"), String), {});
+assert.equal(publicName("immich", { domain: "a.lab.example.com", zone: "example.com" }), "immich-a-lab.example.com");
+assert.equal(publicName("immich", { domain: "example.com", zone: "example.com" }), "immich-public.example.com");
+assert.deepEqual(withoutPublic({ a: { enabled: true, ingress: { from: "public", name: "a" } }, b: { ingress: { from: "private" } }, c: {} }), { a: { enabled: true }, b: { ingress: { from: "private" } }, c: {} });

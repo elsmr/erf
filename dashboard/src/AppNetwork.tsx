@@ -429,7 +429,7 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
             <Choice
               group="how"
               title={t("exposure.public")}
-              text={t(can("public") ? "exposure.public.text" : mayPublish ? "exposure.public.not" : "exposure.public.ask", { box: boxName })}
+              text={t(!mayPublish ? "exposure.public.ask" : info.publicNeeds ? `exposure.public.${info.publicNeeds}` : "exposure.public.text", { box: boxName, app: app.name })}
               isChosen={value === "public"}
               isDisabled={!can("public")}
               onChoose={() => value !== "public" && setIsAsking(true)}
@@ -440,6 +440,7 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
       <OpenToAll
         isOpen={isAsking}
         app={app}
+        reachesHome={info.now.egress.lan.mode !== "none"}
         canPrivate={can("private")}
         onClose={() => setIsAsking(false)}
         choose={(exposure) => {

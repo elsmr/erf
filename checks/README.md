@@ -32,7 +32,7 @@ What someone does with a box, from start to end, on one that `checks/01` just wa
 - `198-backup.sh`: choose a place, back up, get something back, and all of it on a box without its data.
 - `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but before a release, and by hand after a change to backups or shared folders.
 - `209-sign-in.sh`: Immich with the accounts of the box, for two people, until one is removed; and an Immich from before. 10 minutes, so by hand after a change to signing in to apps. `209-sign-in.sh forgejo`, or another app with `[signIn]`: a Member and an Admin in that one, also after the box got another address.
-- `103-https.sh`: an address with HTTPS, from a wrong key to removing it, with a Cloudflare, DNS server and Let's Encrypt on the box itself; and signing in with a passkey, in Chrome. By hand after a change to `address.ts`, `address.nix` or passkeys.
+- `103-https.sh`: an address with HTTPS, from a wrong key to removing it, with a Cloudflare, DNS server and Let's Encrypt on the box itself; signing in with a passkey, in Chrome; and links that are open to everyone, on GitHub also through Cloudflare. By hand after a change to `address.ts`, `address.nix` or passkeys.
 - `215-door.sh <app>`: an app with one account behind the box's sign-in, and with its own again. 5 minutes, by hand after a change to how that app starts.
 - `198-apart.sh`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.
 

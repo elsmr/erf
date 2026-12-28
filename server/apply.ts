@@ -67,6 +67,9 @@ import {
   mergePatch,
   nameIn,
   OWN_ADDRESS,
+  publicName,
+  withoutPublic,
+  type AddressInfo,
   networkAfter,
   parseRequest,
   REQUEST_ID,
@@ -225,7 +228,7 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
     if (line) record({ ...line, failure: { reason, reverted: false } });
     return null;
   };
-  const cant = dataProblem(request, state, earlier) ?? folderProblem(request, state);
+  const cant = dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state);
   if (cant) return refuse(cant);
   if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
   if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
@@ -239,10 +242,13 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
   if (request.inputs) keepAsked(id, inputs);
   if (enabled && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app), by);
   const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
-  return { id, app, patch: { ...withoutValues(request), ...signIn }, by: userName(uid), ...(line && { line }) };
+  // Or it would be open again as soon as someone installs it once more.
+  const closed = enabled === false && state.apps[app]?.ingress?.from === "public" && { ingress: null };
+  const opened = request.ingress?.from === "public" && { ingress: { from: "public" as const, name: publicName(app, tunnelNow()!) } };
+  return { id, app, patch: { ...withoutValues(request), ...signIn, ...closed, ...opened }, by: userName(uid), ...(line && { line }) };
 }
 
-type Running = { name: string; enabled: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
+type Running = { name: string; enabled: boolean; sharesLinks?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
 /** As the running system has it. */
 const boxNow = () => readJson<{ dataDir: string; apps: Record<string, Running> }>("/etc/erf/apps.json");
 const appsNow = () => boxNow().apps;
@@ -266,6 +272,21 @@ function dataProblem({ app, enabled, deleteData }: AppRequest, state: State, ear
   if (state.apps[app]?.enabled) return "first remove the app";
   const { dataDir, secretsFile } = specOf(app);
   return [dataDir, secretsFile].some((path) => fs.existsSync(path)) ? null : "the app has no data here";
+}
+
+/** null: there is no way for strangers. */
+function tunnelNow() {
+  const file = "/var/lib/erf/address-now.json";
+  const info = fs.existsSync(file) && readJson<AddressInfo>(file);
+  return info && info.state === "on" && info.hasTunnel ? info : null;
+}
+
+/** The dashboard said it already, as for the ones below. */
+function publicProblem({ app, ingress }: AppRequest, state: State): string | null {
+  if (ingress?.from !== "public") return null;
+  if (!state.apps[app]?.enabled) return "the app is not installed";
+  if (!appsNow()[app]?.sharesLinks) return "the app doesn't say what strangers need of it";
+  return state.address && tunnelNow() ? null : "the box has no tunnel for that yet";
 }
 
 /** What the dashboard said already, unless something changed since; and it can't be trusted. */
@@ -467,7 +488,7 @@ function entryOf(state: State, app: string): Entry {
 function withEntry(state: State, app: string, entry: Entry): State {
   if (app === OWN_ADDRESS) {
     const { address: _, ...others } = state;
-    return entry?.address ? { ...others, address: entry.address } : others;
+    return entry?.address ? { ...others, address: entry.address } : { ...others, apps: withoutPublic(state.apps) };
   }
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);

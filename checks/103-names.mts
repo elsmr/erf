@@ -5,13 +5,14 @@ import * as fs from "node:fs";
 import { createServer } from "node:net";
 
 const [upstream, file] = [process.argv[2]!, process.argv[3]!];
-type One = { id: string; type: string; name: string; content: string; comment?: string };
+type One = { id: string; type: string; name: string; content: string; comment?: string; proxied?: boolean };
 const ZONES = [
-  { id: "z1", name: "brabo.test", status: "active" },
-  { id: "z2", name: "other.test", status: "active" },
+  { id: "z1", name: "brabo.test", status: "active", account: { id: "a1" } },
+  { id: "z2", name: "other.test", status: "active", account: { id: "a1" } },
 ];
 // Of keys that are gone: /tmp/revoked is there.
-const KEYS: Record<string, { zones: string[]; canChange: boolean }> = {
+const KEYS: Record<string, { zones: string[]; canChange: boolean; canTunnel?: true }> = {
+  "key-that-can-only-tunnel": { zones: [], canChange: false, canTunnel: true },
   "right-key-for-brabo-test": { zones: ["z1"], canChange: true },
   "wide-key-for-both-of-them": { zones: ["z1", "z2"], canChange: true },
   "key-that-can-only-look-on": { zones: ["z1"], canChange: false },
@@ -30,6 +31,10 @@ Bun.serve({
     if (!key) return answer(403, null);
     const name = url.searchParams.get("name");
     const [, zones, zone, , id] = url.pathname.split("/");
+    if (url.pathname === "/accounts/a1/cfd_tunnel" && request.method === "POST") {
+      const id = crypto.randomUUID();
+      return key.canTunnel ? answer(200, { id, credentials_file: { AccountTag: "a1", TunnelID: id, TunnelSecret: "c2VjcmV0" } }) : answer(403, null);
+    }
     if (zones !== "zones") return answer(404, null);
     if (!zone) return answer(200, ZONES.filter((one) => key.zones.includes(one.id) && (!name || one.name === name)));
     if (!key.zones.includes(zone) || !key.canChange) return answer(403, null);

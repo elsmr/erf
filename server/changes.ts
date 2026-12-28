@@ -94,7 +94,8 @@ export function reachChanged(before: AppNetwork, after: AppNetwork, nameOf: (app
   const isIn = (places: Destination[], { to, id }: Destination, ids = [id]) => places.some((other) => other.to === to && ids.includes(other.id));
   const more = has.filter((place) => !isIn(had, place));
   const less = had.filter((place) => !isIn(has, place, [place.id, ALL]));
-  return { ...(more.length > 0 && { more }), ...(less.length > 0 && { less }) };
+  const { from } = after.ingress;
+  return { ...(more.length > 0 && { more }), ...(less.length > 0 && { less }), ...(from !== before.ingress.from && { from }) };
 }
 
 /** What an app can do in shared folders. `shared`: the folders, for their names; `nameOf`: of the app's own. */

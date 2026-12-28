@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "2.5.13-1"
+version = "2.5.13-2"
 name = "Uptime Kuma"
 description = "Tells you when a website or device stops working"
 # Its user on the box; never changes.
@@ -43,6 +43,10 @@ const signIn = () => socket.emit("login", { username: ACCOUNT_NAME, password: PA
 setTimeout(() => end("it doesn't answer"), 60_000);
 socket.emit("needSetup", (isNew) => (isNew ? socket.emit("setup", ACCOUNT_NAME, PASSWORD, signIn) : signIn()));
 ''']
+
+# Status pages, and what tells it that something still runs.
+[public]
+paths = ["/status/", "/assets/", "/upload/", "/icon.svg", "/api/push/", "/api/status-page/", "/api/badge/"]
 
 [folders.data]
 kind = "data"

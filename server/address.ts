@@ -9,7 +9,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { claimedBy } from "./changes.ts";
 import { answerOver, exec, readJson, REQUESTS, run, STATUS, wait, write } from "./lib.ts";
-import { OWN_ADDRESS, type AddressAnswer, type AddressInfo, type AddressProblem, type AddressStep, type ApplyStatus, type By, DOMAIN, type Notice } from "./request.ts";
+import { OWN_ADDRESS, type AddressAnswer, type AddressInfo, type AddressProblem, type AddressStep, type ApplyStatus, type AppNetwork, type By, DOMAIN, type Notice, publicName } from "./request.ts";
 
 /** Only there while there is an address, or one is being made. With the key, so with the other secrets, and in backups. */
 const SETUP = "/var/lib/erf/secrets/address.json";
@@ -19,12 +19,17 @@ const NOW = "/var/lib/erf/address-now.json";
 const LEGO = "/var/lib/erf/address";
 /** For the proxy: certificate and key in one file, so that they always belong together. */
 const TLS = "/var/lib/erf/tls/box.pem";
+/** What cloudflared shows at Cloudflare. It opens this one tunnel and nothing else. */
+const TUNNEL_KEY = "/var/lib/erf/secrets/tunnel.json";
+/** There while the tunnel runs; see modules/address.nix. */
+const TUNNEL_UP = "/run/erf/tunnel-up";
 const API = process.env.CLOUDFLARE_BASE_URL ?? "https://api.cloudflare.com/client/v4";
 const DAY = 86_400;
 
 /**
  * `id`: in the comment of its records, or a box would take those of another one of the same owner for its own. `ip`: what they say. `looked`: when all was right last. `isSwitching`: the change of address was asked for. `failure`:
- * it doesn't go on until someone asks again. `anyRouter`: also when the router doesn't know the name.
+ * it doesn't go on until someone asks again. `anyRouter`: also when the router doesn't know the name. `tunnel`: its id.
+ * `open`: the names that lead there, or may.
  */
 type Setup = {
   id: string;
@@ -37,6 +42,8 @@ type Setup = {
   isSwitching?: true;
   isLeaving?: true;
   anyRouter?: true;
+  tunnel?: string;
+  open?: string[];
   failure?: { problem: AddressProblem; about?: string };
 };
 
@@ -65,7 +72,7 @@ const tell = (info: AddressInfo) => write(NOW, info);
 
 // --- Cloudflare ---
 
-type Zone = { id: string; name: string; status: string };
+type Zone = { id: string; name: string; status: string; account: { id: string } };
 type DnsRecord = { id: string; type: string; name: string; content: string; proxied?: boolean; comment?: string | null };
 
 /** `refused`: what it means when Cloudflare says that this key may not. */
@@ -125,13 +132,65 @@ async function setRecords(setup: Setup, zone: Zone, ip: string) {
   }
 }
 
-async function removeRecords(setup: Setup) {
-  const zone = await zoneOf(setup);
-  for (const name of namesOf(setup)) {
+async function removeRecords(setup: Setup, names: string[], zone?: Zone) {
+  zone ??= await zoneOf(setup);
+  for (const name of names) {
     for (const { id, comment } of await recordsAt(setup, zone, name)) {
       if (comment === commentOf(setup)) await cloudflare(setup.key, "key-cant-change", `/zones/${zone.id}/dns_records/${id}`, "DELETE");
     }
   }
+}
+
+// --- open to everyone ---
+
+const runsTunnel = (action: "restart" | "stop") => exec("systemctl", [action, "--no-block", "erf-tunnel.service"]);
+
+/** With a key that the box doesn't keep: it can change every tunnel of the account. */
+async function makeTunnel(setup: Setup, key: string): Promise<Setup> {
+  checkKey(key);
+  const { account } = await zoneOf(setup);
+  const made = await cloudflare<{ id: string; credentials_file: object }>(key, "key-cant-tunnel", `/accounts/${account.id}/cfd_tunnel`, "POST", {
+    name: `erf ${setup.domain} ${randomUUID().slice(0, 8)}`,
+    config_src: "local",
+  });
+  write(TUNNEL_KEY, made.credentials_file);
+  return { ...setup, tunnel: made.id };
+}
+
+const openNow = () =>
+  Object.values(readJson<{ apps: Record<string, { enabled: boolean; network: AppNetwork }> }>("/etc/erf/apps.json").apps).flatMap(({ enabled, network: { ingress } }) =>
+    enabled && ingress.from === "public" && ingress.name ? [ingress.name] : [],
+  );
+
+/** Throws when someone else uses this name. */
+async function ownNames(setup: Setup, zone: Zone, name: string) {
+  const records = await recordsAt(setup, zone, name);
+  if (records.some(({ comment }) => comment !== commentOf(setup))) throw new Problem("name-in-use", name);
+  return records;
+}
+
+/** The records of what is open, and the tunnel while there is any. */
+async function setOpen(setup: Setup, isDaily: boolean): Promise<Setup> {
+  const { tunnel, open: before = [] } = setup;
+  if (!tunnel) return setup;
+  const open = openNow();
+  // Also ends what strangers still have open of an app that was closed.
+  if (JSON.stringify(open) !== JSON.stringify(before) || (open.length > 0 && !fs.existsSync(TUNNEL_UP))) await runsTunnel(open.length > 0 ? "restart" : "stop");
+  if (!isDaily && JSON.stringify(open) === JSON.stringify(before)) return setup;
+  // Cut off halfway, it looks at everything again.
+  write(SETUP, { ...setup, looked: 0, open: [...new Set([...before, ...open])] } satisfies Setup);
+  const zone = await zoneOf(setup);
+  await removeRecords(setup, before.filter((name) => !open.includes(name)), zone);
+  for (const name of open) {
+    const [record] = await ownNames(setup, zone, name);
+    const wanted = { type: "CNAME", name, content: `${tunnel}.cfargotunnel.com`, ttl: 1, proxied: true, comment: commentOf(setup) };
+    if (record?.content === wanted.content && record.proxied) continue;
+    const path = `/zones/${zone.id}/dns_records`;
+    await cloudflare(setup.key, "key-cant-change", record ? `${path}/${record.id}` : path, record ? "PUT" : "POST", wanted);
+  }
+  const done = { ...setup, open };
+  write(SETUP, done);
+  return done;
 }
 
 // --- the steps ---
@@ -232,9 +291,11 @@ async function setUp(setup: Setup) {
 async function takeDown(setup: Setup) {
   const { domain, by } = setup;
   tell({ state: "busy", domain, step: "remove" });
+  // Its unit goes with the address.
+  if (setup.tunnel && addressNow() !== null) await runsTunnel("stop");
   if (addressNow() !== null || setup.isSwitching) await change(null, by);
-  const isGone = await removeRecords(setup).then(() => true, asProblem);
-  fs.rmSync(TLS, { force: true });
+  const isGone = await removeRecords(setup, [...namesOf(setup), ...(setup.open ?? [])]).then(() => true, asProblem);
+  for (const path of [TLS, TUNNEL_KEY]) fs.rmSync(path, { force: true });
   fs.rmSync(SETUP);
   tell({ state: "off", ...(isGone !== true && { left: domain }) });
 }
@@ -243,31 +304,37 @@ async function keep() {
   const setup = setupNow();
   if (!setup) return;
   const { domain, failure } = setup;
+  const hasTunnel = setup.tunnel ? { hasTunnel: true as const } : {};
   if (failure) return tell({ state: "failed", domain, ...failure });
   try {
     if (setup.isLeaving) return await takeDown(setup);
-    const { zone = domain, ip = "" } = await setUp(setup);
-    tell({ state: "on", domain, zone, ip, until: certificateNow()?.until ?? null });
+    const { zone = domain, ip = "", ...now } = await setUp(setup);
+    await setOpen({ ...now, zone, ip }, now.looked !== setup.looked);
+    tell({ state: "on", domain, zone, ip, until: certificateNow()?.until ?? null, ...hasTunnel });
   } catch (error) {
     const { problem, about, message } = asProblem(error);
     console.log(`${domain}: ${message}`);
     const failure = { problem, ...(about && { about }) };
     // What works goes on, and it tries again in an hour. Not removing it: someone has to ask for that again.
     if (setup.isLeaving) write(SETUP, { ...setup, isLeaving: undefined } satisfies Setup);
-    if (addressNow() === domain) return tell({ state: "on", domain, zone: setup.zone ?? domain, ip: setup.ip ?? "", until: certificateNow()?.until ?? null, ...failure });
+    if (addressNow() === domain) return tell({ state: "on", domain, zone: setup.zone ?? domain, ip: setup.ip ?? "", until: certificateNow()?.until ?? null, ...failure, ...hasTunnel });
     write(SETUP, { ...setupNow()!, isSwitching: undefined, failure } satisfies Setup);
     tell({ state: "failed", domain, ...failure });
   }
 }
 
-type Asked = { action: string; by: unknown; domain?: string; key?: string; goOn?: boolean };
+type Asked = { action: string; by: unknown; domain?: string; key?: string; goOn?: boolean; app?: string };
+
+function checkKey(key: string) {
+  if (!/^[\x21-\x7e]{20,200}$/.test(key)) throw new Problem("key-wrong");
+  if (/^(cfk_|[0-9a-f]{37}$)/.test(key)) throw new Problem("key-global");
+}
 
 /** What can be wrong with a key, before anything is kept or changed. */
 async function look(setup: Setup): Promise<string[]> {
   const { domain, key } = setup;
   if (!DOMAIN.test(domain)) throw new Problem("domain-wrong");
-  if (!/^[\x21-\x7e]{20,200}$/.test(key)) throw new Problem("key-wrong");
-  if (/^(cfk_|[0-9a-f]{37}$)/.test(key)) throw new Problem("key-global");
+  checkKey(key);
   const zone = await zoneOf(setup);
   await ownRecords(setup, zone, await ownIp());
   // Cloudflare has refused this list to keys for one domain: then there are no others.
@@ -278,7 +345,7 @@ async function look(setup: Setup): Promise<string[]> {
   return all.map(({ name }) => name).filter((name) => name !== zone.name);
 }
 
-async function answer({ action, by: said, domain = "", key = "", goOn = false }: Asked): Promise<AddressAnswer> {
+async function answer({ action, by: said, domain = "", key = "", goOn = false, app = "" }: Asked): Promise<AddressAnswer> {
   const by = claimedBy(said);
   const [setup, now] = [setupNow(), addressNow()];
   const start = async (next: Setup, step: AddressStep) => {
@@ -296,8 +363,20 @@ async function answer({ action, by: said, domain = "", key = "", goOn = false }:
   }
   if (action === "off" && there) return start({ ...there, by, failure: undefined, isLeaving: true }, "remove");
   if (action === "again" && setup) return start({ ...setup, by, failure: undefined, ...(goOn && { anyRouter: true as const }) }, "names");
+  try {
+    if (action === "tunnel" && setup && now === setup.domain) return await start({ ...(await makeTunnel(setup, key)), open: [] }, "names");
+    // Before anything changes: someone else can have it.
+    if (action === "open" && setup?.tunnel) {
+      const zone = await zoneOf(setup);
+      await ownNames(setup, zone, publicName(app, { domain: setup.domain, zone: zone.name }));
+      return {};
+    }
+  } catch (error) {
+    const { problem, about } = asProblem(error);
+    return { problem, ...(about && { about }) };
+  }
   if (action !== "on" || (there && there.domain !== domain)) return { problem: "domain-wrong" };
-  const next: Setup = { id: setup?.id ?? randomUUID().slice(0, 8), domain, key, by };
+  const next: Setup = { ...(setup?.tunnel && { tunnel: setup.tunnel, open: setup.open }), id: setup?.id ?? randomUUID().slice(0, 8), domain, key, by };
   try {
     const others = await look(next);
     return others.length > 0 && !goOn ? { others } : await start(next, "names");
@@ -320,7 +399,12 @@ export function addressInfo(): AddressInfo {
 export function addressNotices(): Notice[] {
   const info = addressInfo();
   const isLate = info.state === "on" && info.problem !== undefined && info.until !== null && info.until < Date.now() / 1000 + 14 * DAY;
-  return isLate ? [{ kind: "address-ends", id: "address-ends", level: "warn", since: null, canDismiss: false }] : [];
+  // Or for a moment after each start.
+  const isDown = info.state === "on" && process.uptime() > 600 && openNow().length > 0 && (!fs.existsSync(TUNNEL_UP) || info.problem === "name-in-use");
+  return [
+    ...(isLate ? [{ kind: "address-ends", id: "address-ends", level: "warn", since: null, canDismiss: false } as const] : []),
+    ...(isDown ? [{ kind: "tunnel-down", id: "tunnel-down", level: "warn", since: null, canDismiss: false } as const] : []),
+  ];
 }
 
 export const askAddress = async (asked: Asked): Promise<AddressAnswer> => JSON.parse(await answerOver("/run/erf-address-ask.sock", JSON.stringify(asked)));

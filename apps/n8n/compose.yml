@@ -11,7 +11,7 @@ services:
     environment:
       N8N_ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       N8N_EDITOR_BASE_URL: ${APP_URL}
-      WEBHOOK_URL: ${APP_URL}/
+      N8N_WEBHOOK_URL: ${PUBLIC_URL}/
       # Of the box, when it has an address with HTTPS.
       N8N_PROXY_HOPS: "1"
       # At home there is no HTTPS, without which browsers don't send a secure one.

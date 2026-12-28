@@ -123,7 +123,7 @@ function withSettings<T>(value: T, { settings = {}, later = [] }: Policy, unknow
   const fill = (text: string): string =>
     text.replace(/\$\$|\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(?:(:?)([-+?])([^{}]*))?\})/g, (all, short, long, colon, sign, word = "") => {
       const name = short ?? long;
-      if (!name || later.includes(name) || name === "APP_URL") return all;
+      if (!name || later.includes(name) || name === "APP_URL" || name === "PUBLIC_URL") return all;
       const own = Object.hasOwn(settings, name) ? settings[name] : undefined;
       const isSet = own !== undefined && (own !== "" || !colon);
       if (sign === "+") return isSet ? word : "";

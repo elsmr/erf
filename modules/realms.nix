@@ -585,10 +585,11 @@ in
           stopIfChanged = false;
           # newuidmap
           path = [ "/run/wrappers" ];
-          environment = {
+          environment = rec {
             DOCKER_HOST = "unix:///run/user/${toString app.uid}/docker.sock";
             # Not from the app's home, where its containers may have put something.
             DOCKER_CONFIG = "/var/empty";
+            PUBLIC_URL = if app.publicName == null then APP_URL else "https://${app.publicName}";
             APP_URL =
               if cfg.address == null then
                 "http://${config.networking.hostName}.local:${toString app.ports.web.port}"

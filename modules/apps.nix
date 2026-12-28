@@ -52,8 +52,24 @@ let
     {
       imports = [ fields ];
       options = {
-        # Besides what app.toml can say. "public" takes a tunnel, which erf does not have yet.
-        ingress.from = mkOption { type = types.enum [ "private" ]; };
+        # Besides what app.toml can say.
+        ingress.from = mkOption {
+          type = types.enum [
+            "private"
+            "public"
+          ];
+        };
+        ingress.name = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "Where it is for everyone, while it is public; see server/address.ts.";
+        };
+        publicName = mkOption {
+          type = types.nullOr types.str;
+          readOnly = true;
+          default = if config.enable && cfg.address != null && config.ingress.from == "public" then config.ingress.name else null;
+          description = "The same, or null while it is closed.";
+        };
         icon = mkOption {
           type = types.nullOr types.str;
           default = null;

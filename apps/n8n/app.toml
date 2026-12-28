@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "3.7.6-1"
+version = "3.7.6-2"
 name = "n8n"
 description = "Lets your apps and services do things by themselves"
 # Its user on the box; never changes.
@@ -37,6 +37,9 @@ wget -qO- $url/settings | grep -q '"showSetupOnFirstLoad":false' ||
   echo "{\"email\":\"$email\",\"firstName\":\"$ACCOUNT_NAME\",\"lastName\":\".\",\"password\":\"$PASSWORD\"}" | post owner/setup
 echo "{\"emailOrLdapLoginId\":\"$email\",\"password\":\"$PASSWORD\"}" | post login
 ''']
+
+[public]
+paths = ["/webhook/", "/webhook-waiting/", "/form/", "/form-waiting/"]
 
 [limits]
 memory = "2G"

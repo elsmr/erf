@@ -26,10 +26,11 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
     case "network":
     case "folders":
     case "inputs": {
-      const { what, app, more = [], less = [], inputs = [], folders = [] } = line
+      const { what, app, more = [], less = [], from, inputs = [], folders = [] } = line
       return [
         ...(what === "network" || what === "inputs" || what === "folders" ? [] : [t(`history.${what}`, { who, app })]),
         ...(inputs.length > 0 ? [t("history.inputs", { who, app, what: inputs.join(", ") })] : []),
+        ...(from ? [t(`history.from.${from}`, { who, app })] : []),
         ...(more.length > 0 ? [t("history.more", { who, app, what: more.map(nameOf).join(", ") })] : []),
         ...(less.length > 0 ? [t("history.less", { who, app, what: less.map(nameOf).join(", ") })] : []),
         ...folders.map((change) => t(accessKey(change), { who, app, folder: change.folder })),

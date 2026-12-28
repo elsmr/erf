@@ -89,6 +89,7 @@ export type By = { id: string; name: string; /** Only of who installs an app. */
 /**
  * What the history can have in it. Lines stay for a year, so only add to this. The names of apps and people are as they were
  * then. `more` and `less`: what an app can reach since, and no longer; `*` as an id is all of it. `inputs`: only their names.
+ * `from`: who can open it since.
  * `folders`: what it could do in shared folders, and can since.
  */
 export type Change =
@@ -97,6 +98,7 @@ export type Change =
       app: string;
       more?: Destination[];
       less?: Destination[];
+      from?: Exposure;
       inputs?: string[];
       folders?: AccessChange[];
     }
@@ -268,7 +270,8 @@ export type RemoteDeviceAdded = { config: string; code: string[] };
 /**
  * `GET /api/address`: the box's own address with HTTPS. `POST /api/address/on` `{ domain, key }`, with the password typed just
  * before, looks at the key and sets it all up; `goOn: true` also with a key that can change other domains. `again` goes on
- * after a problem, with `goOn: true` whatever the router says; `off` removes it, or stops setting it up.
+ * after a problem, with `goOn: true` whatever the router says; `off` removes it, or stops setting it up. `tunnel` `{ key }`
+ * makes the way for what is open to everyone, with another key, that the box doesn't keep.
  */
 export type AddressInfo =
   /** `left`: a domain whose records the box could not remove. */
@@ -276,7 +279,7 @@ export type AddressInfo =
   | { state: "busy"; domain: string; step: AddressStep }
   | { state: "failed"; domain: string; problem: AddressProblem; about?: string }
   /** `zone`: what the key can change. `until`: Unix seconds, the end of the certificate. `problem`: with keeping it. */
-  | { state: "on"; domain: string; zone: string; ip: string; until: number | null; problem?: AddressProblem; about?: string };
+  | { state: "on"; domain: string; zone: string; ip: string; until: number | null; problem?: AddressProblem; about?: string; /** Apps can open to everyone. */ hasTunnel?: true };
 /** `GET /api/address`. `restarts`: the apps that have to know their address, by name. `closes`: those that then only open there. */
 export type AddressPage = AddressInfo & { restarts: string[]; closes: string[] };
 export type AddressStep = "names" | "certificate" | "router" | "switch" | "remove";
@@ -290,6 +293,7 @@ export type AddressProblem =
   | "domain-not-there"
   | "domain-wrong"
   | "key-cant-change"
+  | "key-cant-tunnel"
   | "key-global"
   | "key-wrong"
   | "name-in-use"
@@ -352,6 +356,8 @@ export type Notice = {
   | { kind: "remote-moved" }
   /** The certificate ends within two weeks, and renewing it fails. */
   | { kind: "address-ends" }
+  /** What is open to everyone can't be reached. */
+  | { kind: "tunnel-down" }
   | { kind: "app-down"; app: string }
   | { kind: "update-available"; version: string }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
@@ -364,6 +370,7 @@ export type Notice = {
 export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "address-ends": "network.manage",
   "address-taken": "network.manage",
+  "tunnel-down": "network.manage",
   "app-down": "apps.restart",
   "backup-code-unseen": "backups.code",
   "backup-late": "backups.manage",
@@ -665,7 +672,8 @@ export type HomeDevice = { id: string; name: string };
  * can still improve the rest. On screen they are "Who can open it" and "What it can reach", never by these names.
  */
 export type AppNetwork = {
-  ingress: { from: Exposure };
+  /** `name`: where it is for everyone, while it is `public`. The box chooses that. */
+  ingress: { from: Exposure; name?: string };
   egress: Egress;
 };
 export type Egress = {
@@ -722,6 +730,8 @@ export type AppNetworkInfo = {
   used?: string[];
   /** What this box can do; `private` takes Tailscale, `public` a tunnel. */
   exposures: Exposure[];
+  /** What it takes before it can be `public`: HTTPS, a tunnel, or a version of the app that says what strangers need. */
+  publicNeeds?: "address" | "tunnel" | "links";
   /** Where it answers from outside, null when it does not. */
   link: string | null;
   /** Where other apps find it; missing when none may use it. */
@@ -738,6 +748,19 @@ export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, e
       apps: pick(egress.apps, now.egress.apps, standard.egress.apps),
     },
   };
+}
+/** Of state.json: as after a restore, or without an address. */
+export const withoutPublic = <T extends object>(apps: Record<string, T>): Record<string, T> =>
+  Object.fromEntries(
+    Object.entries(apps).map(([id, entry]) => {
+      const { ingress, ...others } = entry as { ingress?: { from?: unknown } };
+      return [id, ingress?.from === "public" ? (others as T) : entry];
+    }),
+  );
+/** One level below the domain, as Cloudflare's own certificate goes no deeper: immich-lab.example.com. */
+export function publicName(app: string, { domain, zone }: { domain: string; zone: string }) {
+  const own = domain === zone ? "public" : domain.slice(0, -zone.length - 1).replaceAll(".", "-");
+  return `${app}-${own}.${zone}`;
 }
 /** A name for `egress.internet.names`, in small letters. */
 export const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
@@ -1338,8 +1361,8 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     throw new Error("enabled and running must be booleans");
   }
   if (backup !== undefined && !isChoice(backup)) throw new Error("backup must be folders with booleans");
-  if (ingress !== undefined && ingress !== null && !(hasOnly(ingress, ["from"]) && (ingress.from === "lan" || ingress.from === "private"))) {
-    throw new Error("this box can only open apps to the home network and to Tailscale");
+  if (ingress !== undefined && ingress !== null && !(hasOnly(ingress, ["from"]) && ["lan", "private", "public"].includes(ingress.from as string))) {
+    throw new Error("ingress must be lan, private or public");
   }
   if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
   if (folders !== undefined && !isFolders(folders)) throw new Error("folders must be folders of the app, each with a shared folder and read or change, or null");

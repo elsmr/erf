@@ -21,7 +21,8 @@ reaches() { until_true sees address ".state == \"$1\" or .state == \"failed\""; 
 home() { ip netns exec check-home curl -sS -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$domain:80:$me" --resolve "echo.$domain:443:$me" --resolve "front.$domain:443:$me" --resolve "none.$domain:443:$me" "$@"; }
 code() { home -o /dev/null -w "%{http_code}" "$@"; }
 EOL
-lib="$realm_lib$story_lib$own_lib"$'\n'
+# On GitHub: a tunnel there leads into nobody's home.
+lib="$realm_lib$story_lib$own_lib"$'\n'"quick=$([ "$lab_host" != localhost ] || echo 1)"$'\n'
 box() { on_box bash -c "$lib$(cat)"; }
 
 box <<'EOF'
@@ -52,15 +53,15 @@ systemctl daemon-reload
 claims
 # An app that says what it gets.
 app=/etc/nixos/apps/echo; mkdir -p $app
-printf "%s\n" "manifestVersion = 1" "version = \"1.0-1\"" "uid = 50103" "name = \"Echo\"" "ports.web.port = 3103" "signIn.callbacks = [\"/back\"]" > $app/app.toml
+printf "%s\n" "manifestVersion = 1" "version = \"1.0-1\"" "uid = 50103" "name = \"Echo\"" "ports.web.port = 3103" "signIn.callbacks = [\"/back\"]" "public = { paths = [\"/cgi-bin/\", \"/big\"], except = [\"/cgi-bin/closed\"] }" > $app/app.toml
 cat > $app/compose.yml <<YML
 name: echo
 services:
   web:
     image: $(image busybox)
     init: true
-    environment: ["AT=\${APP_URL}", "SIGN_IN=\${SIGN_IN_URL}"]
-    command: ["sh", "-c", "mkdir -p /www/cgi-bin; printf '#!/bin/sh\\\\necho; env\\\\n' > /www/cgi-bin/env; chmod +x /www/cgi-bin/env; echo hi > /www/index.html; exec httpd -f -p 3103 -h /www"]
+    environment: ["AT=\${APP_URL}", "SIGN_IN=\${SIGN_IN_URL}", "PUBLIC=\${PUBLIC_URL}"]
+    command: ["sh", "-c", "mkdir -p /www/cgi-bin; printf '#!/bin/sh\\\\necho; env\\\\n' > /www/cgi-bin/env; chmod +x /www/cgi-bin/env; cp /www/cgi-bin/env /www/cgi-bin/closed; dd if=/dev/zero of=/www/big bs=1M count=200 2>/dev/null; echo hi > /www/index.html; exec httpd -f -p 3103 -h /www"]
     ports: ["3103:3103"]
 YML
 # One that has the box's sign-in in front.
@@ -159,6 +160,66 @@ home -b /tmp/https/jar -c /tmp/https/jar -o /dev/null -H "Origin: https://$domai
 [ "$(code -b /tmp/https/door $at/)" = 401 ] || fail "still in after signing out"
 did "opens an app with the box's sign-in in front, and nobody else does"
 
+open=echo-lab.brabo.test
+# As cloudflared does it: only root and the tunnel get to that socket.
+stranger() { curl -s -m 60 --unix-socket /run/erf-public/caddy.sock -H "Host: ${host-$open}" -H "CF-Connecting-IP: 203.0.113.9" "$@"; }
+stranger_code() { stranger -o /dev/null -w "%{http_code}" --path-as-is "$@"; }
+lets() { confirms; does apps/echo/network "{\"ingress\":{\"from\":\"$1\"}}"; }
+names() { jq -c "map(select(.type == \"CNAME\") | .name)" /tmp/https/records.json; }
+sees apps/echo ".network.publicNeeds == \"tunnel\" and (.network.exposures | index(\"public\") == null)" || fail "it can open without a tunnel: $(jq -c .network /tmp/body)"
+confirms; does address/tunnel "{\"key\":\"$key\"}"; [ "$(jq -r .problem /tmp/body)" = key-cant-tunnel ] || fail "a key that can not make a tunnel: $(cat /tmp/body)"
+# Instead of cloudflared, in its place: what it could get to if someone else told it what to do.
+mkdir -p /run/systemd/system/erf-tunnel.service.d; cat > /tmp/https/tunnel.sh <<SH
+tried=\$(for one in http://127.0.0.1/ http://$me/ https://$me/ http://\$(cat /tmp/https/gateway)/; do curl -sk -m 3 -o /dev/null -w "%{http_code} " \$one; done
+  for one in erf-dashboard/admin.sock erf-https/dashboard.sock caddy/admin.sock; do curl -s -m 3 -o /dev/null -w "%{http_code} " --unix-socket /run/\$one http://x/; done
+  curl -s -m 3 -o /dev/null -w "%{http_code} " --unix-socket /run/erf-public/caddy.sock -H "Host: $open" http://x/big)
+echo "tried: \$tried"; systemd-notify --ready; exec sleep infinity
+SH
+ip route show default | grep -oP "via \K[0-9.]+" | head -n 1 > /tmp/https/gateway
+printf "[Service]\nExecStart=\nExecStart=$(command -v bash) /tmp/https/tunnel.sh\nEnvironment=PATH=/run/current-system/sw/bin\nPrivateTmp=false\nBindReadOnlyPaths=/tmp/https\n" > /run/systemd/system/erf-tunnel.service.d/check.conf; systemctl daemon-reload
+confirms; does address/tunnel "{\"key\":\"key-that-can-only-tunnel\"}"; until_true sees address .hasTunnel || fail "no tunnel: $(cat /tmp/body)"
+! grep -rq "key-that-can-only-tunnel" /var/lib/erf /etc/nixos || fail "the box keeps the key for tunnels"
+[ -z "$(names)" ] || [ "$(names)" = "[]" ] || fail "something is open: $(names)"
+did "makes a tunnel, and forgets the key"
+
+lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'; until_true [ -e /run/erf/tunnel-up ]
+jq -e "map(select(.type == \"CNAME\"))[0] | .proxied and (.content | endswith(\".cfargotunnel.com\"))" /tmp/https/records.json > /dev/null || fail "the record: $(cat /tmp/https/records.json)"
+until_true eval 'stranger http://x/cgi-bin/env | grep -qx "PUBLIC=https://$open"' || fail "the app does not know where it is open: $(stranger http://x/cgi-bin/env)"
+stranger -H "X-Forwarded-For: 10.0.0.1" -H "X-Forwarded-Proto: http" http://x/cgi-bin/env > /tmp/https/env
+grep -qx "HTTP_X_FORWARDED_FOR=203.0.113.9" /tmp/https/env && grep -qx "HTTP_X_FORWARDED_PROTO=https" /tmp/https/env || fail "who it is, for the app: $(grep -i forwarded /tmp/https/env)"
+for path in / /index.html /cgi-bin/closed /CGI-BIN/CLOSED /cgi-bin//closed /cgi-bin/./closed /cgi-bin/x/../closed /cgi-bin/%2e%2e/index.html /cgi-bin/x%2f..%2fclosed /cgi-bin/%63losed "/cgi-bin/..\\index.html" /big/../index.html; do
+  [ "$(stranger_code "http://x$path")" = 404 ] || fail "strangers get $path: $(stranger_code "http://x$path")"
+done
+for host in lab.brabo.test echo.lab.brabo.test other-lab.brabo.test localhost ""; do [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] && [ "$(stranger_code http://x/api/session)" != 200 ] || fail "strangers get $host"; done; unset host
+[ "$(code https://$domain/)" = 200 ] && [ "$(home -o /dev/null -w "%{http_code}" https://echo.$domain/index.html)" = 200 ] || fail "at home it changed"
+[ "$(home -o /dev/null -w "%{http_code}" --resolve "$open:443:$me" -k https://$open/cgi-bin/env 2>/dev/null)" != 200 ] || fail "the name for strangers works at home's door"
+tried=$(journalctl -u erf-tunnel -o cat --no-pager | grep "^tried: " | tail -n 1)
+[ "$tried" = "tried: 000 000 000 000 000 000 000 200" ] || fail "what the tunnel gets to: $tried"
+until_true sees history "any(.lines[]; .from == \"public\")"
+did "opens the links of her app to everyone, and nothing else"
+
+if [ -n "$quick" ]; then
+  # A tunnel for trying out, which takes no account: what Cloudflare really sends.
+  systemd-run -q --collect --unit=check-quick -E HOME=/root "$(nix build --no-link --print-out-paths nixpkgs#cloudflared)/bin/cloudflared" tunnel --no-autoupdate --unix-socket /run/erf-public/caddy.sock --http-host-header $open
+  until_true eval 'journalctl -u check-quick -o cat --no-pager | grep -oE "https://[a-z0-9-]+\\.trycloudflare\\.com" | head -n 1 > /tmp/https/quick; [ -s /tmp/https/quick ]'
+  quick=$(cat /tmp/https/quick); until_true eval 'curl -sf -m 10 -o /tmp/https/env -H "X-Forwarded-For: 10.0.0.1" -H "CF-Connecting-IP: 10.0.0.2" $quick/cgi-bin/env'
+  me_outside=$(curl -s -m 10 $quick/cdn-cgi/trace | sed -n "s/^ip=//p")
+  grep -qx "HTTP_X_FORWARDED_FOR=$me_outside" /tmp/https/env || fail "not who Cloudflare says it is, $me_outside: $(grep -i forwarded /tmp/https/env)"
+  [ "$(curl -s -m 10 -o /dev/null -w "%{http_code}" $quick/index.html)" = 404 ] || fail "through Cloudflare strangers get more"
+  curl -sD - -m 60 -o /dev/null $quick/big | grep -i "^cf-cache-status: \(HIT\|MISS\)" && fail "Cloudflare keeps a copy"
+  head -c 110000000 /dev/zero > /tmp/https/large; [ "$(curl -s -m 120 -o /dev/null -w "%{http_code}" --data-binary @/tmp/https/large $quick/cgi-bin/env)" = 413 ] || echo "note: Cloudflare takes more than 100 MB here"
+  systemctl stop check-quick; rm /tmp/https/large
+  did "gets there through Cloudflare"
+fi
+
+stranger --limit-rate 100k -o /dev/null http://x/big & slow=$!; sleep 2
+lets lan; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tunnel-up ]
+[ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "strangers still get there"
+systemctl -q is-active erf-tunnel && fail "the tunnel still runs"; kill $slow 2>/dev/null || true
+until_true eval 'in_app echo env | grep -q "^PUBLIC=https://echo.$domain$"'
+lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'
+did "closes them, and opens them again"
+
 [ "$(stat -c "%a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem | paste -sd " ")" = "700 root 640 root" ] || fail "who can read the key: $(stat -c "%n %a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem)"
 touch /tmp/revoked; jq ".looked = 0" $setup > $setup.new; mv $setup.new $setup; systemctl start erf-address
 sees address ".state == \"on\" and .problem == \"key-wrong\"" || fail "a key that is gone: $(cat /tmp/body)"
@@ -200,6 +261,8 @@ fi
 box <<'EOF'
 
 does address/off "{}"; reaches off
+[ "$(jq -c .apps.echo.ingress /etc/nixos/state.json)" = null ] || fail "it would be open again with the next address"
+[ ! -e /var/lib/erf/secrets/tunnel.json ] && ! systemctl -q is-active erf-tunnel || fail "the tunnel is left"
 [ "$(now)" = null ] && [ ! -e $setup ] && [ ! -e /var/lib/erf/tls/box.pem ] || fail "something is left"
 [ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "records: $(cat /tmp/https/records.json)"
 until_true eval 'in_app echo env | grep -q "^AT=http://$(hostname).local:3103$"'
@@ -210,6 +273,6 @@ sees history "[.lines[].what] | index(\"address-off\") != null and index(\"addre
 did "removes it, and all is as before"
 
 cp /tmp/https/resolv.conf /etc/resolv.conf; systemctl stop check-names check-pebble
-rm -rf /run/systemd/system/erf-{address,address-ask@,apply}.service.d; systemctl daemon-reload
+rm -rf /run/systemd/system/erf-{address,address-ask@,apply,tunnel}.service.d; systemctl daemon-reload
 EOF
 echo PASS

@@ -30,16 +30,54 @@ let
     (site "${address}:${toString outsidePort}" dashboard)
     (site "*.${address}:${toString outsidePort}" "respond 404")
   ]
+  ++ lib.optionals (public != { }) (
+    [ (strangers "http://" "respond 404") ]
+    ++ lib.mapAttrsToList (_: app: strangers "http://${app.publicName}" (forStrangers app)) public
+  )
   ++ lib.concatLists (
     lib.mapAttrsToList (id: app: [
       # Or each change to another app would end what people are watching. With the box's sign-in in front it has to: see
       # endStreams in server/address.ts.
       (site "${id}.${address}" (proxied app (lib.optionalString (!app.hasDoor) "stream_close_delay 24h")))
       (site "${id}.${address}:${toString outsidePort}" (
-        if app.ingress.from == "private" then proxied app "" else onlyAtHome app
+        if app.ingress.from != "lan" then proxied app "" else onlyAtHome app
       ))
     ]) (lib.filterAttrs (_: app: app.enable) cfg.apps)
   );
+  # What is open to everyone. Only cloudflared gets to this socket, and nothing but these apps is there.
+  public = lib.filterAttrs (_: app: app.publicName != null && app.public != null) cfg.apps;
+  strangers = name: what: ''
+    ${name} {
+      bind unix/${publicSocket}|0220
+      ${what}
+    }
+  '';
+  publicSocket = "/run/erf-public/caddy.sock";
+  forStrangers =
+    app:
+    let
+      under = lib.concatMapStringsSep " " (path: if lib.hasSuffix "/" path then "${path}*" else path);
+    in
+    ''
+      # Ways to write a path that an app may read as another one than Caddy does.
+      @odd expression `{http.request.uri}.matches("^[^?]*(?i:%2e|%2f|%5c|\\\\|//|/\\.\\.?([/?]|$))")`
+      respond @odd 404
+      @open {
+        path ${under app.public.paths}
+        ${lib.optionalString (app.public.except != [ ]) "not path ${under app.public.except}"}
+      }
+      # Or Cloudflare keeps copies of people's pictures.
+      header CDN-Cache-Control no-store
+      handle @open {
+        reverse_proxy 127.0.0.1:${toString app.ports.web.port} {
+          # Cloudflare says who it is, and replaces what a visitor put there.
+          header_up X-Forwarded-For {header.CF-Connecting-IP}
+          header_up X-Forwarded-Proto https
+          header_up -Cf-*
+        }
+      }
+      respond 404
+    '';
   socket = "unix//run/erf-https/dashboard.sock";
   dashboard = "reverse_proxy ${socket}";
   # With `door` the box's sign-in is in front, but for the paths in `open`; see server/door.ts.
@@ -100,6 +138,15 @@ let
     }
     ${lib.concatStrings sites}
   '';
+
+  tunnelConfig = (pkgs.formats.yaml { }).generate "cloudflared.yml" {
+    no-autoupdate = true;
+    management-diagnostics = false;
+    edge-ip-version = "4";
+    loglevel = "warn";
+    grace-period = "1s";
+    ingress = [ { service = "unix:${publicSocket}"; } ];
+  };
 
   bun = "${lib.getExe pkgs.bun} --no-install ${../server}/address.ts";
   # The unit's, which a check can change.
@@ -217,6 +264,88 @@ in
       # By where they come from, not by the address they say they have: network.nix lets nothing else through to 443.
       networking.firewall.interfaces.erf-remote.allowedTCPPorts = [ outsidePort ];
       networking.firewall.extraCommands = "iptables -w -t nat -A erf-outside -i erf-remote -p tcp --dport 443 -j REDIRECT --to-ports ${toString outsidePort}";
+
+      users.groups.erf-public = { };
+      systemd.tmpfiles.rules = [ "d /run/erf-public 2710 caddy erf-public" ];
+      # address.ts starts it when an app is open to everyone, and stops it: a switch must not wait for the internet.
+      systemd.services.erf-tunnel = {
+        description = "Cloudflare Tunnel, for apps that are open to everyone";
+        restartIfChanged = false;
+        startLimitIntervalSec = 0;
+        unitConfig = {
+          ConditionPathExists = "/var/lib/erf/secrets/tunnel.json";
+          CollectMode = "inactive-or-failed";
+        };
+        script = ''
+          id=$(${lib.getExe pkgs.jq} -r .TunnelID "$CREDENTIALS_DIRECTORY/tunnel.json")
+          exec ${lib.getExe pkgs.cloudflared} tunnel --config ${tunnelConfig} --credentials-file "$CREDENTIALS_DIRECTORY/tunnel.json" run "$id"
+        '';
+        serviceConfig = {
+          # Ready once it is connected.
+          Type = "notify";
+          NotifyAccess = "all";
+          TimeoutStartSec = 120;
+          ExecStartPost = "+${pkgs.coreutils}/bin/touch /run/erf/tunnel-up";
+          ExecStopPost = "+${pkgs.coreutils}/bin/rm -f /run/erf/tunnel-up";
+          Restart = "always";
+          RestartSec = 10;
+          LoadCredential = "tunnel.json:/var/lib/erf/secrets/tunnel.json";
+          DynamicUser = true;
+          SupplementaryGroups = [ "erf-public" ];
+          # Whoever has the Cloudflare account can send it other settings: it gets to nothing on the box or at home, only to
+          # the proxy's socket.
+          IPAddressDeny = [
+            "localhost"
+            "link-local"
+            "multicast"
+            "10.0.0.0/8"
+            "100.64.0.0/10"
+            "172.16.0.0/12"
+            "192.168.0.0/16"
+          ];
+          RestrictAddressFamilies = [
+            "AF_INET"
+            "AF_NETLINK"
+            "AF_UNIX"
+          ];
+          # Not the router, for the same reason.
+          BindReadOnlyPaths = [ "${pkgs.writeText "resolv.conf" "nameserver 1.1.1.1\nnameserver 1.0.0.1\n"}:/etc/resolv.conf" ];
+          InaccessiblePaths = [
+            "-/run/erf"
+            "-/run/erf-dashboard"
+            "-/run/erf-https"
+            "-/run/nscd"
+            "-/run/dbus"
+          ];
+          CapabilityBoundingSet = "";
+          LockPersonality = true;
+          MemoryDenyWriteExecute = true;
+          PrivateDevices = true;
+          ProtectClock = true;
+          ProtectControlGroups = true;
+          ProtectHome = true;
+          ProtectHostname = true;
+          ProtectKernelLogs = true;
+          ProtectKernelModules = true;
+          ProtectKernelTunables = true;
+          ProtectProc = "invisible";
+          RestrictNamespaces = true;
+          RestrictRealtime = true;
+          SystemCallArchitectures = "native";
+          SystemCallFilter = "@system-service";
+        };
+      };
+      # Runs again when something opens or closes.
+      systemd.services.erf-open = {
+        description = "Tell Cloudflare what is open to everyone";
+        wantedBy = [ "multi-user.target" ];
+        restartTriggers = lib.mapAttrsToList (_: app: app.publicName) public;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${config.systemd.package}/bin/systemctl restart --no-block erf-address.service";
+        };
+      };
 
       # A socket that only the proxy gets to: with a port, anyone on the box could say which visitor they are.
       systemd.services.erf-dashboard = {

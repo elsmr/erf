@@ -26,7 +26,10 @@ const OF_KEY: AddressProblem[] = ["domain-not-there", "key-cant-change", "key-gl
 /** Only this box's router or lookups: other devices may find the name all the same. */
 const MAY_GO_ON: AddressProblem[] = ["name-not-found", "router-blocks"]
 
-type Ask = (action: "on" | "again" | "off", body?: Record<string, unknown>) => Promise<AddressAnswer | undefined>
+/** For a tunnel. What it needs is also in words: the name of that right is not in Cloudflare's manual. */
+const FOR_TUNNEL = `https://dash.cloudflare.com/profile/api-tokens?${new URLSearchParams({ permissionGroupKeys: JSON.stringify([{ key: "argotunnel", type: "edit" }]), accountId: "*", zoneId: "all", name: "erf tunnel" })}`
+
+type Ask = (action: "on" | "again" | "off" | "tunnel", body?: Record<string, unknown>) => Promise<AddressAnswer | undefined>
 type Trouble = Pick<AddressAnswer, "problem" | "about">
 
 function Problem({ problem, about = "", boxName }: Trouble & { boxName: string }) {
@@ -89,6 +92,51 @@ function Form({ domain: known, boxName, ask, isBusy }: { domain?: string; boxNam
         {t(others ? "https.goOn" : known === undefined ? "https.setUp" : "https.saveKey")}
       </Button>
     </form>
+  )
+}
+
+function Open({ isOn, boxName, ask, isBusy }: { isOn: boolean; boxName: string; ask: Ask; isBusy: boolean }) {
+  const [key, setKey] = useState("")
+  const [answer, setAnswer] = useState<AddressAnswer>()
+  if (isOn) {
+    return (
+      <Section title={t("https.open")}>
+        <p>{t("https.open.on")}</p>
+      </Section>
+    )
+  }
+  return (
+    <Section title={t("https.open")}>
+      <p>{t("https.open.text")}</p>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void ask("tunnel", { key }).then((next) => {
+            setAnswer(next)
+            if (next && !next.problem) setKey("")
+          })
+        }}
+      >
+        <div className="space-y-1.5">
+          <label className="block space-y-1.5">
+            <span className="block text-sm font-medium">{t("https.open.key")}</span>
+            <Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+          </label>
+          <p className="text-xs text-muted-foreground">
+            <a className="underline underline-offset-4" href={FOR_TUNNEL} target="_blank" rel="noreferrer">
+              {t("https.key.make")}
+            </a>{" "}
+            {t("https.open.key.text", { box: boxName })}
+          </p>
+        </div>
+        <Problem problem={answer?.problem} about={answer?.about} boxName={boxName} />
+        <Button type="submit" disabled={isBusy || !key.trim()}>
+          {isBusy && <LoaderCircle className="animate-spin" />}
+          {t("https.open.yes")}
+        </Button>
+      </form>
+    </Section>
   )
 }
 
@@ -167,7 +215,7 @@ function State({ page, hostName, boxName, ask, isBusy }: Props) {
       </>
     )
   }
-  const { domain, zone, problem, about, until } = page
+  const { domain, zone, problem, about, until, hasTunnel = false } = page
   return (
     <>
       <CopyField label={t("https.title")} value={`https://${domain}`} />
@@ -187,6 +235,7 @@ function State({ page, hostName, boxName, ask, isBusy }: Props) {
           )}
         </Section>
       )}
+      <Open isOn={hasTunnel} boxName={boxName} ask={ask} isBusy={isBusy} />
       <Button variant="outline" disabled={isBusy} onClick={() => setIsAsking(true)}>
         {t("https.remove")}
       </Button>
@@ -194,7 +243,7 @@ function State({ page, hostName, boxName, ask, isBusy }: Props) {
         isOpen={isAsking}
         onClose={() => setIsAsking(false)}
         title={t("https.remove.title", { domain })}
-        text={[t("https.remove.text", { box: boxName, address: `http://${hostName}.local` }), page.restarts.length > 0 && t("https.restarts", { apps: page.restarts.join(", ") })].filter(Boolean).join(" ")}
+        text={[t("https.remove.text", { box: boxName, address: `http://${hostName}.local` }), page.restarts.length > 0 && t("https.restarts", { apps: page.restarts.join(", ") }), hasTunnel && t("https.open.left")].filter(Boolean).join(" ")}
         yes={t("https.remove")}
         onYes={() => void ask("off")}
       />
