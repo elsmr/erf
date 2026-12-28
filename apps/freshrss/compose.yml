@@ -4,6 +4,8 @@ name: freshrss
 services:
   freshrss:
     image: docker.io/freshrss/freshrss:1.31.1@sha256:53369190b19f3df7a1eff4fbc950b32fb4adf38562869161ce4d6311c9d00c43
+    # Only this one has OpenID Connect.
+    platform: linux/amd64
     restart: unless-stopped
     ports: ["8080:80"]
     volumes:
@@ -13,6 +15,18 @@ services:
       CRON_MIN: "3,33"
       # Nothing is in front of it, so nobody else may say who a visitor is.
       TRUSTED_PROXY: "0"
+      # At each start, but only the first does something. The user of its installer is the one who manages it.
+      FRESHRSS_INSTALL: --default-user ${ACCOUNT_NAME:-admin} --db-type sqlite ${SIGN_IN_ID:+--auth-type http_auth}
+      FRESHRSS_USER: --user ${ACCOUNT_NAME:-admin} ${SIGN_IN_ID:+--language en}
+      OIDC_ENABLED: ${SIGN_IN_ID:+1}
+      OIDC_PROVIDER_METADATA_URL: ${SIGN_IN_URL}/.well-known/openid-configuration
+      OIDC_CLIENT_ID: ${SIGN_IN_ID}
+      OIDC_CLIENT_SECRET: ${SIGN_IN_SECRET}
+      OIDC_CLIENT_CRYPTO_KEY: ${CRYPTO_KEY}
+      OIDC_SCOPES: ${SIGN_IN_ID:+openid profile}
+      # In seconds. After 5 minutes of reading, its page would no longer do what people click on.
+      OIDC_SESSION_INACTIVITY_TIMEOUT: ${SIGN_IN_ID:+86400}
+      OIDC_SESSION_MAX_DURATION: ${SIGN_IN_ID:+86400}
     healthcheck:
       test: ["CMD", "cli/health.php"]
       interval: 75s

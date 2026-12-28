@@ -216,8 +216,9 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
   const { text, uid } = readSpooled(path, 2 ** 16);
   const request = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
   const { app, inputs = {}, enabled } = request;
+  const { by } = JSON.parse(text) as { by?: unknown };
   // Of root itself it says so only when someone asked root for it.
-  const asked = claimedBy((JSON.parse(text) as { by?: unknown }).by) ?? (uid === 0 ? "root" : null);
+  const asked = claimedBy(by) ?? (uid === 0 ? "root" : null);
   const line = lineOf(app, withoutValues(request), asked, state);
   const refuse = (reason: string) => {
     setStatus({ id, app, patch: withoutValues(request), by: userName(uid), state: "failed", reason });
@@ -236,7 +237,7 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
     }
   }
   if (request.inputs) keepAsked(id, inputs);
-  if (enabled && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app), asked);
+  if (enabled && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app), by);
   const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
   return { id, app, patch: { ...withoutValues(request), ...signIn }, by: userName(uid), ...(line && { line }) };
 }

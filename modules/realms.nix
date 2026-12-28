@@ -44,7 +44,7 @@ let
               "SIGN_IN_ID"
               "SIGN_IN_SECRET"
             ]
-            ++ lib.optional (app.account != null) "ACCOUNT_NAME";
+            ++ lib.optional (app.account != null || app.signIn != null) "ACCOUNT_NAME";
           ${if app.signsIn then "signIn" else null} =
             "${lib.last (lib.splitString "/" cfg.oauth.address)}=${signInDoor.address}";
           inherit (app) settings leaveOut mounts;
@@ -272,6 +272,7 @@ let
               "SIGN_IN_URL"
               "SIGN_IN_ID"
               "SIGN_IN_SECRET"
+              "ACCOUNT_EMAIL"
             ]
             ++ lib.attrNames app.secrets
           )

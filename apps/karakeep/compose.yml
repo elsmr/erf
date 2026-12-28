@@ -14,7 +14,14 @@ services:
       BROWSER_WEB_URL: http://chrome:9222
       NEXTAUTH_URL: ${APP_URL}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
-      DISABLE_SIGNUPS: ${DISABLE_SIGNUPS}
+      OAUTH_WELLKNOWN_URL: ${SIGN_IN_URL}/.well-known/openid-configuration
+      OAUTH_CLIENT_ID: ${SIGN_IN_ID}
+      OAUTH_CLIENT_SECRET: ${SIGN_IN_SECRET}
+      OAUTH_PROVIDER_NAME: ${SIGN_IN_ID:+the box}
+      OAUTH_AUTO_REDIRECT: ${SIGN_IN_ID:+true}
+      # Only the box says what someone's address is.
+      OAUTH_ALLOW_DANGEROUS_EMAIL_ACCOUNT_LINKING: ${SIGN_IN_ID:+true}
+      DISABLE_PASSWORD_AUTH: ${SIGN_IN_ID:+true}
       # Empty is the same as none.
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       DISABLE_NEW_RELEASE_CHECK: "true"

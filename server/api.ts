@@ -46,6 +46,7 @@ import {
   confirm,
   appCookieFor,
   firstCode,
+  installerOf,
   invite,
   isConfirmed,
   listDevices,
@@ -1107,7 +1108,7 @@ const ROUTES: Record<string, Route> = {
     run: ({ id, body, caller, request }) =>
       (isAboutNetwork(body.network ?? {}) && !mayDo(caller, "apps.network")) || (body.folders !== undefined && !mayDo(caller, "folders.manage"))
         ? json({ error: "You can’t do that here. Ask an Admin" }, 403)
-        : change(id, "install", byOf(caller), body, () => refuseUnconfirmed(caller, request)),
+        : change(id, "install", installerOf(caller), body, () => refuseUnconfirmed(caller, request)),
   },
   "POST apps/:id/network": { needs: "apps.network", run: ({ id, body, caller }) => changeNetwork(id, body, byOf(caller)) },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.

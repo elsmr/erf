@@ -164,11 +164,10 @@ forgejo_has() {
 
 karakeep_chooses() { echo "{\"OPENAI_API_KEY\":\"check-182-no-key\"}"; }
 karakeep_replaces() {
-  karakeep_config ".inference.isConfigured and (.auth.disableSignups | not)" && echo "{\"OPENAI_API_KEY\":null,\"DISABLE_SIGNUPS\":\"true\"}"
+  karakeep_config .inference.isConfigured && echo "{\"OPENAI_API_KEY\":null}"
 }
 karakeep_replaced() {
-  karakeep_config "(.inference.isConfigured | not) and .auth.disableSignups" || { echo "does not have what was chosen"; return 1; }
-  ! karakeep_sign_up bob > /dev/null 2>&1 || { echo "lets others make an account"; return 1; }
+  karakeep_config "(.inference.isConfigured | not)" || { echo "does not have what was chosen"; return 1; }
 }
 karakeep_config() { json /api/trpc/config.clientConfig | jq -e ".result.data.json | $1" > /dev/null; }
 karakeep_sign_up() { post /api/auth/sign-up/email "{\"name\":\"$1\",\"email\":\"$1@example.com\",\"password\":\"correct horse\"}"; }

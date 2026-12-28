@@ -16,6 +16,13 @@ services:
       OBSCURA_CDP_TOKEN: ${OBSCURA_CDP_TOKEN}
       VALKEY_URL: valkey://valkey:6379
       UPLOADS_DIR: /app/uploads
+      OIDC_NAME: ${SIGN_IN_ID:+the box}
+      OIDC_ISSUER: ${SIGN_IN_URL}
+      OIDC_CLIENT_ID: ${SIGN_IN_ID}
+      OIDC_CLIENT_SECRET: ${SIGN_IN_SECRET}
+      OIDC_CLAIM_MAPPING_ENABLED: ${SIGN_IN_ID:+true}
+      OIDC_SCOPES: ${SIGN_IN_ID:+groups}
+      OIDC_ADMIN_GROUP: ${SIGN_IN_ID:+admin}
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3000/api/v1/health/live', r => process.exit(r.statusCode===200?0:1))\""]
       interval: 1m

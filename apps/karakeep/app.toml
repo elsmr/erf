@@ -20,6 +20,17 @@ compose = "https://github.com/karakeep-app/karakeep/blob/main/docker/docker-comp
 memory = "2G"
 disk = "5G"
 
+[signIn]
+callbacks = ["/api/auth/callback/custom"]
+part = "web"
+# Whoever is first would manage it, also a Member. So this is who installs it, whom it knows by the address when they come.
+command = ["node", "-e", '''
+const { ACCOUNT_NAME: name, ACCOUNT_EMAIL: email } = process.env;
+const db = new (require("node:sqlite").DatabaseSync)("/data/db.db", { timeout: 10000 });
+const add = "insert into user (id, name, email, emailVerified, role, createdAt, updatedAt) values (?, ?, ?, 1, 'admin', ?, ?) on conflict do nothing";
+if (email) db.prepare(add).run(require("node:crypto").randomUUID(), name, email, Date.now(), Date.now());
+''']
+
 [secrets]
 NEXTAUTH_SECRET = "${base64:36}"
 MEILI_MASTER_KEY = "${password:32}"
@@ -29,13 +40,6 @@ kind = "secret"
 name = "OpenAI key"
 description = "With it, AI puts tags on what you save. All that you save then goes to OpenAI, which asks money for it. Without it you add tags yourself."
 link = "https://platform.openai.com/api-keys"
-
-[inputs.DISABLE_SIGNUPS]
-kind = "choice"
-name = "New accounts"
-description = "Karakeep needs one account to begin with, so only close this once you have made yours. You can still add others then, in Karakeep's own admin settings."
-options = { false = "Anyone at home can make one", true = "Closed" }
-default = "false"
 
 [limits]
 memory = "3G"
