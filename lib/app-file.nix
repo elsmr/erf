@@ -278,6 +278,7 @@ let
                     "/auth/login"
                     "app.immich:///oauth-callback"
                   ];
+                  default = [ ];
                   description = "Where people come back to: a path on the app's own address, or the address of a phone app, which has a dot in what is before the colon.";
                 };
                 signOut = mkOption {
@@ -286,11 +287,29 @@ let
                   example = "/api/oauth/backchannel-logout";
                   description = "The path where it hears from the box that someone signed out (back-channel logout), if it can.";
                 };
+                door = mkOption {
+                  type = types.bool;
+                  default = false;
+                  description = "At its https address, only who is signed in to the box gets to the app. For one without a sign-in of its own, or that takes a name in `header`. Its port is closed then. Without an https address the app stays as it is.";
+                };
+                header = mkOption {
+                  # Not one that means something to the proxy or the browser.
+                  type = types.nullOr (types.strMatching "(Remote|X)-[A-Za-z0-9]+(-[A-Za-z0-9]+)*");
+                  default = null;
+                  example = "Remote-User";
+                  description = "With `door`: in which header the app gets the username of who is signed in.";
+                };
+                open = mkOption {
+                  type = types.listOf (types.strMatching "/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?");
+                  default = [ ];
+                  example = [ "/rest/" ];
+                  description = "With `door`: paths that stay open, without `header`, for phone apps that sign in with a password of the app. One that ends in a / is all that is under it.";
+                };
               };
             }
           );
           default = null;
-          description = "When it is there, people can sign in with their account of the box, by OpenID Connect. compose.yml gets \${SIGN_IN_URL} (the issuer), \${SIGN_IN_ID} and \${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off.";
+          description = "How people sign in with their account of the box. With `callbacks` by OpenID Connect: compose.yml gets \${SIGN_IN_URL} (the issuer), \${SIGN_IN_ID} and \${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off.";
         };
         limits = {
           memory = mkOption {
@@ -456,6 +475,7 @@ let
       secrets,
       inputs,
       settings,
+      signIn,
       ...
     }:
     let
@@ -487,6 +507,10 @@ let
       );
       "it has no [ports.web], the page that Open uses" = ports ? web;
       "ports.web is not tcp" = ports.web.protocol or "tcp" == "tcp";
+      "signIn has neither callbacks nor a door" =
+        signIn == null || signIn.callbacks != [ ] || signIn.door;
+      "signIn has a header or open paths, but no door" =
+        signIn == null || signIn.door || (signIn.header == null && signIn.open == [ ]);
       "it has a port twice" = lib.allUnique (
         lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") ports
       );

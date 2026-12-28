@@ -408,12 +408,29 @@
     },
     "signIn": {
       "additionalProperties": false,
-      "description": "When it is there, people can sign in with their account of the box, by OpenID Connect. compose.yml gets ${SIGN_IN_URL} (the issuer), ${SIGN_IN_ID} and ${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off.",
+      "description": "How people sign in with their account of the box. With `callbacks` by OpenID Connect: compose.yml gets ${SIGN_IN_URL} (the issuer), ${SIGN_IN_ID} and ${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off.",
       "properties": {
         "callbacks": {
           "description": "Where people come back to: a path on the app's own address, or the address of a phone app, which has a dot in what is before the colon.",
           "items": {
             "pattern": "^(/[!-~]*|[a-z][a-z0-9+-]*\\.[a-z0-9.+-]*:/[!-~]*)$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "door": {
+          "description": "At its https address, only who is signed in to the box gets to the app. For one without a sign-in of its own, or that takes a name in `header`. Its port is closed then. Without an https address the app stays as it is.",
+          "type": "boolean"
+        },
+        "header": {
+          "description": "With `door`: in which header the app gets the username of who is signed in.",
+          "pattern": "^((Remote|X)-[A-Za-z0-9]+(-[A-Za-z0-9]+)*)$",
+          "type": "string"
+        },
+        "open": {
+          "description": "With `door`: paths that stay open, without `header`, for phone apps that sign in with a password of the app. One that ends in a / is all that is under it.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?)$",
             "type": "string"
           },
           "type": "array"
@@ -424,9 +441,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "callbacks"
-      ],
+      "required": [],
       "type": "object"
     },
     "startTimeout": {

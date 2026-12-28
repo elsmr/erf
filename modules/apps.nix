@@ -95,7 +95,7 @@ let
           type = types.bool;
           readOnly = true;
           # server/apply.ts turns it on, for an app without accounts of its own.
-          default = config.signIn != null && cfg.state.apps.${name}.signIn or false;
+          default = config.signIn.callbacks or [ ] != [ ] && cfg.state.apps.${name}.signIn or false;
           description = "Whether people sign in to it with their account of the box.";
         };
         target = mkOption {
