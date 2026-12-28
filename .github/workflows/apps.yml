@@ -1,0 +1,151 @@
+# See apps/README.md. Boxes trust what this file signs on master in the environment `apps`, for apps only: renaming any of
+# the three takes a release of erf first that tells boxes the new name.
+name: Apps
+run-name: Apps${{ inputs.withdraw && format(', withdraw {0}', inputs.withdraw) || '' }}${{ (inputs.dry_run || github.ref != 'refs/heads/master') && ' (dry run)' || '' }}
+
+on:
+  # Merging is the approval.
+  push:
+    branches: [master]
+    paths: ["apps/**"]
+  workflow_dispatch:
+    inputs:
+      withdraw:
+        description: Such as immich 4.0.1-2. When empty, what is on master and not in the list yet is published.
+      dry_run:
+        description: Publish nothing. Always so outside master.
+        type: boolean
+        default: false
+
+permissions: {}
+
+# A newer run takes the place of one that waits, so a withdraw has a group of its own. When two publish at the same moment, git
+# refuses the second push, and running all of its jobs again is enough.
+concurrency: apps ${{ github.ref }} ${{ inputs.dry_run }} ${{ inputs.withdraw }}
+
+jobs:
+  checks:
+    if: ${{ !inputs.withdraw }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+
+  # Reads what others wrote and asks registries, so it may not sign or push.
+  plan:
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    outputs:
+      real: ${{ steps.real.outputs.real }}
+      sha256: ${{ steps.next.outputs.sha256 }}
+      parent: ${{ steps.next.outputs.parent }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tags, the branch releases, and master as it is now.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#{bun,cosign,docker-compose} | sed 's|$|/bin|' >> "$GITHUB_PATH"
+      - name: Is it for real?
+        id: real
+        # GitHub makes an environment that a job names and that isn't there, open to every branch.
+        run: |
+          real=false
+          if [ "$DRY_RUN" != true ] && [ "$GITHUB_REF" = refs/heads/master ]; then
+            if gh api "repos/$GITHUB_REPOSITORY/environments/apps" > /dev/null 2> error; then
+              real=true
+            elif grep -q 'HTTP 404' error; then
+              echo "::notice::nothing is published: this repository has no environment 'apps'"
+            else
+              cat error; exit 1
+            fi
+          fi
+          echo "real=$real" >> "$GITHUB_OUTPUT"
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+      - name: What is new
+        id: next
+        run: |
+          # An old run that is started again would put an old version on top.
+          if [ -z "$WITHDRAW" ] && [ "$GITHUB_REF" = refs/heads/master ] && ! git diff --quiet HEAD refs/remotes/origin/master -- apps; then
+            echo "::notice::apps/ has changed since: the run of that change publishes this too"
+            exit
+          fi
+          mkdir out
+          code=0
+          bun cli/apps.ts plan out "$WITHDRAW" || code=$?
+          if [ -e out/next.json ]; then
+            { echo "sha256=$(sha256sum < out/next.json | cut -d ' ' -f 1)"; echo "parent=$(git rev-parse refs/remotes/origin/releases)"; } >> "$GITHUB_OUTPUT"
+            { echo '```json'; jq '.apps |= .[:20]' out/next.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+        env:
+          DRY: ${{ steps.real.outputs.real != 'true' }}
+          WITHDRAW: ${{ inputs.withdraw }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.next.outputs.sha256
+        with:
+          name: next
+          path: out/next.json
+      # The other apps don't wait for one that is refused.
+      - name: Was one refused?
+        run: exit "${CODE:-0}"
+        env:
+          CODE: ${{ steps.next.outputs.code }}
+
+  publish:
+    needs: [checks, plan]
+    # Also when `plan` is red for one app. A withdraw doesn't wait for checks.
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.sha256 && (inputs.withdraw || needs.checks.result == 'success') &&
+      (needs.plan.outputs.real == 'true' || github.event_name == 'workflow_dispatch') }}
+    # In the certificate of what is signed here: without it no box takes the list.
+    environment: ${{ needs.plan.outputs.real == 'true' && 'apps' || '' }}
+    permissions:
+      contents: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    env:
+      REAL: ${{ needs.plan.outputs.real }}
+      PARENT: ${{ needs.plan.outputs.parent }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#{bun,cosign} | sed 's|$|/bin|' >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: next
+          path: out
+      - name: Is this still what is on master?
+        # A merge can be taken back during the checks, and this job can be started again days later.
+        if: env.REAL == 'true' && !inputs.withdraw
+        run: |
+          if ! git diff --quiet HEAD refs/remotes/origin/master -- apps; then
+            echo "::error::apps/ has changed since: the run of that change publishes what is there now"
+            exit 1
+          fi
+      - name: Sign the next list
+        run: |
+          sha256sum -c <<< "$SHA256  out/next.json"
+          bun cli/apps.ts publish out
+          if [ "$REAL" != true ]; then export ERF_SIGNER=$GITHUB_REF; fi
+          bun cli/apps.ts verify out
+        env:
+          SHA256: ${{ needs.plan.outputs.sha256 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: out/apps.json
+      - name: Publish the list
+        if: env.REAL == 'true'
+        run: |
+          export GIT_{AUTHOR,COMMITTER}_NAME='github-actions[bot]' GIT_{AUTHOR,COMMITTER}_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+          # index.json is there too, from release.yml.
+          tree=$({ git ls-tree "$PARENT" | sed '/\tapps\.json$/d'
+            printf '100644 blob %s\tapps.json\n' "$(git hash-object -w out/apps.json)"; } | git mktree)
+          git push origin "$(git commit-tree "$tree" -p "$PARENT" -m "Apps $(jq .serial out/next.json)"):refs/heads/releases"

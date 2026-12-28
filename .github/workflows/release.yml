@@ -51,7 +51,7 @@ jobs:
       - name: Which version
         run: |
           mkdir out
-          if git fetch -q --depth 1 origin releases:refs/index; then git show refs/index:index.json > out/current.json; fi
+          if git fetch -q --depth 1 origin refs/heads/releases:refs/index; then git show refs/index:index.json > out/current.json; fi
           bun cli/release.ts plan out "$VERSION"
           jq . out/plan.json
 
@@ -151,7 +151,7 @@ jobs:
 
       - name: Sign the next index
         run: |
-          if git fetch -q --depth 1 origin releases:refs/index; then
+          if git fetch -q --depth 1 origin refs/heads/releases:refs/index; then
             git show refs/index:index.json > out/current.json
           elif [ "$(gh release list --json tagName --jq length)" != 0 ]; then
             echo "::error::there are releases, but the branch with their index is gone"
@@ -192,8 +192,10 @@ jobs:
         if: env.DRY == 'false'
         run: |
           export GIT_{AUTHOR,COMMITTER}_NAME='github-actions[bot]' GIT_{AUTHOR,COMMITTER}_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
-          tree=$(printf '100644 blob %s\tindex.json\n' "$(git hash-object -w out/index.json)" | git mktree)
           parent=$(git rev-parse -q --verify refs/index || true)
+          # apps.json is there too, from apps.yml.
+          tree=$({ [ -z "$parent" ] || git ls-tree "$parent" | sed '/\tindex\.json$/d'
+            printf '100644 blob %s\tindex.json\n' "$(git hash-object -w out/index.json)"; } | git mktree)
           git push origin "$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "Index $(jq '.index | fromjson | .serial' out/index.json)"):refs/heads/releases"
 
       - name: Show it on the release's page

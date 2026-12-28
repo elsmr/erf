@@ -150,20 +150,25 @@ function publish(dir: string, action: string, version: string) {
           ? withdraw(current, version)
           : null;
   if (!index) throw new Error(`release, promote or withdraw, not ${action}`);
+  sign(dir, "index.json", index);
+}
+
+/** Writes <dir>/<name>, signed as the workflow that this runs in. */
+export function sign(dir: string, name: string, index: object) {
   const text = JSON.stringify(index, null, 2);
   const [unsigned, bundle] = [join(dir, "unsigned"), join(dir, "bundle")];
   fs.writeFileSync(unsigned, text);
   execFileSync("cosign", ["sign-blob", "--yes", `--bundle=${bundle}`, unsigned], { stdio: ["ignore", "ignore", "inherit"] });
-  fs.writeFileSync(join(dir, "index.json"), `${JSON.stringify({ index: text, bundle: JSON.parse(fs.readFileSync(bundle, "utf8")) })}\n`);
+  fs.writeFileSync(join(dir, name), `${JSON.stringify({ index: text, bundle: JSON.parse(fs.readFileSync(bundle, "utf8")) })}\n`);
   for (const path of [unsigned, bundle]) fs.rmSync(path);
 }
 
 /** A dry run signs as someone else: ERF_SIGNER is its branch. */
-const signer = (): Signer => (process.env.ERF_SIGNER ? { ref: process.env.ERF_SIGNER, environment: null } : RELEASE);
+export const signer = (real: Signer): Signer => (process.env.ERF_SIGNER ? { ...real, ref: process.env.ERF_SIGNER, environment: null } : real);
 
 function verify(dir: string) {
   const seen = readIndex(join(dir, "current.json"))?.serial ?? 0;
-  const index = openIndex(fs.readFileSync(join(dir, "index.json"), "utf8"), seen, signer());
+  const index = openIndex(fs.readFileSync(join(dir, "index.json"), "utf8"), seen, signer(RELEASE));
   const file = join(dir, "erf.tar.gz");
   const [newest] = index.erf.versions;
   if (fs.existsSync(file) && newest) checkFile(file, newest);

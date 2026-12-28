@@ -35,15 +35,36 @@ export type Version = {
 export type Channel = "stable" | "beta";
 /** Newest first. */
 export type Published = { channels: Record<Channel, string | null>; versions: Version[] };
-/** Something with version numbers of its own, such as the catalog, gets a key next to `erf`. */
 export type Index = { serial: number; signed: string; erf: Published };
+
+/** One version of an app in the catalog. Its files are in the repo, at apps/<app>/ in `commit`. */
+export type AppVersion = {
+  app: string;
+  /** The maker's, then our own number: 4.0.1-2. */
+  version: string;
+  date: string;
+  manifestVersion: number;
+  /** These two never change: the app's data hangs on them. */
+  uid: number;
+  secrets: string[];
+  /** Each with its tag and digest. */
+  images: string[];
+  commit: string;
+  /** The SHA-256 of each. */
+  files: Record<string, string>;
+  withdrawn?: true;
+};
+/** apps.json, next to index.json. Newest first, which the numbers don't say: every maker has their own way of counting. */
+export type AppIndex = { serial: number; signed: string; apps: AppVersion[] };
 
 /** One file, so that nobody can fetch the index of today with the signature of yesterday. */
 export type SignedIndex = { index: string; bundle: { verificationMaterial?: { certificate?: { rawBytes?: string } } } };
 
-export type Signer = { ref: string; environment: string | null };
+export type Signer = { workflow: string; ref: string; environment: string | null };
 /** `release` is the environment that someone has to approve. A run without it gets another certificate. */
-export const RELEASE: Signer = { ref: "refs/heads/master", environment: "release" };
+export const RELEASE: Signer = { workflow: "release.yml", ref: "refs/heads/master", environment: "release" };
+/** Nobody approves these after the merge, so they must never count as a list of erf's own versions. */
+export const APPS: Signer = { ...RELEASE, workflow: "apps.yml", environment: "apps" };
 
 export class Refused extends Error {}
 /** Someone may hold back a newer one, but GitHub also gives out old ones for some minutes after a release. */
@@ -82,7 +103,7 @@ function parseSigned(text: string): SignedIndex {
  * The index, if `signer` signed it and it is not older than the newest one seen so far. Needs cosign 3 in PATH, and the
  * internet. Anything but `Refused` says nothing about the index: try again later.
  */
-export function openIndex(text: string, seen = 0, { ref, environment }: Signer = RELEASE): Index {
+export function openIndex<T extends { serial: number } = Index>(text: string, seen = 0, { workflow, ref, environment }: Signer = RELEASE): T {
   const { index, bundle } = parseSigned(text);
   const dir = fs.mkdtempSync(join(tmpdir(), "erf-index-"));
   try {
@@ -93,7 +114,7 @@ export function openIndex(text: string, seen = 0, { ref, environment }: Signer =
         dir,
         "verify-blob",
         "--bundle=bundle",
-        `--certificate-identity=${REPO}/.github/workflows/release.yml@${ref}`,
+        `--certificate-identity=${REPO}/.github/workflows/${workflow}@${ref}`,
         "--certificate-oidc-issuer=https://token.actions.githubusercontent.com",
         // The identity names the workflow's file; another repository that calls it would get the same one.
         `--certificate-github-workflow-repository=${new URL(REPO).pathname.slice(1)}`,
@@ -109,7 +130,7 @@ export function openIndex(text: string, seen = 0, { ref, environment }: Signer =
   }
   const certificate = Buffer.from(bundle.verificationMaterial?.certificate?.rawBytes ?? "", "base64");
   if (environment && !certificate.includes(extension(ENVIRONMENT, environment))) throw new Refused("nobody approved this list of versions");
-  const opened = JSON.parse(index) as Index;
+  const opened = JSON.parse(index) as T;
   if (opened.serial < seen) throw new OldList(`this list of versions is an old one: ${opened.serial}, seen ${seen}. Just after a release that passes in a few minutes`);
   return opened;
 }

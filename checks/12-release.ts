@@ -7,9 +7,9 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkSchemas, type Note, parseNote, planVersion, promote, release, withdraw } from "../cli/release.ts";
+import { checkSchemas, type Note, parseNote, planVersion, promote, release, signer as signerOf, withdraw } from "../cli/release.ts";
 import { newest } from "../server/versions.ts";
-import { checkFile, offered, openIndex, Refused, RELEASE, type SignedIndex, type Version } from "../server/release.ts";
+import { APPS, checkFile, offered, openIndex, Refused, RELEASE, type SignedIndex, type Version } from "../server/release.ts";
 
 const note = (kind: string, text = "It works.", more = "") => parseNote(`---\nkind: ${kind}\n${more}---\n${text}\n`);
 assert.deepEqual(note("fixes", "{box} is\nfaster.", "restart: true\n"), { kind: "fixes", restart: true, text: "{box} is faster." });
@@ -113,7 +113,7 @@ if (dir && process.env.ERF_TARGET) {
       $bun /var/lib/erf-src/checks/12-release.ts /var/lib/erf-check-release' "$ERF_SIGNER"`;
   execFileSync("bash", ["-c", script, import.meta.dirname, dir], { env: { ERF_SIGNER: "", ...process.env }, stdio: "inherit" });
 } else if (dir) {
-  const signer = process.env.ERF_SIGNER ? { ref: process.env.ERF_SIGNER, environment: null } : RELEASE;
+  const signer = signerOf(RELEASE);
   const text = fs.readFileSync(join(dir, "index.json"), "utf8");
   const index = openIndex(text, 0, signer);
   const [newest] = index.erf.versions;
@@ -127,6 +127,7 @@ if (dir && process.env.ERF_TARGET) {
   assert.throws(() => openIndex(changed, 0, signer), Refused, "a changed index");
   assert.throws(() => openIndex(JSON.stringify({ index: signed.index, bundle: {} }), 0, signer), Refused, "no signature");
   assert.throws(() => openIndex(text, 0, { ...signer, ref: "refs/heads/someone-else" }), Refused, "another branch");
+  assert.throws(() => openIndex(text, 0, signerOf(APPS)), Refused, "not a list of apps");
   for (const other of ["<html>", "null", "{}"]) assert.throws(() => openIndex(other), /not a list/);
 
   const withEnv = (change: NodeJS.ProcessEnv, run: () => void) => {
