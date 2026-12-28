@@ -135,8 +135,9 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   links?: AppDetail["links"];
   /** Missing then too. As in app.toml: "2G". */
   needs?: { memory?: string; disk?: string };
-  /** Missing then too, and without that. */
-  signIn?: { callbacks: string[]; signOut: string | null };
+  /** Missing then too. */
+  signIn?: { callbacks: string[]; signOut: string | null } | null;
+  signsIn?: boolean;
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
   /** What app.toml says about sharing its folders. */
@@ -444,7 +445,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       icon: app.icon,
       needs: app.needs && Object.fromEntries(Object.entries(app.needs).map(([what, size]) => [what, bytesOf(size)])),
       isOwn: app.isOwn,
-      ...(app.signIn && { signIn: app.signIn.signOut ? "ends" : "stays" }),
+      // Installed without data of before, it does from then on: as in server/apply.ts.
+      ...(app.signIn && (app.signsIn || (!app.enabled && !fs.existsSync(app.dataDir))) && { signIn: app.signIn.signOut ? "ends" : "stays" }),
       port: app.port,
       path: app.path,
       exposure: networkNow(id, apps).ingress.from,

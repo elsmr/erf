@@ -30,10 +30,10 @@ let
           realmDir
           engineGid
           inputs
-          signsIn
           secretsFile
           ;
         inherit (app.ports.web) port path;
+        canSignIn = app.signIn != null;
         compose = "${app.compose}";
         # Only erf-apply writes it.
         pins = if app.isOwn then "/etc/nixos/apps/${id}/images.json" else null;

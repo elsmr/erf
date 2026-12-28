@@ -190,7 +190,7 @@ in
         standard = networkInfo (networkInFile id);
         reasons = reasonsOf (networkInFile id) app;
         enabled = app.enable;
-        ${if app.signsIn then "signIn" else null} = app.signIn;
+        inherit (app) signIn signsIn;
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;
       }) cfg.apps;

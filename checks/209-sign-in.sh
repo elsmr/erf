@@ -63,5 +63,14 @@ did "has an Immich that reaches only that of the box"
 acts immich remove
 [[ $(web Ann -o /dev/null -w "%{redirect_url}" "$start") = "http://$box/?error="* ]] || fail "the box still signs people in to Immich"
 did "removes Immich, and the box forgets it"
+
+# As if she had one from before this.
+jq "del(.apps.immich.signIn)" /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; switch
+sees apps ".apps.immich.signIn == null" || fail "an Immich with accounts of its own would get those of the box"
+btrfs subvolume delete -R /data/apps/immich >/dev/null
+acts immich install; signs_in Ann; opens_immich Ann; is_in Ann || fail "Ann is not in the new one"
+did "installs it again without its data, and is in"
+claims; signs_in Ann; opens_immich Ann; is_in Ann || fail "Ann is not in after the box started over"
+did "starts over with the box, and is in the Immich that was there"
 EOF
 echo PASS

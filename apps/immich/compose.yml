@@ -20,6 +20,8 @@ services:
       IMMICH_CONFIG_OAUTH_SCOPE: ${SIGN_IN_ID:+openid profile email groups}
       IMMICH_CONFIG_OAUTH_ALLOW_INSECURE_REQUESTS: ${SIGN_IN_ID:+true}
       IMMICH_CONFIG_OAUTH_ROLE_CLAIM: ${SIGN_IN_ID:+groups}
+      # A name can be someone else's after the box started over, and Immich then lets nobody in with it.
+      IMMICH_CONFIG_OAUTH_STORAGE_LABEL_CLAIM: ${SIGN_IN_ID:+sub}
       IMMICH_CONFIG_OAUTH_AUTO_LAUNCH: ${SIGN_IN_ID:+true}
       # The page for its first account, which the box's first Admin gets without it.
       IMMICH_ALLOW_SETUP: ${SIGN_IN_ID:+false}

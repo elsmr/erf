@@ -227,8 +227,9 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
     }
   }
   if (request.inputs) keepAsked(id, inputs);
-  // The same condition as in modules/apps.nix, from now on.
-  const signIn = enabled && entryOf(state, app)?.enabled === undefined && specOf(app).signsIn && { signIn: true as const };
+  // Not where people have accounts of the app itself: see signsIn in modules/apps.nix.
+  const isFresh = () => entryOf(state, app)?.enabled === undefined || !fs.existsSync(specOf(app).dataDir);
+  const signIn = enabled && specOf(app).canSignIn && isFresh() && { signIn: true as const };
   return { id, app, patch: { ...withoutValues(request), ...signIn }, by: userName(uid), ...(line && { line }) };
 }
 

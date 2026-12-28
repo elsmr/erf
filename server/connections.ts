@@ -70,15 +70,15 @@ export function forgetStranger(asked: URLSearchParams) {
   if (named.some((id) => !clientWith(textOf(id)))) for (const name of ["id_token_hint", "client_id"]) asked.delete(name);
 }
 
-type SignsIn = { name: string; port: number; enabled: boolean; signIn?: { callbacks: string[]; signOut: string | null } };
+type SignsIn = { name: string; port: number; enabled: boolean; signIn?: { callbacks: string[]; signOut: string | null } | null; signsIn?: boolean };
 
 /** Who the apps are that the box installed. Each time: they come and go without a restart of this server. */
 export function knowCatalog() {
   const { names, apps } = readJson<{ names: string[]; apps: Record<string, SignsIn> }>("/etc/erf/apps.json");
   const addresses = Object.values(networkInterfaces()).flatMap((all) => (all ?? []).flatMap(({ family, internal, address }) => (family === "IPv4" && !internal ? [address] : [])));
-  const known = Object.entries(apps).flatMap(([id, { name, port, enabled, signIn }]) => {
+  const known = Object.entries(apps).flatMap(([id, { name, port, enabled, signIn, signsIn }]) => {
     const secret = `/run/erf/sign-in/${id}`;
-    if (!enabled || !signIn || !fs.existsSync(secret)) return [];
+    if (!enabled || !signIn || !signsIn || !fs.existsSync(secret)) return [];
     const callbacks = signIn.callbacks.flatMap((to) => (to.startsWith("/") ? [...names, ...addresses].map((host) => `http://${host}:${port}${to}`) : [to]));
     // Straight to the app: the box doesn't look up its own name.
     const signOut = signIn.signOut && `http://127.0.0.1:${port}${signIn.signOut}`;
