@@ -71,6 +71,8 @@ BOX
 
 root '
 systemctl stop "check-*" 2>/dev/null || true; ip netns del erf-out 2>/dev/null || true; ip netns del erf-home 2>/dev/null || true
+# Of a run that did not get to the end.
+systemctl stop erf-remote; rm -rf /var/lib/erf/remote /var/lib/erf/remote.json
 rm -rf computer db.sqlite* *.key admin member cas; echo > proof
 [ -e id ] || ssh-keygen -q -t ed25519 -N "" -f id
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout tls.pem -out cert.pem -days 3650 -subj /CN=check -addext subjectAltName=IP:198.51.100.1 2>/dev/null

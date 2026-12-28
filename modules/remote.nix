@@ -81,6 +81,8 @@ in
       # What other devices or Tailscale could have it do: files that they send would fill the disk, its SSH takes no key.
       environment.TS_DISABLE_FEATURE = "appconnectors,c2n,capture,clientupdate,conn25,relayserver,remoteconfig,ssh,taildrop,wakeonlan";
       serviceConfig = {
+        # Started once it can be asked something.
+        Type = "notify";
         User = user;
         ExecStart = "${lib.getExe' pkgs.tailscale "tailscaled"} --tun=erf-remote --port=0 --statedir=/var/lib/erf/remote --socket=/run/erf-remote/socket --no-logs-no-support";
         Restart = "always";
