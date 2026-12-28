@@ -16,6 +16,10 @@ type Client = { clientId: string; name: string | null; clientDiscoveryId: string
 const clientWith = (id: string) =>
   db.query<Client, [string]>("select clientId, name, clientDiscoveryId, skipConsent, redirectUris from oauthClient where clientId = ?").get(id);
 
+/** Which ones the box itself wrote, for the apps that it installed. */
+const OURS = "skipConsent = 1 and softwareId = 'erf'";
+export const isInstalled = (id: string) => db.query(`select 1 from oauthClient where ${OURS} and clientId = ?`).get(id) !== null;
+
 function appOf({ clientId, name, clientDiscoveryId, skipConsent }: Client): ConnectedApp {
   // Only the box itself writes rows without either, for the catalog.
   const site = clientDiscoveryId === "cimd" ? new URL(clientId).hostname : null;
@@ -87,14 +91,13 @@ export function knowCatalog() {
     return [{ clientId: id, name, clientSecret: fs.readFileSync(secret, "utf8"), redirectUris: JSON.stringify(callbacks), backchannelLogoutUri: signOut }];
   });
   type Row = (typeof known)[number];
-  const ours = "skipConsent = 1 and softwareId = 'erf'";
-  const rows = new Map(db.query<Row, []>(`select clientId, name, clientSecret, redirectUris, backchannelLogoutUri from oauthClient where ${ours}`).all().map((row) => [row.clientId, row]));
+  const rows = new Map(db.query<Row, []>(`select clientId, name, clientSecret, redirectUris, backchannelLogoutUri from oauthClient where ${OURS}`).all().map((row) => [row.clientId, row]));
   // With a row go the app's tokens, without which it would never hear that someone signed out: only when it is removed.
   const gone = [...rows.keys()].filter((id) => !installed.some(([one]) => one === id));
   const changed = known.filter((one) => !isDeepStrictEqual(rows.get(one.clientId), one));
   if (gone.length + changed.length === 0) return;
   db.transaction(() => {
-    for (const id of gone) db.query(`delete from oauthClient where ${ours} and clientId = ?`).run(id);
+    for (const id of gone) db.query(`delete from oauthClient where ${OURS} and clientId = ?`).run(id);
     const add = db.query(
       `insert into oauthClient (id, clientId, name, clientSecret, redirectUris, backchannelLogoutUri, tokenEndpointAuthMethod, applicationType, grantTypes, responseTypes, requirePKCE, skipConsent, enableEndSession, softwareId, createdAt)
        values ($id, $clientId, $name, $clientSecret, $redirectUris, $backchannelLogoutUri, 'client_secret_basic', 'web', '["authorization_code","refresh_token"]', '["code"]', 1, 1, 1, 'erf', $now)
