@@ -922,6 +922,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     return json({})
   }
   if (resource === "ssh-keys") {
+    if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
     save({ sshKeys: state.sshKeys.filter((key) => key.id !== id) })
     return json({})
   }

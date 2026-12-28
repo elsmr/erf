@@ -3,6 +3,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { claimedBy, record } from "./changes.ts";
 import { answerOver, syncDir } from "./lib.ts";
@@ -91,8 +92,7 @@ const savePeoples = (keys: Key[]) => save(PEOPLE, keys.map(lineOf).join(""));
 
 const run = promisify(execFile);
 
-/** Those that came in with one of these keys, or with one that the log doesn't tell any more. */
-async function endSessions(ids: string[]) {
+async function endOpen(ids: string[]) {
   const others = sshKeys().filter(({ id }) => !ids.includes(id)).map(({ id }) => fingerprintOf(id));
   const { stdout } = await run("loginctl", ["list-sessions", "--no-legend"]);
   for (const session of stdout.split("\n").flatMap((line) => line.trim().split(/\s+/)[0] || [])) {
@@ -105,11 +105,29 @@ async function endSessions(ids: string[]) {
   }
 }
 
+/** Those that came in with one of these keys, or with one that the log doesn't tell any more. */
+async function endSessions(ids: string[]) {
+  await endOpen(ids);
+  // One that sshd was just letting in is not in logind's list yet.
+  await setTimeout(2000);
+  await endOpen(ids);
+}
+
 const isPerson = (value: unknown): value is { id: string; name: string } => {
   const by = claimedBy(value);
   return by !== null && typeof by === "object" && /^[0-9a-f-]{36}$/.test(by.id);
 };
 const isUntil = (value: unknown): value is number | null => value === null || Number.isSafeInteger(value);
+
+/** One that ssh-keygen can't read makes it refuse the whole list that has it. */
+function isReadable({ type, blob }: Pick<Key, "type" | "blob">) {
+  try {
+    execFileSync("ssh-keygen", ["-l", "-f", "-"], { input: `${type} ${blob}\n`, stdio: ["pipe", "ignore", "ignore"] });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 type Asked =
   | { do: "add"; person: { id: string; name: string }; until: number | null; key: string; by: By }
@@ -123,12 +141,7 @@ async function answer(line: string): Promise<string> {
   const keys = peoplesKeys();
   if (asked.do === "add") {
     const key = parseKey(asked.key);
-    if (!key || !isPerson(asked.person) || !isUntil(asked.until)) return "refused";
-    try {
-      execFileSync("ssh-keygen", ["-l", "-f", "-"], { input: `${key.type} ${key.blob}\n`, stdio: ["pipe", "ignore", "ignore"] });
-    } catch {
-      return "refused";
-    }
+    if (!key || !isPerson(asked.person) || !isUntil(asked.until) || !isReadable(key)) return "refused";
     if (keys.length >= LIMIT || [...sshKeys(), ...removedKeys()].some(({ id }) => id === key.id)) return "refused";
     savePeoples([...keys, { ...key, person: asked.person.id, added: Math.floor(Date.now() / 1000), until: asked.until }]);
     record({ what: "ssh-add", key: key.name, person: asked.person.name, by: claimedBy(asked.by) });
@@ -136,7 +149,7 @@ async function answer(line: string): Promise<string> {
   }
   if (asked.do === "remove") {
     const key = sshKeys().find(({ id }) => id === asked.id);
-    if (!key) return "refused";
+    if (!key || !isReadable(key)) return "refused";
     if (key.person === null) {
       save(REMOVED, [...removedKeys(), key].map(({ type, blob }) => `${type} ${blob}\n`).join(""));
       await run(process.env.ERF_REFUSE_REMOVED!, []);

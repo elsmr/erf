@@ -699,6 +699,7 @@ export type ErrorCode =
   | "device-gone"
   | "key-known"
   | "key-refused"
+  | "key-stays"
   | "last-admin"
   | "name-invalid"
   | "name-taken"

@@ -48,7 +48,8 @@ root '
 rm -rf ./*.cookie installer* ann* ben* cas* new* $keys; echo > proof
 echo $(nix build --no-link --print-out-paths nixpkgs#socat.out)/bin/socat > socat
 for one in installer ann ben cas new; do ssh-keygen -q -t ed25519 -N "" -C $one@check -f $one; done
-printf "{ erf.admin.authorizedKeys = [ \"%s\" ]; }\n" "$(cat installer.pub)" > /etc/nixos/check-208.nix
+echo "$(head -c 52 new.pub) cut@check" > cut.pub
+printf "{ erf.admin.authorizedKeys = [ \"%s\" \"%s\" ]; }\n" "$(cat cut.pub)" "$(cat installer.pub)" > /etc/nixos/check-208.nix
 cd /etc/nixos; grep -q check-208 host.nix || sed -i "s|^    ./test-registry.nix|&\n    ./check-208.nix|" host.nix
 git add -A; git -c user.name=erf -c user.email=erf@localhost commit -qm "check 208" --allow-empty
 nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || fail "the switch: $(tail -n 5 /tmp/switch.log)"
@@ -98,7 +99,11 @@ $(cat cas.pub)" "ssh-ed25519 $(printf "\0\0\0\013ssh-ed25519\0\0\0\001x" | base6
 [ "$(add "$(cat new.pub)" "a b")" != done ] && [ "$(add "$(cat new.pub)" "$ann" "\"x\"")" != done ] || fail "root takes any person or day"
 [ "$(cat $keys/admin)" = "$before" ] || fail "something changed"
 opens ann; opens installer
-expect 200 "removing it" post ann.cookie ssh-keys/$(key ann@check)/remove
+id=$(key ann@check); echo > proof; expect 403 "removing with only the cookie" post ann.cookie ssh-keys/$id/remove
+sure; (expect 200 "removing it" post ann.cookie ssh-keys/$id/remove) & removing=$!
+sleep 1; systemd-run -q --collect --uid=admin -p PAMName=sshd "$(command -v bash)" -c "sleep 600; : open-late"
+is_open late || fail "no session that opens meanwhile"
+wait $removing; is_ended late
 refused ann; is_ended ann; is_open installer || fail "ends the session of someone else"
 history ssh-remove ".person == \"Ann\""
 '
@@ -114,6 +119,16 @@ change Cas "{\"expiresAt\":$(($(date +%s) - 60))}"; is_ended cas; ! grep -q cas@
 change Cas "{\"expiresAt\":null}"; refused cas
 adds Cas cas; opens cas; change Cas "{\"role\":\"member\"}"; is_ended cas; refused cas
 change Cas "{\"role\":\"admin\"}"; refused cas
+# Both wait for root, Ann first.
+expect 200 "Cas again" post Cas.cookie sign-in "{\"name\":\"Cas\",\"password\":\"$good\",\"device\":\"check\"}"
+adds Cas cas; cas=$(person Cas); sure
+exec 8> /run/erf-ssh-ask.lock; flock 8
+post ann.cookie people/$cas/change "{\"role\":\"member\"}" > /dev/null & first=$!; sleep 0.5
+post Cas.cookie password/confirm "{\"password\":\"$good\"}" > /dev/null; jq -r .proof body > proof
+post Cas.cookie people/$cas/change "{\"role\":\"admin\",\"expiresAt\":$(($(date +%s) + 3600))}" > /dev/null & second=$!; sleep 0.5
+flock -u 8; wait $first $second; person Cas > /dev/null
+jq -e ".[] | select(.name == \"Cas\") | .role == \"member\"" body > /dev/null || fail "a Member makes himself an Admin"
+change Cas "{\"role\":\"admin\"}"
 adds Cas cas; opens cas; opens ann; expect 200 "removing Cas" post ann.cookie people/$(person Cas)/remove; is_ended cas; refused cas
 is_open ann && is_open installer || fail "ends the session of someone else"
 # As when the dashboard stopped halfway.
@@ -123,6 +138,8 @@ for _ in $(seq 25); do grep -q cas@check $keys/admin || break; sleep 1; done; re
 ok "whoever is removed, a Member, or over their last day loses it at once"
 
 root '
+sure; expect 500 "removing one that is cut off" post ann.cookie ssh-keys/$(key cut@check)/remove
+[ "$(jq -r .code body)" = key-stays ] && [ -n "$(key cut@check)" ] || fail "says that it is gone"
 expect 200 "removing the installer" post ann.cookie ssh-keys/$(key installer@check)/remove
 is_ended installer; refused installer; works ann; [ -z "$(key installer@check)" ] || fail "still listed"
 sure; expect 400 "giving it to someone" post ann.cookie people/$(person Ann)/ssh-key "{\"key\":\"$(cat installer.pub)\"}"

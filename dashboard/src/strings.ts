@@ -482,6 +482,7 @@ export const en = {
   "error.name-taken": "Someone already has that username. Choose another one.",
   "error.key-known": "That key is already on the box.",
   "error.key-refused": "That key doesn’t work here. Paste one public SSH key.",
+  "error.key-stays": "That didn’t work. The key is still there.",
   "error.last-admin": "Someone has to be an Admin without a last day, with a password. Make someone else one first.",
   "error.address-in-use": "Another device in your home already has that name.",
   "error.address-invalid": "Use only small letters, digits and dashes, and no dash at the start or the end.",

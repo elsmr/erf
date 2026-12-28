@@ -1102,7 +1102,7 @@ const ROUTES: Record<string, Route> = {
   "POST people/:id/change": { needs: "people.manage", asksPassword: true, run: ({ id, body, caller }) => changePerson(id, body, caller) },
   "POST people/:id/ssh-key": { needs: "people.manage", asksPassword: "now", run: ({ id, body, caller }) => addSshKey(id, body, caller) },
   "GET ssh-keys": { needs: "people.manage", run: listSshKeys },
-  "POST ssh-keys/:id/remove": { needs: "people.manage", run: ({ id, caller }) => removeSshKey(id, caller) },
+  "POST ssh-keys/:id/remove": { needs: "people.manage", asksPassword: true, run: ({ id, caller }) => removeSshKey(id, caller) },
   "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
   "GET history": {
     needs: "devices.own",

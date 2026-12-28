@@ -937,9 +937,10 @@ function checkChange(id: string, body: Record<string, unknown> | null, by: Calle
  * `body`: null to remove them. All that counts is done before anything else gets a turn; what comes after that only tidies
  * up and tells apps.
  */
-export async function changePerson(id: string, body: Record<string, unknown> | null, by: Caller) {
+export async function changePerson(id: string, body: Record<string, unknown> | null, by: Caller, needs: Permission = "people.manage") {
   await keepKeys(id, keysUntil(checkChange(id, body, by).changed));
   // Again: that took a while.
+  refuseIfEnded(by, needs);
   const { person, changed } = checkChange(id, body, by);
   const { name, role, expiresAt, isSupport } = changed ?? { ...person, expiresAt: LONG_OVER };
   db.query("update user set name = ?, displayUsername = ?, username = ?, role = ?, endsAt = ?, support = ?, updatedAt = ? where id = ?").run(
@@ -973,7 +974,7 @@ export async function changePerson(id: string, body: Record<string, unknown> | n
 
 /** Everything stays as it is: who they are is their id. */
 export const changeOwnName = (caller: Visitor, body: Record<string, unknown>) =>
-  changePerson(caller.person.id, { name: parseName(body.name) }, caller);
+  changePerson(caller.person.id, { name: parseName(body.name) }, caller, "devices.own");
 
 export async function removeAll() {
   for (const { person } of sshKeys()) if (person !== null) await keepKeys(person, 0);
@@ -1017,7 +1018,8 @@ export const addSshKey = (id: string, body: Record<string, unknown>, by: Caller)
 export async function removeSshKey(id: string, by: Caller) {
   const key = sshKeys().find((one) => one.id === id);
   const person = key?.person ? (personById(key.person)?.name ?? "") : "";
-  if (!key || !(await askSsh({ do: "remove", id, person, by: byOf(by) }))) throw new Refused(404, "That key was already removed");
+  if (!key) throw new Refused(404, "That key was already removed");
+  if (!(await askSsh({ do: "remove", id, person, by: byOf(by) }))) throw new Refused(500, "The box did not remove that key", "key-stays");
   console.log(`${nameOf(by)} removed the SSH key ${key.name}`);
 }
 
