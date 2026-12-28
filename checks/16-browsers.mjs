@@ -32,12 +32,12 @@ async function check(browser) {
 
   const mum = await open();
   await mum.goto(URL);
-  await field(mum, "Claim code").fill("0000-0000");
-  await mum.getByLabel(/^Your name/).fill("Ann");
-  await field(mum, "New password").fill(PASSWORD);
+  await field(mum, "Code").fill("0000-0000");
+  await mum.getByLabel("Username", { exact: true }).fill("Ann");
+  await field(mum, "Password").fill(PASSWORD);
   await press(mum, "Start");
   await mum.getByRole("alert").getByText("That code doesn’t work").waitFor();
-  await field(mum, "Claim code").fill(root("claim-code").match(/[0-9A-Z]{4}-[0-9A-Z]{4}/)[0]);
+  await field(mum, "Code").fill(root("claim-code").match(/[0-9A-Z]{5}-[0-9A-Z]{5}/)[0]);
   await press(mum, "Start");
   await inside(mum, "Ann");
   expect((await mum.evaluate(() => document.cookie)) === "", "scripts can read the cookie");
@@ -48,7 +48,7 @@ async function check(browser) {
   await mum.getByRole("link", { name: "Settings" }).click();
   await mum.getByRole("link", { name: /^People/ }).first().click();
   await mum.getByRole("link", { name: "Add a person" }).click();
-  await field(mum, "Name").fill("Sam");
+  await field(mum, "Username").fill("Sam");
   await press(mum, "Add");
   // After a reload the page has nothing that says she typed her password; the cookie alone is not enough.
   await field(mum, "Your password").fill("wrong horse battery");
@@ -101,10 +101,10 @@ async function check(browser) {
   await press(mum, "Sign out");
   await phone.getByRole("heading", { name: /^Sign in to / }).waitFor();
 
-  await field(phone, "Your name").fill("sam");
+  await field(phone, "Username").fill("sam");
   await field(phone, "Password").fill("wrong horse battery");
   await press(phone, "Sign in");
-  await phone.getByRole("alert").getByText("The name or the password is wrong.").waitFor();
+  await phone.getByRole("alert").getByText("The username or the password is wrong.").waitFor();
   await field(phone, "Password").fill(PASSWORD);
   await press(phone, "Sign in");
   await inside(phone, "Sam");
@@ -116,7 +116,7 @@ async function check(browser) {
   await other.goto(URL);
   const me = () => other.evaluate(() => fetch("/api/session").then((response) => response.json()).then(({ me }) => me?.name));
   expect((await me()) === "Sam", "control: the app can't plant a cookie");
-  await field(other, "Your name").fill("Ann");
+  await field(other, "Username").fill("Ann");
   await field(other, "Password").fill(PASSWORD);
   // Longer than the page waits before it asks the box again, which must not clear what was typed.
   await other.waitForTimeout(6000);
@@ -140,18 +140,18 @@ async function check(browser) {
   await phone.reload();
   await press(phone, "Menu of Sam");
   await phone.getByRole("menuitem", { name: "My account" }).click();
-  const ownName = phone.getByLabel(/^Your name/);
+  const ownName = phone.getByLabel("Username", { exact: true });
   await ownName.fill("ann");
-  await press(phone, "Change name");
+  await press(phone, "Change username");
   await field(phone, "Your password").fill(PASSWORD);
   await press(phone, "Continue");
-  await phone.getByRole("alert").getByText("There is already someone with that name.").waitFor();
+  await phone.getByRole("alert").getByText("Someone already has that username.").waitFor();
   await ownName.fill("Samuel");
-  await press(phone, "Change name");
+  await press(phone, "Change username");
   await phone.getByText("From now on you sign in as Samuel.").waitFor();
   await press(phone, "Menu of Samuel");
   await phone.getByRole("menuitem", { name: "Sign out" }).click();
-  await field(phone, "Your name").fill("Samuel");
+  await field(phone, "Username").fill("Samuel");
   await field(phone, "Password").fill(PASSWORD);
   await press(phone, "Sign in");
   await inside(phone, "Samuel");

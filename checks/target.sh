@@ -175,7 +175,7 @@ does() { local code; code=$(ann "$@"); [[ $code = 20[02] ]] || fail "$1 returned
 sees() { [ "$(ann $1)" = 200 ] && [ "$(jq -r "$2" /tmp/body)" = true ]; }
 claims() {
   erf people remove --all; rm -f /root/ann
-  does codes/use "{\"code\":\"$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")\",\"password\":\"correct horse battery\",\"name\":\"Ann\",\"device\":\"laptop\"}"
+  does codes/use "{\"code\":\"$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")\",\"password\":\"correct horse battery\",\"name\":\"Ann\",\"device\":\"laptop\"}"
 }
 # With her password once more, which some changes ask for.
 confirms() { does password/confirm "{\"password\":\"correct horse battery\"}"; proof=$(jq -r .proof /tmp/body); }

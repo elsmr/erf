@@ -263,7 +263,7 @@ post() { local json=${3:-}; asked $1 $2 -d "${json:-"{}"}"; }
 expect() { local got; got=$("${@:3}"); [ "$got" = "$1" ] || fail "$2: $got instead of $1: $(cat body)"; }
 now() { get member apps > /dev/null; jq -r ".help${1:-}" body; }
 rm -f admin member; erf people remove --all > /dev/null
-code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
+code=$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")
 expect 200 "an Admin" post admin codes/use "{\"code\":\"$code\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"check\"}"
 proof=$(jq -r .proof body)
 expect 200 "adding a Member" post admin people/add "{\"name\":\"Ben\"}"

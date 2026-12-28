@@ -125,12 +125,14 @@ in
         echo
         echo "If that does not work:"
         while read -r address; do echo "    http://$address"; done <<<"$found"
+        code=$(${lib.getExe pkgs.curl} -s -m 2 --unix-socket /run/erf-dashboard/admin.sock http://localhost/api/first-code | ${lib.getExe pkgs.jq} -r '.code // empty' || true)
+        [ -z "$code" ] || printf '\nCode for the first visit: %s\n' "$code"
       else
         echo "Not connected. Plug in a network cable, or wait: in a few minutes this shows how to use Wi-Fi."
       fi
       failed=$(systemctl --failed --plain --no-legend | cut -d ' ' -f 1 | paste -sd ' ')
       [ -z "$failed" ] || printf '\nNot working: %s\n' "$failed"
-      printf "\nNew here, or can't sign in? Press Enter.\n"
+      printf "\nCan't sign in? Press Enter.\n"
     '';
   };
 }

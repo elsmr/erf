@@ -30,7 +30,8 @@ erf folder give <app> <its folder> <shared folder>[/<folder inside>] read|change
 erf folder backup <shared folder> on|off
 erf folder take <app> <its folder>      it stops first; if it doesn't work without, it stays stopped
 erf folder remove <shared folder>       with all files in it, after asking
-erf claim-code [hours]                  a code that makes a new Admin, by default within an hour
+erf claim-code [hours]                  a code that makes a new Admin, by default within an hour; while nobody is on the box, the
+                                        one for the first visit
 erf update                              the newer versions of erf, and what changes in them
 erf update <version>                    install that one; undone if the box or an app doesn't work with it`;
 
@@ -83,13 +84,16 @@ async function showInvite(name: string, { code, until }: Invite) {
 
 async function claimCode(hours: number) {
   const { hostName } = await call<Session>("session");
+  const first = await call<{ code: string | null }>("first-code");
+  if (first.code !== null) return console.log(`Nobody uses this box yet. Open http://${hostName}.local, with this code:
+
+    ${first.code}`);
   const { code } = await call<Invite>("claim-code", { hours });
-  const time = hours === 1 ? "hour" : hours < 48 ? `${hours} hours` : `${Math.floor(hours / 24)} days`;
-  console.log(`On a phone or computer, open http://${hostName}.local and type this claim code:
+  console.log(`Open http://${hostName}.local/#/invite and type this code:
 
     ${code}
 
-It works once, for the next ${time}. Whoever uses it becomes an Admin and can manage everything.`);
+It makes a new Admin. It works once, for ${hours === 1 ? "an hour" : `${hours} hours`}.`);
 }
 
 /** At the console, by someone who can't get in. */

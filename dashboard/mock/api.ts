@@ -433,7 +433,7 @@ const SCENARIOS: Record<string, Scenario> = {
   wifisilent: { ...fine, wifiFails: { status: 503, error: "the Wi-Fi does not answer", code: "wifi-no-answer" } },
   unsafe: { ...fine, backups: noBackups },
   down: { ...fine, isDown: true },
-  // Nobody uses it yet: the claim code is 7K3M-9QTX.
+  // Nobody uses it yet: the code is 7K3M9-QTX4B.
   new: { ...fine, session: { state: "signed-out", hostName: "maple", isNew: true }, people: [] },
   // The password is "correct horse battery" for everyone; Zoë has an invite, ZOE2-4567.
   signedout: { ...fine, session: { state: "signed-out", hostName: "maple", isNew: false } },
@@ -840,7 +840,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     })
   const codeOf = (typed: unknown) => String(typed).toUpperCase().replace(/[^0-9A-Z]/g, "")
   const invited = (code: string) => state.people.find((person) => person.invite !== null && codeOf(inviteCode(person.name)) === code)
-  const isClaim = (code: string) => state.people.length === 0 && code === "7K3M9QTX"
+  const isFirst = (code: string) => state.people.length === 0 && code === "7K3M9QTX4B"
   if (resource === "sign-in") {
     const tries = (state.tries ?? 0) + 1
     if (tries > 5) return json({ error: "too many tries", code: "wait", seconds: 5 }, 429)
@@ -858,7 +858,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   if (resource === "codes") {
     const code = codeOf(body.code)
     const person = invited(code)
-    if (!person && !isClaim(code)) return json({ error: "that code doesn't work", code: "code-refused" }, 403)
+    if (!person && !isFirst(code)) return json({ error: "that code doesn't work", code: "code-refused" }, 403)
     if (id === "look") return json({ person: person?.name ?? null } satisfies CodeInfo)
     if (String(body.password).length < MIN_PASSWORD) return json({ error: "too short", code: "password-short" }, 400)
     const first: PersonInfo = { id: "p1", name: String(body.name), role: "admin", expiresAt: null, isMe: true, hasPassword: true, invite: null }

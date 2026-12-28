@@ -49,7 +49,7 @@ async function visit(page, url) {
     const confirm = page.getByRole("button", { name: /^(Confirm logout|Connect)$/ });
     if (await password.isVisible().catch(() => false)) {
       form = await page.screenshot({ type: "png" });
-      await page.getByLabel("Your name", { exact: true }).fill("Ann Smith");
+      await page.getByLabel("Username", { exact: true }).fill("Ann Smith");
       await password.fill("correct horse battery");
       await page.getByRole("button", { name: "Sign in" }).click();
       quiet = 0;

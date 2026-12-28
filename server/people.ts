@@ -1,6 +1,7 @@
 // Who may use the dashboard. People sign in with a name and a password, and may do what their role allows (see ROLES).
-// The first Admin gets in with a claim code, which takes root or someone standing at the box to make; after that, Admins
-// add people, who choose a password by a one-time invite link.
+// While there is nobody, the box shows a code in its log and on its screen, and whoever types it becomes the first Admin.
+// After that, Admins add people, who choose a password by a one-time invite link. When no Admin can get in, root or someone
+// standing at the box makes a claim code.
 //
 // Better Auth keeps people, passwords and sessions, in SQLite. Only our own code calls it: none of its paths are open. A
 // signed-in device is one of its sessions, with fields of ours. For the dashboard those hold the cookie, of which only the
@@ -741,7 +742,7 @@ function addCode(person: string | null, hours: number): Invite {
   return { code, until };
 }
 
-/** Makes a new Admin: the first one, or when all of them are locked out. */
+/** Makes one more Admin, for when all of them are locked out. */
 export function claimCode(hours: number): Invite {
   console.log(`new claim code, for ${hours} h`);
   return addCode(null, hours);
@@ -764,7 +765,27 @@ export function withdrawInvite(id: string, by: Caller) {
   note(byOf(by), { what: "person-withdraw", person: person.name });
 }
 
+const FIRST_CODE = "first-code";
+
+/**
+ * For the first visit, while there is nobody. Readable, as the box shows it at each start; without an end, so longer than
+ * the others.
+ */
+export function firstCode() {
+  if (allPeople().length > 0) return null;
+  db.query("insert or ignore into erf_setting values (?, ?)").run(FIRST_CODE, newCode(5).code);
+  return db.query<{ value: string }, [string]>("select value from erf_setting where name = ?").get(FIRST_CODE)!.value;
+}
+
+function logFirstCode() {
+  const code = firstCode();
+  if (code !== null) console.log(`Nobody uses this box yet. Code for the first visit: ${code}`);
+}
+logFirstCode();
+
 function findCode(typed: unknown) {
+  const first = firstCode();
+  if (first !== null && hashOfTyped(typed) === hashOfTyped(first)) return { hash: hashOfTyped(first), person: null };
   const code = db
     .query<{ hash: string; person: string | null }, [string, number]>("select hash, person from erf_code where hash = ? and expires >= ?")
     .get(hashOfTyped(typed), seconds());
@@ -775,13 +796,29 @@ function findCode(typed: unknown) {
 
 const countCode = (address: string) => countTry("code", [{ key: `address ${address}`, label: `at ${address}` }]);
 
-/** Whose invite it is, or null for a claim code. Doesn't use it up. */
+/** Whose invite it is, or null for one that makes an Admin. Doesn't use it up. */
 export function lookAtCode(typed: unknown, address: string) {
   const wasRight = countCode(address);
   const { person } = findCode(typed);
   wasRight();
   return { person: person?.name ?? null };
 }
+
+/** In one go, also for a power cut: a box with someone on it who has no password lets nobody in. */
+const addAdmin = db.transaction((name: string, password: string) => {
+  const [id, now] = [crypto.randomUUID(), new Date().toISOString()];
+  db.query(
+    `insert into user (id, name, displayUsername, username, email, emailVerified, role, createdAt, updatedAt)
+     values (?, ?, ?, ?, ?, 0, 'admin', ?, ?)`,
+  ).run(id, name, name, normalize(name), newEmail(), now, now);
+  db.query(
+    `insert into account (id, accountId, providerId, userId, password, createdAt, updatedAt)
+     values (?, ?, 'credential', ?, ?, ?, ?)`,
+  ).run(crypto.randomUUID(), id, id, password, now, now);
+  db.run("delete from erf_code where person is null");
+  db.query("delete from erf_setting where name = ?").run(FIRST_CODE);
+  return id;
+});
 
 /** Sets the password and signs them in. */
 export async function useCode(body: Record<string, unknown>, place: Place): Promise<SignedIn> {
@@ -796,10 +833,10 @@ export async function useCode(body: Record<string, unknown>, place: Place): Prom
     if (person && !isActive(person)) throw new Refused(403, "Your access to this box has ended. Ask an Admin", "access-ended");
     const name = person?.name ?? parseName(body.name);
     if (!person) refuseIfTaken(name);
+    const id = person?.id ?? addAdmin(name, hash);
     db.query("delete from erf_code where hash = ?").run(code);
-    const id = person?.id ?? (await create({ name, role: "admin", expiresAt: null }));
     if (person?.hasPassword) await internalAdapter.updatePassword(id, hash);
-    else await internalAdapter.linkAccount({ userId: id, providerId: "credential", accountId: id, password: hash });
+    else if (person) await internalAdapter.linkAccount({ userId: id, providerId: "credential", accountId: id, password: hash });
     // Whoever knew the old one is out as well.
     await endAccess(id);
     console.log(`${name} chose a password with a code`);
@@ -833,12 +870,13 @@ function parseDetails({ name, role, expiresAt }: Record<string, unknown>, before
   return parsed;
 }
 
+/** Better Auth wants an address, and apps will ask for one. This one can't exist. */
+const newEmail = () => `${crypto.randomUUID()}@people.invalid`;
+
 /** Resolves to the id. */
 async function create({ name, role, expiresAt }: Details) {
-  // It wants an address, and apps will ask for one. This one can't exist.
-  const email = `${crypto.randomUUID()}@people.invalid`;
   return (await internalAdapter.createUser(
-    { name, email, emailVerified: false, username: name, role, endsAt: expiresAt },
+    { name, email: newEmail(), emailVerified: false, username: name, role, endsAt: expiresAt },
     { method: "admin" },
   )).id;
 }
@@ -920,10 +958,12 @@ export async function removeAll() {
   // For whoever gets the box next: no keys, and no apps that know it.
   db.transaction(() => {
     for (const table of ["erf_code", "erf_app_name", "user", "oauthClient", "jwks", "verification"]) db.run(`delete from ${table}`);
+    db.query("delete from erf_setting where name = ?").run(FIRST_CODE);
   })();
   fs.rmSync(COPY, { force: true });
   forgetTries();
   console.log("removed all people, their devices and codes");
+  logFirstCode();
 }
 
 // --- signed-in devices ---

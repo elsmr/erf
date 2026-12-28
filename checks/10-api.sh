@@ -44,7 +44,7 @@ reset
 trap reset EXIT
 
 box <<'EOF'
-code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
+code=$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")
 curl -sf -o /dev/null -c /tmp/check-10 -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"checks/10\"}" localhost/api/codes/use || fail "cannot sign in"
 server=$(systemctl show -p InvocationID --value erf-dashboard)
 [ "$(app jackett .enabled)" = false ] || fail "jackett is installed before the check"

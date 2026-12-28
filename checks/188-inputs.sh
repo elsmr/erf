@@ -67,7 +67,7 @@ sh -c "sleep 3; :" $marker; [ -s /tmp/check-188/seen ] || fail "control: it does
 
 browser=(-s -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json")
 join() { curl -f "${browser[@]}" -o /dev/null -c /tmp/check-188/$1 -d "{\"code\":\"$2\",\"password\":\"correct horse battery\",\"device\":\"check\"$3}" localhost/api/codes/use; }
-join admin $(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}") ',"name":"Check"'
+join admin $(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}") ',"name":"Check"'
 join member $(curl -sf --unix-socket /run/erf-dashboard/admin.sock -H "Content-Type: application/json" -d '{"name":"Member"}' localhost/api/people/add | jq -r .code) ""
 # post <person> <action> <JSON>: prints the status code
 post() { printf %s "$3" > /tmp/check-188/sent; curl "${browser[@]}" -H "X-Erf-Proof: ${proof-}" -o /tmp/check-188/body -w "%{http_code}" -b /tmp/check-188/$1 -d @/tmp/check-188/sent localhost/api/apps/checkasks/$2; }

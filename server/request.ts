@@ -805,9 +805,12 @@ export type Invite = { code: string; until: number };
 
 /** `POST /api/sign-in`. `device`: what to call this one. */
 export type SignIn = { name: string; password: string; device: string };
-/** `POST /api/codes/look` with a `code`, which doesn't use it up. Whose invite it is, or null for a claim code. */
+/** `POST /api/codes/look` with a `code`, which doesn't use it up. Whose invite it is, or null for one that makes an Admin. */
 export type CodeInfo = { person: string | null };
-/** `POST /api/codes/use`: chooses a password and signs in. `name`: only with a claim code, which makes a new Admin. */
+/**
+ * `POST /api/codes/use`: chooses a password and signs in. `name`: only with one that makes an Admin: what the box shows
+ * while nobody is on it, or a claim code.
+ */
 export type UseCode = { code: string; password: string; device: string; name?: string };
 /** `POST /api/password`. Signs out one's other devices. Answers a Proof, as this one is signed in anew. */
 export type NewPassword = { current: string; password: string };
@@ -854,7 +857,7 @@ export type AppConnection = {
 export type Session = { hostName: string; name?: string | null } & (
   /** `me`: missing for root. */
   | { state: "signed-in"; me?: Me }
-  /** `isNew`: nobody is on it yet, so it takes a claim code. */
+  /** `isNew`: nobody is on it yet, so it takes the code that the box shows. */
   | { state: "signed-out"; isNew: boolean }
 );
 

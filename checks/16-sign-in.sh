@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Who may use the dashboard and for what: nobody without signing in, by claim code, invite link or password. Runs the
-# server on this Mac first, then the same steps plus what needs a real box (apps, the console, file modes) on ERF_TARGET.
+# Who may use the dashboard and for what: nobody without signing in, by the code for the first visit, a claim code, invite
+# link or password. Runs the server on this Mac first, then the same steps plus what needs a real box (apps, the console,
+# file modes) on ERF_TARGET.
 # LOCAL=1 stops after the Mac; KEEP=1 with it leaves the server running and says where. PLAYWRIGHT=<node_modules
 # that have playwright-core> also goes through the UI in three browsers (16-browsers.mjs). Needs `npm ci` in server/.
 set -euo pipefail
@@ -27,7 +28,7 @@ state() { as $1 session >/dev/null; body .state; }
 # sure <device> [password]: types the password again, which some changes ask for; keep <device>: after signing in
 proof=
 sure() { as $1 password/confirm "{\"password\":\"${2-$good}\"}" >/dev/null; proof=$(body .proof); }
-found() { grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}"; }
+found() { grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}"; }
 # Not grep -q: that stops reading, and what writes to it then fails.
 has() { grep "$@" >/dev/null; }
 # The journal can be a moment late.
@@ -73,13 +74,24 @@ expect 403 "a code that is no text" as stranger codes/look "{\"code\":{\"toStrin
 echo "ok: nothing without signing in"
 
 restart; claim=$(claim)
+[ ${#claim} = 11 ] && logged -F "Code for the first visit: $claim" || fail "the code for the first visit is not in the log: $claim"
+[ "$(claim)" = "$claim" ] || fail "another code for the first visit"
+erf people add Tom >/dev/null; refused code-refused 403 "that code, with someone on the box" use first $claim "$good" Eve
+erf people remove Tom; restart; [ "$(claim)" = "$claim" ] || fail "another code after a restart"
+for name in Ann Eve; do echo "$(use race$name $claim "$good" $name)" > $work/won$name & done; wait
+[ "$(sort $work/wonAnn $work/wonEve | paste -sd" ") $(sql "select count(*) from user")" = "200 403 1" ] || fail "two at once: $(cat $work/wonAnn $work/wonEve)"
+erf people remove --all; restart; [ "$(claim)" != "$claim" ] || fail "a used code comes back"
+claim=$(claim)
+for from in http://evil.example $url:8080; do
+  expect 403 "a first visit by a page of $from" ask -H "Origin: $from" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"x\"}" $url/api/codes/use
+done
+expect 403 "a first visit under a name of someone else" ask -H "Host: evil.example" -H "Origin: http://evil.example" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"x\"}" $url/api/codes/use
 refused code-refused 403 "a wrong code" use first 0000-0000 "$good" Ann
-expect 403 "from another site" ask -H "Origin: http://evil.example" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"x\"}" $url/api/codes/use
 refused password-short 400 "a short password" use first $claim "short words" Ann
 refused name-invalid 400 "no name" use first $claim "$good"
 expect 200 "looking at the code" as first codes/look "{\"code\":\"$claim\"}"
 [ "$(body .person)" = null ] || fail "a claim code is for $(body .person)"
-expect 200 "the claim code" use first "$(tr A-Z a-z <<<"$claim" | tr -d -)" "$good" Ann
+expect 200 "the first visit" use first "$(tr A-Z a-z <<<"$claim" | tr -d -)" "$good" Ann
 refused code-refused 403 "a used code" use other $claim "$good" Eve
 expect 200 "apps after that" as first apps
 [ "$(body "[.me.name, .me.role] | join(\" \")")" = "Ann admin" ] || fail "who: $(body .me)"
@@ -92,7 +104,7 @@ restart
 expect 200 "apps after a restart" as first apps
 soon=$(claim 0.0005); sleep 3.5
 refused code-refused 403 "an expired code" use other $soon "$good" Eve
-echo "ok: a claim code works once, for a while"
+echo "ok: a first visit, and a claim code that works once, for a while"
 
 restart
 refused wrong-password 403 "a wrong password" in_as second Ann "wrong horse battery"; cp $work/body $work/wrong
@@ -445,7 +457,7 @@ via=-6; for n in 1 2 3 4 5; do in_as typo "my secret password" Ann >/dev/null; d
 via=-4; refused wait 429 "a name that nobody has, too often" in_as typo "my secret password" Ann; via=
 logged "wrong tries with a password for an unknown name" || fail "guessing names is not in the log"
 [ "$(log | grep -c "wrong tries with a password for Ann")" -ge 1 ] || fail "guessing is not in the log"
-! log | grep -F -e "$good" -e "correct horse" -e "guess number" -e "my secret" -e "$claim" -e "$invite" -e "$(token known)" -e "$(token first)" || fail "a secret in the log"
+! log | grep -F -e "$good" -e "correct horse" -e "guess number" -e "my secret" -e "$new" -e "$invite" -e "$(token known)" -e "$(token first)" || fail "a secret in the log"
 echo "ok: guessing is limited"
 
 claim=$(claim); touch "${file%.sqlite}.before-update.sqlite"
@@ -572,13 +584,11 @@ login=$(systemctl cat getty@tty2 | grep -o '/nix/store/[^ ]*-erf-login') || fail
 screen=$(systemctl cat erf-screen | sed -n 's/^ExecStart=//p')
 grep -qF "$login code" "$screen" || fail "the first screen has another login than the console"
 [ "$(systemctl show -p MainPID --value erf-screen)" != 0 ] || fail "the first screen shows nothing"
-shown=$({ sleep 4; printf "\n"; sleep 6; printf "\n"; sleep 4; } | timeout 16 script -qc "$screen" /dev/null || true)
-[[ $shown == *"Press Enter"* ]] || fail "the first screen does not say how to get a code: $shown"
-[ "$(grep -cE '[0-9A-Z]{4}-[0-9A-Z]{4}' <<<"$shown")" = 1 ] || fail "not one code on the first screen, after Enter: $shown"
-[[ ${shown%%[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]-*} == *"Press Enter"* ]] || fail "the first screen shows a code before anyone asked"
+shown=$(sleep 6 | timeout 8 script -qc "$screen" /dev/null || true)
+[[ $shown == *"$(erf claim-code | grep -oE '[0-9A-Z]{5}-[0-9A-Z]{5}')"* ]] || fail "the first screen does not show the code for the first visit: $shown"
 # console <typed>...: what the terminal shows
 console() { { sleep 2; for typed; do printf "$typed"; sleep 5; done; } | script -qc "agetty --login-program $login --issue-file /etc/issue - linux" /dev/null; }
-pattern='[0-9A-Z]{4}-[0-9A-Z]{4}'
+pattern='[0-9A-Z]{4,5}-[0-9A-Z]{4,5}'
 grep -q "Type code and press Enter" /etc/issue || fail "the console does not say how to get a code"
 post() { curl -s -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "$2" $url/api/$1; }
 shown=$(console "code\n" "\n")
@@ -586,6 +596,10 @@ claim=$(grep -oE $pattern <<<"${shown#*login: }" | head -n 1) || fail "no code o
 ! grep -qE $pattern <<<"${shown%%login: *}" || fail "a code before anyone asked"
 [[ ${shown##*"$claim"} == *$'\e[3J'* ]] || fail "the code stays on the screen"
 [ "$(post codes/use "{\"code\":\"$claim\",\"password\":\"correct horse battery\",\"name\":\"Console\",\"device\":\"x\"}" | jq .seconds)" = 300 ] || fail "the console's code does not work"
+shown=$({ sleep 4; printf "\n"; sleep 4; printf "\n"; sleep 4; printf "\n"; sleep 2; } | timeout 16 script -qc "$screen" /dev/null || true)
+[[ $shown == *"Press Enter"* ]] || fail "the first screen does not say how to get a code: $shown"
+[ "$(grep -cE $pattern <<<"$shown")" = 1 ] || fail "not one code on the first screen, after Enter: $shown"
+[[ ${shown%%[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]-*} == *"Press Enter"* ]] || fail "the first screen shows a code before anyone asked"
 [[ $(console "admin\n" "\n") == *Password:* ]] || fail "others cannot log in on the console anymore"
 shown=$(console "code\n" "console\n" "\n")
 [[ $shown =~ /invite/($pattern) ]] || fail "no invite for who can't sign in: $shown"

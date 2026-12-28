@@ -44,6 +44,7 @@ import {
   claimCode,
   confirm,
   appCookieFor,
+  firstCode,
   invite,
   isConfirmed,
   listDevices,
@@ -1129,6 +1130,7 @@ async function answerTo(
   if (caller === "root") {
     const hours = Number(body.hours);
     if (name === "POST /api/claim-code" && hours > 0) return json(claimCode(hours));
+    if (name === "GET /api/first-code") return json({ code: firstCode() });
     if (name === "POST /api/reset-people") {
       await removeAll();
       return json({});

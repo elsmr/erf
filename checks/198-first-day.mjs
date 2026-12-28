@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Someone's first day with a box, in a browser: claim it, sign in, install an app and use it, stop and start it, restart the
-// box; it is all still there. Needs a box that checks/01 has been on, and leaves it with an owner and an app.
+// Someone's first day with a box, in a browser: the first visit, sign in, install an app and use it, stop and start it,
+// restart the box; it is all still there. Needs a box that checks/01 has been on, and leaves it with an owner and an app.
 // The browser is the Chrome of the machine that the VM runs on, as on GitHub; PLAYWRIGHT is a node_modules that has
 // playwright-core.
 import { execFileSync } from "node:child_process";
@@ -52,22 +52,22 @@ const readsNews = async () => {
 };
 
 const story = {
-  "claims the box": async () => {
-    const code = bash("on_box erf claim-code").match(/[0-9A-Z]{4}-[0-9A-Z]{4}/)[0];
+  "is the first one there": async () => {
+    const code = bash("on_box journalctl -u erf-dashboard -o cat | grep 'Code for the first visit' | tail -n 1").match(/[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/)[0];
     await until("the dashboard does not answer", () => answers(ann, HOME));
-    await field(ann, "Claim code").fill(code);
-    await ann.getByLabel(/^Your name/).fill("Ann");
-    await field(ann, "New password").fill(PASSWORD);
+    await field(ann, "Code").fill(code);
+    await ann.getByLabel("Username", { exact: true }).fill("Ann");
+    await field(ann, "Password").fill(PASSWORD);
     await button(ann, "Start").click();
     await inside(ann);
   },
   "signs out, and in again": async () => {
     await button(ann, "Menu of Ann").click();
     await ann.getByRole("menuitem", { name: "Sign out" }).click();
-    await field(ann, "Your name").fill("ann");
+    await field(ann, "Username").fill("ann");
     await field(ann, "Password").fill("wrong horse battery");
     await button(ann, "Sign in").click();
-    await ann.getByRole("alert").getByText("The name or the password is wrong.").waitFor();
+    await ann.getByRole("alert").getByText("The username or the password is wrong.").waitFor();
     await field(ann, "Password").fill(PASSWORD);
     await button(ann, "Sign in").click();
     await inside(ann);

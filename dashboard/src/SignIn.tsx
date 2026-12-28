@@ -19,13 +19,13 @@ import { type CodeInfo, type ConfirmPassword, type ConsentRequest, type Continue
 import { AskToConnect } from "./Connected.tsx"
 import { Back, Mark, Section, Title } from "./parts.tsx"
 
-function Frame({ box, children }: { box: string; children: ReactNode }) {
+function Frame({ box, isFirst = false, children }: { box: string; isFirst?: boolean; children: ReactNode }) {
   return (
     <main className="mx-auto flex min-h-svh max-w-sm flex-col justify-center gap-6 px-6 py-12">
       <title>{box}</title>
       <Mark />
       {children}
-      {isOpenLine && <p className="text-xs text-muted-foreground">{t("signIn.http")}</p>}
+      {isOpenLine && !isFirst && <p className="text-xs text-muted-foreground">{t("signIn.http")}</p>}
     </main>
   )
 }
@@ -93,9 +93,7 @@ export function Password({ label, value, set, kind }: PasswordProps) {
   )
 }
 
-type NameProps = { value: string; set: (value: string) => void; isNew?: boolean }
-
-function Name({ value, set, isNew = false }: NameProps) {
+function Name({ value, set }: { value: string; set: (value: string) => void }) {
   return (
     <label className="block space-y-1.5">
       <span className="block text-sm font-medium">{t("signIn.name")}</span>
@@ -108,7 +106,6 @@ function Name({ value, set, isNew = false }: NameProps) {
         value={value}
         onChange={(e) => set(e.target.value)}
       />
-      {isNew && <span className="block text-xs text-muted-foreground">{t("signIn.name.new")}</span>}
     </label>
   )
 }
@@ -244,24 +241,34 @@ export function AppRefused({ box, reason }: { box: string; reason: string }) {
 }
 
 /** Typed codes have a dash, or not, or the wrong letters; the box sorts that out. */
-function CodeField({ label, value, set }: { label: string; value: string; set: (value: string) => void }) {
+function CodeField({ value, set, isFirst = false }: { value: string; set: (value: string) => void; isFirst?: boolean }) {
+  const id = useId()
   return (
-    <label className="block space-y-1.5">
-      <span className="block text-sm font-medium">{label}</span>
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-sm font-medium">
+        {t("invite.code")}
+      </label>
       <Input
+        id={id}
         value={value}
-        placeholder="XXXX-XXXX"
+        placeholder={isFirst ? "XXXXX-XXXXX" : "XXXX-XXXX"}
+        aria-describedby={isFirst ? `${id}-where` : undefined}
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
         className="font-mono uppercase"
         onChange={(e) => set(e.target.value)}
       />
-    </label>
+      {isFirst && (
+        <p id={`${id}-where`} className="text-xs text-muted-foreground">
+          {t("first.where")}
+        </p>
+      )}
+    </div>
   )
 }
 
-/** Nobody can sign in yet: whoever has the claim code becomes the first Admin. */
+/** Nobody is on the box yet: whoever types the code that it shows becomes the first Admin. */
 export function FirstAdminPage({ session, onSignedIn }: { session: Session } & Done) {
   const [code, setCode] = useState("")
   const [name, setName] = useState("")
@@ -280,15 +287,12 @@ export function FirstAdminPage({ session, onSignedIn }: { session: Session } & D
       .finally(() => setIsSending(false))
   }
   return (
-    <Frame box={box}>
-      <div className="space-y-1">
-        <Title>{t("first.title", { box })}</Title>
-        <p className="text-muted-foreground">{t("first.text")}</p>
-      </div>
+    <Frame box={box} isFirst>
+      <Title>{t("first.title", { box })}</Title>
       <form className="space-y-4" onSubmit={submit}>
-        <CodeField label={t("first.code")} value={code} set={setCode} />
-        <Name isNew value={name} set={setName} />
-        <Password kind="new-password" label={t("password.new")} value={password} set={setPassword} />
+        <Name value={name} set={setName} />
+        <Password kind="new-password" label={t("signIn.password")} value={password} set={setPassword} />
+        <CodeField isFirst value={code} set={setCode} />
         <Problem>{problem}</Problem>
         <Button
           type="submit"
@@ -298,9 +302,6 @@ export function FirstAdminPage({ session, onSignedIn }: { session: Session } & D
           {t("first.yes")}
         </Button>
       </form>
-      <p className="border-t pt-4 text-xs text-muted-foreground">
-        {rich("first.console", { box, command: <code className="font-mono text-foreground">code</code> })}
-      </p>
     </Frame>
   )
 }
@@ -364,7 +365,7 @@ export function InvitePage({ session, code: linked, onSignedIn }: InviteProps) {
             setCode(typed.trim())
           }}
         >
-          <CodeField label={t("invite.code")} value={typed} set={setTyped} />
+          <CodeField value={typed} set={setTyped} />
           <Button type="submit" variant="outline" className="w-full" disabled={!typed.trim()}>
             {t("invite.go")}
           </Button>
@@ -377,14 +378,12 @@ export function InvitePage({ session, code: linked, onSignedIn }: InviteProps) {
   }
   if (!look) return <Frame box={box}>{problem ? <Problem>{problem}</Problem> : <p role="status">{t("loading")}</p>}</Frame>
   const { person } = look
-  // With a claim code, but people are here already: all Admins were locked out.
-  const isFirst = session.state === "signed-out" && session.isNew
   return (
     <Frame box={box}>
       <div className="space-y-1">
-        <Title>{person === null ? t(isFirst ? "first.title" : "first.another.title", { box }) : t("invite.title", { name: person })}</Title>
+        <Title>{person === null ? t("first.another.title", { box }) : t("invite.title", { name: person })}</Title>
         <p className="text-muted-foreground">
-          {person === null ? t(isFirst ? "first.text" : "first.another") : t("invite.text", { box, name: person })}
+          {person === null ? t("first.another") : t("invite.text", { box, name: person })}
         </p>
       </div>
       {session.state === "signed-in" && session.me && session.me.name !== person && (
@@ -392,7 +391,7 @@ export function InvitePage({ session, code: linked, onSignedIn }: InviteProps) {
       )}
       <form className="space-y-4" onSubmit={submit}>
         {person === null ? (
-          <Name isNew value={name} set={setName} />
+          <Name value={name} set={setName} />
         ) : (
           // For password managers, that keep a name with a password.
           <input type="text" name="username" autoComplete="username" value={person} readOnly hidden />
@@ -490,7 +489,6 @@ function OwnName({ name, onChanged }: { name: string; onChanged: () => Promise<u
   return (
     <form className="max-w-sm space-y-4" onSubmit={submit}>
       <Name
-        isNew
         value={changed}
         set={(value) => {
           setChanged(value)

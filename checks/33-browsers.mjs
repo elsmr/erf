@@ -53,7 +53,7 @@ async function checkSignOut(browser) {
   const page = await (await browser.newContext({ proxy: { server: `http://127.0.0.1:${proxy.address().port}` } })).newPage();
   const box = `http://${HOST}:8033`;
   await page.goto(box);
-  await page.getByLabel("Your name", { exact: true }).fill("Ann");
+  await page.getByLabel("Username", { exact: true }).fill("Ann");
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "Menu of Ann" }).waitFor();
@@ -73,12 +73,12 @@ async function checkSignOut(browser) {
 }
 
 async function check(browser) {
-  const code = run("bun", join(process.env.SERVER, "server/erf.ts"), "claim-code").match(/[0-9A-Z]{4}-[0-9A-Z]{4}/)[0];
+  const code = run("bun", join(process.env.SERVER, "server/erf.ts"), "claim-code").match(/[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/)[0];
   const page = await (await browser.newContext()).newPage();
   await page.goto(BOX);
-  await page.getByLabel("Claim code", { exact: true }).fill(code);
-  await page.getByLabel(/^Your name/).fill("Ann");
-  await page.getByLabel("New password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByLabel("Username", { exact: true }).fill("Ann");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByRole("button", { name: "Menu of Ann" }).waitFor();
   const photos = page.getByRole("heading", { name: "Photos of Ann" });
@@ -87,7 +87,7 @@ async function check(browser) {
 
   const signIn = async (other, why) => {
     await other.getByText(why).waitFor();
-    await other.getByLabel("Your name", { exact: true }).fill("Ann");
+    await other.getByLabel("Username", { exact: true }).fill("Ann");
     await other.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await other.getByRole("button", { name: "Sign in" }).click();
     await other.getByRole("heading", { name: "Photos of Ann" }).waitFor();

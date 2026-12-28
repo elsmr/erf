@@ -15,11 +15,11 @@ erf iso [--system aarch64-linux]        build the installer for a USB stick
 erf install <box> --target <host>       ERASE the machine running the installer and install the box on it; with
                                         --wifi <name> the box works without a cable afterwards; --version as for deploy
 erf wifi <box> <name>                   teach the box a Wi-Fi network, next to those it knows
-erf check <box>                         is it reachable, are its apps up
+erf check <box>                         is it reachable, are its apps up; and the code for the first visit, while nobody is on it
 erf pull <box>                          bring what changed on the box into the fleet
 erf deploy <box> [--version <version>]  the same, then apply the fleet's changes on the box; --version gives it another erf: a
                                         release (0.4.1), or a branch or commit
-erf claim <box>                         a claim code: whoever uses it within an hour becomes an Admin
+erf claim <box>                         the code for the first visit; or once people are on it, one that makes a new Admin
 erf backup status|now <box>             is everything backed up; make a backup now
 erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here;
                                         --replace makes a new one first
@@ -29,8 +29,8 @@ erf backup restore <box> --folder <id>  the same for a shared folder; the apps t
 erf backup restore <box> --config       bring a newly installed box back to its settings and apps, without their data;
                                         --from <place> and --backup <id> pick another backup than the newest
 erf handover <box>                      ERASE everything people left on it, to give the box to someone else: people, what the
-                                        apps stored, backup places, passwords, Wi-Fi networks, history. They start with a
-                                        code that works for 30 days. Interrupted? Run it again
+                                        apps stored, backup places, passwords, Wi-Fi networks, history. Interrupted?
+                                        Run it again
 
 A box is found as <name>.internal where the network knows that name, else as <name>.local. <name> is <box>, unless erf new
 got --name. When another box with that name answers, erf sees that by its key, and leaves it alone. check, pull, deploy,
@@ -553,8 +553,8 @@ async function watchInstall(box: string, dir: string, target: Target, options: s
   saveKey(`${box}.installing`, null);
   commitFleet(`${box}: installed`, KNOWN_HOSTS);
   console.log(`
-Done. The machine turns itself off within a minute: then take the USB stick out and turn it on. After a minute: erf check ${box}, then
-erf claim ${box} to open its dashboard`);
+Done. The machine turns itself off within a minute: then take the USB stick out and turn it on. After a minute, erf check ${box}
+shows the code to open http://${homeOf(box)}.local with`);
 }
 
 // --- a running box ---
@@ -590,10 +590,15 @@ function problemNow(box: string, target: Target, direct: boolean): string | null
   return failed ? `failed units: ${failed.replaceAll("\n", ", ")}` : null;
 }
 
+/** Nothing once someone is on it. */
+const firstVisit = (box: string, target: Target) => onBox(box, target, `who=$(erf people); [ "$who" != nobody ] || erf claim-code`);
+
 async function check(box: string, target: Target, direct: boolean, patience: number) {
   const found = await problem(box, target, direct, patience);
   if (found) stop(`${box}: ${found}`);
   console.log(`${box}: OK (SSH, dashboard, apps)${direct ? `  http://${target.host}` : ""}`);
+  const { out } = firstVisit(box, target);
+  if (out) console.log(`\n${out}`);
 }
 
 const RELEASE = /^https:\/\/github\.com\/elsmr\/erf\/releases\/download\/v\d+\.\d+\.\d+\/erf\.tar\.gz$/;
@@ -956,16 +961,17 @@ The handover is not done: ${box} still has its Wi-Fi networks and logs. Solve th
 dashboard (erf claim ${box}), then run it again. That erases everything once more, also whoever signed in meanwhile`);
   }
 
-  const code = onBox(box, target, "erf claim-code 720");
+  const first = firstVisit(box, target);
   const more = onBox(box, target, `hostname; cat /var/lib/erf/setup-code
     curl -s -m 20 --unix-socket /run/erf-wifi/socket http://box/info | grep -q '"cable":false' && echo wifi || echo cable
     find /var/lib/erf/secrets -maxdepth 1 -type f`);
-  if (!code.ok || !more.ok) stop("could not make a code; run it again");
+  if (!first.ok || !more.ok) stop(`${box} does not answer; run it again`);
+  if (!first.out) stop(`someone signed in to ${box} meanwhile; run it again, which erases that as well`);
   const [home, setupCode, network, ...signIns] = more.out.split("\n");
   console.log(plain(`
 For whoever gets the box:
 
-${code.out}
+${first.out}
 
 ${stickerOf(home!, setupCode!)}
   (the password on an older sticker does not work any more)

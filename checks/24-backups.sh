@@ -133,7 +133,7 @@ systemctl restart erf-dashboard
 for _ in $(seq 5); do systemctl start erf-apply; settle; ! systemctl is-active -q erf-app-jackett || break; sleep 30; done
 up; up 9990
 erf people remove --all; rm -f /root/ann
-code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
+code=$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")
 [ "$(ann codes/use "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"name\":\"Ann\",\"device\":\"checks/24\"}")" = 200 ] || fail "cannot sign in"
 EOF
 ok "a box with three backup places"

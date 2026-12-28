@@ -27,10 +27,10 @@ export const newToken = () => randomBytes(32).toString("base64url");
 // Without I, L, O and U.
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/** To type, or in a link. Only the hash is kept. */
-export function newCode() {
-  const code = [...randomBytes(8)].map((byte) => ALPHABET[byte % ALPHABET.length]).join("");
-  return { code: `${code.slice(0, 4)}-${code.slice(4)}`, hash: hashOf(code) };
+/** To type, or in a link. `half`: letters on each side of the dash. */
+export function newCode(half = 4) {
+  const code = [...randomBytes(2 * half)].map((byte) => ALPHABET[byte % ALPHABET.length]).join("");
+  return { code: `${code.slice(0, half)}-${code.slice(half)}`, hash: hashOf(code) };
 }
 
 /** What someone sent. Anything but text counts as nothing: turning it into text can throw. */
@@ -46,8 +46,8 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const FREE_TRIES = 5;
 const MAX_WAIT = 15 * MINUTE;
-// A minute, for whoever keeps taking new addresses. At that rate, guessing a code within the 30 days one can last has a
-// chance of 1 in 400,000.
+// A minute, for whoever keeps taking new addresses. At that rate, guessing an invite within its 7 days has a chance of
+// 1 in 1,800,000.
 const MAX_TOTAL = 60;
 
 type Kind = "code" | "password";

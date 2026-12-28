@@ -242,7 +242,7 @@ act() {
 succeeds() { result=$(act $1 $2); [ -z "$result" ] || fail "$2 $1: $result"; }
 opens() { curl -sf -m 10 --retry 10 --retry-all-errors --retry-delay 2 -o /dev/null http://127.0.0.1:$1; }
 curl -sf $dashboard/ | grep -q "<html" || fail "no dashboard"
-sign_in() { post codes/use "{\"code\":\"$(grep -owE '[0-9A-Z]{4}-[0-9A-Z]{4}' "$1")\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"check\"}"; }
+sign_in() { post codes/use "{\"code\":\"$(grep -m 1 -owE '[0-9A-Z]{4,5}-[0-9A-Z]{4,5}' "$1")\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"check\"}"; }
 erf claim $at > "$out"; sign_in "$out" || fail "the code from erf claim does not work"
 opens $((port + 2)) || fail "jackett does not open"
 [ -z "$with_skoop" ] || opens $((port + 3)) || fail "skoop does not open"

@@ -79,7 +79,7 @@ fi
 sync
 cd /run/erf-install
 rm -rf tokens first-wifi.json help-key host-key
-say "Done. $name is installed." "" "1. This machine turns itself off within a minute." "2. Take the USB stick out." "3. Turn it on: it becomes $home.local"
+say "Done. $name is installed." "" "1. This machine turns itself off within a minute." "2. Take the USB stick out." "3. Turn it on, and open http://$home.local after a minute."
 echo "done" > outcome
 # Off, not a restart: with the stick still in, many machines would start the installer again. The minute is for `erf
 # install`, to see that it is done.

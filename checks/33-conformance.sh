@@ -49,7 +49,7 @@ systemd-run -q --collect --unit erf-33 -p WorkingDirectory=/ -E STATE_DIRECTORY=
   $bun --no-install --preload $dir/tls.ts $dir/server/api.js 9443 $dir/site
 box() { curl -sk --resolve box.test:9443:127.0.0.1 "$@"; }
 box --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null https://box.test:9443/api/session
-code=$(cd /; $bun --no-install $dir/server/erf.ts claim-code | grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}')
+code=$(cd /; $bun --no-install $dir/server/erf.ts claim-code | grep -oE '[0-9A-Z]{4,5}-[0-9A-Z]{4,5}')
 box -f -o /dev/null -H "Origin: https://box.test:9443" -H "X-Erf: 1" -H "Content-Type: application/json" \
   -d "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"name\":\"Ann Smith\",\"device\":\"x\"}" https://box.test:9443/api/codes/use
 cat > $dir/clients.ts <<'TS'

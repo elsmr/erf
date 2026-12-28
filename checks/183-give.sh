@@ -93,7 +93,7 @@ own checkpicky 9983 Picky '[ -e /films/heat ] || exit 1;'
 git add -A; git commit -qm "box: own apps"
 nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "switch"; }
 joins() { asks $1 codes/use "{\"code\":\"$2\",\"password\":\"correct horse battery\",\"device\":\"phone\"$3}"; }
-joins ann $(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}") ',"name":"Ann"'
+joins ann $(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}") ',"name":"Ann"'
 confirms; asks ann people/add '{"name":"Tom"}'; joins tom $(jq -r .code /tmp/body) ""
 asks ann apps/checkloader/install '{}'; does ann apps/checkshelf/install '{}'; works checkloader checkshelf
 can checkloader "echo mine > /films/own-file"

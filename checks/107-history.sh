@@ -67,7 +67,7 @@ nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 
 erf people remove --all; rm -rf $H/* /root/check-*
 
 joins() { does $1 codes/use "{\"code\":\"$2\",\"password\":\"correct horse battery\",\"device\":\"$1's phone\"$3}"; }
-joins ann $(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}") ',"name":"Ann"'
+joins ann $(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}") ',"name":"Ann"'
 sees ann '.[0] | .what == "claim" and .by.name == "Ann" and .device == "ann'"'"'s phone"'
 confirms; does ann people/add '{"name":"Tom"}'; joins tom $(jq -r .code /tmp/body) ""
 sees ann '[.[].what] == ["sign-in", "person-add", "claim"] and .[0].by.name == "Tom" and .[1].by.name == "Ann" and .[1].person == "Tom"'
