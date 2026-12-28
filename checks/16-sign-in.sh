@@ -54,10 +54,7 @@ done
 for path in auth/sign-in/username auth/sign-up/email auth/get-session api/auth/sign-in/username; do
   expect $([ ${path%%/*} = api ] && echo 403 || echo 404) "Better Auth, $path" ask -H "Origin: $url" -H "Content-Type: application/json" -d "{}" $url/$path
 done
-# Signing in to apps is off: checks/33.
-for path in auth/oauth2/authorize auth/jwks auth/.well-known/openid-configuration .well-known/oauth-authorization-server/auth; do
-  expect 404 "$path" ask $url/$path
-done
+expect 404 "a tool that nobody installed, making itself known" ask -H "Content-Type: application/json" -d "{\"redirect_uris\":[\"http://127.0.0.1/\"]}" $url/auth/oauth2/register
 expect 401 "a made-up cookie" ask -H "Cookie: erf-device=undefined" $url/api/apps
 expect 401 "an empty cookie" ask -H "Cookie: erf-device=" $url/api/apps
 expect 200 "session" as stranger session
@@ -566,6 +563,10 @@ curl -sf -o /dev/null --unix-socket $socket $url/api/apps || fail "control: root
 [ "$(stat -c %U:%a $file ${file%/*} | paste -sd" ")" = "erf:600 erf:700" ] || fail "modes: $(stat -c %U:%a $file ${file%/*})"
 ! as_app cat $file 2>/dev/null || fail "an app reads the people"
 echo "ok: apps cannot get in"
+
+# Signing in to installed apps: checks/209.
+[ "$(curl -s -o /dev/null -w "%{redirect_url}" "$url/auth/oauth2/authorize?client_id=https%3A%2F%2Fexample.org%2Ftool.json")" = "$url/?error=invalid_client" ] || fail "a tool that nobody installed can ask"
+curl -sf $url/auth/.well-known/openid-configuration | jq -e '.issuer and (has("registration_endpoint") or has("client_id_metadata_document_supported") | not)' >/dev/null || fail "tools that nobody installed are invited"
 
 # Bun runs what a bunfig.toml in the folder says, and an app can write one in its own.
 dir=$(mktemp -d); printf 'preload = ["./evil.ts"]\n' > $dir/bunfig.toml; echo 'console.log("EVIL")' > $dir/evil.ts
