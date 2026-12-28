@@ -48,7 +48,7 @@ proof=; refuses 403 apps/notes/delete-data "{}"; [ -s /data/apps/notes/data/note
 # Linux doesn't delete the one that the disk opens with.
 btrfs subvolume set-default /data/apps/notes
 confirms; does apps/notes/delete-data "{}"; refuses 409 apps/notes/install "{}"; settled
-sees apps '.apps.notes | .canDeleteData and .failure.action == "delete-data"' || fail "it says that it worked: $(jq -c .apps.notes /tmp/body)"
+sees apps '.apps.notes | .canDeleteData and .failure.action == "delete-data" and (.failure.reason | contains("could not be deleted"))' || fail "it says that it worked: $(jq -c .apps.notes /tmp/body)"
 [ "$(token)" = "$old" ] || fail "the data is there without its passwords"
 btrfs subvolume set-default 5 /data
 acts notes delete-data; is_gone

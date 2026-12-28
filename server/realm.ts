@@ -209,7 +209,9 @@ export async function leave(app: App, withContainers: boolean) {
 
 /** With its Docker: the target does not wait for its containers, which may still write. */
 export async function halt({ target, slice }: App) {
-  const { log } = await run("systemctl", "stop", target, slice);
+  // One by one: a removed app has no target, and then systemd would stop neither.
+  await run("systemctl", "stop", target);
+  const { log } = await run("systemctl", "stop", slice);
   const { log: state } = await run("systemctl", "show", "-p", "ActiveState", "--value", slice);
   if (state !== "inactive") throw new Failed("the app didn't stop", log);
 }
