@@ -202,6 +202,13 @@ function userName(uid: number) {
   }
 }
 
+/**
+ * People have accounts in what is there of it, and would get an empty one besides. Not when it was made with those of the box:
+ * then it has a secret for that, also after an install that failed.
+ */
+const hasOwnAccounts = ({ dataDir, secretsFile }: App) =>
+  fs.existsSync(dataDir) && !(fs.existsSync(secretsFile) && /^SIGN_IN_SECRET=/m.test(fs.readFileSync(secretsFile, "utf8")));
+
 /** Null when it can't be now, which shows with the app. `state`: with what was asked before it, in `earlier`. */
 function readRequest(path: string, id: string, state: State, earlier: Claimed[]): Claimed | null {
   // A hundred websites, or what people enter, can be more than the usual limit.
@@ -227,9 +234,7 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
     }
   }
   if (request.inputs) keepAsked(id, inputs);
-  // Not where people have accounts of the app itself: see signsIn in modules/apps.nix.
-  const isFresh = () => entryOf(state, app)?.enabled === undefined || !fs.existsSync(specOf(app).dataDir);
-  const signIn = enabled && specOf(app).canSignIn && isFresh() && { signIn: true as const };
+  const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
   return { id, app, patch: { ...withoutValues(request), ...signIn }, by: userName(uid), ...(line && { line }) };
 }
 

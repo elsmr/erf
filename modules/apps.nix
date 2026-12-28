@@ -94,11 +94,9 @@ let
         signsIn = mkOption {
           type = types.bool;
           readOnly = true;
-          # Not in an app that was there before this: people have accounts there, and would get an empty one besides. When it is
-          # installed again without its data, server/apply.ts turns it on.
-          default =
-            config.signIn != null && cfg.state.apps.${name}.signIn or (!(cfg.state.apps.${name} or { } ? enabled));
-          description = "Whether people sign in to it with their account of the box, or would when it is installed.";
+          # server/apply.ts turns it on, for an app without accounts of its own.
+          default = config.signIn != null && cfg.state.apps.${name}.signIn or false;
+          description = "Whether people sign in to it with their account of the box.";
         };
         target = mkOption {
           type = types.str;

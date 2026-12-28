@@ -80,9 +80,12 @@ acts immich remove
 did "removes Immich, and the box forgets it"
 
 # As if she had one from before this.
-jq "del(.apps.immich.signIn)" /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; switch
+jq "del(.apps.immich)" /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; switch
+sed -i "/^SIGN_IN_SECRET=/d" /var/lib/erf/secrets/apps/immich.env
 sees apps ".apps.immich.signIn == null" || fail "an Immich with accounts of its own would get those of the box"
-btrfs subvolume delete -R /data/apps/immich >/dev/null
+acts immich install; sees apps ".apps.immich.signIn == null" || fail "an Immich with accounts of its own got those of the box"
+acts immich remove
+confirms; does apps/immich/delete-data "{}"; until_true test ! -e /data/apps/immich; until_true sees apps ".apps.immich | .busy == null and .signIn"
 acts immich install; signs_in Ann; opens_immich Ann; is_in Ann || fail "Ann is not in the new one"
 did "installs it again without its data, and is in"
 claims; signs_in Ann; opens_immich Ann; is_in Ann || fail "Ann is not in after the box started over"

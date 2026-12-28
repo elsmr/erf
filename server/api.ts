@@ -446,7 +446,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       needs: app.needs && Object.fromEntries(Object.entries(app.needs).map(([what, size]) => [what, bytesOf(size)])),
       isOwn: app.isOwn,
       // Installed without data of before, it does from then on: as in server/apply.ts.
-      ...(app.signIn && (app.signsIn || (!app.enabled && !fs.existsSync(app.dataDir))) && { signIn: true as const }),
+      ...(app.signIn && (app.signsIn || (!app.enabled && !hasData(app))) && { signIn: true as const }),
       port: app.port,
       path: app.path,
       exposure: networkNow(id, apps).ingress.from,
