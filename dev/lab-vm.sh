@@ -76,6 +76,15 @@ done
 [[ $(readlink -f $base) != /nix/store/* ]] || nix build --out-link $dir/$name.base $(readlink -f $base)
 [ -z "$iso" ] || nix build --out-link $dir/$name.iso "${iso%/iso/*}"
 echo $port > $dir/$name.port
+# On lab's data disk: on that of the system, a few of them would fill up what the box itself runs on.
+state=/var/lib/private/erf-test/$name
+if mountpoint -q /data; then
+  mkdir -p -m 700 /var/lib/private /var/lib/private/erf-test /data/erf-test
+  mkdir $state /data/erf-test/$name
+  # Without copies at each write, which are slow in a file like that.
+  ! [ "$(stat -f -c %T /data)" = btrfs ] || chattr +C /data/erf-test/$name
+  mount --bind /data/erf-test/$name $state
+fi
 
 cat > $dir/$name.sh <<'VM'
 set -eu
@@ -122,6 +131,8 @@ LAB
   destroy)
     lab bash -s "$name" <<'LAB'
 systemctl stop erf-test-$1 2>/dev/null
+! mountpoint -q /var/lib/private/erf-test/$1 || umount /var/lib/private/erf-test/$1
+rm -rf /data/erf-test/$1
 cd /var/lib/erf-test && rm -rf ../private/erf-test/$1 $1 $1.port $1.base $1.sh $1.iso
 LAB
     ;;
