@@ -7,7 +7,7 @@
 let
   cfg = config.erf;
 
-  inherit (import ../lib/app-file.nix { inherit lib; }) signInDoor;
+  inherit (import ../lib/app-file.nix { inherit lib; }) signInDoor inAppNetwork;
   # A release brings them built: nothing from npm on the box.
   built = dir: if builtins.pathExists (dir + "/built") then dir + "/built" else pkgs.callPackage dir { };
 
@@ -184,6 +184,7 @@ in
         hints = lib.mapAttrs (_: folder: { inherit (folder) kind share writes; }) app.folders;
         access = app.sharedFolders;
         inherit (app.ports.web) port path;
+        address = inAppNetwork app.uid;
         links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };
         needs = lib.filterAttrs (_: size: size != null) app.needs;
         network = networkInfo (networkOf app);

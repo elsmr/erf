@@ -9,12 +9,15 @@ let
     min = 31000;
     max = 59999;
   };
-  # `address`: what containers think the box is, one that is for examples and leads nowhere. `port`: on the box's loopback,
-  # where its port 80 leads for apps that people sign in to with the box. See egress.nix and server/oauth.ts.
+  # Where the servers of apps that people sign in to with the box find it: `port` is on the box's loopback, `address` what
+  # their containers think it is, one that is for examples and leads nowhere. See egress.nix and server/oauth.ts.
   signInDoor = {
     port = 65080;
     address = "192.0.2.1";
   };
+  # Where other apps find an app, by its id: in a range for trying out networks, that nobody has. See egress.nix.
+  appNetwork = "198.18.0.0/15";
+  inAppNetwork = uid: "198.18.${toString ((uid - uids.min) / 256)}.${toString (lib.mod (uid - uids.min) 256)}";
   # Of the box itself: looking up names, for the apps as well (egress.nix), and Avahi, which announces the box's name.
   boxPorts = {
     tcp = [
@@ -129,7 +132,7 @@ let
               }
             )
           );
-          description = "Every port that compose.yml may publish. `web` is the page that Open uses; other apps reach that one only.";
+          description = "Every port that compose.yml may publish. `web` is the page that Open uses, and port 80 for other apps.";
         };
         links = {
           website = link "The maker's website.";
@@ -456,7 +459,7 @@ let
             example = {
               jackett.reason = "To search with it.";
             };
-            description = "Other apps on the box by id, each on its port `web`.";
+            description = "Other apps on the box by id, which is also their name for it: http://jackett.";
           };
         };
       };
@@ -641,6 +644,8 @@ in
   inherit
     boxPorts
     signInDoor
+    appNetwork
+    inAppNetwork
     fields
     newest
     upgraded

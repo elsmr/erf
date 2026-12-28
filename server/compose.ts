@@ -25,10 +25,8 @@ type Policy = {
   later?: string[];
   /** From app.toml. */
   settings?: Record<string, string>;
-  /** Whether people sign in with their account of the box. */
-  signIn?: boolean;
-  /** "<the box's name>=<its address in the containers>"; see modules/egress.nix. */
-  host?: string;
+  /** When people sign in with their account of the box: "<its name>=<its address in the containers>". */
+  signIn?: string;
   leaveOut?: string[];
   mounts?: Record<string, string>;
   timeZone?: string | null;
@@ -233,8 +231,7 @@ function rewritten({ logging, develop, deploy, env_file, ...service }: Service, 
     ...(volumes && { volumes: volumes.filter((volume) => !isClock(volume)) }),
     ...(list && { ports: list.map(({ host_ip: _, ...port }) => port) }),
     ...((service.environment || Object.keys(filled).length > 0) && { environment: filled }),
-    // Docker refuses it for a part without a network of its own.
-    ...(policy.host && !/^(none$|service:|container:)/.test(service.network_mode ?? "") && { extra_hosts: [...hostsOf(service), policy.host] }),
+    ...(policy.signIn && Object.values(filled).some(isForSignIn) && { extra_hosts: [...hostsOf(service), policy.signIn] }),
     ...(isThere && { env_file }),
     ...(isAsWho && { user: "0:0" }),
   };

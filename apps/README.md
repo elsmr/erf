@@ -24,6 +24,7 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - `[links]` to the maker: `website` and `docs` are for people, `source`, `releases` and `compose` for whoever updates the app.
    - Every folder of `compose.yml` with a name and a kind. `data` if it can't be had again: people's own photos too, however
      big. `media` for what can be downloaded again, `cache` for what the app makes again by itself.
+   - Other apps open it at `http://<id>`, so it has to take that name. A part of an app with the id of another one hides that one.
    - Hints for who lets other apps use a folder: `share = "useful"` (films) or `"risky"` (a database), and `writes = false`
      when the app only reads it. People decide.
    - `user` when the app changes who it runs as after the start, as images with `PUID` do: that number.

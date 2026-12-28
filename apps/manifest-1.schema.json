@@ -38,7 +38,7 @@
             "required": [],
             "type": "object"
           },
-          "description": "Other apps on the box by id, each on its port `web`.",
+          "description": "Other apps on the box by id, which is also their name for it: http://jackett.",
           "type": "object"
         },
         "internet": {
@@ -384,7 +384,7 @@
         ],
         "type": "object"
       },
-      "description": "Every port that compose.yml may publish. `web` is the page that Open uses; other apps reach that one only.",
+      "description": "Every port that compose.yml may publish. `web` is the page that Open uses, and port 80 for other apps.",
       "required": [
         "web"
       ],

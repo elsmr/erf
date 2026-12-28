@@ -44,9 +44,8 @@ let
               "SIGN_IN_ID"
               "SIGN_IN_SECRET"
             ];
-          signIn = app.signsIn;
-          # In every app, or it would restart when it may use its first other one.
-          host = "${config.networking.hostName}.local=${signInDoor.address}";
+          ${if app.signsIn then "signIn" else null} =
+            "${lib.removePrefix "http://" cfg.oauth.address}=${signInDoor.address}";
           inherit (app) settings leaveOut mounts;
           inherit (config.time) timeZone;
           ${if app.sharedFolders != { } then "shared" else null} = {

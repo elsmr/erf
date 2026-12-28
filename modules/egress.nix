@@ -11,15 +11,23 @@
   ...
 }:
 let
-  inherit (import ../lib/app-file.nix { inherit lib; }) boxPorts signInDoor;
+  inherit (import ../lib/app-file.nix { inherit lib; })
+    boxPorts
+    signInDoor
+    appNetwork
+    inAppNetwork
+    ;
   cfg = config.erf;
   apps = cfg.apps;
 
   range = app: "${toString app.subidBase}-${toString (app.subidBase + 65535)}";
 
-  # An app that may look up names has a resolver of its own: it logs what the app talks to and opens the firewall for the
-  # names it may reach. Its address is on loopback, computed from the uid like everything else.
-  withNames = lib.filterAttrs (_: app: app.egress.internet.mode != "none") apps;
+  # The other apps that it may use. The ports of one that is not installed can be another app's.
+  usable = app: lib.filterAttrs (id: other: other.enable && app.egress.apps ? ${id}) apps;
+
+  # An app that may look up names has a resolver of its own: it logs what the app talks to, knows the other apps it may use
+  # and opens the firewall for the names it may reach. Its address is on loopback, computed from the uid like everything else.
+  withNames = lib.filterAttrs (_: app: app.egress.internet.mode != "none" || usable app != { }) apps;
   resolver =
     app: "127.53.${toString ((app.uid - 31000) / 256)}.${toString (lib.mod (app.uid - 31000) 256)}";
   # Another list is another set: what was opened for a site that people took off the list closes at once.
@@ -47,10 +55,17 @@ let
         stop-dns-rebind
         local=/lan/local/internal/home.arpa/
       ''
+      # As an answer for IPv6 the name exists as well, or some programs give up on it.
+      + lib.concatStrings (
+        lib.mapAttrsToList (name: other: ''
+          host-record=${name},${inAppNetwork other.uid}
+          local=/${name}/
+        '') (usable app)
+      )
+      # Every other name does not exist.
+      + lib.optionalString (app.egress.internet.mode != "open") "address=/#/\n"
       + lib.optionalString (app.egress.internet.mode == "listed") (
-        # Every other name does not exist.
-        "address=/#/\n"
-        + lib.concatMapStrings (name: ''
+        lib.concatMapStrings (name: ''
           server=/${name}/#
           nftset=/${name}/4#inet#erf#${setOf id app}
         '') app.egress.internet.names
@@ -67,6 +82,15 @@ let
   portsOf =
     protocol: app:
     map (one: one.port) (lib.filter (one: one.protocol == protocol) (lib.attrValues app.ports));
+
+  # Of the box: its own ones, and those of the apps it may use.
+  reachable =
+    protocol: app:
+    lib.unique (portsOf protocol app ++ lib.concatMap (portsOf protocol) (lib.attrValues (usable app)));
+
+  toPorts =
+    protocol: ports: rule:
+    lib.optionalString (ports != [ ]) "${protocol} dport { ${lib.concatMapStringsSep ", " toString ports} } ${rule}";
 
   chain =
     id: app:
@@ -86,23 +110,16 @@ let
         ct mark set ${toString app.uid}
         # Answers to visitors. What the app itself opens is judged on every packet, or it would outlive a grant.
         ct direction reply ct state established,related accept
-        fib daddr type local tcp dport { ${
-          lib.concatMapStringsSep ", " toString (
-            portsOf "tcp" app
-            ++ map (other: apps.${other}.ports.web.port) (
-              # The port of one that is not installed can be another app's.
-              lib.filter (other: apps.${other}.enable or false) (lib.attrNames app.egress.apps)
-            )
-          )
-        } } accept
-        ${lib.optionalString (portsOf "udp" app != [ ])
-          "fib daddr type local udp dport { ${lib.concatMapStringsSep ", " toString (portsOf "udp" app)} } accept"
-        }
+        # Where that app has nothing: the rest got another address in `resolve`.
+        ip daddr ${appNetwork} goto refuse_${id}
+        ${lib.concatMapStringsSep "\n    " (
+          protocol: toPorts protocol (reachable protocol app) "fib daddr type local accept"
+        ) [ "tcp" "udp" ]}
         ${lib.optionalString (withSignIn ? ${id}) "ip daddr 127.0.0.1 tcp dport ${toString signInDoor.port} accept"}
         # Devices outside, which are in the ranges for home.
         oifname "erf-remote" goto refuse_${id}
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
-        ${lib.optionalString (internet.mode != "none") "ip daddr ${resolver app} meta l4proto { tcp, udp } th dport 53 accept"}
+        ${lib.optionalString (withNames ? ${id}) "ip daddr ${resolver app} meta l4proto { tcp, udp } th dport 53 accept"}
         fib daddr type local goto refuse_${id}
         # Link-local addresses of the box itself.
         oifname "lo" goto refuse_${id}
@@ -182,8 +199,15 @@ let
             "meta skuid { ${toString app.uid}, ${range app} } ip daddr ${signInDoor.address} tcp dport 80 dnat ip to 127.0.0.1:${toString signInDoor.port}"
           ) withSignIn
         )}
-        # The box's name in containers; see `host` in realms.nix. Which ports of it an app may reach is up to the chain below.
-        meta skuid { 31000-59999, 524288-1901068287 } ip daddr ${signInDoor.address} dnat ip to 127.0.0.1
+        # What an app is called for the others. Whether one may reach it is up to the chain below.
+        ${lib.concatStringsSep "\n    " (
+          lib.mapAttrsToList (_: app: ''
+            ip daddr ${inAppNetwork app.uid} tcp dport 80 dnat ip to 127.0.0.1:${toString app.ports.web.port}
+            ${lib.concatMapStringsSep "\n    " (
+              protocol: toPorts protocol (portsOf protocol app) "ip daddr ${inAppNetwork app.uid} dnat ip to 127.0.0.1"
+            ) [ "tcp" "udp" ]}
+          '') (lib.filterAttrs (_: app: app.enable) apps)
+        )}
       }
       chain output {
         type filter hook output priority filter; policy accept;
@@ -227,6 +251,8 @@ let
         pkgs.systemd
       ]
     }
+    # On the box itself, so that nothing for these addresses ever leaves it, also without a network.
+    ip route replace local ${appNetwork} dev lo src 127.0.0.1
     servers=$(sed -nE 's/^nameserver ([0-9.]+)$/add element inet erf dns { \1 }/p' /etc/resolv.conf || true)
     networks=$(ip -4 -o route show scope link | sed -nE 's|^([0-9.]+(/[0-9]+)?) .*|add element inet erf home { \1 }|p')
     new=$(cat ${rules} && echo "$servers" && echo "$networks")

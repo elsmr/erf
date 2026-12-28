@@ -130,6 +130,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   target: string;
   slice: string;
   uid: number;
+  /** Where other apps find it. Missing on a box that has not switched to this version yet. */
+  address?: string;
   dataDir: string;
   /** The folder with what modules/realms.nix made of its compose.yml. */
   compose: string;
@@ -493,7 +495,7 @@ const metrics = startMetrics(
   () => new Map(Object.entries(readBox().apps).flatMap(([id, app]) => (app.enabled && app.running ? [[id, app.slice]] : []))),
 );
 const networkLog = startNetworkLog(process.env.CACHE_DIRECTORY!, {
-  appAt: (port) => Object.entries(readBox().apps).find(([, app]) => app.port === port)?.[0],
+  apps: () => readBox().apps,
   nameOf: ({ to, id }) => {
     const { apps, hostName } = readBox();
     if (id === SOME_PLACES.box) return hostName;
@@ -607,7 +609,7 @@ function sharingOf(id: string, app: App, apps: Box["apps"]): AppSharing {
 }
 
 async function detailOf(id: string, caller: Caller): Promise<AppDetail | Response> {
-  const { apps, hostName } = readBox();
+  const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
   const inputs = await inputsOf(id, app);
@@ -631,7 +633,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
       exposures: ["on", "wireguard"].includes(remoteInfo().state) ? ["lan", "private"] : ["lan"],
       link: null,
-      ...(isForApps && { forApps: `http://${hostName}.local:${app.port}` }),
+      ...(isForApps && { forApps: `http://${id}` }),
     },
   };
 }

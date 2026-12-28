@@ -14,7 +14,7 @@ const line = (unit: string, MESSAGE: string, time = start) =>
 const names = (app: string, text: string, time?: number) => line(`erf-names-${app}`, `dnsmasq[14812]: ${text}`, time);
 const refused = (text: string) => line("erf-refused", `${text} MARK=0x0`);
 
-const read = reader((port) => (port === 9117 ? "jackett" : undefined));
+const read = reader(() => ({ jackett: { port: 9117, address: "198.18.31.181" } }));
 const seen = [
   names("a", "1 10.0.2.15/49693 query[AAAA] example.org from 10.0.2.15"),
   names("a", "2 10.0.2.15/46492 query[A] Example.org from 10.0.2.15"),
@@ -31,11 +31,15 @@ const seen = [
   names("a", "5 10.0.2.15/1 forwarded secret one.example to 10.0.2.3"),
   names("a", "6 10.0.2.15/1 query[PTR] 7.1.168.192.in-addr.arpa from 10.0.2.15"),
   names("a", "6 10.0.2.15/1 config 7.1.168.192.in-addr.arpa is NXDOMAIN"),
+  names("a", "7 10.0.2.15/1 query[AAAA] jackett from 10.0.2.15"),
+  names("a", "7 10.0.2.15/1 config jackett is NODATA-IPv6"),
+  names("b", "8 10.0.2.15/1 query[A] jackett from 10.0.2.15"),
+  names("b", "8 10.0.2.15/1 config jackett is NXDOMAIN"),
   names("a", "using nameserver 10.0.2.3#53"),
   refused("a IN= OUT=enp0s5 MAC= SRC=10.0.2.15 DST=192.168.1.1 LEN=60 PROTO=TCP SPT=60146 DPT=80 SEQ=2 SYN"),
   refused("a IN= OUT=enp0s5 MAC= SRC=10.0.2.15 DST=203.0.113.7 LEN=60 PROTO=ICMP TYPE=8"),
   refused("a IN= OUT=lo MAC= SRC=127.0.0.1 DST=127.0.0.1 LEN=60 PROTO=TCP SPT=1 DPT=9117 SYN"),
-  refused("a IN= OUT=enp0s5 MAC= SRC=10.0.2.15 DST=127.0.0.1 LEN=60 PROTO=TCP SPT=1 DPT=9117 SYN"),
+  refused("a IN= OUT=lo MAC= SRC=127.0.0.1 DST=198.18.31.181 LEN=60 PROTO=TCP SPT=1 DPT=81 SYN"),
   refused("a IN= OUT=lo MAC= SRC=10.0.2.15 DST=10.0.2.15 LEN=60 PROTO=TCP SPT=1 DPT=22 SYN"),
   refused("a IN= OUT=enp0s5 MAC= SRC=10.0.2.15 DST=239.255.255.250 LEN=60 PROTO=UDP SPT=1 DPT=1900 LEN=8"),
   line("erf-refused", "registering plugin `BASE'"),
@@ -50,10 +54,12 @@ assert.deepEqual(
     ["a", "internet", "nowhere.example", null, true],
     ["a", "internet", "secret one.example", null, true],
     ["a", "lan", "192.168.1.7", null, false],
+    ["a", "app", "jackett", null, true],
+    ["b", "app", "jackett", null, false],
     ["a", "lan", "192.168.1.1", 80, false],
     ["a", "internet", "203.0.113.7", null, false],
     ["a", "app", "jackett", 9117, false],
-    ["a", "app", "jackett", 9117, false],
+    ["a", "app", "jackett", 81, false],
     ["a", "lan", SOME_PLACES.box, 22, false],
     ["a", "lan", SOME_PLACES.discovery, 1900, false],
   ],
@@ -128,7 +134,7 @@ try {
   }
 
   writeFileSync(file, "no database at all".repeat(1000));
-  const names = { appAt: () => undefined, nameOf: ({ id }: { id: string }) => id };
+  const names = { apps: () => ({}), nameOf: ({ id }: { id: string }) => id };
   assert.deepEqual(startNetworkLog(dir, names).destinations("a"), [], "a damaged file is no reason not to start");
   assert.deepEqual(startNetworkLog(join(dir, "not-there"), names).destinations("a"), [], "nor is a disk that is full");
 } finally {

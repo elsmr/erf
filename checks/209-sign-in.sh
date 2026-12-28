@@ -69,7 +69,7 @@ for path in /auth/jwks/../../api/session //api/session /auth/jwks/%2e%2e/%2e%2e/
   [ "$(asks --path-as-is http://$box$path)" = 404 ] || fail "Immich gets something at $path"
 done
 [ "$(asks -H "Host: example.org" http://$box/auth/jwks)" = 404 ] || fail "the box answers to another name"
-for to in http://$me/ http://$me:22 http://127.0.0.1:65080/auth/jwks http://192.0.2.1:22; do [ "$(asks $to)" = 000 ] || fail "Immich reaches $to"; done
+for to in http://$me/ http://$me:22 http://127.0.0.1:65080/auth/jwks http://$box:22 http://$box:$port; do [ "$(asks $to)" = 000 ] || fail "Immich reaches $to"; done
 [ "$(web Ann -o /dev/null -w "%{http_code}" -H "Content-Type: application/json" -d "{\"redirect_uris\":[\"https://example.org/\"]}" http://$box/auth/oauth2/register)" = 404 ] || fail "anyone can register an app"
 signs_in Ann; opens_immich Ann
 [ "$(web Ann -o /dev/null -w "%{redirect_url}" "${start/client_id=immich/client_id=https%3A%2F%2Fexample.org%2Ftool.json}")" = "http://$box/?error=invalid_client" ] || fail "a tool that nobody installed can ask"

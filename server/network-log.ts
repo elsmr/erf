@@ -26,8 +26,8 @@ const RETRY = 60_000;
 
 type Place = Pick<Destination, "to" | "id">;
 type Seen = Connection & Place & { app: string; isAllowed: boolean };
-/** The other app on this box that answers on a port. */
-type AppAt = (port: number) => string | undefined;
+/** By id, with where they are for each other; see modules/egress.nix. */
+type Apps = () => Record<string, { port: number; address?: string }>;
 
 // Not `reply`: that comes after `forwarded`, a line for every address. A name can have anything in it, also spaces.
 const ANSWERS = "forwarded|cached|config";
@@ -42,12 +42,13 @@ const isAtHome = (address: string) => /^(10\.|127\.|169\.254\.|192\.168\.|172\.(
 const isToAll = (address: string) => /^(22[4-9]|23\d)\.|^255\.255\.255\.255$|^ff/i.test(address);
 const isNameAtHome = (name: string) => !name.includes(".") || /\.(lan|local|internal|home\.arpa)$/i.test(name);
 
-function placeOf(interfaceName: string, address: string, port: number | null, appAt: AppAt): Place {
+function placeOf(interfaceName: string, address: string, port: number | null, apps: Apps): Place {
   if (isToAll(address)) return { to: "lan", id: SOME_PLACES.discovery };
-  // By the box's name it still says where it was going before the rules sent it here.
-  if (interfaceName === "lo" || address.startsWith("127.")) {
-    const other = port === null ? undefined : appAt(port);
-    return other === undefined ? { to: "lan", id: SOME_PLACES.box } : { to: "app", id: other };
+  if (interfaceName === "lo") {
+    const all = Object.entries(apps());
+    // On a port that it doesn't have, the address says which.
+    const other = all.find(([, app]) => app.address === address) ?? all.find(([, app]) => app.port === port);
+    return other === undefined ? { to: "lan", id: SOME_PLACES.box } : { to: "app", id: other[0] };
   }
   return { to: isAtHome(address) ? "lan" : "internet", id: address };
 }
@@ -60,7 +61,7 @@ function placeOfName(name: string): Place {
 }
 
 /** Takes lines in their order. A look-up is known once there is an answer: that says whether the name was allowed. */
-export function reader(appAt: AppAt) {
+export function reader(apps: Apps) {
   const asked = new Map<string, { time: number; name: string }>();
   const recent = new Map<string, number>();
   return (json: string): Seen[] => {
@@ -72,7 +73,7 @@ export function reader(appAt: AppAt) {
       if (app === undefined || address === undefined) return [];
       const found = text.match(/ DPT=(\d+)/);
       const port = found ? Number(found[1]) : null;
-      return [{ time, app, ...placeOf(interfaceName, address, port, appAt), port, isAllowed: false }];
+      return [{ time, app, ...placeOf(interfaceName, address, port, apps), port, isAllowed: false }];
     }
     const app = unit.match(/^erf-names-(.+)\.service$/)?.[1];
     if (app === undefined) return [];
@@ -94,7 +95,9 @@ export function reader(appAt: AppAt) {
     if (isRepeated) return [];
     if (recent.size > 1000) recent.clear();
     recent.set(same, question.time);
-    return [{ time: question.time, app, ...placeOfName(question.name), port: null, isAllowed }];
+    const isApp = source === "config" && !question.name.includes(".") && Object.hasOwn(apps(), question.name);
+    const place: Place = isApp ? { to: "app", id: question.name } : placeOfName(question.name);
+    return [{ time: question.time, app, ...place, port: null, isAllowed }];
   };
 }
 
@@ -205,19 +208,19 @@ const LOOKED_UP_OR_REFUSED = `--grep=^dnsmasq\\[\\d+\\]: \\d+ \\S+ (query\\[|(${
 
 /** Only those about one place, or a few more. */
 function linesAbout(app: string, { to, id }: Place) {
-  const isSome = to === "app" || id.startsWith("*");
+  const isSome = id.startsWith("*");
   const asked = plain(isIP(id) === 4 ? `${id.split(".").toReversed().join(".")}.in-addr.arpa` : id);
   return [
     ...(isSome ? [] : [`^dnsmasq\\[\\d+\\]: \\d+ \\S+ (query\\[[^\\]]+\\]|${ANSWERS}) ${asked} `]),
-    ...(isSome || isIP(id) ? [`^${app} IN=${isSome ? "" : `.* DST=${plain(id)} `}`] : []),
+    ...(isSome || to === "app" || isIP(id) ? [`^${app} IN=${isIP(id) ? `.* DST=${plain(id)} ` : ""}`] : []),
   ].join("|");
 }
 
 /** `nameOf`: of an app, or of the box itself. */
-export type Names = { appAt: AppAt; nameOf: (place: Place) => string };
+export type Names = { apps: Apps; nameOf: (place: Place) => string };
 
 /** `dir`: where to keep the counts. */
-export function startNetworkLog(dir: string, { appAt, nameOf }: Names) {
+export function startNetworkLog(dir: string, { apps, nameOf }: Names) {
   const counts = openAnyhow(join(dir, "network.sqlite"));
   const save = () => {
     try {
@@ -230,7 +233,7 @@ export function startNetworkLog(dir: string, { appAt, nameOf }: Names) {
     const { cursor } = counts.position;
     const from = cursor ? [`--after-cursor=${cursor}`] : ["--lines=all"];
     const child = spawn("journalctl", [...JOURNAL, LOOKED_UP_OR_REFUSED, ...from, "--follow"], { stdio: ["ignore", "pipe", "inherit"] });
-    const read = reader(appAt);
+    const read = reader(apps);
     createInterface({ input: child.stdout }).on("line", (line) => {
       try {
         for (const seen of read(line)) counts.add(seen);
@@ -266,7 +269,7 @@ export function startNetworkLog(dir: string, { appAt, nameOf }: Names) {
       const { lines, isCut } = await readJournal(args, signal);
       const seen = lines
         .toReversed()
-        .flatMap(reader(appAt))
+        .flatMap(reader(apps))
         .filter((one) => one.to === to && one.id === id && one.isAllowed === isAllowed && one.time >= start && one.time < before)
         .toReversed();
       const isMore = lines.length >= LINES || isCut;
