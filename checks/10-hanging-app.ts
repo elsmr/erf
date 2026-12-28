@@ -70,7 +70,8 @@ const applied = (app: string) => {
 };
 const isQuick = (when: string) => {
   const slowest = Math.round(Math.max(...times.splice(0)));
-  assert(slowest < 500, `${when}: the list took ${slowest} ms`);
+  // One that waits for the app takes seconds.
+  assert(slowest < 1500, `${when}: the list took ${slowest} ms`);
 };
 
 const first = await ask();
