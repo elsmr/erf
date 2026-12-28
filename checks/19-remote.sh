@@ -191,7 +191,8 @@ curl -s --unix-socket /run/erf-remote/socket -X POST http://local-tailscaled.soc
 ok "apps do not reach the devices outside, and only the dashboard may ask root"
 
 root '
-web() { (printf "GET /hostname HTTP/1.0\r\n\r\n"; sleep 3) | limit=8 computer nc $1 9981 2>/dev/null | grep -q "200 OK"; }
+web() { (printf "GET /hostname HTTP/1.0\r\n\r\n"; sleep 3) | limit=8 computer nc $1 9981 2>/dev/null | grep "200 OK" > /dev/null; }
+# Not `grep -q`: it stops at the first line, and nc then fails on the next.
 # Over IPv4: Docker has the ports of apps on nothing else, also at home.
 settled() { while [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 1; done; }
 change() {
