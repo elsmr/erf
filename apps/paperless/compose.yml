@@ -30,6 +30,8 @@ services:
         done
         found=$${found:-+eng}
         export PAPERLESS_OCR_LANGUAGE=$${found#+}
+        # Or it sends people back to an https address, also on a box without one.
+        export PAPERLESS_ACCOUNT_DEFAULT_HTTP_PROTOCOL=$${ADDRESS%%:*}
         # Someone new may do nothing in Paperless, not even open its settings. Only made once: an Admin can change it there.
         [ -z "$$PAPERLESS_APPS" ] || { mkdir -p /custom-cont-init.d && cat > /custom-cont-init.d/member.sh; } <<'MEMBER'
         cd /usr/src/paperless/src && s6-setuidgid paperless python3 manage.py shell -c '
@@ -43,12 +45,14 @@ services:
       PAPERLESS_REDIS: redis://broker:6379
       # The maker prefers Postgres for many people at once. This has no database to upgrade by hand.
       PAPERLESS_DBENGINE: sqlite
+      ADDRESS: ${APP_URL}
+      # A proxy says so when people came by https. Over http whoever says it only fools themselves.
+      PAPERLESS_PROXY_SSL_HEADER: '["HTTP_X_FORWARDED_PROTO", "https"]'
       PAPERLESS_APPS: ${SIGN_IN_ID:+allauth.socialaccount.providers.openid_connect}
       PAPERLESS_SOCIALACCOUNT_PROVIDERS: >-
         {"openid_connect": {"SCOPE": ["openid", "profile", "email", "groups"], "APPS": [{"provider_id": "box", "name": "the box",
         "client_id": "${SIGN_IN_ID}", "secret": "${SIGN_IN_SECRET}",
         "settings": {"server_url": "${SIGN_IN_URL}", "oauth_pkce_enabled": true, "token_auth_method": "client_secret_basic"}}]}}
-      PAPERLESS_ACCOUNT_DEFAULT_HTTP_PROTOCOL: ${SIGN_IN_ID:+http}
       PAPERLESS_SOCIAL_AUTO_SIGNUP: ${SIGN_IN_ID:+true}
       PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS: ${SIGN_IN_ID:+true}
       PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP: ${SIGN_IN_ID:+admin}
