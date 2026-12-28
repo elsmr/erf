@@ -1,14 +1,16 @@
 import { ChevronRight } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
+import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { get } from "@/lib/api"
 import { AppsIcon, HomeIcon, InternetIcon, WhoIcon } from "@/lib/icons"
-import { changeOf, cleanName, hintsFor, isGiven, isIp, type Part, type Parts, partsOf, REACH, summary, withChange } from "@/lib/network"
+import { changeOf, cleanName, hintsFor, isGiven, isIp, type Part, type Parts, partsOf, REACH, reasonLine, reasonLines, summary, withChange } from "@/lib/network"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { formatWhen, t } from "@/lib/text"
+import { cn } from "@/lib/utils"
 import {
   type AppInfo,
   type AppNetworkInfo,
@@ -17,17 +19,18 @@ import {
   type Exposure,
   type NetworkChange,
   type NetworkHint,
+  type Reasons,
   type SeenDevice,
 } from "../../server/request.ts"
 import { OpenToAll } from "./OpenToAll.tsx"
 import { Back, Choice, Rows, Section, Title } from "./parts.tsx"
 
-type SectionProps = { id: string; app: AppInfo; info: AppNetworkInfo; change: NetworkChange; box: BoxInfo; boxName: string }
+type SectionProps = { id: string; app: AppInfo; info: AppNetworkInfo; reasons?: Reasons; change: NetworkChange; box: BoxInfo; boxName: string }
 
 const ICONS = { exposure: WhoIcon, internet: InternetIcon, lan: HomeIcon, apps: AppsIcon }
 
 /** On an app's page, before and after installing. Each line leads to where it can be changed. */
-export function NetworkSection({ id, app, info, change, box, boxName }: SectionProps) {
+export function NetworkSection({ id, app, info, reasons, change, box, boxName }: SectionProps) {
   const network = withChange(info, change)
   const mayChange = info.canChange === true && may(box, "apps.network")
   const standard = partsOf(info.standard)
@@ -47,6 +50,12 @@ export function NetworkSection({ id, app, info, change, box, boxName }: SectionP
               {t("reach.standard", { what: summary(part, standard, box) })}
             </span>
           )}
+          {reasonLines(part, reasons, box).map((line) => (
+            // Whole for who is about to install it, and on the page behind this.
+            <span key={line} className={cn("text-xs [overflow-wrap:anywhere] text-muted-foreground", app.enabled && mayChange ? "line-clamp-3" : "block")}>
+              {line}
+            </span>
+          ))}
           {missing.length > 0 && (
             <span className="block text-xs text-destructive">{t("network.missing", { app: app.name, what: missing.join(", ") })}</span>
           )}
@@ -97,6 +106,7 @@ export function NetworkSection({ id, app, info, change, box, boxName }: SectionP
 type EditProps<P extends Part> = {
   app: AppInfo
   info: AppNetworkInfo
+  reasons?: Reasons
   box: BoxInfo
   boxName: string
   value: Parts[P]
@@ -120,14 +130,24 @@ function Missing({ app, hints }: { app: AppInfo; hints: NetworkHint[] }) {
   return <p className="text-destructive">{t("network.missing", { app: app.name, what: needed.join(", ") })}</p>
 }
 
-type RowProps = { title: string; text?: string; children: ReactNode }
+/** For a button that goes away with its row: the focus goes to the row that is next, or else to the title of the sites. */
+function leaveRow(button: HTMLElement, change: () => void) {
+  const row = button.closest("li")
+  const next = row?.nextElementSibling ?? row?.previousElementSibling
+  flushSync(change)
+  const target = next?.querySelector<HTMLElement>("button, input") ?? document.getElementById("sites")
+  target?.focus()
+}
 
-function Row({ title, text, children }: RowProps) {
+type RowProps = { title: string; text?: string; reason?: string | null; children: ReactNode }
+
+function Row({ title, text, reason, children }: RowProps) {
   return (
     <li className="flex min-h-13 items-center gap-4 py-2.5">
       <div className="min-w-0 flex-1">
         <p className="font-medium [overflow-wrap:anywhere]">{title}</p>
         {text && <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">{text}</p>}
+        {reason && <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">{reason}</p>}
       </div>
       {children}
     </li>
@@ -209,7 +229,7 @@ function Internet({ app, info, box, value, set }: EditProps<"internet">) {
       />
       <Missing app={app} hints={hints.filter((hint) => !isGiven(hint, network, box))} />
       {mode === "listed" && (
-        <Section title={t("internet.addresses")}>
+        <Section id="sites" title={t("internet.addresses")}>
           {listed.length + own.length > 0 && (
             <Rows>
               {listed.map((hint) => (
@@ -224,7 +244,7 @@ function Internet({ app, info, box, value, set }: EditProps<"internet">) {
               ))}
               {own.map((name) => (
                 <Row key={name} title={name}>
-                  <Button type="button" variant="ghost" className="-mr-3.5" aria-label={t("network.dropOne", { name })} onClick={() => drop([name])}>
+                  <Button type="button" variant="ghost" className="-mr-3.5" aria-label={t("network.dropOne", { name })} onClick={(e) => leaveRow(e.currentTarget, () => drop([name]))}>
                     {t("network.drop")}
                   </Button>
                 </Row>
@@ -246,7 +266,7 @@ function Internet({ app, info, box, value, set }: EditProps<"internet">) {
           <Rows>
             {blocked.map(({ id, name, times, last }) => (
               <Row key={id} title={name} text={t("network.times", { count: times, when: formatWhen(last) })}>
-                <Button type="button" variant="outline" aria-label={t("network.allowOne", { name })} onClick={() => add([name])}>
+                <Button type="button" variant="outline" aria-label={t("network.allowOne", { name })} onClick={(e) => leaveRow(e.currentTarget, () => add([name]))}>
                   {t("network.allow")}
                 </Button>
               </Row>
@@ -321,9 +341,9 @@ function Home({ app, info, box, value, set, boxName }: EditProps<"lan">) {
   )
 }
 
-function OtherApps({ id, app, info, box, value, set }: EditProps<"apps"> & { id: string }) {
+function OtherApps({ id, app, info, reasons, box, value, set }: EditProps<"apps"> & { id: string }) {
   const hints = hintsFor("apps", info.hints).flatMap((hint) => (hint.to === "app" ? [hint] : []))
-  const others = Object.entries(box.apps).filter(([other, { enabled }]) => other !== id && (enabled || value.includes(other)))
+  const others = Object.entries(box.apps).filter(([other, { enabled }]) => other !== id && (enabled || value.includes(other) || reasons?.apps[other]))
   return (
     <>
       <Missing app={app} hints={hints.filter((hint) => !isGiven(hint, { ...info.now.egress, apps: value }, box))} />
@@ -336,6 +356,7 @@ function OtherApps({ id, app, info, box, value, set }: EditProps<"apps"> & { id:
               key={other}
               title={name}
               text={enabled ? (hints.find((hint) => hint.app === other)?.name ?? description) : t("app.notInstalled")}
+              reason={reasonLine(reasons?.apps[other])}
             >
               <Switch
                 aria-label={name}
@@ -414,14 +435,14 @@ type PageProps = Omit<SectionProps, "info"> & {
   save: (change: NetworkChange) => Promise<boolean>
 }
 
-export function NetworkPage({ id, app, info, change, box, boxName, part, save }: PageProps) {
+export function NetworkPage({ id, app, info, reasons, change, box, boxName, part, save }: PageProps) {
   const saved = withChange(info, change)
   const [network, setNetwork] = useState(saved)
   const [isSending, setIsSending] = useState(false)
   const back = app.enabled ? links.appTab(id, "settings") : links.app(id)
   // The catalog's own choice can be one that this person may not make.
   const mayReset = part !== "exposure" || info.standard.ingress.from !== "public" || may(box, "apps.public")
-  const props = { app, info, box, boxName }
+  const props = { app, info, reasons, box, boxName }
   const submit = (value: Parts[Part] | null) => {
     setIsSending(true)
     void save(changeOf(part, value))
@@ -441,6 +462,13 @@ export function NetworkPage({ id, app, info, change, box, boxName, part, save }:
         <div className="space-y-1">
           <Title>{t(`part.${part}`)}</Title>
           <p className="text-muted-foreground">{t(`part.${part}.text`, { app: app.name })}</p>
+          {/* Of other apps, each has its own in its row. */}
+          {part !== "apps" &&
+            reasonLines(part, reasons, box).map((line) => (
+              <p key={line} className="[overflow-wrap:anywhere] text-muted-foreground">
+                {line}
+              </p>
+            ))}
         </div>
         {part === "internet" && <Internet {...props} value={network.internet} set={(internet) => setNetwork({ ...network, internet })} />}
         {part === "lan" && <Home {...props} value={network.lan} set={(lan) => setNetwork({ ...network, lan })} />}

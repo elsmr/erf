@@ -7,7 +7,7 @@ import { appUrl, isHere } from "@/lib/app"
 import { DiskIcon, LogIcon, MemoryIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon } from "@/lib/icons"
 import { missingIn, toSend } from "@/lib/inputs"
 import { EVERYTHING, useLive } from "@/lib/live"
-import { isPart, mergeChanges } from "@/lib/network"
+import { isPart, mergeChanges, reasonLine } from "@/lib/network"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { shareOfApp } from "@/lib/share"
@@ -27,7 +27,8 @@ import { Notices } from "./Notices.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Shared, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
 
-export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => void
+/** Answers whether the box took it. */
+export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => Promise<boolean>
 
 type ActionsProps = { app: AppInfo; box: BoxInfo; act: (action: Busy["action"]) => void }
 
@@ -196,7 +197,9 @@ function useDetail(id: string, mayLoad: boolean, isBusy: boolean) {
   return { ...loaded, load }
 }
 
-function Technical({ app, detail, status }: { app: AppInfo } & Loaded) {
+function Technical({ app, boxName, detail, status }: { app: AppInfo; boxName: string } & Loaded) {
+  const { devices = {}, hostNetwork = null } = detail?.reasons ?? {}
+  const because = (reason: string | null) => reason && <span className="block font-sans text-muted-foreground">{reasonLine(reason)}</span>
   return (
     <details>
       <summary className="w-fit cursor-pointer rounded-md py-2 text-sm text-muted-foreground hover:text-foreground">
@@ -215,6 +218,18 @@ function Technical({ app, detail, status }: { app: AppInfo } & Loaded) {
                   {image}
                 </Fact>
               ))}
+              {Object.entries(devices).map(([device, reason]) => (
+                <Fact key={device} name={t("tech.device")}>
+                  {device}
+                  {because(reason)}
+                </Fact>
+              ))}
+              {hostNetwork && (
+                <Fact name={t("tech.network")}>
+                  <span className="font-sans">{t("tech.network.text", { box: boxName })}</span>
+                  {because(hostNetwork.reason)}
+                </Fact>
+              )}
               {(["leftOut", "changed"] as const).map(
                 (kind) =>
                   detail[kind]?.length ? (
@@ -267,7 +282,7 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load }:
   return (
     <div className="max-w-2xl space-y-10">
       {detail?.inputs && <InputsSection id={id} app={app} inputs={detail.inputs} send={send} load={load} />}
-      {detail?.network && <NetworkSection id={id} app={app} info={detail.network} change={{}} box={box} boxName={boxName} />}
+      {detail?.network && <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={{}} box={box} boxName={boxName} />}
       {may(box, "backups.manage") && <AppBackupSection id={id} name={app.name} boxName={boxName} send={send} />}
       {detail?.update && may(box, "settings.manage") && (
         <Section title={t("update.title")}>
@@ -295,7 +310,7 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load }:
           </Rows>
         </Section>
       )}
-      <Technical app={app} detail={detail} status={status} />
+      <Technical app={app} boxName={boxName} detail={detail} status={status} />
       {may(box, "apps.remove") && (
         <Button variant="outline" disabled={app.busy !== null} onClick={() => setIsRemoving(true)}>
           <RemoveIcon />
@@ -317,7 +332,7 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load }:
         text={app.disk === null ? t("remove.text", names) : t("remove.textSize", { ...names, size: formatBytes(app.disk) })}
         yes={t("remove.yes")}
         onYes={() => {
-          act(id, "remove")
+          void act(id, "remove")
           go(links.home)
         }}
       />
@@ -343,8 +358,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
     const empty = missingIn(detail?.inputs ?? [], values).map((input) => input.id)
     setMissing(empty)
     if (empty[0]) return document.getElementById(empty[0])?.focus()
-    act(id, "install", { network: change, inputs: toSend(values) })
-    setValues({})
+    void act(id, "install", { network: change, inputs: toSend(values) }).then((isTaken) => isTaken && setValues({}))
   }
   const isOnlyShown = detail?.network && !detail.network.canChange
   if (tab === "settings" && part && isPart(part) && may(box, "apps.network") && !isOnlyShown) {
@@ -356,7 +370,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
     }
     return (
       <div className="max-w-2xl">
-        <NetworkPage key={part} id={id} app={app} info={detail.network} change={isOnHome ? {} : change} box={box} boxName={boxName} part={part} save={save} />
+        <NetworkPage key={part} id={id} app={app} info={detail.network} reasons={detail.reasons} change={isOnHome ? {} : change} box={box} boxName={boxName} part={part} save={save} />
       </div>
     )
   }
@@ -381,7 +395,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
         <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5">
           <div className="flex min-w-0 items-center gap-4">
             <Shared part="icon" id={id}>
-              <AppIcon src={app.icon} isOff={app.enabled && !app.running} className="size-16 p-2.5" />
+              <AppIcon src={app.icon} isOff={app.enabled && !app.running && !app.busy} className="size-16 p-2.5" />
             </Shared>
             <div className="min-w-0 space-y-0.5">
               <Title>
@@ -406,7 +420,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Actions app={app} box={box} act={(action) => (action === "install" ? install() : act(id, action))} />
+            <Actions app={app} box={box} act={(action) => (action === "install" ? install() : void act(id, action))} />
           </div>
         </div>
         {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
@@ -423,9 +437,9 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
             {detail && app.busy?.action !== "install" && (
               <>
                 {detail.inputs && <InputsBefore app={app} inputs={detail.inputs} values={values} setValues={setValues} missing={missing} />}
-                {detail.network && <NetworkSection id={id} app={app} info={detail.network} change={change} box={box} boxName={boxName} />}
+                {detail.network && <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={change} box={box} boxName={boxName} />}
                 <BeforeInstalling detail={detail} app={app} box={box} boxName={boxName} />
-                <Technical app={app} detail={detail} status={status} />
+                <Technical app={app} boxName={boxName} detail={detail} status={status} />
               </>
             )}
           </div>

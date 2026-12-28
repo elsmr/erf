@@ -40,6 +40,7 @@ import {
   type Permission,
   type PersonInfo,
   type Proof,
+  type Reasons,
   permissionsOf,
   type SeenDevice,
   type Session,
@@ -298,6 +299,8 @@ const STANDARD: Record<string, AppNetwork> = {
   immich: { ...NOTHING, egress: listed("tiles.immich.cloud", "huggingface.co") },
   jellyfin: { ...NOTHING, egress: listed("themoviedb.org", "fanart.tv") },
   jackett: { ...NOTHING, egress: { ...NOTHING.egress, internet: { mode: "open", names: [] } } },
+  hermes: { ...NOTHING, egress: { ...NOTHING.egress, internet: { mode: "open", names: [] } } },
+  paperless: { ...NOTHING, egress: listed("raw.githubusercontent.com") },
   skoop: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: ["jackett"] } },
 }
 const asMember = (people: PersonInfo[]) => people.map((person) => ({ ...person, isMe: person.role === "member" && person.name === "Mum" }))
@@ -400,6 +403,23 @@ const HINTS: Record<string, NetworkHint[]> = {
     { to: "lan", name: "Playing on TVs", isNeeded: false },
     { to: "app", name: "Searching torrent sites", app: "jackett", isNeeded: true },
   ],
+}
+const SAYS_NOTHING: Reasons = { internet: null, lan: null, apps: {}, devices: {}, hostNetwork: null }
+const REASONS: Record<string, Reasons> = {
+  // As in apps/, the longest there is.
+  hermes: {
+    ...SAYS_NOTHING,
+    internet:
+      "For the AI model you choose, whose maker gets what you tell Hermes and often asks money for it, and to read any website. A website can trick it into sending away what is in it, so only give it keys and papers that you could do without.",
+  },
+  paperless: { ...SAYS_NOTHING, internet: "To download the languages of your papers. The papers stay on the box." },
+  skoop: {
+    internet: "Films and series can come from any website.",
+    lan: "To play on the TVs in your home.",
+    apps: { jackett: "To search torrent sites with it." },
+    devices: { "/dev/dri": "To convert films on the graphics chip." },
+    hostNetwork: { reason: "To find TVs, and to be found by them." },
+  },
 }
 const SEEN: SeenDevice[] = [
   { id: "tv", name: "Living room TV", ip: "192.168.1.31" },
@@ -580,7 +600,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "connections") return json(connections(id, asked))
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), network: networkOf(id, state), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))

@@ -186,10 +186,10 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   }
   const act: Act = (id, action, body = {}) => {
     const app = box?.apps[id]
-    if (!box || !app) return
+    if (!box || !app) return Promise.resolve(false)
     // Shown as busy at once, so that a second click does nothing; `refresh` says what is really going on.
     setBox({ ...box, apps: { ...box.apps, [id]: { ...app, busy: { action, queued: false } } } })
-    void send(`apps/${id}/${action}`, body, t(`cant.${action}`, { app: app.name }))
+    return send(`apps/${id}/${action}`, body, t(`cant.${action}`, { app: app.name }))
   }
 
   const dismiss = (id: string) => void send(`notices/${id}/dismiss`)

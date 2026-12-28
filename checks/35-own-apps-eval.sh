@@ -172,6 +172,9 @@ for name in "A; touch x" 1A LD_PRELOAD BASH_ENV PATH; do box "secrets.\"$name\" 
 box $'egress.internet = { mode = "open", reason = "Any website." }\negress.apps.jackett.reason = "To search."\nhostNetwork.reason = "To find the TV."' '{"own":{"enabled":true,"egress":{"lan":{"mode":"all"}}}}'
 is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own | [.network, .standard] | map(.egress)')" \
   '[{"apps":["jackett"],"internet":{"mode":"open","names":[]},"lan":{"devices":[],"mode":"all"}},{"apps":["jackett"],"internet":{"mode":"open","names":[]},"lan":{"devices":[],"mode":"none"}}]' "reasons change nothing in what is allowed"
+box $'egress.internet = { mode = "open", reason = "Any website." }\negress.apps = { jackett.reason = "To search.", gone = {} }\ndevices."/dev/dri".reason = "To play films."\nhostNetwork = {}' '{"own":{"enabled":true,"egress":{"internet":{"mode":"none"},"apps":[]}}}'
+is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own | [.network.egress.internet.mode, .reasons]')" \
+  '["none",{"apps":{"gone":null,"jackett":"To search."},"devices":{"/dev/dri":"To play films."},"hostNetwork":{"reason":null},"internet":"Any website.","lan":null}]' "the page gets the reasons, also of what someone changed"
 box 'egress.internet = { mode = "open", reason = "Two\nlines" }'; off "is not of type" "a reason is one line"
 
 # For editors, made from the same fields. After changing those: this command, with > apps/manifest-1.schema.json

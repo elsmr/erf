@@ -60,6 +60,7 @@ detail() { curl -s -b $1 localhost/api/apps/$2 | jq -r "$3"; }
 # shows <id> <jq condition>
 shows() { [ "$(detail /tmp/check-10 $1 "$2")" = true ] || fail "the details of $1 are not $2: $(detail /tmp/check-10 $1 .)"; }
 systemctl start erf-folder-sizes || fail "cannot measure folders"
+shows jackett '.reasons.internet == "The torrent sites that you pick."'
 shows jackett '.uid == 39117 and .dataDir == "/data/apps/jackett" and (.parts | map(.name)) == ["jackett"] and (.parts[0].image | test("@sha256:[0-9a-f]{64}$"))'
 shows jackett '(.folders | map(.path)) == ["config", "."] and (.folders[0].size | . >= 20000000 and . < 100000000) and .folders[1].size > 0'
 # Norish got Jackett in state.json, which the catalog does not give it.

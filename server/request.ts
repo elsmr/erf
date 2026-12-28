@@ -317,6 +317,7 @@ export type AppDetail = {
   download?: number;
   /** Without it, the box does not limit what this app reaches, so the page promises nothing. */
   network?: AppNetworkInfo;
+  reasons?: Reasons;
   /**
    * What takes its space, at most an hour old. `name`: for people, from the catalog; null for what has none. "." is the
    * rest, with the app itself.
@@ -455,6 +456,19 @@ export type NetworkHint = { name: string; isNeeded: boolean } & (
   | { to: "lan" }
   | { to: "app"; app: string }
 );
+/**
+ * What the app needs these for, as its app.toml says it, also when someone changed that part since; null when it doesn't
+ * say. Anyone can have written that file: only to be shown as text.
+ */
+export type Reasons = {
+  internet: string | null;
+  lan: string | null;
+  /** By the id of the other app. */
+  apps: Record<string, string | null>;
+  /** What it uses of the box itself. `devices`: by path. */
+  devices: Record<string, string | null>;
+  hostNetwork: { reason: string | null } | null;
+};
 /** What the box stopped in the last 30 days. `name`: an address on the internet, or of a device at home. */
 export type Blocked = { to: "internet" | "lan"; name: string; id: string; times: number; last: number };
 export type AppNetworkInfo = {

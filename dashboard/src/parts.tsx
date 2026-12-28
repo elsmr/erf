@@ -30,10 +30,13 @@ export function Title({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** With an `id`, its title can have the focus. */
+export function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
-      <h2 className="font-heading text-lg font-medium">{title}</h2>
+      <h2 id={id} tabIndex={id ? -1 : undefined} className="font-heading text-lg font-medium outline-none">
+        {title}
+      </h2>
       {children}
     </section>
   )

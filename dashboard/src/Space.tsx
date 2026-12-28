@@ -73,7 +73,7 @@ export function Space({ box, boxName, act }: { box: BoxInfo; boxName: string; ac
         text={t("deleteData.text", names)}
         no={t("deleteData.no")}
         yes={t("deleteData.yes", names)}
-        onYes={() => deleting && act(deleting[0], "delete-data")}
+        onYes={() => deleting && void act(deleting[0], "delete-data")}
       />
     </div>
   )

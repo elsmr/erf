@@ -27,7 +27,7 @@ let
         ];
       }).config;
   networkOf = app: { inherit (app) ingress egress; };
-  # As in state.json, and without the reasons.
+  # As in state.json; the reasons are apart, below.
   networkInfo =
     { ingress, egress }:
     {
@@ -37,6 +37,18 @@ let
         lan = removeAttrs egress.lan [ "reason" ];
         apps = lib.attrNames egress.apps;
       };
+    };
+  # Of what people can change as the file has it: a choice of theirs replaces the reason as well.
+  reasonsOf =
+    inFile: app:
+    let
+      reasons = lib.mapAttrs (_: one: one.reason);
+    in
+    reasons { inherit (inFile.egress) internet lan; }
+    // {
+      apps = reasons inFile.egress.apps;
+      devices = reasons app.devices;
+      inherit (app) hostNetwork;
     };
 
   icon = id: app: "apps/${id}/${app.icon}";
@@ -173,6 +185,7 @@ in
         links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };
         network = networkInfo (networkOf app);
         standard = networkInfo (networkInFile id);
+        reasons = reasonsOf (networkInFile id) app;
         enabled = app.enable;
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;

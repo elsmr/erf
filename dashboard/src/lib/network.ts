@@ -8,6 +8,7 @@ import {
   type NetworkChange,
   networkAfter,
   type NetworkHint,
+  type Reasons,
 } from "../../../server/request.ts"
 import { t } from "./text.ts"
 
@@ -64,6 +65,22 @@ export function summary(part: Part, network: Parts, box: BoxInfo) {
     case "exposure":
       return t(`exposure.${exposure}`)
   }
+}
+
+/** An own app can say anything, however long. */
+const shortened = (reason: string) => {
+  const signs = [...reason]
+  return signs.length > 500 ? `${signs.slice(0, 500).join("")}…` : reason
+}
+export const reasonLine = (reason: string | null | undefined) => (reason ? t("reach.reason", { reason: shortened(reason) }) : null)
+
+/** What the app needs this part for: a line, or one for each other app. */
+export function reasonLines(part: Part, reasons: Reasons | undefined, box: BoxInfo) {
+  if (!reasons || part === "exposure") return []
+  if (part !== "apps") return [reasonLine(reasons[part])].filter((line) => line !== null)
+  return Object.entries(reasons.apps).flatMap(([id, reason]) =>
+    reason ? [t("reach.reasonApp", { app: appNames([id], box), reason: shortened(reason) })] : [],
+  )
 }
 
 /** Whatever someone pastes: "https://www.Example.com/page" and "*.example.com" both mean a name. */

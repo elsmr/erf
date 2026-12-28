@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -12,6 +13,12 @@ const chosenIn = (value: string) => value.split(" ").filter(Boolean)
 /** Undefined: as it is. */
 type FieldProps = { input: AppInput; values: InputValues; set: (value: string | undefined) => void; isMissing: boolean }
 
+/** For a button that makes place for something else, which then has the focus. */
+const switchTo = (id: string, change: () => void) => {
+  flushSync(change)
+  document.getElementById(id)?.focus()
+}
+
 function Control({ input, values, set }: Omit<FieldProps, "isMissing">) {
   const { id, kind, isSet, options, required, default: standard } = input
   const value = valueOf(input, values)
@@ -22,7 +29,7 @@ function Control({ input, values, set }: Omit<FieldProps, "isMissing">) {
         return (
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-2 text-sm">{t("input.set")}</span>
-            <Button type="button" variant="outline" onClick={() => set("")}>
+            <Button id={`replace-${id}`} type="button" variant="outline" onClick={() => switchTo(id, () => set(""))}>
               {t("input.replace")}
             </Button>
           </div>
@@ -32,7 +39,7 @@ function Control({ input, values, set }: Omit<FieldProps, "isMissing">) {
         <div className="flex gap-2">
           <Input id={id} type="password" autoComplete="new-password" aria-describedby={about} value={value} onChange={(e) => set(e.target.value)} />
           {isSet && (
-            <Button type="button" variant="outline" onClick={() => set(undefined)}>
+            <Button type="button" variant="outline" onClick={() => switchTo(`replace-${id}`, () => set(undefined))}>
               {t("input.keep")}
             </Button>
           )}
@@ -142,7 +149,7 @@ export function InputsSection({ id, app, inputs, send, load }: { id: string; app
   const save = async () => {
     const empty = missingIn(inputs, values).map((input) => input.id)
     setMissing(empty)
-    if (empty.length > 0) return
+    if (empty[0]) return document.getElementById(empty[0])?.focus()
     if (await send(`apps/${id}/inputs`, toSend(values), t("cant.inputs", names))) setValues({})
     await load()
   }

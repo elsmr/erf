@@ -120,6 +120,8 @@ export const en = {
   "reach.needed": "Needs this",
   "reach.rest": "{box} blocks everything else.",
   "reach.standard": "Changed. It came with: {what}",
+  "reach.reason": "Why: “{reason}”",
+  "reach.reasonApp": "Why {app}: “{reason}”",
 
   "input.title": "What {app} asks for",
   "input.optional": "(not required)",
@@ -292,6 +294,9 @@ export const en = {
   "tech.version": "Version",
   "tech.data": "Data",
   "tech.user": "User",
+  "tech.device": "Device",
+  "tech.network": "Network",
+  "tech.network.text": "{box}’s own, directly",
   "tech.leftOut": "Left out",
   "tech.changed": "Different from its file",
   "tech.failed": "Couldn’t load the rest. Close and open this to try again.",

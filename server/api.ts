@@ -91,6 +91,7 @@ import {
   parseRequest,
   type Permission,
   RANGES,
+  type Reasons,
   recall,
   remember,
   SOME_PLACES,
@@ -116,6 +117,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   network: AppNetwork;
   /** The same as its app.toml has it. */
   standard: AppNetwork;
+  /** Missing on a box that has not switched to this version yet. */
+  reasons?: Reasons;
 };
 /** `dataDir`: missing in checks on a Mac. */
 type Box = { version: number; hostName: string; names: string[]; dataDir?: string; apps: Record<string, App> };
@@ -515,6 +518,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
     ...notesOf(app),
     folders: foldersOf(app),
     links: app.links,
+    reasons: app.reasons,
     network: {
       now: named(changes.reduce((now, patch) => networkAfter(now, standard, patch), app.network)),
       standard,
