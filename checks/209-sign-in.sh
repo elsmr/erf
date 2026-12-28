@@ -52,7 +52,7 @@ forgejo_opens() {
   if [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/admin)" = 200 ]; then echo admin; else echo user; fi
 }
 audiobookshelf_opens() {
-  local back; back=$(web $1 -o /dev/null -w "%{redirect_url}" "$(goes_by $1 "/auth/openid?callback=/login")")
+  local back; back=$(web $1 -o /dev/null -w "%{redirect_url}" "$(goes_by $1 "/auth/openid?callback=/audiobookshelf/login")")
   web $1 -X POST -H "Authorization: Bearer $(sed -n "s/.*accessToken=\([^&]*\).*/\1/p" <<<"$back")" http://$box:$port/api/authorize | jq -r ".user.type | if . == \"root\" then \"admin\" else . // empty end"
 }
 is_in() { [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/api/users/me)" = 200 ]; }

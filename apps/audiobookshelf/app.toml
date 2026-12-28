@@ -56,6 +56,8 @@ const ask = async (url, { token, ...options } = {}) => {
     authOpenIDJwksURL: box.jwks_uri,
     authOpenIDClientID: SIGN_IN_ID,
     authOpenIDClientSecret: SIGN_IN_SECRET,
+    // Or people would come back to /undefined/auth/openid/callback.
+    authOpenIDSubfolderForRedirectURLs: "",
     authOpenIDButtonText: "Sign in with the box",
     authOpenIDAutoLaunch: true,
     authOpenIDAutoRegister: true,
