@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "3.6.3-1"
+version = "3.6.3-2"
 name = "Paperless-ngx"
 description = "Letters and other papers, scanned and easy to find"
 # Its user on the box; never changes.
@@ -21,6 +21,9 @@ compose = "https://github.com/paperless-ngx/paperless-ngx/blob/main/docker/compo
 [needs]
 memory = "2G"
 disk = "5G"
+
+[signIn]
+callbacks = ["/accounts/oidc/box/login/callback/"]
 
 [secrets]
 SECRET_KEY = "${hex:32}"

@@ -15,6 +15,17 @@ services:
     environment:
       ROMM_BASE_URL: ${APP_URL}
       ROMM_AUTH_SECRET_KEY: ${AUTH_SECRET_KEY}
+      OIDC_ENABLED: ${SIGN_IN_ID:+true}
+      OIDC_CLIENT_ID: ${SIGN_IN_ID}
+      OIDC_CLIENT_SECRET: ${SIGN_IN_SECRET}
+      OIDC_SERVER_APPLICATION_URL: ${SIGN_IN_URL}
+      OIDC_REDIRECT_URI: ${APP_URL}/api/oauth/openid
+      OIDC_CLAIM_ROLES: ${SIGN_IN_ID:+groups}
+      OIDC_ROLE_ADMIN: ${SIGN_IN_ID:+admin}
+      OIDC_ROLE_VIEWER: ${SIGN_IN_ID:+member}
+      OIDC_AUTOLOGIN: ${SIGN_IN_ID:+true}
+      # The pages for its first account, which the box's first Admin gets without them.
+      DISABLE_SETUP_WIZARD: ${SIGN_IN_ID:+true}
       DB_HOST: db
       DB_NAME: romm
       DB_USER: romm

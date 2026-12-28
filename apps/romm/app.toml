@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "5.5.2-1"
+version = "5.5.2-2"
 name = "RomM"
 description = "Your old console games, to look through and play in the browser"
 # Its user on the box; never changes.
@@ -21,6 +21,9 @@ compose = "https://github.com/rommapp/romm/blob/master/examples/docker-compose.e
 [needs]
 memory = "2G"
 disk = "3G"
+
+[signIn]
+callbacks = ["/api/oauth/openid"]
 
 [secrets]
 AUTH_SECRET_KEY = "${hex:32}"
