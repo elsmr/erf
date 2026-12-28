@@ -325,10 +325,10 @@ let
                   description = "Its password: the name of one under `secrets`, made with \${password:N}.";
                 };
                 name = mkOption {
-                  type = types.strMatching "[$][{]ACCOUNT_NAME[}](@[a-z0-9.-]+)?";
+                  type = types.strMatching "([$][{]ACCOUNT_NAME[}](@[a-z0-9.-]+)?)?";
                   default = "\${ACCOUNT_NAME}";
                   example = "\${ACCOUNT_NAME}@people.invalid";
-                  description = "What people sign in with. The start is who installs the app; behind it can only be what makes it an email address, for an app that wants one.";
+                  description = "What people sign in with. The start is who installs the app; behind it can only be what makes it an email address, for an app that wants one. Empty for an app that only asks for the password.";
                 };
                 key = mkOption {
                   type = types.nullOr line;

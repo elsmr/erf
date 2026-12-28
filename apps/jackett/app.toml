@@ -19,6 +19,28 @@ releases = "https://github.com/linuxserver/docker-jackett/releases"
 memory = "500M"
 disk = "1G"
 
+[secrets]
+PASSWORD = "${password:20}"
+API_KEY = "${password:32}"
+
+[account]
+name = ""
+password = "PASSWORD"
+key = "API_KEY"
+part = "jackett"
+# Without a password its sign-in page lets anyone through.
+command = ["bash", "-c", '''
+url=http://localhost:9117 cookies=$(mktemp)
+trap 'rm -f $cookies' EXIT
+ask() { curl -sS -b $cookies -c $cookies -o /dev/null -w '%{http_code}' "$@"; }
+[ "$(ask "$url/UI/Login?cookiesChecked=1")" = 200 ] ||
+  echo "\"$PASSWORD\"" | ask -H 'Content-Type: application/json' -d @- $url/api/v2.0/server/adminpassword > /dev/null
+rm $cookies
+echo -n "password=$PASSWORD" | ask -d @- $url/UI/Dashboard > /dev/null
+code=$(ask $url/api/v2.0/server/config)
+[ "$code" = 200 ] || { echo "signing in: $code"; exit 1; }
+''']
+
 [egress.internet]
 mode = "open"
 reason = "The torrent sites that you pick."

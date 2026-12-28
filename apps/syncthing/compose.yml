@@ -14,7 +14,8 @@ services:
       - sh
       - -c
       - |
-        printf '%s\n' "$$PASSWORD" | syncthing generate --no-port-probing --gui-user=syncthing --gui-password=- || exit
+        grep -qs '<user>' /config/config.xml ||
+          printf '%s\n' "$$PASSWORD" | syncthing generate --no-port-probing --gui-user="$${ACCOUNT_NAME:-syncthing}" --gui-password=- || exit
         unset PASSWORD
         exec /bin/entrypoint.sh /bin/syncthing
     environment:
@@ -23,6 +24,7 @@ services:
       PGID: 0
       STHOMEDIR: /config
       PASSWORD: ${PASSWORD}
+      ACCOUNT_NAME: ${ACCOUNT_NAME}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://127.0.0.1:8384/rest/noauth/health"]
       interval: 30s

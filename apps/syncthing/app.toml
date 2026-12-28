@@ -28,11 +28,11 @@ source = "https://github.com/syncthing/syncthing"
 releases = "https://github.com/syncthing/syncthing/releases"
 compose = "https://github.com/syncthing/syncthing/blob/main/README-Docker.md"
 
-[inputs.PASSWORD]
-kind = "secret"
-name = "Password for Syncthing"
-description = "You make it up here. Sign in to Syncthing with the name syncthing and this password. To change it, do that here, not in Syncthing."
-required = true
+[secrets]
+PASSWORD = "${password:20}"
+
+[account]
+password = "PASSWORD"
 
 [folders.files]
 kind = "data"

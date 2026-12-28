@@ -62,7 +62,7 @@ jobs:
         shell: bash
         run: |
           # From the folders, so that a new app can't be forgotten. These two are in the other checks.
-          mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vxE 'jackett|norish' | sed 's/^/182-catalog /')
+          mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vx norish | sed 's/^/182-catalog /')
           case $CHECK in
             stories) checks=(198-first-day 198-update 198-backup 198-apart) ;;
             # Side by side, each at most half an hour; the parts of one check that share nothing are jobs of their own.

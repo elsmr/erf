@@ -373,7 +373,7 @@ export const recall = (memory: NoticeMemory, notices: Notice[]): Notice[] =>
  * `GET /api/apps/<id>`, with `apps.install`: what only the app's own page shows, for people who want to know how it is put
  * together. server/api.ts does not send `version` and `update` yet.
  */
-/** The first account in an app, as the box made it. `key`: for other apps. */
+/** The first account in an app, as the box made it. `name`: empty for an app that only asks for the password. `key`: for other apps. */
 export type AppAccount = { name: string; password: string; key?: string };
 export type AppDetail = {
   version?: string;

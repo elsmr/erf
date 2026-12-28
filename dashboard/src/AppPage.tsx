@@ -162,7 +162,7 @@ function Account({ id, name }: { id: string; name: string }) {
   return (
     <Section title={t("app.account")}>
       <div className="max-w-md space-y-4">
-        {field(t("app.account.name"), name)}
+        {name && field(t("app.account.name"), name)}
         {shown ? (
           field(t("app.account.password"), shown.password)
         ) : (

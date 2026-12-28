@@ -15,7 +15,7 @@ services:
     shm_size: 1gb
     environment:
       # Without a way to sign in it keeps the page off.
-      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: hermes
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${ACCOUNT_NAME:-hermes}
       HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${PASSWORD}
       # Or everyone is signed out at each restart.
       HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${SESSION_SECRET}

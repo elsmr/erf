@@ -3,7 +3,7 @@
 # is still there after a restart of the box, after restoring a backup, and after restoring it to a box without its data.
 # A new app needs two functions here: <app>_fill and <app>_has. One with [inputs] three more: <app>_chooses and
 # <app>_replaces print what is entered when installing and after it, as JSON, and <app>_replaced looks whether it has that.
-# One with [account]: <app>_changes gives it another password, as someone does in the app, and <app>_has signs in.
+# One with [account]: <app>_changes, if people can, gives it another password as someone does in the app, and <app>_has signs in.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 app=${1:?usage: 182-catalog.sh <app>}
@@ -40,11 +40,9 @@ has_account() { [ "$(jq -r .apps.$app.hasAccount /etc/erf/apps.json)" = true ]; 
 password() { cat /var/lib/check-182-password; }
 has_inputs() { declare -F ${app}_chooses > /dev/null; }
 
-hermes_chooses() { echo "{\"PASSWORD\":\"first horse\"}"; }
-# With the last one, unless it says which.
-hermes_sign_in() { post /auth/password-login "{\"provider\":\"basic\",\"username\":\"hermes\",\"password\":\"${1:-$(cat /root/check-182-password)}\"}" -c /root/check-182-cookies > /dev/null; }
+hermes_sign_in() { post /auth/password-login "{\"provider\":\"basic\",\"username\":\"admin\",\"password\":\"$(password)\"}" -c /root/check-182-cookies > /dev/null; }
 hermes_fill() {
-  rm -rf /root/check-182-*; echo "first horse" > /root/check-182-password
+  rm -rf /root/check-182-*
   hermes_sign_in; local as="-b /root/check-182-cookies"
   post /api/profiles/default/soul "{\"content\":\"You are Emma.\"}" -X PUT $as > /dev/null
   post /api/env "{\"key\":\"OPENROUTER_API_KEY\",\"value\":\"check-182-no-key\"}" -X PUT $as > /dev/null
@@ -59,15 +57,6 @@ hermes_has() {
   json /api/profiles/default/soul $as | jq -e ".content == \"You are Emma.\"" > /dev/null || return 1
   json /api/env $as | jq -e ".OPENROUTER_API_KEY.is_set" > /dev/null
 }
-hermes_replaces() {
-  hermes_sign_in; cp /root/check-182-cookies /root/check-182-before; echo "second horse" > /root/check-182-password
-  [ "$(hermes_code -b /root/check-182-before)" = 200 ] && echo "{\"PASSWORD\":\"second horse\"}"
-}
-hermes_replaced() {
-  [ "$(hermes_code -b /root/check-182-before)" = 401 ] || { echo "who was signed in still is"; return 1; }
-  ! hermes_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }
-}
-
 audiobookshelf_sign_in() { token=$(post /login "{\"username\":\"admin\",\"password\":\"$(password)\"}" | jq -r .user.accessToken); }
 audiobookshelf_fill() {
   audiobookshelf_sign_in
@@ -305,17 +294,23 @@ seerr_key() { d $app exec $app-$app-1 cat /app/config/settings.json | jq -er .ma
 seerr_fill() { seerr_key > /root/check-182-file; }
 seerr_has() { json /api/v1/settings/public | jq -e "has(\"initialized\")" > /dev/null && seerr_key | cmp - /root/check-182-file; }
 
-syncthing_chooses() { echo "{\"PASSWORD\":\"first horse\"}"; }
 syncthing_asks() { json "$@" -H "Content-Type: application/json" -H "X-API-Key: $(d $app exec $app-$app-1 cat /config/config.xml | grep -oP "<apikey>\K[^<]+")"; }
-syncthing_sign_in() { post /rest/noauth/auth/password "{\"username\":\"syncthing\",\"password\":\"$1\"}"; }
+syncthing_sign_in() { post /rest/noauth/auth/password "{\"username\":\"admin\",\"password\":\"$(password)\"}"; }
 syncthing_fill() {
   ! json /rest/config > /dev/null 2>&1 || { echo "open to anyone"; return 1; }
-  echo "first horse" > /root/check-182-password
   syncthing_asks /rest/config/folders/garden -X PUT -d "{\"id\":\"garden\",\"label\":\"Garden\",\"path\":\"/var/syncthing/Garden\"}"
 }
-syncthing_has() { syncthing_sign_in "$(cat /root/check-182-password)" && syncthing_asks /rest/config/folders/garden | jq -e ".label == \"Garden\"" > /dev/null; }
-syncthing_replaces() { echo "second horse" > /root/check-182-password; echo "{\"PASSWORD\":\"second horse\"}"; }
-syncthing_replaced() { ! syncthing_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }; }
+syncthing_has() { syncthing_sign_in && syncthing_asks /rest/config/folders/garden | jq -e ".label == \"Garden\"" > /dev/null; }
+syncthing_changes() { syncthing_asks /rest/config/gui -X PATCH -d "{\"password\":\"$1\"}"; }
+
+jackett_sign_in() {
+  scheme=None; rm -f /root/check-182-cookies; page "/UI/Login?cookiesChecked=1" > /dev/null
+  [ "$(curl -s -o /dev/null -w "%{http_code}" -b /root/check-182-cookies localhost:$port/api/v2.0/server/config)" != 200 ] || { echo "open to anyone"; return 1; }
+  page /UI/Dashboard -d "password=$(password)" > /dev/null; page /api/v2.0/server/config | jq -e --arg key "$(account key)" ".api_key == \$key" > /dev/null
+}
+jackett_changes() { jackett_sign_in; page /api/v2.0/server/adminpassword -H "Content-Type: application/json" -d "\"$1\"" > /dev/null; }
+jackett_fill() { jackett_sign_in; }
+jackett_has() { jackett_sign_in; }
 
 n8n_sign_in() { rm -f /root/check-182-cookies; page /rest/login -H "Content-Type: application/json" -d "{\"emailOrLdapLoginId\":\"admin@people.invalid\",\"password\":\"$(password)\"}" > /dev/null; }
 n8n_fill() {
@@ -400,13 +395,14 @@ box <<'EOF'
 if has_inputs; then asks install "{\"enabled\":true,\"inputs\":$(${app}_chooses)}"; else set_enabled true; fi
 systemctl is-active -q erf-app-$app || fail "$app does not run"
 if has_account; then
-  [[ $(account name) =~ ^admin(@|$) ]] || fail "another name than who installed it"
+  [[ $(account name) =~ ^(admin(@.*)?|)$ ]] || fail "another name than who installed it"
   account password > /var/lib/check-182-password
 fi
 ${app}_fill || fail "cannot fill $app"
 until_ 120 ${app}_has || fail "$app does not have what was put in it"
 d $app ps --format "{{.Names}} {{.Status}}"
-if has_account; then
+# In Hermes nobody can change it.
+if has_account && declare -F ${app}_changes > /dev/null; then
   ${app}_changes "Second-horse-2" || fail "cannot change the password"
   echo "Second-horse-2" > /var/lib/check-182-password
   systemctl restart erf-app-$app || fail "$app does not start again"

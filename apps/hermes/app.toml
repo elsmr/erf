@@ -22,14 +22,12 @@ compose = "https://github.com/NousResearch/hermes-agent/blob/main/docker-compose
 memory = "2G"
 disk = "7G"
 
-[inputs.PASSWORD]
-kind = "secret"
-name = "Password for Hermes"
-description = "You make it up here, and sign in to Hermes with the name hermes and this password. Take at least 12 characters: who has it can read your chats and let Hermes do things for you. With another password, everyone has to sign in again."
-required = true
-
 [secrets]
 SESSION_SECRET = "${hex:32}"
+PASSWORD = "${password:20}"
+
+[account]
+password = "PASSWORD"
 
 # The most it gets; the maker advises this for when it uses its browser.
 [limits]
