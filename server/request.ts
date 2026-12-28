@@ -550,17 +550,18 @@ export type Traffic = Destination & { isAllowed: boolean; times: number; last: n
 /** Without a `name`: looking around for devices at home; more places in one day than are counted. `box`: this box itself. */
 export const SOME_PLACES = { discovery: "*discovery", others: "*others", box: "*box" } as const;
 /**
- * `GET /api/apps/<id>/connections`, with `apps.logs`: one by one, the newest first, paged with `?before=` a key. The box
- * keeps them for less time than it counts when there are very many. `lookup`: it asked for the address of a name, and may not have used it.
+ * `GET /api/apps/<id>/traffic`, and `GET /api/traffic` for all apps, with `apps.logs`: a line for each place and day, the last
+ * used first. `?refused`, `?search=`, and `?before=` the `older` of the page before, which is null when there is no more; a page
+ * can be short, or empty, all the same. `day`: since 1970. `port`: the last one it was refused on.
  */
-export type Connection = Destination & {
-  key: string;
-  time: number;
-  kind: "lookup" | "connection";
-  address: string | null;
-  port: number | null;
-  isAllowed: boolean;
-};
+export type TrafficLine = Traffic & { app: string; day: number; port: number | null };
+/** `egress`: as chosen now, of the apps that whoever asks may change. */
+export type TrafficPage = { lines: TrafficLine[]; older: number | null; egress: Record<string, Egress> };
+/**
+ * `GET /api/apps/<id>/connections`, with `apps.logs`: each time of one TrafficLine, by its `to`, `id`, `isAllowed` and `day`,
+ * the newest first, paged with `?before=` a time. The box keeps them for less time than it counts when there are very many.
+ */
+export type Connection = { time: number; port: number | null };
 export type ConnectionPage = { connections: Connection[]; hasOlder: boolean };
 
 /** `lan`: on the home network. `private`: also for the owner's own devices anywhere, through a VPN. `public`: for all. */
@@ -626,6 +627,8 @@ export type AppNetworkInfo = {
   hints: NetworkHint[];
   /** Empty without `apps.logs`. */
   blocked: Blocked[];
+  /** Websites it looked up and was allowed to, the last one first; missing where `blocked` is empty for the same reason. */
+  used?: string[];
   /** What this box can do; `private` takes a VPN, `public` a tunnel. */
   exposures: Exposure[];
   /** Where it answers from outside, null when it does not. */
@@ -645,6 +648,28 @@ export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, e
 }
 /** A name for `egress.internet.names`, in small letters. */
 export const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+const covers = (name: string, id: string) => id === name || id.endsWith(`.${name}`);
+type Place = Pick<Destination, "to" | "id">;
+/** Null for what can't be chosen by itself. */
+export function isOpenTo({ internet, lan, apps }: Egress, { to, id }: Place): boolean | null {
+  if (to === "app") return apps.includes(id);
+  if (to === "lan") return !ADDRESS.test(id) || lan.mode === "all" ? null : lan.mode === "listed" && lan.devices.some((one) => one.id === id);
+  if (!DOMAIN.test(id)) return null;
+  return internet.mode === "open" || (internet.mode === "listed" && internet.names.some((name) => covers(name, id)));
+}
+/** Those of a list that go when `id` has to be closed: example.com for www.example.com. */
+export const namesOver = (names: string[], id: string) => names.filter((name) => covers(name, id));
+/** What is remembered from before someone closed a part stays closed. Not for closing one website while all are open: that takes a list. */
+export function withPlace({ internet, lan, apps }: Egress, { to, id }: Place, isOpen: boolean): Partial<Egress> {
+  if (to === "app") return { apps: isOpen ? [...apps, id] : apps.filter((one) => one !== id) };
+  if (to === "lan") {
+    const devices = lan.mode === "listed" ? lan.devices : [];
+    return { lan: { mode: "listed", devices: isOpen ? [...devices, { id, name: id }] : devices.filter((one) => one.id !== id) } };
+  }
+  const names = internet.mode === "listed" ? internet.names : [];
+  return { internet: { mode: "listed", names: isOpen ? [...names, id] : names.filter((name) => !covers(name, id)) } };
+}
 
 /** Without zeros in front: some programs read those as octal, so as another address. */
 export const ADDRESS = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(?=\d)|$)){4}$/;
@@ -1023,7 +1048,7 @@ export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
 export const isAboutNetwork = ({ ingress, egress }: NetworkChange) => ingress !== undefined || egress !== undefined;
 
 // They end up in firewall rules and in the settings of a DNS server, both of which root reads.
-const MOST = 100;
+export const MOST = 100;
 const APP_ID = /^[a-z0-9]{1,64}$/;
 const DEVICE_NAME = /^\P{C}{0,64}$/u;
 const hasOnly = (value: unknown, keys: string[]): value is Record<string, unknown> =>

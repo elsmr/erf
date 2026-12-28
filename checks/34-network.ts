@@ -1,10 +1,11 @@
 // What apps talk to: reading the lines of a real box, and counting them. Run with bun.
+import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openCounts, reader, startNetworkLog } from "../server/network-log.ts";
-import { SOME_PLACES } from "../server/request.ts";
+import { isOpenTo, SOME_PLACES, withPlace } from "../server/request.ts";
 
 const start = 1_798_100_000;
 const count = { lines: 0 };
@@ -39,29 +40,37 @@ const seen = [
   line("erf-refused", "registering plugin `BASE'"),
 ].flatMap(read);
 assert.deepEqual(
-  seen.map(({ app, kind, to, id, port, isAllowed }) => [app, kind, to, id, port, isAllowed]),
+  seen.map(({ app, to, id, port, isAllowed }) => [app, to, id, port, isAllowed]),
   [
-    ["b", "lookup", "internet", "tracker.example", null, false],
+    ["b", "internet", "tracker.example", null, false],
     // Both kinds of address at once: one look-up.
-    ["a", "lookup", "internet", "example.org", null, true],
-    ["a", "lookup", "lan", "printer.lan", null, false],
-    ["a", "lookup", "internet", "nowhere.example", null, true],
-    ["a", "lookup", "internet", "secret one.example", null, true],
-    ["a", "lookup", "lan", "192.168.1.7", null, false],
-    ["a", "connection", "lan", "192.168.1.1", 80, false],
-    ["a", "connection", "internet", "203.0.113.7", null, false],
-    ["a", "connection", "app", "jackett", 9117, false],
-    ["a", "connection", "lan", SOME_PLACES.box, 22, false],
-    ["a", "connection", "lan", SOME_PLACES.discovery, 1900, false],
+    ["a", "internet", "example.org", null, true],
+    ["a", "lan", "printer.lan", null, false],
+    ["a", "internet", "nowhere.example", null, true],
+    ["a", "internet", "secret one.example", null, true],
+    ["a", "lan", "192.168.1.7", null, false],
+    ["a", "lan", "192.168.1.1", 80, false],
+    ["a", "internet", "203.0.113.7", null, false],
+    ["a", "app", "jackett", 9117, false],
+    ["a", "lan", SOME_PLACES.box, 22, false],
+    ["a", "lan", SOME_PLACES.discovery, 1900, false],
   ],
 );
-assert.equal(seen[1]!.key, "i=2", "found again by its question");
+
+const egress = { internet: { mode: "listed" as const, names: ["example.org", "x.example"] }, lan: { mode: "none" as const, devices: [{ id: "192.168.1.9", name: "TV" }] }, apps: [] };
+const site = (id: string) => ({ to: "internet" as const, id });
+assert.deepEqual(["www.example.org", "notexample.org", "203.0.113.7", "a b.example", SOME_PLACES.others].map((id) => isOpenTo(egress, site(id))), [true, false, null, null, null]);
+assert.deepEqual(withPlace(egress, site("y.example"), true), { internet: { mode: "listed", names: ["example.org", "x.example", "y.example"] } });
+assert.deepEqual(withPlace(egress, site("www.example.org"), false), { internet: { mode: "listed", names: ["x.example"] } }, "with the one that covers it");
+const closed = { ...egress, internet: { ...egress.internet, mode: "none" as const } };
+assert.deepEqual(withPlace(closed, site("y.example"), true), { internet: { mode: "listed", names: ["y.example"] } }, "what was closed stays closed");
+assert.deepEqual(withPlace(egress, { to: "lan", id: "192.168.1.1" }, true), { lan: { mode: "listed", devices: [{ id: "192.168.1.1", name: "192.168.1.1" }] } }, "at home too");
 
 const dir = mkdtempSync(join(tmpdir(), "erf-34-"));
 try {
   const file = join(dir, "network.sqlite");
   const now = Date.now() / 1000;
-  const visit = (id: string, time = now, isAllowed = true) => ({ key: "", time, app: "a", kind: "lookup" as const, to: "internet" as const, id, address: null, port: null, isAllowed });
+  const visit = (id: string, time = now, isAllowed = true) => ({ time, app: "a", to: "internet" as const, id, port: null, isAllowed });
   const first = openCounts(file);
   for (const one of [visit("old.example", now - 31 * 86_400), visit("x.example", now - 5 * 86_400), visit("x.example", now - 60), visit("x.example", now, false), visit("y.example", now - 90)]) first.add(one);
   first.position.cursor = "i=9";
@@ -75,9 +84,46 @@ try {
   assert.deepEqual(second.of("b"), []);
   for (let i = 0; i < 3000; i++) second.add(visit(`${i}.example`));
   second.save();
-  const all = new (await import("bun:sqlite")).Database(file).query<{ n: number }, []>("SELECT count(*) AS n FROM place").get()!.n;
-  assert(all <= 1003, `${all} places for one app and day`);
+  const places = new Database(file).query<{ n: number }, []>("SELECT count(*) AS n FROM place").get()!.n;
+  assert(places <= 1003, `${places} places for one app and day`);
   assert.equal(second.of("a").find(({ id }) => id === SOME_PLACES.others)?.times, 3000 - 997);
+
+  // Without the port, as it was first.
+  const older = join(dir, "older.sqlite");
+  const old = new Database(older);
+  old.run('CREATE TABLE place (day INTEGER NOT NULL, app TEXT NOT NULL, "to" TEXT NOT NULL, id TEXT NOT NULL, isAllowed INTEGER NOT NULL, times INTEGER NOT NULL, last REAL NOT NULL, PRIMARY KEY (day, app, "to", id, isAllowed)) WITHOUT ROWID');
+  old.close();
+  const log = openCounts(older);
+  const noon = (Math.floor(now / 86_400) - 3) * 86_400 + 43_200;
+  for (let i = 0; i < 120; i++) log.add(visit(`${i}.example`, noon - i * 3600, i % 3 > 0));
+  for (const port of [80, 81]) log.add({ ...visit("203.0.113.7", noon + port, false), app: "b", port });
+  log.save();
+  type Asked = Parameters<typeof log.page>[0];
+  const all = { app: null, isRefused: false, search: "", before: Number.MAX_SAFE_INTEGER };
+  const pages = (asked: Asked): ReturnType<typeof log.page>["lines"][] => {
+    const { lines, older } = log.page(asked);
+    return [lines, ...(older === null ? [] : pages({ ...asked, before: older }))];
+  };
+  assert.deepEqual(pages(all).map((lines) => lines.length), [50, 50, 21]);
+  assert.deepEqual(pages(all).flat().slice(1).map(({ id }) => id), Array.from({ length: 120 }, (_, i) => `${i}.example`), "each once, the newest first");
+  const [newest] = log.page(all).lines;
+  assert.deepEqual([newest!.app, newest!.times, newest!.port, newest!.isAllowed], ["b", 2, 81, false]);
+  assert.equal(pages({ ...all, app: "a" }).flat().length, 120);
+  assert.equal(pages({ ...all, app: "a", isRefused: true }).flat().length, 40);
+  assert.deepEqual(pages({ ...all, app: "a", search: "11" }).flat().map(({ id }) => id), ["11.example", ...Array.from({ length: 10 }, (_, i) => `11${i}.example`)]);
+  assert.deepEqual(pages({ ...all, search: "%" }).flat(), [], "a text, no pattern");
+
+  // As full as apps can make it: 20 of them, 30 days, 1000 names a day.
+  const full = new Database(older);
+  full.run(`INSERT INTO place WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+    SELECT d.i + ?, 'app' || a.i, 'internet', 'name' || n.i || '.example', 1, 1, (d.i + ?) * 86400.0 + n.i * 20 + a.i, NULL FROM n, n AS a, n AS d WHERE a.i < 20 AND d.i < 30`, [Math.floor(noon / 86_400) - 27, Math.floor(noon / 86_400) - 27]);
+  full.close();
+  for (const asked of [all, { ...all, app: "app3" }, { ...all, search: "nowhere" }, { ...all, app: "app3", search: "nowhere" }]) {
+    const started = performance.now();
+    log.page(asked);
+    const took = performance.now() - started;
+    assert(took < 300, `${took} ms for one page`);
+  }
 
   writeFileSync(file, "no database at all".repeat(1000));
   const names = { appAt: () => undefined, nameOf: ({ id }: { id: string }) => id };

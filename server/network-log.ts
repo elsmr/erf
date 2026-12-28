@@ -5,10 +5,11 @@
 import { Database } from "bun:sqlite";
 import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { checkCursor, readJournal } from "./journal.ts";
-import { type Connection, type ConnectionPage, type Destination, SOME_PLACES, type Traffic } from "./request.ts";
+import { plain, readJournal } from "./journal.ts";
+import { type Connection, type ConnectionPage, type Destination, SOME_PLACES, type Traffic, type TrafficLine } from "./request.ts";
 
 const DAY = 86_400;
 const KEPT_DAYS = 30;
@@ -18,11 +19,13 @@ const SHOWN = 500;
 const PAGE = 50;
 // Of a look-up: the question, and at least one answer.
 const LINES = PAGE * 8;
+/** In ms, for one page: a search can find nothing in 30 days of names that apps made up. */
+const MAX_LOOKING = 100;
 const SAVE_EVERY = 15 * 60_000;
 const RETRY = 60_000;
 
 type Place = Pick<Destination, "to" | "id">;
-type Seen = Omit<Connection, "name"> & { app: string };
+type Seen = Connection & Place & { app: string; isAllowed: boolean };
 /** The other app on this box that answers on a port. */
 type AppAt = (port: number) => string | undefined;
 
@@ -57,18 +60,18 @@ function placeOfName(name: string): Place {
 
 /** Takes lines in their order. A look-up is known once there is an answer: that says whether the name was allowed. */
 export function reader(appAt: AppAt) {
-  const asked = new Map<string, { key: string; time: number; name: string }>();
+  const asked = new Map<string, { time: number; name: string }>();
   const recent = new Map<string, number>();
   return (json: string): Seen[] => {
-    const { MESSAGE: text, _SYSTEMD_UNIT: unit = "", __CURSOR: key, __REALTIME_TIMESTAMP } = JSON.parse(json) as Record<string, string>;
-    if (typeof text !== "string" || key === undefined) return [];
+    const { MESSAGE: text, _SYSTEMD_UNIT: unit = "", __REALTIME_TIMESTAMP } = JSON.parse(json) as Record<string, string>;
+    if (typeof text !== "string") return [];
     const time = Number(__REALTIME_TIMESTAMP) / 1e6;
     if (unit === "erf-refused.service") {
       const [, app, interfaceName = "", address] = text.match(REFUSED) ?? [];
       if (app === undefined || address === undefined) return [];
       const found = text.match(/ DPT=(\d+)/);
       const port = found ? Number(found[1]) : null;
-      return [{ key, time, app, kind: "connection", ...placeOf(interfaceName, address, port, appAt), address, port, isAllowed: false }];
+      return [{ time, app, ...placeOf(interfaceName, address, port, appAt), port, isAllowed: false }];
     }
     const app = unit.match(/^erf-names-(.+)\.service$/)?.[1];
     if (app === undefined) return [];
@@ -76,7 +79,7 @@ export function reader(appAt: AppAt) {
     if (name !== undefined) {
       // Without an answer there would be no end to it.
       if (asked.size > 1000) asked.clear();
-      asked.set(`${app}/${number}`, { key, time, name: name.toLowerCase() });
+      asked.set(`${app}/${number}`, { time, name: name.toLowerCase() });
       return [];
     }
     const [, to, source, value] = text.match(ANSWER) ?? [];
@@ -90,10 +93,12 @@ export function reader(appAt: AppAt) {
     if (isRepeated) return [];
     if (recent.size > 1000) recent.clear();
     recent.set(same, question.time);
-    const place = placeOfName(question.name);
-    return [{ key: question.key, time: question.time, app, kind: "lookup", ...place, address: null, port: null, isAllowed }];
+    return [{ time: question.time, app, ...placeOfName(question.name), port: null, isAllowed }];
   };
 }
+
+/** `app`: null for all. `search`: in small letters. `before`: a time. */
+export type Asked = { app: string | null; isRefused: boolean; search: string; before: number };
 
 /** How often, per day, app and place. */
 export function openCounts(file: string) {
@@ -102,8 +107,10 @@ export function openCounts(file: string) {
   db.run(`CREATE TABLE IF NOT EXISTS place (
     day INTEGER NOT NULL, app TEXT NOT NULL, "to" TEXT NOT NULL, id TEXT NOT NULL, isAllowed INTEGER NOT NULL,
     times INTEGER NOT NULL, last REAL NOT NULL, PRIMARY KEY (day, app, "to", id, isAllowed)) WITHOUT ROWID`);
+  const hasPort = db.query("SELECT 1 FROM pragma_table_info('place') WHERE name = 'port'").get() !== null;
+  if (!hasPort) db.run("ALTER TABLE place ADD COLUMN port INTEGER");
   db.run("CREATE TABLE IF NOT EXISTS position (one INTEGER PRIMARY KEY CHECK (one = 1), cursor TEXT NOT NULL)");
-  type Row = { day: number; app: string; to: Destination["to"]; id: string; isAllowed: number; times: number; last: number };
+  type Row = { day: number; app: string; to: Destination["to"]; id: string; isAllowed: number; times: number; last: number; port: number | null };
   const waiting = new Map<string, Row>();
   const position: { cursor?: string } = { cursor: db.query<{ cursor: string }, []>("SELECT cursor FROM position").get()?.cursor };
   const keyOf = ({ to, id, isAllowed }: Pick<Row, "to" | "id" | "isAllowed">) => `${to}/${id}/${isAllowed}`;
@@ -119,7 +126,7 @@ export function openCounts(file: string) {
     return keys;
   };
 
-  const add = ({ app, to, id, isAllowed, time }: Seen) => {
+  const add = ({ app, to, id, isAllowed, time, port }: Seen) => {
     const day = Math.floor(time / DAY);
     const wanted = { to, id, isAllowed: Number(isAllowed) };
     const keys = placesOf(app, day);
@@ -127,18 +134,37 @@ export function openCounts(file: string) {
     keys.add(keyOf(place));
     const key = `${day}/${app}/${keyOf(place)}`;
     const before = waiting.get(key);
-    waiting.set(key, { day, app, ...place, times: (before?.times ?? 0) + 1, last: Math.max(before?.last ?? 0, time) });
+    waiting.set(key, { day, app, ...place, times: (before?.times ?? 0) + 1, last: Math.max(before?.last ?? 0, time), port: port ?? before?.port ?? null });
   };
 
   const save = db.transaction(() => {
-    const insert = db.query(`INSERT INTO place VALUES ($day, $app, $to, $id, $isAllowed, $times, $last)
-      ON CONFLICT DO UPDATE SET times = times + excluded.times, last = max(last, excluded.last)`);
+    const insert = db.query(`INSERT INTO place VALUES ($day, $app, $to, $id, $isAllowed, $times, $last, $port)
+      ON CONFLICT DO UPDATE SET times = times + excluded.times, last = max(last, excluded.last), port = coalesce(excluded.port, port)`);
     for (const row of waiting.values()) insert.run(row);
     db.query("DELETE FROM place WHERE day <= ?").run(Math.floor(Date.now() / 1000 / DAY) - KEPT_DAYS);
     if (position.cursor) db.query("INSERT INTO position VALUES (1, ?) ON CONFLICT DO UPDATE SET cursor = excluded.cursor").run(position.cursor);
   });
+  const dayUntil = db.query<{ day: number | null }, [number]>("SELECT max(day) AS day FROM place WHERE day <= ?");
+  /** Day by day, so that it never sorts more than one. */
+  const page = ({ app, isRefused, search, before }: Asked): { lines: Omit<TrafficLine, "name">[]; older: number | null } => {
+    const end = performance.now() + MAX_LOOKING;
+    const linesOn = db.query<Row, Record<string, string | number>>(
+      `SELECT * FROM place WHERE day = $day AND last < $before ${app === null ? "" : "AND app = $app"} ${isRefused ? "AND isAllowed = 0" : ""}
+       ${search ? `AND (instr(id, $search) ${app === null ? "OR instr(app, $search)" : ""})` : ""} ORDER BY last DESC LIMIT $limit`,
+    );
+    const from = (before: number, found: Row[]): { rows: Row[]; older: number | null } => {
+      const day = dayUntil.get(Math.ceil(before / DAY) - 1)?.day ?? null;
+      if (day === null) return { rows: found, older: null };
+      const rows = [...found, ...linesOn.all({ day, before, limit: PAGE + 1 - found.length, ...(app !== null && { app }), ...(search && { search }) })];
+      if (rows.length > PAGE) return { rows: rows.slice(0, PAGE), older: rows[PAGE - 1]!.last };
+      return performance.now() > end ? { rows, older: day * DAY } : from(day * DAY, rows);
+    };
+    const { rows, older } = from(before, []);
+    return { lines: rows.map((row) => ({ ...row, isAllowed: row.isAllowed === 1 })), older };
+  };
   return {
     add,
+    page,
     /** Of the last line that was looked at. */
     position,
     save: () => {
@@ -148,7 +174,7 @@ export function openCounts(file: string) {
     },
     of: (app: string) =>
       db
-        .query<Omit<Row, "day" | "app">, [string, number]>(
+        .query<Omit<Row, "day" | "app" | "port">, [string, number]>(
           `SELECT "to", id, isAllowed, sum(times) AS times, max(last) AS last FROM place WHERE app = ?
            GROUP BY "to", id, isAllowed ORDER BY max(last) DESC LIMIT ?`,
         )
@@ -174,7 +200,17 @@ function openAnyhow(file: string) {
 
 const JOURNAL = ["--namespace=erf-names", "--quiet", "--no-pager", "--output=json", "--output-fields=MESSAGE,_SYSTEMD_UNIT"];
 /** Leaves out what resolvers say about themselves. */
-const linesOf = (app: string) => `--grep=^dnsmasq\\[\\d+\\]: \\d+ \\S+ (query\\[|(${ANSWERS}) )|^${app} IN=`;
+const LOOKED_UP_OR_REFUSED = `--grep=^dnsmasq\\[\\d+\\]: \\d+ \\S+ (query\\[|(${ANSWERS}) )|^[a-z0-9-]+ IN=`;
+
+/** Only those about one place, or a few more. */
+function linesAbout(app: string, { to, id }: Place) {
+  const isSome = to === "app" || id.startsWith("*");
+  const asked = plain(isIP(id) === 4 ? `${id.split(".").toReversed().join(".")}.in-addr.arpa` : id);
+  return [
+    ...(isSome ? [] : [`^dnsmasq\\[\\d+\\]: \\d+ \\S+ (query\\[[^\\]]+\\]|${ANSWERS}) ${asked} `]),
+    ...(isSome || isIP(id) ? [`^${app} IN=${isSome ? "" : `.* DST=${plain(id)} `}`] : []),
+  ].join("|");
+}
 
 /** `nameOf`: of an app, or of the box itself. */
 export type Names = { appAt: AppAt; nameOf: (place: Place) => string };
@@ -192,7 +228,7 @@ export function startNetworkLog(dir: string, { appAt, nameOf }: Names) {
   const listen = () => {
     const { cursor } = counts.position;
     const from = cursor ? [`--after-cursor=${cursor}`] : ["--lines=all"];
-    const child = spawn("journalctl", [...JOURNAL, linesOf("[a-z0-9-]+"), ...from, "--follow"], { stdio: ["ignore", "pipe", "inherit"] });
+    const child = spawn("journalctl", [...JOURNAL, LOOKED_UP_OR_REFUSED, ...from, "--follow"], { stdio: ["ignore", "pipe", "inherit"] });
     const read = reader(appAt);
     createInterface({ input: child.stdout }).on("line", (line) => {
       try {
@@ -213,21 +249,35 @@ export function startNetworkLog(dir: string, { appAt, nameOf }: Names) {
     save();
     return counts.of(app).map((one) => ({ ...one, name: nameOf(one) }));
   };
-  const connections = async (app: string, before: string | null, signal?: AbortSignal): Promise<ConnectionPage> => {
-    if (before) checkCursor(before);
+  const page = (asked: Asked) => {
+    save();
+    const { lines, older } = counts.page(asked);
+    return { lines: lines.map((line) => ({ ...line, name: nameOf(line) })), older };
+  };
+  /** The times of one line of `page`. */
+  const connections = async (line: Pick<TrafficLine, "app" | "to" | "id" | "isAllowed" | "day">, before: number, signal?: AbortSignal): Promise<ConnectionPage> => {
+    const { app, to, id, isAllowed, day } = line;
+    const start = day * DAY;
     const units = [`_SYSTEMD_UNIT=erf-names-${app}.service`, "_SYSTEMD_UNIT=erf-refused.service"];
-    const read = async (from: string | null, tries: number): Promise<ConnectionPage> => {
-      const args = [...JOURNAL, linesOf(app), "--reverse", `--lines=${LINES}`, ...(from ? [`--cursor=${from}`] : []), ...units];
+    const read = async (until: number, tries: number): Promise<ConnectionPage> => {
+      const period = [`--since=@${start}`, `--until=@${until.toFixed(6)}`];
+      const args = [...JOURNAL, `--grep=${linesAbout(app, line)}`, "--case-sensitive=no", "--reverse", `--lines=${LINES}`, ...period, ...units];
       const { lines, isCut } = await readJournal(args, signal);
-      const seen = lines.toReversed().flatMap(reader(appAt)).filter(({ key }) => key !== before).toReversed();
+      const seen = lines
+        .toReversed()
+        .flatMap(reader(appAt))
+        .filter((one) => one.to === to && one.id === id && one.isAllowed === isAllowed && one.time >= start && one.time < before)
+        .toReversed();
       const isMore = lines.length >= LINES || isCut;
       const oldest = lines.at(-1);
       // One answer can be longer than a page: whoever it asked decides that.
-      if (seen.length === 0 && isMore && oldest && tries > 1) return read((JSON.parse(oldest) as { __CURSOR: string }).__CURSOR, tries - 1);
-      const page = seen.slice(0, PAGE).map(({ app: _, ...one }) => ({ ...one, name: nameOf(one) }));
-      return { connections: page, hasOlder: page.length > 0 && (seen.length > PAGE || isMore) };
+      if (seen.length === 0 && isMore && oldest && tries > 1) {
+        return read(Number((JSON.parse(oldest) as { __REALTIME_TIMESTAMP: string }).__REALTIME_TIMESTAMP) / 1e6 - 1e-6, tries - 1);
+      }
+      return { connections: seen.slice(0, PAGE).map(({ time, port }) => ({ time, port })), hasOlder: seen.length > PAGE || (seen.length > 0 && isMore) };
     };
-    return read(before, 10);
+    // The answer to its last question can come a little later.
+    return read(Math.min(before, start + DAY) + 1, 10);
   };
-  return { destinations, connections, save };
+  return { destinations, page, connections, save };
 }

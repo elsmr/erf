@@ -36,6 +36,9 @@ export function checkCursor(id: string) {
   if (!/^[\w=;]{1,300}$/.test(id)) throw new Refused(400, "That is not a line of the log");
 }
 
+/** As plain text: every sign that means something in a pattern gets a \. */
+export const plain = (text: string) => text.replace(/[^\p{L}\p{N}\s]/gu, "\\$&");
+
 /** `after` finds the oldest ones after it, the others the newest: their order is that of the answer. */
 export function argumentsFor(app: string, slice: string, query: URLSearchParams): string[] {
   const [before, after, part, search] = ["before", "after", "part", "search"].map((key) => query.get(key) || null);
@@ -45,8 +48,7 @@ export function argumentsFor(app: string, slice: string, query: URLSearchParams)
     ...from(slice),
     ...(after ? [`--after-cursor=${after}`, `--lines=+${PAGE}`] : ["--reverse", `--lines=${PAGE + 2}`]),
     ...(before && !after ? [`--cursor=${before}`] : []),
-    // As plain text: every sign that means something in a pattern gets a \.
-    ...(search ? [`--grep=${search.slice(0, 200).replace(/[^\p{L}\p{N}\s]/gu, "\\$&")}`, "--case-sensitive=no"] : []),
+    ...(search ? [`--grep=${plain(search.slice(0, 200))}`, "--case-sensitive=no"] : []),
     ...(part ? [`CONTAINER_NAME=${part}`, `CONTAINER_NAME=${app}-${part}-1`] : []),
   ];
 }

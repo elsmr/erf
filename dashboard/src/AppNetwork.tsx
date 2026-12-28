@@ -17,6 +17,8 @@ import {
   type BoxInfo,
   DOMAIN,
   type Exposure,
+  MOST,
+  namesOver,
   type NetworkChange,
   type NetworkHint,
   type Reasons,
@@ -206,11 +208,20 @@ function Add({ label, example, problem, parse, add }: AddProps) {
   )
 }
 
+/** What it may reach already, and the websites it used, but `without`. */
+const onlySites = ({ now, used = [] }: AppNetworkInfo, without = ""): Parts["internet"] => {
+  const names = [...new Set([...now.egress.internet.names, ...used])]
+  const over = namesOver(names, without)
+  return { mode: "listed", names: names.filter((name) => !over.includes(name)).slice(0, MOST) }
+}
+
 function Internet({ app, info, box, value, set }: EditProps<"internet">) {
   const { mode, names } = value
   const hints = hintsFor("internet", info.hints).flatMap((hint) => (hint.to === "internet" ? [hint] : []))
   const listed = hints.filter((hint) => hint.names.length > 0)
-  const own = names.filter((name) => !listed.some((hint) => hint.names.includes(name)))
+  const before = info.now.egress.internet
+  const used = (info.used ?? []).filter((name) => namesOver(before.names, name).length === 0 && !listed.some((hint) => hint.names.includes(name)))
+  const own = names.filter((name) => !used.includes(name) && !listed.some((hint) => hint.names.includes(name)))
   const blocked = info.blocked.filter(({ to, name }) => to === "internet" && !names.includes(name))
   const add = (more: string[]) => set({ mode: "listed", names: [...new Set([...names, ...more])] })
   const drop = (less: string[]) => set({ mode, names: names.filter((name) => !less.includes(name)) })
@@ -220,7 +231,10 @@ function Internet({ app, info, box, value, set }: EditProps<"internet">) {
       <Modes
         label={t("part.internet")}
         mode={mode}
-        set={(chosen) => set({ mode: chosen, names })}
+        set={(chosen) => {
+          const isFirst = chosen === "listed" && before.mode === "open" && isEqual(names, before.names)
+          set(isFirst ? onlySites(info) : { mode: chosen, names })
+        }}
         modes={[
           { mode: "none", title: t("internet.none"), text: t("internet.none.text") },
           { mode: "listed", title: t("internet.listed"), text: t("internet.listed.text") },
@@ -228,6 +242,17 @@ function Internet({ app, info, box, value, set }: EditProps<"internet">) {
         ]}
       />
       <Missing app={app} hints={hints.filter((hint) => !isGiven(hint, network, box))} />
+      {mode === "listed" && used.length > 0 && (
+        <Section title={t("network.used")}>
+          <Rows>
+            {used.map((name) => (
+              <Row key={name} title={name}>
+                <Switch aria-label={name} checked={names.includes(name)} onChange={(e) => (e.target.checked ? add([name]) : drop([name]))} />
+              </Row>
+            ))}
+          </Rows>
+        </Section>
+      )}
       {mode === "listed" && (
         <Section id="sites" title={t("internet.addresses")}>
           {listed.length + own.length > 0 && (
@@ -431,15 +456,17 @@ const isEqual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify
 type PageProps = Omit<SectionProps, "info"> & {
   part: Part
   info: AppNetworkInfo
+  /** Starts with only the websites it used, but this one. */
+  only?: string
   /** For an app that is not installed yet it is only kept for the installation. */
   save: (change: NetworkChange) => Promise<boolean>
 }
 
-export function NetworkPage({ id, app, info, reasons, change, box, boxName, part, save }: PageProps) {
+export function NetworkPage({ id, app, info, reasons, change, box, boxName, part, only, save }: PageProps) {
   const saved = withChange(info, change)
-  const [network, setNetwork] = useState(saved)
+  const [network, setNetwork] = useState(only === undefined ? saved : { ...saved, internet: onlySites(info, only) })
   const [isSending, setIsSending] = useState(false)
-  const back = app.enabled ? links.appTab(id, "settings") : links.app(id)
+  const back = only !== undefined ? links.appTab(id, "access") : app.enabled ? links.appTab(id, "settings") : links.app(id)
   // The catalog's own choice can be one that this person may not make.
   const mayReset = part !== "exposure" || info.standard.ingress.from !== "public" || may(box, "apps.public")
   const props = { app, info, reasons, box, boxName }

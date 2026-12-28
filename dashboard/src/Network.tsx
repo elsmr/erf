@@ -2,10 +2,12 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { post } from "@/lib/api"
+import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { rich, t } from "@/lib/text"
 import { strengthOf, useWifi } from "@/lib/wifi"
 import { type BoxInfo, HOST_NAME, type WifiInfo, type WifiNetwork } from "../../server/request.ts"
+import { TrafficLog } from "./AppTraffic.tsx"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { Back, Choice, Rows, Section, Title } from "./parts.tsx"
@@ -123,6 +125,11 @@ export function Network({ box, boxName, send }: { box: BoxInfo; boxName: string;
                 </Button>
               </li>
             </Rows>
+          </Section>
+        )}
+        {may(box, "apps.logs") && (
+          <Section title={t("traffic.apps")}>
+            <TrafficLog id={null} box={box} send={send} />
           </Section>
         )}
       </div>

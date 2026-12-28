@@ -125,14 +125,14 @@ function NewestLines({ id, page }: { id: string; page?: LogPage }) {
   )
 }
 
-function LastDestinations({ id, box }: { id: string; box: BoxInfo }) {
+function LastDestinations({ id }: { id: string }) {
   const destinations = useDestinations(id)
   if (destinations === null) return null
   return (
     <Newest title={t("traffic.title")} href={links.appTab(id, "access")}>
       {destinations &&
         (destinations.length > 0 ? (
-          <Destinations id={id} box={box} destinations={destinations.slice(0, 4)} isShort />
+          <Destinations destinations={destinations.slice(0, 4)} />
         ) : (
           <p className="text-sm">{t("traffic.none")}</p>
         ))}
@@ -172,7 +172,7 @@ function AppOverview({ id, box, range, setRange }: OverviewProps) {
       {may(box, "apps.logs") && (
         <div className="grid gap-3 lg:grid-cols-2">
           <NewestLines id={id} page={log} />
-          <LastDestinations id={id} box={box} />
+          <LastDestinations id={id} />
         </div>
       )}
     </div>
@@ -394,7 +394,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
     }
     return (
       <div className="max-w-2xl">
-        <NetworkPage key={part} id={id} app={app} info={detail.network} reasons={detail.reasons} change={isOnHome ? {} : change} box={box} boxName={boxName} part={part} save={save} />
+        <NetworkPage key={`${part}/${folder}`} id={id} app={app} info={detail.network} reasons={detail.reasons} change={isOnHome ? {} : change} box={box} boxName={boxName} part={part} only={folder?.startsWith("only") ? folder.slice("only:".length) : undefined} save={save} />
       </div>
     )
   }
@@ -429,7 +429,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "log":
         return <AppLog id={id} parts={detail?.parts.map(({ name }) => name) ?? []} />
       case "access":
-        return <AppTraffic id={id} box={box} />
+        return <AppTraffic id={id} box={box} network={detail?.network} send={(...sent) => send(...sent).finally(load)} />
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} />
       default:

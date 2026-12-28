@@ -93,11 +93,14 @@ sleep 2
 [[ $(seen "$gateway") == '["lan",false,'* ]] || fail "a device at home: $(seen "$gateway")"
 [[ $(seen "*box") == '["lan",false,'* ]] || fail "the box itself: $(seen "*box")"
 [[ $(seen norish) == '["app",false,'* ]] || fail "another app: $(seen norish)"
-page=$(api apps/jackett/connections)
-jq -e --arg ip "$gateway" 'any(.connections[]; .id == $ip and .port == 81 and .kind == "connection" and (.isAllowed | not)) and any(.connections[]; .id == "example.org" and .kind == "lookup" and .isAllowed)' <<<"$page" >/dev/null || fail "one by one: $(head -c 600 <<<"$page")"
+page=$(api apps/jackett/traffic)
+jq -e --arg ip "$gateway" 'any(.lines[]; .id == $ip and .port == 81 and (.isAllowed | not)) and any(.lines[]; .id == "example.org" and .isAllowed)' <<<"$page" >/dev/null || fail "the log: $(head -c 600 <<<"$page")"
+# times <id>: of its newest line, and how many times there are
+times() { local line; line=$(jq --arg id "$1" '[.lines[] | select(.id == $id)][0]' <<<"$page"); echo "$(jq .times <<<"$line") $(api "apps/jackett/connections?$(jq -r '"to=\(.to)&id=\(.id | @uri)&day=\(.day)&isAllowed=\(.isAllowed)"' <<<"$line")" | jq '.connections | length')"; }
+for one in example.org "$gateway" norish "*box"; do read -r counted listed <<<"$(times "$one")"; [ "$counted" = "$listed" ] || [ "$listed" = 50 ] || fail "$one: $counted times, but $listed are listed"; done
 inside "for i in \$(seq 70); do getent ahostsv4 $tag-\$i.example >/dev/null; done; true"; sleep 1
-one=$(api apps/jackett/connections); last=$(jq -r '.connections[-1].key | @uri' <<<"$one"); two=$(api "apps/jackett/connections?before=$last")
-[ "$(jq -s --arg tag $tag '[.[].connections[].id | select(startswith($tag))] | [length, (unique | length)] == [70, 70]' <<<"$one$two")" = true ] || fail "pages: $(jq -sc '[.[].connections[].id]' <<<"$one$two" | head -c 900)"
+one=$(api apps/jackett/traffic); two=$(api "apps/jackett/traffic?before=$(jq .older <<<"$one")")
+[ "$(jq -s --arg tag $tag '[.[].lines[].id | select(startswith($tag))] | [length, (unique | length)] == [70, 70]' <<<"$one$two")" = true ] || fail "pages: $(jq -sc '[.[].lines[].id]' <<<"$one$two" | head -c 900)"
 from=$(awk -F, '$1 == "jackett" { print $2 }' /run/erf/traffic.csv); inside 'curl -s -m 60 -o /dev/null "https://speed.cloudflare.com/__down?bytes=20000000"; true'; sleep 11
 got=$(($(awk -F, '$1 == "jackett" { print $2 }' /run/erf/traffic.csv) - from)); [ $got -gt 20000000 ] && [ $got -lt 24000000 ] || fail "20 MB received shows as $got"
 over "$(highest "apps/jackett/metrics?range=hour" received)" 1000000 && over "$(highest "apps/jackett/metrics?range=hour" sent)" 1000 || fail "the graph of the network doesn't show it"

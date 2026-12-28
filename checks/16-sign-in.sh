@@ -308,7 +308,7 @@ sleep 21; [ "$(wc -c < $work/live-sam)" = "$seen" ] || fail "live goes on after 
 [ "$(grep -c "^event: point" $work/live-first)" -ge 1 ] || fail "others get nothing live"
 expect 401 "live, signed out" as stranger live?range=hour
 # A page of an app can make a browser ask, with the cookie, but not with this header.
-for path in live?range=hour apps/jackett/log apps/jackett/connections; do expect 403 "$path, for a page of an app" ask -b $work/first "$url/api/$path"; done
+for path in live?range=hour apps/jackett/log apps/jackett/traffic apps/jackett/connections; do expect 403 "$path, for a page of an app" ask -b $work/first "$url/api/$path"; done
 expect 403 "live, from elsewhere" ask -H "X-Erf: 1" -H "Origin: http://localhost:9117" -b $work/first "$url/api/live?range=hour"
 expect 403 "HEAD of live" ask -I -H "X-Erf: 1" -b $work/first "$url/api/live?range=hour"
 [ "$(state sam)" = signed-out ] || fail "after the end, the page still works"

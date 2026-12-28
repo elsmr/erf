@@ -77,6 +77,7 @@ import {
   type AppInfo,
   type AppInput,
   type AppNetwork,
+  type AppNetworkInfo,
   type AppPatch,
   type AppRequest,
   type AppSharing,
@@ -111,6 +112,8 @@ import {
   type SharedFolderSetting,
   SOME_PLACES,
   staysStopped,
+  type Traffic,
+  type TrafficPage,
   type Updates,
   withoutValues,
 } from "./request.ts";
@@ -505,16 +508,48 @@ const partsOf = ({ compose }: App) =>
 const notesOf = ({ compose }: App) => readIfThere<{ leftOut: string[]; changed: string[] }>(join(compose, "notes.json"));
 
 /** Without what is no website or device, which nobody could allow. */
-const blockedOf = (id: string): Blocked[] =>
-  networkLog.destinations(id).flatMap(({ to, id: place, name, times, last, isAllowed }) =>
-    !isAllowed && ((to === "internet" && DOMAIN.test(place)) || (to === "lan" && isIP(place) !== 0)) ? [{ to, id: place, name, times, last }] : [],
-  );
+function lately(id: string): Pick<AppNetworkInfo, "blocked" | "used"> {
+  const places = networkLog.destinations(id);
+  const isSite = ({ to, id: place }: Traffic) => to === "internet" && DOMAIN.test(place);
+  return {
+    blocked: places.flatMap(({ to, id: place, name, times, last, isAllowed }): Blocked[] =>
+      !isAllowed && ((to === "internet" && DOMAIN.test(place)) || (to === "lan" && isIP(place) !== 0)) ? [{ to, id: place, name, times, last }] : [],
+    ),
+    used: places.filter((place) => place.isAllowed && isSite(place)).map((place) => place.id),
+  };
+}
+
+/** Of one app, or null for all. */
+function trafficOf(app: string | null, { caller, query }: Call): TrafficPage | Response {
+  const before = Number(query.get("before") ?? Number.MAX_SAFE_INTEGER);
+  if (!(before >= 0 && before <= Number.MAX_SAFE_INTEGER)) return json({ error: "before is a time" }, 400);
+  const search = (query.get("search") ?? "").trim().toLowerCase().slice(0, 200);
+  const page = networkLog.page({ app, isRefused: query.has("refused"), search, before });
+  const { apps } = readBox();
+  const shown = app === null ? [...new Set(page.lines.map((line) => line.app))] : [app];
+  const mayChange = shown.filter((id) => mayDo(caller, "apps.network") && Object.hasOwn(apps, id) && apps[id]!.enabled);
+  return { ...page, egress: Object.fromEntries(mayChange.map((id) => [id, networkNow(id, apps).egress])) };
+}
+
+function connectionsOf(app: string, query: URLSearchParams, signal: AbortSignal) {
+  const [to, id, day] = [query.get("to"), query.get("id"), Number(query.get("day"))];
+  const before = Number(query.get("before") ?? Number.MAX_SAFE_INTEGER);
+  const isRight = (to === "internet" || to === "lan" || to === "app") && id && id.length <= 300 && Number.isInteger(day) && day > 0 && day < 1e5 && before >= 0;
+  if (!isRight) return json({ error: "say which line" }, 400);
+  return networkLog.connections({ app, to, id, day, isAllowed: query.get("isAllowed") === "true" }, before, signal);
+}
 
 /** Devices don't need a name in state.json. */
 const named = ({ ingress, egress }: AppNetwork): AppNetwork => ({
   ingress,
   egress: { ...egress, lan: { mode: egress.lan.mode, devices: egress.lan.devices.map(({ id, name }) => ({ id, name: name || id })) } },
 });
+
+/** As chosen, also while that is still being applied. */
+const networkNow = (id: string, apps: Box["apps"]) => {
+  const { network, standard } = apps[id]!;
+  return named(changesOf(id, apps).filter(isAboutNetwork).reduce((now, patch) => networkAfter(now, named(standard), patch), network));
+};
 
 /** What someone entered for an app, which only root can read; of a secret only that it is there. */
 const enteredFor = async (id: string, { inputs = {} }: App): Promise<Record<string, string | true>> =>
@@ -557,8 +592,6 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
-  const changes = changesOf(id, apps).filter(isAboutNetwork);
-  const standard = named(app.standard);
   const inputs = await inputsOf(id, app);
   return {
     ...(inputs.length > 0 && { inputs }),
@@ -571,12 +604,12 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
     links: app.links,
     reasons: app.reasons,
     network: {
-      now: named(changes.reduce((now, patch) => networkAfter(now, standard, patch), app.network)),
-      standard,
+      now: networkNow(id, apps),
+      standard: named(app.standard),
       ...(mayDo(caller, "apps.network") && { canChange: true }),
-      isChanging: changes.length > 0,
+      isChanging: changesOf(id, apps).some(isAboutNetwork),
       hints: [],
-      blocked: mayDo(caller, "apps.logs") ? blockedOf(id) : [],
+      ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
       exposures: ["lan"],
       link: null,
     },
@@ -969,9 +1002,11 @@ const ROUTES: Record<string, Route> = {
     isWork: true,
     run: ({ id, query, request, keepOpen }) => {
       keepOpen();
-      return isKnown(id) ? networkLog.connections(id, query.get("before"), request.signal) : json({ error: "unknown app" }, 404);
+      return isKnown(id) ? connectionsOf(id, query, request.signal) : json({ error: "unknown app" }, 404);
     },
   },
+  "GET apps/:id/traffic": { needs: "apps.logs", isWork: true, run: (call) => (isKnown(call.id) ? trafficOf(call.id, call) : json({ error: "unknown app" }, 404)) },
+  "GET traffic": { needs: "apps.logs", isWork: true, run: (call) => trafficOf(null, call) },
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id, caller }) => change(id, "restart", byOf(caller)) },
   "POST apps/:id/start": {
     needs: "apps.run",

@@ -56,7 +56,7 @@ import {
   type WifiInfo,
 } from "../../server/request.ts"
 import { themeCss } from "../../server/look.ts"
-import { connections, destinations, live, log, metrics } from "./history.ts"
+import { connections, destinations, live, log, metrics, traffic } from "./history.ts"
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
@@ -511,6 +511,7 @@ const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInf
             { to: "lan", name: "FRITZ!Box", id: "router", times: 1, last: ago(24 * 5) },
           ]
         : [],
+    used: destinations(id).flatMap(({ to, id: place, isAllowed }) => (to === "internet" && isAllowed ? [place] : [])),
     exposures,
     link: chosen.ingress.from === "public" ? `https://${id}-maple.example.com` : null,
   }
@@ -583,7 +584,8 @@ const drawnIcon = (id: string) =>
 function needs(method: string, resource?: string, id?: string, action?: string): Permission | null {
   if (resource === "apps" && !id) return "status.read"
   if (resource?.startsWith("live") || resource?.startsWith("metrics") || (resource === "apps" && action?.startsWith("metrics"))) return "status.read"
-  if (resource === "apps" && action && /^(log|destinations|connections)/.test(action)) return "apps.logs"
+  if (resource?.startsWith("traffic")) return "apps.logs"
+  if (resource === "apps" && action && /^(log|destinations|traffic|connections)/.test(action)) return "apps.logs"
   if (resource === "apps" && method === "GET") return "apps.install"
   if (resource === "folders" || (resource === "apps" && action === "folders")) return "folders.manage"
   if (resource === "apps" && action === "keep-version") return "settings.manage"
@@ -681,6 +683,10 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (asked.has("log") && !me.permissions.includes("apps.logs")) return json({ error: "not allowed" }, 403)
       return live(asked.get("app"), asked, () => (states.get(name) ?? state).box)
     }
+    if (resource?.startsWith("traffic") && !isOld) {
+      const ids = Object.keys(state.box.apps).filter((one) => state.box.apps[one]!.enabled)
+      return json({ ...traffic(ids, asked), egress: Object.fromEntries(ids.map((one) => [one, networkOf(one, state).now.egress])) })
+    }
     if (resource?.startsWith("metrics") && !isOld) return json(metrics("box", range, box))
     if (resource === "apps" && id && action && !isOld) {
       const [what] = action.split("?")
@@ -688,6 +694,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "log") return json(log(id, asked))
       if (what === "destinations") return json(destinations(id))
       if (what === "connections") return json(connections(id, asked))
+      if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
     if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })

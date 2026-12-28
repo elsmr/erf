@@ -1,6 +1,6 @@
 // What a made-up box did lately, for mock/api.ts: the same every time it is asked, up to the present.
 
-import { type BoxInfo, type Connection, type LiveEvents, type ConnectionPage, type LogLine, type LogPage, type Metrics, type MetricsRange, SOME_PLACES, type Traffic } from "../../server/request.ts"
+import { type BoxInfo, type LiveEvents, type ConnectionPage, type LogLine, type LogPage, type Metrics, type MetricsRange, SOME_PLACES, type Traffic, type TrafficLine, type TrafficPage } from "../../server/request.ts"
 
 const GB = 1024 ** 3
 const KB = 1024
@@ -100,15 +100,35 @@ const placesOf = (id: string) =>
 
 export const destinations = (id: string): Traffic[] => placesOf(id).map((place, i) => ({ ...place, last: now() - 60 * (4 + i * i * 900) }))
 
-export function connections(id: string, asked: URLSearchParams): ConnectionPage {
-  const places = placesOf(id)
-  const before = asked.get("before")
-  const all = Array.from({ length: 400 }, (_, n): Connection => {
-    const { to, id: place, name, isAllowed } = places[Math.floor(chance(`${id}/net`, n) ** 2 * places.length)]!
-    const isLookup = to === "internet" && n % 2 === 1
-    const address = to === "lan" ? "192.168.1.1" : `203.0.113.${Math.floor(chance(place, 1) * 250) + 1}`
-    return { key: String(n), time: now() - 60 * (4 + n * 23), kind: isLookup ? "lookup" : "connection", to, id: place, name, isAllowed, address: isLookup ? null : address, port: isLookup ? null : 443 }
-  }).filter((one) => before === null || Number(one.key) > Number(before))
+const DAY = 86_400
+const dayAgo = (n: number) => Math.floor(now() / DAY) - n
+/** A few made-up ones more each day, so that there is something to scroll through. */
+const linesOf = (app: string, n: number): TrafficLine[] => {
+  const more = Array.from({ length: 6 }, (_, i) => ({ to: "internet" as const, id: `cdn${n * 6 + i}.example.net`, name: `cdn${n * 6 + i}.example.net`, isAllowed: true, times: 1 }))
+  const end = n === 0 ? now() : (dayAgo(n) + 1) * DAY
+  return [...placesOf(app), ...more].map((place, i) => ({
+    ...place,
+    app,
+    day: dayAgo(n),
+    last: end - (n === 0 ? 5 : 900) - (n === 0 ? (now() % DAY) / 12 : 5000) * i * (0.6 + 0.4 * chance(app, n * 20 + i)),
+    port: place.to === "lan" ? 1900 : null,
+  }))
+}
+
+export function traffic(ids: string[], asked: URLSearchParams): Omit<TrafficPage, "egress"> {
+  const before = Number(asked.get("before") ?? Infinity)
+  const search = asked.get("search")?.toLowerCase() ?? ""
+  const lines = Array.from({ length: 30 }, (_, n) => ids.flatMap((id) => linesOf(id, n)))
+    .flat()
+    .filter(({ id, app, last, isAllowed }) => last < before && (id.includes(search) || (ids.length > 1 && app.includes(search))) && !(asked.has("refused") && isAllowed))
+    .toSorted((a, b) => b.last - a.last)
+  return { lines: lines.slice(0, 50), older: lines.length > 50 ? lines[49]!.last : null }
+}
+
+export function connections(app: string, asked: URLSearchParams): ConnectionPage {
+  const line = linesOf(app, Math.floor(now() / DAY) - Number(asked.get("day"))).find(({ id }) => id === asked.get("id"))
+  if (!line) return { connections: [], hasOlder: false }
+  const all = Array.from({ length: line.times }, (_, n) => ({ time: line.last - n * 61, port: line.port })).filter(({ time }) => time < Number(asked.get("before") ?? Infinity))
   return { connections: all.slice(0, 50), hasOlder: all.length > 50 }
 }
 
