@@ -63,11 +63,13 @@ let
     name:
     builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null
     &&
-      builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|SIGN_IN_.*|ACCOUNT_.*" name
+      builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*" name
       == null
   );
   # Nor one of the variables of erf-up in modules/realms.nix.
   inputNames = names: secretNames names && lib.all (name: lib.toUpper name == name) names;
+  # On the app's own address. For the proxy, which would do more with other signs.
+  path = types.strMatching "/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?";
   line = types.strMatching "[^\n]+";
   reason = mkOption {
     type = types.nullOr line;
@@ -312,7 +314,7 @@ let
                   description = "With `door`: in which header the app gets the username of who is signed in.";
                 };
                 open = mkOption {
-                  type = types.listOf (types.strMatching "/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?");
+                  type = types.listOf path;
                   default = [ ];
                   example = [ "/rest/" ];
                   description = "With `door`: paths that stay open, without `header`, for phone apps that sign in with a password of the app. One that ends in a / is all that is under it.";
@@ -328,6 +330,37 @@ let
           );
           default = null;
           description = "How people sign in with their account of the box. With `callbacks` by OpenID Connect: compose.yml gets \${SIGN_IN_URL} (the issuer), \${SIGN_IN_ID} and \${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off. \${ACCOUNT_NAME} is who installs the app, as it gets to know them.";
+        };
+        public = mkOption {
+          type = types.nullOr (
+            types.submodule {
+              options = {
+                paths = mkOption {
+                  type = types.listOf path;
+                  default = [ ];
+                  example = [
+                    "/share/"
+                    "/api/"
+                  ];
+                  description = "What strangers need for the links that people share, or other services to reach it: only this is open to everyone, unless an Admin opens all of the app. One that ends in a / is all that is under it.";
+                };
+                except = mkOption {
+                  type = types.listOf path;
+                  default = [ ];
+                  example = [ "/api/auth/" ];
+                  description = "What stays closed of `paths`, such as signing in.";
+                };
+                signIn = mkOption {
+                  type = types.listOf path;
+                  default = [ ];
+                  example = [ "/api/auth/login" ];
+                  description = "Where its own sign-in page sends a password: the box limits how often strangers can try that when all of the app is open.";
+                };
+              };
+            }
+          );
+          default = null;
+          description = "For when it is open to everyone on the internet. compose.yml gets \${PUBLIC_URL}, the address for that, empty when it is not.";
         };
         account = mkOption {
           type = types.nullOr (
@@ -527,6 +560,7 @@ let
       inputs,
       settings,
       signIn,
+      public,
       account,
       ...
     }:
@@ -570,6 +604,11 @@ let
         signIn == null || signIn.callbacks != [ ] || signIn.door;
       "signIn has a header or open paths, but no door" =
         signIn == null || signIn.door || (signIn.header == null && signIn.open == [ ]);
+      "public.except has a path that is not under one of public.paths" =
+        public == null
+        || lib.all (
+          closed: lib.any (open: lib.hasSuffix "/" open && lib.hasPrefix open closed) public.paths
+        ) public.except;
       "it has a port twice" = lib.allUnique (
         lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") ports
       );

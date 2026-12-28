@@ -427,6 +427,38 @@
       ],
       "type": "object"
     },
+    "public": {
+      "additionalProperties": false,
+      "description": "For when it is open to everyone on the internet. compose.yml gets ${PUBLIC_URL}, the address for that, empty when it is not.",
+      "properties": {
+        "except": {
+          "description": "What stays closed of `paths`, such as signing in.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?)$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "paths": {
+          "description": "What strangers need for the links that people share, or other services to reach it: only this is open to everyone, unless an Admin opens all of the app. One that ends in a / is all that is under it.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?)$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "signIn": {
+          "description": "Where its own sign-in page sends a password: the box limits how often strangers can try that when all of the app is open.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?)$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "secrets": {
       "additionalProperties": {
         "pattern": "^([$][{](password|hex|base64):[1-9][0-9]{1,2}[}])$",
