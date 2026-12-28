@@ -529,8 +529,8 @@ async function endPassed() {
   }
   // Also what a restart came in between of.
   for (const id of new Set(sshKeys().flatMap(({ person }) => person ?? []))) {
-    const person = people.find((one) => one.id === id);
-    await keepKeys(id, now - (passed.get(id) ?? now) < FOR_GOOD_AFTER ? keysUntil(person) : 0);
+    // Not from `people`: someone may have changed them since.
+    await keepKeys(id, now - (passed.get(id) ?? now) < FOR_GOOD_AFTER ? keysUntil(personById(id)) : 0);
   }
 }
 // Caught: a full disk is one, and an error in a timer would end the server, which people need to make space.

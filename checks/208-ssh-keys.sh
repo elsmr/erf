@@ -107,7 +107,7 @@ ok "an Admin adds a key and removes it, and nobody else"
 root '
 change() { sure; expect 200 "changing $1" post ann.cookie people/$(person $1)/change "$2"; }
 adds Cas cas; adds Ann ann; works cas
-change Cas "{\"expiresAt\":$(($(date +%s) + 6))}"; opens cas; systemctl stop erf-dashboard; sleep 6; refused cas; works ann
+change Cas "{\"expiresAt\":$(($(date +%s) + 6))}"; opens cas; systemctl stop erf-dashboard; sleep 8; refused cas; works ann
 systemctl start erf-dashboard; for _ in $(seq 60); do [ -z "$(person Cas)" ] || break; sleep 0.5; done
 change Cas "{\"expiresAt\":$(($(date +%s) + 3600))}"; works cas
 change Cas "{\"expiresAt\":$(($(date +%s) - 60))}"; is_ended cas; ! grep -q cas@check $keys/admin || fail "keeps a key after the last day"
