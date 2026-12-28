@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { writeSecret } from "./backup.ts";
 import { readJson, write } from "./lib.ts";
 import type { App } from "./realm.ts";
-import type { AppAccount, By, InputSpec, InputValues } from "./request.ts";
+import type { AppAccount, InputSpec, InputValues } from "./request.ts";
 
 /** Of the job that erf-apply is at: `<request>.json` is what someone asked for, `<app>.before.json` the lines from before. */
 const INPUTS = "/var/lib/erf/inputs";
@@ -46,13 +46,17 @@ export const enteredIn = ({ secretsFile, inputs }: Entered): Record<string, stri
   );
 
 const ACCOUNT = "ACCOUNT_NAME";
-/** Of the first account in an app. All apps take these letters, also where it is part of a command. */
-const accountOf = (by: By) => (by && typeof by === "object" ? by.name : "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z0-9]+/, "") || "admin";
-export function nameAccount({ secretsFile, account }: Pick<App, "secretsFile" | "account">, by: By) {
-  if (!account) return;
-  const { [ACCOUNT]: name, [account.password]: password } = linesOf(secretsFile, [ACCOUNT, account.password]);
+const EMAIL = "ACCOUNT_EMAIL";
+/** All apps take these letters, also where it is part of a command. */
+const accountOf = (name: unknown) => String(name ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z0-9]+/, "") || "admin";
+/** Who installs an app manages it. `by`: see installerOf in people.ts. */
+export function nameAccount({ secretsFile, account, canSignIn }: Pick<App, "secretsFile" | "account" | "canSignIn">, by: unknown) {
+  const { name, username = name, email } = Object(by) as Record<string, unknown>;
+  const { [ACCOUNT]: before = null, [account?.password ?? ""]: password } = linesOf(secretsFile, [ACCOUNT, account?.password ?? ""]);
   // One without a name is what someone made up.
-  if (name || !password) setLines(secretsFile, { [ACCOUNT]: `${ACCOUNT}=${accountOf(by)}` });
+  const isMade = account ? before !== null || !password : canSignIn;
+  if (isMade) setLines(secretsFile, { [ACCOUNT]: `${ACCOUNT}=${accountOf(canSignIn ? username : name)}` });
+  if (canSignIn) setLines(secretsFile, { [EMAIL]: typeof email === "string" && /^[\w.-]+@[\w.-]+$/.test(email) ? `${EMAIL}=${email}` : null });
 }
 
 /** Null when the box didn't make it. */

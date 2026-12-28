@@ -82,7 +82,7 @@ export type ApplyStatus = {
 };
 
 /** `root`: at the command line. `box`: by itself. null: the dashboard did not say. */
-export type By = { id: string; name: string } | "root" | "box" | null;
+export type By = { id: string; name: string; /** Only of who installs an app. */ username?: string; email?: string } | "root" | "box" | null;
 /**
  * What the history can have in it. Lines stay for a year, so only add to this. The names of apps and people are as they were
  * then. `more` and `less`: what an app can reach since, and no longer; `*` as an id is all of it. `inputs`: only their names.

@@ -55,6 +55,20 @@ audiobookshelf_opens() {
   local back; back=$(web $1 -o /dev/null -w "%{redirect_url}" "$(goes_by $1 "/auth/openid?callback=/audiobookshelf/login")")
   web $1 -X POST -H "Authorization: Bearer $(sed -n "s/.*accessToken=\([^&]*\).*/\1/p" <<<"$back")" http://$box:$port/api/authorize | jq -r ".user.type | if . == \"root\" then \"admin\" else . // empty end"
 }
+freshrss_opens() {
+  web $1 -o /dev/null "$(goes_by $1 /i/)"
+  [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/i/)" = 200 ] || return 1
+  if [ "$(web $1 -o /dev/null -w "%{http_code}" "http://$box:$port/i/?c=user&a=manage")" = 200 ]; then echo admin; else echo user; fi
+}
+# by_better_auth <person> <what the app calls the box>: who they are in an app that is made with it, as the box is
+by_better_auth() {
+  local start; start=$(web $1 -H "Origin: http://$box:$port" -H "Content-Type: application/json" -d "{\"provider\":\"$2\",\"callbackURL\":\"/\"}" http://$box:$port/api/auth/sign-in/social | jq -r .url)
+  [[ $start = "http://$box/auth/oauth2/authorize?"* ]] || { echo "$app does not send $1 to the box: $start" >&2; return 1; }
+  web $1 -o /dev/null "$(web $1 -o /dev/null -w "%{redirect_url}" "$start")"
+  web $1 http://$box:$port/api/auth/get-session
+}
+karakeep_opens() { by_better_auth $1 custom | jq -r ".user.role // empty"; }
+norish_opens() { by_better_auth $1 oidc | jq -r "if .user then (if .user.isServerAdmin then \"admin\" else \"user\" end) else empty end"; }
 is_in() { [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/api/users/me)" = 200 ]; }
 EOF
 app=${1:-immich} port=$(sed -n '/^\[ports.web\]/,/^port/s/^port = //p' "$repo/apps/${1:-immich}/app.toml")

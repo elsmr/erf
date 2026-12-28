@@ -297,6 +297,14 @@ export const nameOf = (caller: Caller) => (caller === "root" ? caller : `${calle
 
 export const byOf = (caller: Caller): By => (caller === "root" ? caller : { id: caller.person.id, name: caller.person.name });
 
+/** Also as the apps that sign people in with the box know them. */
+export function installerOf(caller: Caller): By {
+  if (caller === "root") return caller;
+  const { id, name } = caller.person;
+  const { username, email } = db.query<{ username: string; email: string }, [string]>("select username, email from user where id = ?").get(id)!;
+  return { id, name, username: usernameFor({ id, username }), email };
+}
+
 const isForgotten = (device: Device) => seconds() - device.used > COOKIE_DAYS * DAY;
 
 /** Of one that comes with one of these hashes. */

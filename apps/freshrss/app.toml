@@ -20,6 +20,12 @@ compose = "https://github.com/FreshRSS/FreshRSS/blob/edge/Docker/freshrss/docker
 memory = "500M"
 disk = "1G"
 
+[signIn]
+callbacks = ["/i/oidc/"]
+
+[secrets]
+CRYPTO_KEY = "${hex:32}"
+
 [folders.data]
 kind = "data"
 name = "Accounts, feeds and articles"
