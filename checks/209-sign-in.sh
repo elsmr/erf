@@ -88,7 +88,10 @@ acts immich remove
 confirms; does apps/immich/delete-data "{}"; until_true test ! -e /data/apps/immich; until_true sees apps ".apps.immich | .busy == null and .signIn"
 acts immich install; signs_in Ann; opens_immich Ann; is_in Ann || fail "Ann is not in the new one"
 did "installs it again without its data, and is in"
-claims; signs_in Ann; opens_immich Ann; is_in Ann || fail "Ann is not in after the box started over"
+claims
+for _ in $(seq 50); do is_in Ann || break; sleep 0.2; done
+! is_in Ann || fail "who was there before is still in Immich"
+signs_in Ann; opens_immich Ann; is_in Ann || fail "Ann is not in after the box started over"
 did "starts over with the box, and is in the Immich that was there"
 EOF
 echo PASS

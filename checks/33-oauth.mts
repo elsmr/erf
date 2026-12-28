@@ -752,8 +752,12 @@ step("the backup knows every table", async () => {
 
 step("starting over leaves no app, key or token", async () => {
   await exchange(await code(ann, offline));
+  heard.length = 0;
   await root("reset-people");
-  for (const table of ["user", "session", "oauthClient", "oauthRefreshToken", "oauthAccessToken", "oauthConsent", "jwks", "verification"]) same(sql(`select 1 from ${table}`), [], table);
+  await until(() => heard.length > 0, "photos wasn't told");
+  await jwtVerify(heard[0]!.token, await keys(), { audience: "photos" });
+  same(sql("select 1 from jwks where expiresAt is null or expiresAt > ?", new Date().toISOString()), [], "keys that still sign");
+  for (const table of ["user", "session", "oauthClient", "oauthRefreshToken", "oauthAccessToken", "oauthConsent", "verification"]) same(sql(`select 1 from ${table}`), [], table);
   isTrue(sql("select 1 from erf_app_name").length > 0, "someone new can get a name that an app knows");
 });
 
