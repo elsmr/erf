@@ -116,6 +116,19 @@ confirms; does people/$(person Cas)/change "{\"expiresAt\":$(($(date +%s) + 3))}
 sleep 20; closed phone $box 80; sees remote '.devices == []' || fail "his device stays after his last day"
 adds phone $(person Ann); connect phone; opens phone $box 80 || fail "can't be added again"
 did "removes a device, a person, and has one whose last day passes: out at once"
+
+adds tablet $(person Ann); connect tablet; opens tablet $box 80 || fail "control: the tablet is not in"
+tablet=$(id_of tablet); slow=/run/systemd/system/erf-wireguard.service.d; mkdir -p slow $slow
+printf '#!/bin/sh\nsleep 5\nexec %s "$@"\n' $(command -v wg) > slow/wg; chmod +x slow/wg
+printf '[Service]\nEnvironment="PATH=%s"\n' "$dir/slow:$(systemctl show -P Environment erf-wireguard | grep -oP '(^| )PATH=\K[^ ]+')" > $slow/slow.conf
+systemctl daemon-reload; systemctl stop erf-wireguard; systemctl start --no-block erf-wireguard
+until_true ip link show erf-remote > /dev/null 2>&1
+[ "$(systemctl show -P ActiveState erf-wireguard)" = activating ] || fail "control: it does not start slowly"
+does remote/devices/$tablet/remove {}
+until_true systemctl -q is-active erf-wireguard; until_true opens phone $box 80
+closed tablet $box 80; closed tablet $box 22
+rm -r $slow; systemctl daemon-reload
+did "removes a device while WireGuard starts: out too"
 EOF
 
 reboot_box
