@@ -217,7 +217,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
       case "mode":
         return <ModePage />
       case "people":
-        if (third === "add") return <AddPerson box={box} />
+        if (third === "add") return <AddPerson box={box} boxName={boxName} />
         if (third) return <PersonPage key={third} id={third} box={box} boxName={boxName} send={send} />
         return <People box={box} boxName={boxName} />
       case "devices":
@@ -230,7 +230,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
       case "history":
         return <History box={box} boxName={boxName} />
       case "remote":
-        return <Remote boxName={boxName} send={send} />
+        return <Remote box={box} boxName={boxName} send={send} />
       case "network":
         if (third === "wifi") return <AddWifi boxName={boxName} wanted={fourth ? decodeURIComponent(fourth) : undefined} />
         if (third === "address") return <ChangeAddress box={box} boxName={boxName} />

@@ -274,11 +274,11 @@ const fine: Scenario = {
   kept: [],
   exposures: ["lan", "private", "public"],
   people: [
-    { id: "p1", name: "Noor", role: "admin", expiresAt: null, isMe: true, hasPassword: true, invite: null },
-    { id: "p2", name: "Mum", role: "member", expiresAt: null, isMe: false, hasPassword: true, invite: null },
-    { id: "p3", name: "Sam", role: "admin", expiresAt: ago(-24 * 5), isMe: false, hasPassword: true, invite: null },
-    { id: "p4", name: "Lucas", role: "member", expiresAt: ago(24 * 12), isMe: false, hasPassword: true, invite: null },
-    { id: "p5", name: "Zoë", role: "member", expiresAt: null, isMe: false, hasPassword: false, invite: ago(-24 * 6) },
+    { id: "p1", name: "Noor", role: "admin", expiresAt: null, isSupport: false, isMe: true, hasPassword: true, invite: null },
+    { id: "p2", name: "Mum", role: "member", expiresAt: null, isSupport: false, isMe: false, hasPassword: true, invite: null },
+    { id: "p3", name: "Sam", role: "admin", expiresAt: ago(-24 * 5), isSupport: true, isMe: false, hasPassword: true, invite: null },
+    { id: "p4", name: "Lucas", role: "member", expiresAt: ago(24 * 12), isSupport: false, isMe: false, hasPassword: true, invite: null },
+    { id: "p5", name: "Zoë", role: "member", expiresAt: null, isSupport: false, isMe: false, hasPassword: false, invite: ago(-24 * 6) },
   ],
 }
 const attention: Scenario = {
@@ -859,7 +859,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (!person && !isFirst(code)) return json({ error: "that code doesn't work", code: "code-refused" }, 403)
     if (id === "look") return json({ person: person?.name ?? null } satisfies CodeInfo)
     if (String(body.password).length < MIN_PASSWORD) return json({ error: "too short", code: "password-short" }, 400)
-    const first: PersonInfo = { id: "p1", name: String(body.name), role: "admin", expiresAt: null, isMe: true, hasPassword: true, invite: null }
+    const first: PersonInfo = { id: "p1", name: String(body.name), role: "admin", expiresAt: null, isSupport: false, isMe: true, hasPassword: true, invite: null }
     if (person) signIn(person.id, state.people.map((one) => (one === person ? { ...one, hasPassword: true, invite: null } : one)))
     else signIn("p1", [first])
     return prove()
@@ -888,8 +888,8 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     save({ devices: state.devices.filter((device) => device.current || device.person !== me.id) })
     return prove()
   }
-  const addPerson = ({ name: called, role = "member", expiresAt = null }: NewPerson) => {
-    const added = { id: `p${Date.now()}`, name: called, role, expiresAt, isMe: false, hasPassword: false, invite: ago(-24 * 7) }
+  const addPerson = ({ name: called, role = "member", expiresAt = null, isSupport = false }: NewPerson) => {
+    const added = { id: `p${Date.now()}`, name: called, role, expiresAt, isSupport, isMe: false, hasPassword: false, invite: ago(-24 * 7) }
     save({ people: [...state.people, added] })
     return added.id
   }

@@ -2,17 +2,19 @@ import { LoaderCircle } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { get } from "@/lib/api"
+import { usePeople } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatDate, isOlderThan, t } from "@/lib/text"
-import type { RemoteInfo } from "../../server/request.ts"
+import type { BoxInfo, RemoteInfo } from "../../server/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { CopyField } from "./InviteLink.tsx"
-import { Back, Title } from "./parts.tsx"
+import { Back, Section, Title } from "./parts.tsx"
+import { PeopleRows } from "./People.tsx"
 
 const FORTNIGHT = 14 * 24
 
-type Props = { remote: RemoteInfo; boxName: string; connect: () => void; turnOff: () => void; isBusy: boolean }
+type Props = { remote: RemoteInfo; box: BoxInfo; boxName: string; connect: () => void; turnOff: () => void; isBusy: boolean }
 
 const SignIn = ({ link }: { link: string }) => (
   <Button asChild>
@@ -22,8 +24,9 @@ const SignIn = ({ link }: { link: string }) => (
   </Button>
 )
 
-function State({ remote, boxName, connect, turnOff, isBusy }: Props) {
+function State({ remote, box, boxName, connect, turnOff, isBusy }: Props) {
   const [isAsking, setIsAsking] = useState(false)
+  const people = usePeople(box)
   if (remote.state === "off") {
     return (
       <>
@@ -67,6 +70,14 @@ function State({ remote, boxName, connect, turnOff, isBusy }: Props) {
           )}
         </div>
       )}
+      <div className="space-y-8 py-6">
+        <Section title={t("people.title")}>
+          {people && <PeopleRows people={people} />}
+          <Button variant="outline" asChild>
+            <a href={links.addPerson}>{t("people.add")}</a>
+          </Button>
+        </Section>
+      </div>
       <Button variant="outline" disabled={isBusy} onClick={() => setIsAsking(true)}>
         {t("remote.turnOff")}
       </Button>
@@ -82,7 +93,7 @@ function State({ remote, boxName, connect, turnOff, isBusy }: Props) {
   )
 }
 
-export function Remote({ boxName, send }: { boxName: string; send: Send }) {
+export function Remote({ box, boxName, send }: { box: BoxInfo; boxName: string; send: Send }) {
   const [remote, setRemote] = useState<RemoteInfo>()
   const [isBusy, setIsBusy] = useState(false)
   const load = useCallback(() => get<RemoteInfo>("remote").then(setRemote, () => {}), [])
@@ -106,6 +117,7 @@ export function Remote({ boxName, send }: { boxName: string; send: Send }) {
         {remote ? (
           <State
             remote={remote}
+            box={box}
             boxName={boxName}
             connect={() => ask("remote/connect", t("cant.remote"))}
             turnOff={() => ask("remote/off", t("cant.remoteOff"))}
