@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Access from outside: an Admin connects the box to their Tailscale with a link, and gets the dashboard and SSH there, and
 # nothing else. On the test box, in a network of its own with a public address: a Headscale instead of Tailscale, and a
-# computer in the same account. Its rules allow everything, as the box has to hold without them.
+# computer in the same account. Its rules allow everything, as the box has to hold without them. And an app that someone
+# opens to there and closes again.
 # Not covered: Tailscale's own servers and sign-in page, sharing with another account, other home routers.
 # It cuts the box's power. Not for lima:.
 set -euo pipefail
@@ -9,7 +10,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 [[ $target != lima:* ]] || { echo "FAIL: not on a Lima box"; exit 1; }
 ok() { echo "ok: $1"; }
-root() { on_box bash -euo pipefail -c ". /var/lib/erf-check/remote/lib.sh; $1"; }
+root() { on_box bash -euo pipefail -c "$realm_lib . /var/lib/erf-check/remote/lib.sh; $1"; }
 
 [ -n "${SKIP_SWITCH:-}" ] || "$repo/checks/01-skeleton.sh" | tail -n 1
 
@@ -115,9 +116,12 @@ cat > /etc/nixos/check-19.nix <<N
 }
 N
 cd /etc/nixos; grep -q check-19 host.nix || sed -i "s|^    ./test-registry.nix|&\n    ./check-19.nix|" host.nix
-jq ".apps.freshrss = { enabled: false, egress: { lan: { mode: \"all\", devices: [] } } }" state.json > state.new; mv state.new state.json
+mkdir -p apps/checkout; busybox=$(unset SSL_CERT_FILE; image busybox)
+printf "%s\n" "manifestVersion = 1" "version = \"1.0-1\"" "name = \"checkout\"" "uid = 50021" "ports.web.port = 9981" > apps/checkout/app.toml
+printf "name: checkout\nservices: { web: { image: \"%s\", stop_grace_period: 1s, command: [httpd, -f, -p, \"9981\", -h, /etc], ports: [\"9981:9981\"] } }\n" "$busybox" > apps/checkout/compose.yml
+jq "del(.apps.checkout) | .apps.freshrss = { enabled: false, egress: { lan: { mode: \"all\", devices: [] } } }" state.json > state.new; mv state.new state.json
 git add -A; git -c user.name=erf -c user.email=erf@localhost commit -qm "check 19" --allow-empty
-nixos-rebuild switch --flake /etc/nixos#box > $dir/switch 2>&1 || fail "the switch: $(tail -n 5 $dir/switch)"
+env -u SSL_CERT_FILE nixos-rebuild switch --flake /etc/nixos#box > $dir/switch 2>&1 || fail "the switch: $(tail -n 5 $dir/switch)"
 cd $dir
 systemctl restart systemd-tmpfiles-resetup; [ ! -e /var/lib/erf-help ] || fail "the key of Ask for help is still there"
 is_off || fail "something runs before anyone asked"
@@ -185,6 +189,26 @@ curl -s --unix-socket /run/erf-remote/socket -X POST http://local-tailscaled.soc
 [ ! -e ran ] && [ "$(now .state)" = on ] || fail "one of those did something"
 '
 ok "apps do not reach the devices outside, and only the dashboard may ask root"
+
+root '
+web() { (printf "GET /hostname HTTP/1.0\r\n\r\n"; sleep 3) | limit=8 computer nc $1 9981 2>/dev/null | grep -q "200 OK"; }
+# Over IPv4: Docker has the ports of apps on nothing else, also at home.
+settled() { while [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 1; done; }
+change() {
+  expect 202 "opening it to $1" post admin apps/checkout/network "{\"ingress\":{\"from\":\"$1\"}}"; settled
+  asked admin apps > /dev/null; jq -e ".apps.checkout | .exposure == \"$1\" and .failure == null" body > /dev/null || fail "$1: $(jq -c .apps.checkout body)"
+}
+expect 202 "installing it" post admin apps/checkout/install; settled
+curl -sf -o /dev/null http://localhost:9981/hostname || fail "the app does not answer"
+! web $(box_ip 0) && ! web $(box_ip 1) || fail "an app for at home is open outside"
+expect 403 "a Member" post member apps/checkout/network "{\"ingress\":{\"from\":\"private\"}}"
+expect 400 "to everyone" post admin apps/checkout/network "{\"ingress\":{\"from\":\"public\"}}"
+change private; for _ in $(seq 5); do ! web $(box_ip 0) || break; done; web $(box_ip 0) || fail "not open outside"
+! reach $(box_ip 0) 8097 || fail "another port opened with it"
+change lan; ! web $(box_ip 0) && ! web $(box_ip 1) || fail "still open outside"
+curl -sf -o /dev/null http://localhost:9981/hostname || fail "closed at home too"
+'
+ok "an app opens outside when an Admin chooses that, and closes again"
 
 root '
 hs nodes expire -i $(hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .id") > /dev/null

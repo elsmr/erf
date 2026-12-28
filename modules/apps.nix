@@ -52,6 +52,8 @@ let
     {
       imports = [ fields ];
       options = {
+        # Besides what app.toml can say. "public" takes a tunnel, which erf does not have yet.
+        ingress.from = mkOption { type = types.enum [ "private" ]; };
         icon = mkOption {
           type = types.nullOr types.str;
           default = null;

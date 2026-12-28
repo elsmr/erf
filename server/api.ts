@@ -444,6 +444,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       isOwn: app.isOwn,
       port: app.port,
       path: app.path,
+      exposure: networkNow(id, apps).ingress.from,
       enabled: app.enabled,
       running: app.running,
       ...(app.enabled && !app.running && waits[id] && { waitsFor: mayKnow ? waits[id] : [] }),
@@ -618,7 +619,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       isChanging: changesOf(id, apps).some(isAboutNetwork),
       hints: [],
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
-      exposures: ["lan"],
+      exposures: remoteInfo().state === "on" ? ["lan", "private"] : ["lan"],
       link: null,
     },
   };

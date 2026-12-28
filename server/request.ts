@@ -130,7 +130,7 @@ export type AppInfo = {
   /** Where it answers, on whatever name or address the dashboard was opened with. */
   port: number;
   path: string;
-  /** Who can open it; missing as long as the box only does `lan`. */
+  /** Who can open it. */
   exposure?: Exposure;
   /** For finding it among many. */
   category?: Category;
@@ -565,7 +565,7 @@ export type TrafficPage = { lines: TrafficLine[]; older: number | null; egress: 
 export type Connection = { time: number; port: number | null };
 export type ConnectionPage = { connections: Connection[]; hasOlder: boolean };
 
-/** `lan`: on the home network. `private`: also for the owner's own devices anywhere, through a VPN. `public`: for all. */
+/** `lan`: on the home network. `private`: also for the devices in the Tailscale that the box is in. `public`: for all. */
 export type Exposure = "lan" | "private" | "public";
 /** On the home network. `id`: what the box knows it by, or an IP address that someone typed. */
 export type HomeDevice = { id: string; name: string };
@@ -630,7 +630,7 @@ export type AppNetworkInfo = {
   blocked: Blocked[];
   /** Websites it looked up and was allowed to, the last one first; missing where `blocked` is empty for the same reason. */
   used?: string[];
-  /** What this box can do; `private` takes a VPN, `public` a tunnel. */
+  /** What this box can do; `private` takes Tailscale, `public` a tunnel. */
   exposures: Exposure[];
   /** Where it answers from outside, null when it does not. */
   link: string | null;
@@ -1210,8 +1210,8 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     throw new Error("enabled and running must be booleans");
   }
   if (backup !== undefined && !isChoice(backup)) throw new Error("backup must be folders with booleans");
-  if (ingress !== undefined && ingress !== null && !(hasOnly(ingress, ["from"]) && ingress.from === "lan")) {
-    throw new Error("this box can only open apps to the home network");
+  if (ingress !== undefined && ingress !== null && !(hasOnly(ingress, ["from"]) && (ingress.from === "lan" || ingress.from === "private"))) {
+    throw new Error("this box can only open apps to the home network and to Tailscale");
   }
   if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
   if (folders !== undefined && !isFolders(folders)) throw new Error("folders must be folders of the app, each with a shared folder and read or change, or null");

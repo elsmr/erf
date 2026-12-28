@@ -12,6 +12,16 @@
 let
   inherit (config.networking) hostName;
 
+  # What Tailscale's devices can open.
+  outside =
+    map (port: {
+      protocol = "tcp";
+      inherit port;
+    }) ([ config.erf.dashboardPort ] ++ config.services.openssh.ports)
+    ++ lib.concatMap (app: lib.attrValues app.ports) (
+      lib.filter (app: app.enable && app.ingress.from == "private") (lib.attrValues config.erf.apps)
+    );
+
   lanOnly =
     ranges:
     pkgs.writeText "erf-lan" ''
@@ -19,9 +29,9 @@ let
       :erf-lan - [0:0]
       -A erf-lan -i lo -j RETURN
       -A erf-lan -m conntrack --ctstate ESTABLISHED,RELATED,UNTRACKED -j RETURN
-      ${lib.concatMapStringsSep "\n" (port: "-A erf-lan -i erf-remote -p tcp --dport ${toString port} -j RETURN") (
-        [ config.erf.dashboardPort ] ++ config.services.openssh.ports
-      )}
+      ${lib.concatMapStringsSep "\n" (
+        { protocol, port, ... }: "-A erf-lan -i erf-remote -p ${protocol} --dport ${toString port} -j RETURN"
+      ) outside}
       # Before the ranges: Tailscale's own are among those for IPv6.
       -A erf-lan -i erf-remote -p tcp -j REJECT --reject-with tcp-reset
       -A erf-lan -i erf-remote -j DROP

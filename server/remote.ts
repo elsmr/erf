@@ -16,10 +16,10 @@ const SOCKET = "/run/erf-remote/socket";
 const DAY = 86_400;
 const EVERY = 2000;
 /**
- * Milliseconds without a link before asking for one again. Tailscale brings one by itself, and right after someone used it
- * there is none for a moment: asking then would undo that.
+ * Milliseconds without a link before asking for one, as when the sign-in has ended. Right after someone used it there is none
+ * either, for about a second: asking then would undo that.
  */
-const PATIENCE = 30_000;
+const PATIENCE = 10_000;
 
 /** What it knew last, for when it can't connect. `by`: who asked for it last. */
 type Kept = { by: By; account?: string; address?: string; ends?: number | null };

@@ -353,7 +353,7 @@ let
           description = "Folders in the app's data that are not like the rest of it, which counts as data.";
         };
         ingress.from = mkOption {
-          # "private" takes a VPN and "public" a tunnel, which erf does not have yet.
+          # The rest is only for people to choose; see modules/apps.nix.
           type = types.enum [ "lan" ];
           default = "lan";
           description = "Who can open it.";

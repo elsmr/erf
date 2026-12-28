@@ -262,7 +262,7 @@ in
         open =
           protocol:
           lib.concatMap (portsOf protocol) (
-            lib.filter (app: app.enable && app.ingress.from == "lan") (lib.attrValues apps)
+            lib.filter (app: app.enable) (lib.attrValues apps)
           );
       in
       {

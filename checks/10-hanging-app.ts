@@ -29,7 +29,8 @@ const servers = Object.keys(modes).map((id) =>
     },
   }),
 );
-const apps = Object.keys(modes).map((id, i) => [id, { name: id, port: servers[i]!.port, path: "/", enabled: true, running: true, target: "", slice: "", uid: 1 }]);
+const network = { ingress: { from: "lan" }, egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] } };
+const apps = Object.keys(modes).map((id, i) => [id, { name: id, port: servers[i]!.port, path: "/", enabled: true, running: true, target: "", slice: "", uid: 1, network, standard: network }]);
 fs.writeFileSync(join(dir, "etc/apps.json"), JSON.stringify({ version: 1, hostName: "box", names: ["box"], apps: Object.fromEntries(apps) }));
 
 const box = Bun.spawn(["bun", "--no-install", join(dir, "server/api.ts"), "0", join(dir, "site")], {

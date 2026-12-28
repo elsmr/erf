@@ -62,6 +62,9 @@ box 'uid = 39117'; expect ok "a catalog app with its uid makes way"
 is "$(value 'erf.apps.jackett' 2> /dev/null || echo gone)" gone "and is not offered"
 box 'uid = 39117' '{"own":{"enabled":true},"jackett":{"enabled":true}}'; expect "two apps share a uid" "unless it is installed"
 
+box 'ingress.from = "private"'; off "is not of type" "not open away from home by itself"
+box '' '{"own":{"enabled":true,"ingress":{"from":"private"}}}'; expect ok "but people can choose that"
+
 box 'color = "red"'; off "option \`color' does not exist" "no unknown field"
 off "/apps/own/app.toml'" "and says in which file"
 box 'ports.web.port = "3100"'; off "option \`ports.web.port' is not of type" "no wrong type"
