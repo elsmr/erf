@@ -16,7 +16,7 @@ start_local_box() {
   # As on a box: one file, and nothing to get from npm.
   bun build "$dir/server/api.ts" --target=bun --outfile="$dir/server/api.js" >/dev/null; rm -r "$dir/server/node_modules"
   bun -e "import { handle } from '$repo/dashboard/mock/api.ts'; console.log(await handle('GET', '/api/apps').text())" |
-    jq '{ version, hostName, names: [.hostName, "\(.hostName).local"], apps: (.apps | with_entries(.value += { target: "", slice: "", uid: 1, enabled: false })) }' > "$dir/etc/apps.json"
+    jq '{ version, hostName, names: [.hostName, "\(.hostName).local"], apps: (.apps | with_entries(.value += { target: "", slice: "", uid: 1, enabled: false, needs: {} })) }' > "$dir/etc/apps.json"
   echo '{ "hostName": "maple", "dataDir": "", "uploadLimit": null, "places": {}, "apps": {}, "folders": {} }' > "$dir/etc/backup.json"
   start
   url=http://localhost:$port file=$dir/state/people.sqlite
