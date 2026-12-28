@@ -13,7 +13,7 @@ import { isClockSet } from "./backup-api.ts";
 import { claimedBy, record } from "./changes.ts";
 import { Refused } from "./codes.ts";
 import { askOver, readJson, write } from "./lib.ts";
-import type { By, Notice, PersonInfo, RemoteDeviceAdded, RemoteInfo } from "./request.ts";
+import type { AddressInfo, By, Notice, PersonInfo, RemoteDeviceAdded, RemoteInfo } from "./request.ts";
 
 /** Only there while it is on. */
 const ON = "/var/lib/erf/remote.json";
@@ -29,12 +29,14 @@ const EVERY = 2000;
 const PATIENCE = 10_000;
 
 /** What it knew last, for when it can't connect. `by`: who asked for it last. */
-type Kept = { by: By; account?: string; address?: string; ends?: number | null };
+type Kept = { by: By; account?: string; address?: string; ends?: number | null; own?: Own };
+/** The address with HTTPS, and the way there that the box asks Tailscale for. */
+type Own = { address: string; route: string };
 /** Of Tailscale's own, what is used here. */
 type Status = {
   BackendState: string;
   AuthURL: string;
-  Self?: { UserID: number; DNSName: string; Online: boolean; KeyExpiry?: string; TailscaleIPs?: string[] };
+  Self?: { UserID: number; DNSName: string; Online: boolean; KeyExpiry?: string; TailscaleIPs?: string[]; AllowedIPs?: string[] };
   User?: Record<string, { LoginName: string }>;
   CurrentTailnet?: { MagicDNSEnabled: boolean };
 };
@@ -50,10 +52,20 @@ function readIfThere<T>(path: string): T | null {
   }
 }
 
+/**
+ * The box's address with HTTPS leads to where it is at home, so devices elsewhere need a way there: to the box alone. As it is
+ * now when that isn't known, as just after a start.
+ */
+function ownNow(kept: Kept | null): Own | undefined {
+  const info = readIfThere<AddressInfo>("/run/erf/address.json");
+  if (info?.state === "on" && info.ip) return { address: info.domain, route: `${info.ip}/32` };
+  return info || readJson<{ address?: string | null }>("/etc/erf/apps.json").address == null ? undefined : kept?.own;
+}
+
 /** Ends without waiting for someone to open the link: tailscaled does that. */
 const signIn = (...more: string[]) =>
   // --reset: everything that is not here is off, such as routes and an exit node.
-  tailscale("up", "--reset", "--netfilter-mode=off", "--accept-dns=false", "--accept-routes=false", "--timeout=5s", `--hostname=${process.env.ERF_NAME}`, `--login-server=${process.env.ERF_SERVER}`, ...more).catch(() => {});
+  tailscale("up", "--reset", "--netfilter-mode=off", "--accept-dns=false", "--accept-routes=false", "--timeout=5s", `--hostname=${process.env.ERF_NAME}`, `--login-server=${process.env.ERF_SERVER}`, `--advertise-routes=${ownNow(readIfThere<Kept>(ON))?.route ?? ""}`, ...more).catch(() => {});
 
 export function infoOf({ BackendState, AuthURL, Self, User, CurrentTailnet }: Status, kept: Kept): { info: RemoteInfo; kept: Kept } {
   const link = AuthURL.startsWith("https://") ? AuthURL : null;
@@ -72,7 +84,15 @@ export function infoOf({ BackendState, AuthURL, Self, User, CurrentTailnet }: St
     : kept;
   if (!now.account || !now.address) return { info: { state: "waiting", link }, kept: now };
   return {
-    info: { state: "on", account: now.account, address: now.address, isConnected: isKnown && Self!.Online, ends: now.ends ?? null, link },
+    info: {
+      state: "on",
+      account: now.account,
+      address: now.address,
+      isConnected: isKnown && Self!.Online,
+      ends: now.ends ?? null,
+      link,
+      ...(now.own && { own: { address: now.own.address, isLed: Self?.AllowedIPs?.includes(now.own.route) ?? false } }),
+    },
     kept: now,
   };
 }
@@ -88,7 +108,10 @@ async function look(before: string, asked: { at: number }): Promise<string> {
   // Only now: someone may have asked to sign in again in the meantime.
   const kept = readIfThere<Kept>(ON);
   if (!kept) return before;
-  const { info, kept: now } = infoOf(status, kept);
+  const isRunning = status.BackendState === "Running";
+  const own = isRunning ? ownNow(kept) : kept.own;
+  if (own?.route !== kept.own?.route) await tailscale("set", `--advertise-routes=${own?.route ?? ""}`);
+  const { info, kept: now } = infoOf(status, { ...kept, own });
   if (JSON.stringify(now) !== JSON.stringify(kept)) write(ON, now);
   if (now.account !== kept.account) record({ what: "remote-on", account: now.account!, by: now.by });
   const after = JSON.stringify(info);
@@ -272,9 +295,11 @@ function tunnelInfo(tunnel: Tunnel): RemoteInfo {
   const lan = Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
     name === "erf-remote" ? [] : (addresses ?? []).flatMap(({ family, internal, address }) => (family === "IPv4" && !internal ? [address] : [])),
   );
+  const own = readJson<{ address?: string | null }>("/etc/erf/apps.json").address;
   return {
     state: "wireguard",
     address: `${process.env.ERF_NAME}.internal`,
+    ...(own && { own }),
     port: Number(WG_PORT),
     lan: lan[0] ?? null,
     host: tunnel.host,

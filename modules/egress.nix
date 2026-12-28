@@ -285,6 +285,7 @@ in
               ++ lib.optionals (cfg.address != null) [
                 443
                 signInDoor.httpsPort
+                cfg.outsidePort
               ]
             )
             && lib.allUnique (used "udp" ++ boxPorts.udp);

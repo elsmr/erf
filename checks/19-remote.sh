@@ -210,6 +210,42 @@ curl -sf -o /dev/null http://localhost:9981/hostname || fail "closed at home too
 '
 ok "an app opens outside when an Admin chooses that, and closes again"
 
+# As if address.ts had made it: 103-https.sh checks that.
+root '
+domain=lab.brabo.test ip=10.66.0.1 pem=/var/lib/erf/tls/box.pem
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout own.key -out own.pem -days 30 -subj /CN=$domain -addext "subjectAltName=DNS:$domain,DNS:*.$domain" 2>/dev/null
+cat own.pem own.key > $pem; chgrp caddy $pem; chmod 640 $pem
+echo "{\"state\":\"on\",\"domain\":\"$domain\",\"zone\":\"brabo.test\",\"ip\":\"$ip\",\"until\":null}" > /run/erf/address.json
+switched() {
+  (cd /etc/nixos; jq "$1" state.json > state.new; mv state.new state.json; git -c user.name=erf -c user.email=erf@localhost commit -qam "check 19"
+  env -u SSL_CERT_FILE nixos-rebuild switch --flake /etc/nixos#box) > $dir/switch 2>&1 || fail "the switch: $(tail -n 5 $dir/switch)"
+}
+settled() { while [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 1; done; }
+change() { expect 202 "opening it to $1" post admin apps/checkout/network "{\"ingress\":{\"from\":\"$1\"}}"; settled; }
+printf "#!/bin/sh\nexec ip netns exec erf-out $dir/tools/bin/tailscale --socket=$dir/computer/socket nc $ip 443\n" > way; chmod +x way
+systemd-run -q --collect --unit=check-way -E PATH=$PATH $dir/tools/bin/socat TCP-LISTEN:4443,bind=127.0.0.1,fork,reuseaddr EXEC:$dir/way
+# secure <name> <path>: from the computer outside. Prints the status code; the answer is in got.
+secure() { curl -s -m 20 --cacert own.pem -o got -w "%{http_code}" --resolve "$1:4443:127.0.0.1" "https://$1:4443$2" || true; }
+switched ".address = \"$domain\""
+becomes .own.address $domain; becomes .own.isLed false
+computer set --accept-routes; ! reach $ip 22 || fail "a way there before anyone allowed it"
+hs nodes approve-routes -i $(hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .id") -r $ip/32 > /dev/null
+becomes .own.isLed true
+for _ in $(seq 10); do [ "$(secure $domain /)" != 200 ] || break; sleep 1; done
+[ "$(secure $domain /)" = 200 ] || fail "no dashboard there"
+[ "$(secure checkout.$domain /hostname)" = 403 ] && grep -q "checkout is only open at home" got || fail "an app for at home: $(cat got)"
+[ "$(curl -s --cacert own.pem -o /dev/null -w "%{http_code}" --resolve "checkout.$domain:443:$ip" https://checkout.$domain/hostname)" = 200 ] || fail "closed at home"
+change private; [ "$(secure checkout.$domain /hostname)" = 200 ] || fail "not open outside: $(cat got)"
+change lan; [ "$(secure checkout.$domain /hostname)" = 403 ] || fail "still open outside"
+for port in 8097 8099 9981 65443; do ! reach $ip $port || fail "port $port is open at the address"; done
+ip netns exec erf-home curl -s -m 5 -k -o /dev/null https://10.66.0.1:65444 && fail "the door for outside is open at home"
+echo "{\"state\":\"off\"}" > /run/erf/address.json; switched "del(.address)"
+becomes .own null; ! reach $ip 22 || fail "the way there is still open"
+[ "$(iptables -t nat -S erf-outside | wc -l)" = 1 ] || fail "the rule is still there"
+systemctl stop check-way; rm $pem
+'
+ok "the address with HTTPS works outside, once an Admin allows the way there, with only the apps that are open there"
+
 root '
 hs nodes expire -i $(hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .id") > /dev/null
 becomes .state waiting; asked admin apps > /dev/null; jq -e ".notices | any(.kind == \"remote-ends\")" body > /dev/null || fail "no notice that it ended"

@@ -102,6 +102,18 @@ iptables -I FORWARD -i erf-remote -j DROP; sysctl -qw net.ipv4.ip_forward=$forwa
 sleep 6; sees remote '[.devices[] | .seen != null] == [true, true, false]' || fail "says: $(cat /tmp/body)"
 did "gets the dashboard and SSH on her phone, by name, and no other port, device or home network"
 
+# As if address.ts had made it: 103-https.sh checks that.
+own=lab.brabo.test pem=/var/lib/erf/tls/box.pem
+$(nix build --no-link --print-out-paths nixpkgs#openssl.bin)/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout own.key -out own.pem -days 30 -subj /CN=$own -addext "subjectAltName=DNS:$own" 2>/dev/null
+cat own.pem own.key > $pem; chgrp caddy $pem; chmod 640 $pem
+jq ".address = \"$own\"" /etc/nixos/state.json > state.json; cp state.json /etc/nixos/state.json; switch
+finds $own | grep -q $box || fail "no DNS for the address with HTTPS"
+[ "$(on phone curl -s -m 5 --cacert own.pem --resolve $own:443:$box -o /dev/null -w "%{http_code}" https://$own/)" = 200 ] || fail "no dashboard with HTTPS"
+jq "del(.address)" /etc/nixos/state.json > state.json; cp state.json /etc/nixos/state.json; switch; rm $pem
+[ -z "$(finds $own)" ] || fail "it still has that address"
+iptables -I nixos-fw -p tcp --dport 8097 -j nixos-fw-accept
+did "gets the address with HTTPS on her phone"
+
 # With a key that the box doesn't know, and with the tablet's address.
 cp phone.conf stranger.conf; sed -i "s|^PrivateKey = .*|PrivateKey = $(wg genkey)|" stranger.conf
 mv phone.conf own.conf; cp stranger.conf phone.conf; connect phone; closed phone $box 80; closed phone $box 22

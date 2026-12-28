@@ -17,7 +17,7 @@ let
     map (port: {
       protocol = "tcp";
       inherit port;
-    }) ([ config.erf.dashboardPort ] ++ config.services.openssh.ports)
+    }) ([ config.erf.dashboardPort ] ++ lib.optional (config.erf.address != null) config.erf.outsidePort ++ config.services.openssh.ports)
     ++ lib.concatMap (app: lib.attrValues app.ports) (
       lib.filter (app: app.enable && app.ingress.from == "private") (lib.attrValues config.erf.apps)
     );

@@ -202,14 +202,14 @@ function DeviceRow({ device, people, remove }: { device: RemoteDevice; people: P
 }
 
 function Wireguard({ remote, box, boxName, turnOff, load, send, isBusy }: Omit<Props, "remote"> & { remote: Tunnel }) {
-  const { address, port, lan, host, outside, isShared, devices } = remote
+  const { address, own, port, lan, host, outside, isShared, devices } = remote
   const [isAdding, setIsAdding] = useState(false)
   const people = usePeople(box) ?? []
   return (
     <>
       <p role="status">{t("remote.wireguard.on")}</p>
       {isShared && <p className="text-destructive">{t("remote.shared")}</p>}
-      <CopyField label={t("remote.address")} value={`http://${address}`} />
+      <CopyField label={t("remote.address")} value={own ? `https://${own}` : `http://${address}`} />
       <div className="space-y-8 py-6">
         <Section title={t("remote.router")}>
           <p>{t("remote.router.text", { port, address: lan ?? boxName })}</p>
@@ -276,14 +276,24 @@ function State(props: Props) {
       </>
     )
   }
-  const { account, address, isConnected, ends, link } = remote
+  const { account, address, isConnected, ends, link, own } = remote
   return (
     <>
       <div role="status">
         <p>{t("remote.on", { account })}</p>
         {!isConnected && !link && <p className="text-destructive">{t("remote.offline")}</p>}
       </div>
-      <CopyField label={t("remote.address")} value={`http://${address}`} />
+      <CopyField label={t("remote.address")} value={own?.isLed ? `https://${own.address}` : `http://${address}`} />
+      {own && !own.isLed && (
+        <div className="space-y-2">
+          <p>{t("remote.route", { address: `https://${own.address}`, box: box.hostName })}</p>
+          <Button asChild>
+            <a href="https://console.tailscale.com/admin/machines" target="_blank" rel="noreferrer">
+              {t("remote.route.open")}
+            </a>
+          </Button>
+        </div>
+      )}
       {(link || (ends !== null && isOlderThan(ends, -FORTNIGHT))) && (
         <div className="space-y-2">
           <p>{link || ends === null ? t("remote.finish") : t("remote.ends", { date: formatDate(ends) })}</p>

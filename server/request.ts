@@ -240,8 +240,17 @@ export type BoxInfo = {
 export type RemoteInfo =
   | { state: "off" }
   | { state: "waiting"; link: string | null }
-  | { state: "on"; account: string; address: string; isConnected: boolean; ends: number | null; link: string | null }
-  | { state: "wireguard"; address: string; port: number; lan: string | null; host: string; outside: string | null; isShared: boolean; devices: RemoteDevice[] };
+  | {
+      state: "on";
+      account: string;
+      address: string;
+      isConnected: boolean;
+      ends: number | null;
+      link: string | null;
+      /** The one with HTTPS, and whether Tailscale leads its devices there: an Admin allows that, once. */
+      own?: { address: string; isLed: boolean };
+    }
+  | { state: "wireguard"; address: string; /** The one with HTTPS. */ own?: string; port: number; lan: string | null; host: string; outside: string | null; isShared: boolean; devices: RemoteDevice[] };
 /** `person`: their id. `isOld`: it looks for the home at another `host`. `seen`: Unix seconds; null if never since it was turned on. */
 export type RemoteDevice = { id: string; person: string; name: string; isOld: boolean; seen: number | null };
 /**

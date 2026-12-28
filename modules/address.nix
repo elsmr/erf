@@ -12,6 +12,7 @@ let
   inherit (import ../lib/app-file.nix { inherit lib; }) signInDoor;
 
   tls = "/var/lib/erf/tls/box.pem";
+  inherit (cfg) outsidePort;
   site = name: what: ''
     https://${name} {
       tls ${tls} ${tls}
@@ -19,23 +20,41 @@ let
     }
   '';
   sites = [
-    (site address "reverse_proxy unix//run/erf-https/dashboard.sock")
+    (site address dashboard)
     # For apps that sign people in with the box, see egress.nix.
     (site "${address}:${toString signInDoor.httpsPort}" ''
       bind 127.0.0.1
       reverse_proxy 127.0.0.1:${toString signInDoor.port}
     '')
     (site "*.${address}" "respond 404")
+    (site "${address}:${toString outsidePort}" dashboard)
+    (site "*.${address}:${toString outsidePort}" "respond 404")
   ]
-  ++ lib.mapAttrsToList (
-    id: app:
-    site "${id}.${address}" ''
-      reverse_proxy 127.0.0.1:${toString app.ports.web.port} {
-        # Or each change to another app would end what people are watching.
-        stream_close_delay 24h
-      }
+  ++ lib.concatLists (
+    lib.mapAttrsToList (id: app: [
+      (site "${id}.${address}" (proxied app))
+      (site "${id}.${address}:${toString outsidePort}" (
+        if app.ingress.from == "private" then proxied app else onlyAtHome app
+      ))
+    ]) (lib.filterAttrs (_: app: app.enable) cfg.apps)
+  );
+  dashboard = "reverse_proxy unix//run/erf-https/dashboard.sock";
+  proxied = app: ''
+    reverse_proxy 127.0.0.1:${toString app.ports.web.port} {
+      # Or each change to another app would end what people are watching.
+      stream_close_delay 24h
+    }
+  '';
+  onlyAtHome =
+    app:
+    let
+      # Caddy would fill in what is between { and }.
+      name = lib.replaceStrings [ "{" "`" ] [ "&#123;" "&#96;" ] (lib.escapeXML app.name);
+    in
     ''
-  ) (lib.filterAttrs (_: app: app.enable) cfg.apps);
+      header Content-Type "text/html; charset=utf-8"
+      respond `<!doctype html><meta name="viewport" content="width=device-width"><title>${name}</title><p>${name} is only open at home.</p><p><a href="https://${address}/#/settings/remote">Remote access</a></p>` 403
+    '';
   caddyfile = pkgs.writeText "Caddyfile" ''
     {
       admin unix//run/caddy/admin.sock
@@ -60,6 +79,13 @@ in
     default = cfg.state.address or null;
     description = "Where the box answers with HTTPS, chosen in the dashboard.";
   };
+  options.erf.outsidePort = lib.mkOption {
+    internal = true;
+    readOnly = true;
+    type = lib.types.port;
+    default = 65444;
+    description = "Where port 443 leads for devices that come through a VPN: they don't get every app.";
+  };
 
   config = lib.mkMerge [
     {
@@ -69,6 +95,12 @@ in
         "d /var/lib/erf/address 0700 root root"
         "d /var/lib/erf/tls 2750 root caddy"
       ];
+
+      # Also to take the rule away again. After it, what is below adds it.
+      networking.firewall.extraCommands = lib.mkBefore ''
+        iptables -w -t nat -N erf-outside 2>/dev/null || iptables -w -t nat -F erf-outside
+        iptables -w -t nat -C PREROUTING -j erf-outside 2>/dev/null || iptables -w -t nat -A PREROUTING -j erf-outside
+      '';
 
       systemd.sockets.erf-address-ask = {
         wantedBy = [ "sockets.target" ];
@@ -149,6 +181,9 @@ in
         serviceConfig.RuntimeDirectory = "caddy";
       };
       networking.firewall.allowedTCPPorts = [ 443 ];
+      # By where they come from, not by the address they say they have: network.nix lets nothing else through to 443.
+      networking.firewall.interfaces.erf-remote.allowedTCPPorts = [ outsidePort ];
+      networking.firewall.extraCommands = "iptables -w -t nat -A erf-outside -i erf-remote -p tcp --dport 443 -j REDIRECT --to-ports ${toString outsidePort}";
 
       # A socket that only the proxy gets to: with a port, anyone on the box could say which visitor they are.
       systemd.services.erf-dashboard = {

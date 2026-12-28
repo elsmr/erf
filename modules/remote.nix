@@ -22,12 +22,20 @@ let
   unitConfig.ConditionPathExists = "/var/lib/erf/remote.json";
   wireguardOn.ConditionPathExists = "/var/lib/erf/wireguard.json";
 
+  # Everywhere else these lead to where the box is at home.
+  httpsNames = lib.optionals (config.erf.address != null) (
+    [ config.erf.address ]
+    ++ map (id: "${id}.${config.erf.address}") (
+      lib.attrNames (lib.filterAttrs (_: app: app.enable) config.erf.apps)
+    )
+  );
   names = pkgs.writeText "erf-wireguard-names.conf" ''
     listen-address=${cfg.address}
     bind-interfaces
     no-hosts
     # Not address=: that says the name doesn't exist to who also asks for IPv6.
     host-record=${hostName}.internal,${hostName}.local,${cfg.address}
+    ${lib.concatMapStringsSep "\n" (name: "host-record=${name},${cfg.address}") httpsNames}
     # Phones ask it for every name while they are connected. Not for those at home, and which devices there are: what routers
     # call their network, and no IPv6, as an address at home looks like any other there.
     domain-needed

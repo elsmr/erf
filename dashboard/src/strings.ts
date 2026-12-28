@@ -839,6 +839,8 @@ export const en = {
   "remote.on": "On, in the Tailscale of {account}",
   "remote.offline": "Not connected. Does the internet work at home?",
   "remote.address": "Address",
+  "remote.route": "For {address} away from home: choose {box} in Tailscale, then Subnets and Review, tick the address and save.",
+  "remote.route.open": "Open Tailscale",
   "remote.ends": "Sign in to Tailscale again before {date}.",
   "remote.finish": "Finish signing in to Tailscale.",
   "remote.again": "Sign in again",
