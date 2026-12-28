@@ -31,6 +31,9 @@ compose = "https://github.com/linuxserver/docker-qbittorrent#docker-compose-reco
 [secrets]
 PASSWORD = "${password:20}"
 
+[signIn]
+door = true
+
 [account]
 password = "PASSWORD"
 

@@ -12,9 +12,19 @@ services:
         conf=/config/Jackett/ServerConfig.json
         [ -e $$conf ] || { mkdir -p /config/Jackett && echo "{\"APIKey\":\"$$API_KEY\"}" > $$conf.part && sync $$conf.part && mv $$conf.part $$conf; } || exit
         unset API_KEY
+        # Behind the box's sign-in nobody has to type a password. The one it has is kept, for when that is gone.
+        kept=/config/Jackett/.box-password
+        now() { jq -r '.AdminPassword // empty' $$conf; }
+        change() { jq --arg password "$$1" '.AdminPassword = if $$password == "" then null else $$password end' $$conf > $$conf.part && sync $$conf.part && mv $$conf.part $$conf; }
+        if [ -n "$$DOOR" ]; then
+          [ -z "$$(now)" ] || { now > $$kept && sync $$kept && change ""; } || exit
+        elif [ -s $$kept ]; then
+          change "$$(cat $$kept)" && [ -n "$$(now)" ] && rm $$kept || exit
+        fi
         exec /init
     environment:
       API_KEY: ${API_KEY}
+      DOOR: ${SIGN_IN_DOOR}
       # Root in the realm is the app's own user on the box.
       PUID: 0
       PGID: 0

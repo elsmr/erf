@@ -1,9 +1,9 @@
 import type { AppInfo } from "../../../server/request.ts"
 import { formatBytes, t } from "./text"
 
-/** On whatever name or address this page was opened with: only with HTTPS does an app have one of its own. */
-export const appUrl = ({ port, path, url }: AppInfo) =>
-  `${location.protocol === "https:" && url ? url : `http://${location.hostname}:${port}`}${path}`
+/** On whatever name or address this page was opened with, unless it only opens at its own. */
+export const appUrl = ({ port, path, url, hasDoor }: AppInfo) =>
+  `${(location.protocol === "https:" || hasDoor) && url ? url : `http://${location.hostname}:${port}`}${path}`
 
 /** On the box, or about to be: that is where people look for it. */
 export const isHere = (app: AppInfo) => app.enabled || app.busy?.action === "install"

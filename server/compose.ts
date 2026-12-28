@@ -27,6 +27,8 @@ type Policy = {
   settings?: Record<string, string>;
   /** When people sign in with their account of the box: "<its name>=<its address in the containers>". */
   signIn?: string;
+  /** Whether the box's sign-in is in front of it: then it needs none of its own. */
+  door?: true;
   leaveOut?: string[];
   mounts?: Record<string, string>;
   timeZone?: string | null;
@@ -147,7 +149,8 @@ function hostsOf({ extra_hosts = [] }: Service): string[] {
   return Array.isArray(extra_hosts) ? (extra_hosts as string[]) : Object.entries(extra_hosts as Record<string, string>).map(([name, address]) => `${name}=${address}`);
 }
 /** What only counts when people sign in with the box. Many apps don't take an empty value for one that isn't there. */
-const isForSignIn = (value: string | null) => /\$\{?SIGN_IN_/.test(value ?? "");
+const isForDoor = (value: string | null) => /\$\{?SIGN_IN_DOOR/.test(value ?? "");
+const isForSignIn = (value: string | null) => /\$\{?SIGN_IN_/.test(value ?? "") && !isForDoor(value);
 
 /** For all of an app together. More would fill the disk, or keep the box busy. */
 const MAX_PORTS = 1000;
@@ -221,7 +224,7 @@ function rewritten({ logging, develop, deploy, env_file, ...service }: Service, 
     ...(volumes?.some(isClock) && timeZone && { TZ: timeZone }),
     ...environmentOf(service),
   };
-  const wanted = Object.entries(environment).filter(([, value]) => policy.signIn || !isForSignIn(value));
+  const wanted = Object.entries(environment).filter(([, value]) => (policy.signIn || !isForSignIn(value)) && (policy.door || !isForDoor(value)));
   const filled = Object.fromEntries(wanted.map(([name, value]) => [name, value === null && Object.hasOwn(settings, name) ? own(name) : value]));
   const isAsWho = service.network_mode === "host" && !isGone("network_mode") && policy.hostNetwork && service.user === undefined;
   if (isAsWho) tell("it runs as root of its own part of the box: on the box's network it has to say as who");

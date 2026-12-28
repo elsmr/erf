@@ -156,6 +156,8 @@ export type AppInfo = {
   signIn?: true;
   /** With HTTPS, on a box that has an address for that. */
   url?: string;
+  /** The box's sign-in is in front of it there, and its port is closed. */
+  hasDoor?: true;
   enabled: boolean;
   running: boolean;
   /**
@@ -274,8 +276,8 @@ export type AddressInfo =
   | { state: "failed"; domain: string; problem: AddressProblem; about?: string }
   /** `zone`: what the key can change. `until`: Unix seconds, the end of the certificate. `problem`: with keeping it. */
   | { state: "on"; domain: string; zone: string; ip: string; until: number | null; problem?: AddressProblem; about?: string };
-/** `GET /api/address`. `restarts`: the apps that have to know their address, by name. */
-export type AddressPage = AddressInfo & { restarts: string[] };
+/** `GET /api/address`. `restarts`: the apps that have to know their address, by name. `closes`: those that then only open there. */
+export type AddressPage = AddressInfo & { restarts: string[]; closes: string[] };
 export type AddressStep = "names" | "certificate" | "router" | "switch" | "remove";
 /** `others`: domains that the key can change as well. Neither: it has begun. */
 export type AddressAnswer = { problem?: AddressProblem; about?: string; others?: string[] };
@@ -773,6 +775,8 @@ export type ErrorCode =
   | "address-invalid"
   | "app-not-installed"
   | "app-not-running"
+  /** It has one account, which only Admins get to see. */
+  | "app-for-admins"
   | "code-refused"
   | "device-gone"
   | "key-known"
@@ -946,6 +950,8 @@ export const PROOF_HEADER = "x-erf-proof";
  * in, not just confirm.
  */
 export type Continue = { query: string };
+/** `POST /api/apps/<id>/open`, for one with the box's sign-in in front: answers `{ to }`, where the browser goes on to that path of it. */
+export type OpenApp = { to: string };
 /** `goesTo`: the site that gets the answer; null for a program on the device itself. `query`: to send back. */
 export type ConsentRequest = { query: string; app: ConnectedApp; goesTo: string | null; scopes: string[] };
 /** `POST /api/consent`. Answers where to go next, `to`, also after a no. */

@@ -197,7 +197,7 @@ in
         standard = networkInfo (networkInFile id);
         reasons = reasonsOf (networkInFile id) app;
         enabled = app.enable;
-        inherit (app) signIn signsIn;
+        inherit (app) signIn signsIn hasDoor;
         hasAccount = app.account != null;
         ${if cfg.address != null then "url" else null} = "https://${id}.${cfg.address}";
         ${if app.icon != null then "icon" else null} = icon id app;

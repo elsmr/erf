@@ -123,6 +123,7 @@ function State({ page, hostName, boxName, ask, isBusy }: Props) {
         {page.left && <p role="alert">{t("https.left", { domain: page.left })}</p>}
         <Form boxName={boxName} ask={ask} isBusy={isBusy} />
         {page.restarts.length > 0 && <p className="text-xs text-muted-foreground">{t("https.restarts", { apps: page.restarts.join(", ") })}</p>}
+        {page.closes.length > 0 && <p className="text-xs text-muted-foreground">{t("https.closes", { apps: page.closes.join(", "), box: boxName })}</p>}
       </>
     )
   }

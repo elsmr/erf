@@ -43,8 +43,10 @@ let
               "SIGN_IN_URL"
               "SIGN_IN_ID"
               "SIGN_IN_SECRET"
+              "SIGN_IN_DOOR"
             ]
             ++ lib.optional (app.account != null || app.signIn != null) "ACCOUNT_NAME";
+          ${if app.hasDoor then "door" else null} = true;
           ${if app.signsIn then "signIn" else null} =
             "${lib.last (lib.splitString "/" cfg.oauth.address)}=${signInDoor.address}";
           inherit (app) settings leaveOut mounts;
@@ -286,6 +288,26 @@ let
           [ -e $made ] || exit 1
         fi
       fi
+    '';
+
+  canHaveDoor = app: app.signIn.door or false;
+
+  # See egress.nix. As root.
+  openPort =
+    what: app:
+    "${pkgs.ipset}/bin/ipset ${what} -exist erf-ports ${toString app.ports.web.port}";
+
+  # It has no sign-in of its own then, so not before the proxy asks for the box's. Nothing at all there is fine too.
+  hasDoorStanding =
+    id: app:
+    pkgs.writeShellScriptBin "erf-door" ''
+      for _ in {1..30}; do
+        code=$(${lib.getExe pkgs.curl} -sk -m 5 -o /dev/null -w '%{http_code}' --resolve ${id}.${cfg.address}:443:127.0.0.1 https://${id}.${cfg.address}/) || true
+        case $code in 401 | 000) exit ;; esac
+        ${pkgs.coreutils}/bin/sleep 1
+      done
+      echo "the box's sign-in is not in front of it: $code"
+      exit 1
     '';
 
   up =
@@ -553,6 +575,8 @@ in
           after = [
             "user@${toString app.uid}.service"
             "erf-secrets-${id}.service"
+            "caddy.service"
+            "firewall.service"
           ];
           unitConfig.ConditionPathExists = mayStart id;
           # systemd would give up on it, also for the start after its images came back. RestartSec is pause enough.
@@ -571,6 +595,7 @@ in
               else
                 "https://${id}.${cfg.address}";
           }
+          // lib.optionalAttrs app.hasDoor { SIGN_IN_DOOR = "true"; }
           // lib.optionalAttrs app.signsIn {
             SIGN_IN_URL = "${cfg.oauth.address}/auth";
             SIGN_IN_ID = id;
@@ -589,7 +614,11 @@ in
             RemainAfterExit = true;
             User = "erf-${id}";
             Slice = app.slice;
-            ExecStartPre = makeDirectories app;
+            ExecStartPre =
+              lib.optional app.hasDoor "+${lib.getExe (hasDoorStanding id app)}" ++ [ (makeDirectories app) ];
+            # Its port opens once it runs with a sign-in of its own: that takes a while after the box's no longer stands in front.
+            ExecStartPost = lib.mkIf (canHaveDoor app && !app.hasDoor) "+${openPort "add" app}";
+            ExecStopPost = lib.mkIf (canHaveDoor app) "+${openPort "del" app}";
             EnvironmentFile = lib.optional (hasSecrets app) app.secretsFile;
             ExecStart = up id app;
             TimeoutStartSec = app.startTimeout + 180;

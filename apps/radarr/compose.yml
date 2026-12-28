@@ -25,6 +25,7 @@ services:
       PUID: 0
       PGID: 0
       RADARR__LOG__ANALYTICSENABLED: "false"
+      RADARR__AUTH__METHOD: ${SIGN_IN_DOOR:+External}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:7878/ping"]
       interval: 30s

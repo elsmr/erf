@@ -7,7 +7,23 @@ services:
     restart: unless-stopped
     ports: ["3001:3001"]
     volumes: ["./data:/app/data"]
+    # Behind the box's sign-in it asks for none of its own. Only what that changed is changed back.
+    entrypoint:
+      - dumb-init
+      - --
+      - sh
+      - -c
+      - |
+        ask() {
+          [ ! -e data/kuma.db ] ||
+            sqlite3 data/kuma.db "insert into setting (key, value, type) values ('disableAuth', '$$1', 'general') on conflict (key) do update set value = '$$1'"
+        }
+        if [ -n "$$DOOR" ]; then touch data/.box-door && ask true || exit
+        elif [ -e data/.box-door ]; then ask false && rm data/.box-door || exit
+        fi
+        exec node server/server.js
     environment:
+      DOOR: ${SIGN_IN_DOOR}
       # Or its first page asks which database to use.
       UPTIME_KUMA_DB_TYPE: sqlite
     healthcheck:

@@ -308,13 +308,19 @@ in
       let
         open =
           protocol:
-          lib.concatMap (portsOf protocol) (
-            lib.filter (app: app.enable) (lib.attrValues apps)
-          );
+          lib.concatMap (
+            app: lib.subtractLists (lib.optional (app.signIn.door or false) app.ports.web.port) (portsOf protocol app)
+          ) (lib.filter (app: app.enable) (lib.attrValues apps));
       in
       {
         allowedTCPPorts = open "tcp";
         allowedUDPPorts = open "udp";
+        # Of apps that can have the box's sign-in in front: erf-app-<id> opens them, see realms.nix.
+        extraPackages = [ pkgs.ipset ];
+        extraCommands = ''
+          ipset create -exist erf-ports bitmap:port range 0-65535
+          iptables -w -A nixos-fw -p tcp -m set --match-set erf-ports dst -j nixos-fw-accept
+        '';
       };
 
     systemd.services =

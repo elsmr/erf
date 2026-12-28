@@ -23,6 +23,7 @@ services:
       PUID: 0
       PGID: 0
       PROWLARR__LOG__ANALYTICSENABLED: "false"
+      PROWLARR__AUTH__METHOD: ${SIGN_IN_DOOR:+External}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:9696/ping"]
       interval: 30s

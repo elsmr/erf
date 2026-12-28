@@ -24,6 +24,11 @@ compose = "https://github.com/linuxserver/docker-prowlarr#docker-compose-recomme
 PASSWORD = "${password:20}"
 API_KEY = "${hex:16}"
 
+# `open`: with its key, for phone apps.
+[signIn]
+door = true
+open = ["/api/", "/feed/"]
+
 [account]
 password = "PASSWORD"
 key = "API_KEY"

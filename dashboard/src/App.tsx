@@ -27,7 +27,7 @@ import { RecoverySheetPage } from "./RecoverySheetPage.tsx"
 import { Address } from "./Address.tsx"
 import { Remote } from "./Remote.tsx"
 import { About, ModePage, SettingsFrame } from "./Settings.tsx"
-import { AccountPage, AppRefused, AskPassword, BackToApp, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
+import { AccountPage, AppRefused, type AppRequest, AskPassword, BackToApp, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
 import { Space } from "./Space.tsx"
 import { Updates } from "./Updates.tsx"
 import { UserMenu } from "./UserMenu.tsx"
@@ -317,7 +317,13 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
 }
 
 /** What an app asked, when the box sent someone here to sign in for it. It stays in the address until they go back. */
-const appRequest = new URLSearchParams(location.search).has("sig") ? location.search.slice(1) : undefined
+const appRequest = ((): AppRequest | undefined => {
+  const params = new URLSearchParams(location.search)
+  if (params.has("sig")) return { path: "continue", body: { query: location.search.slice(1) } }
+  // The box's sign-in is in front of that app.
+  const door = params.get("door")
+  return door ? { path: `apps/${encodeURIComponent(door)}/open`, body: { to: params.get("to") ?? "/" } } : undefined
+})()
 /** Or why the box refuses it. */
 const appError = new URLSearchParams(location.search).get("error")
 
@@ -371,7 +377,7 @@ export default function App() {
     // Also for who is signed in: an invite can be someone else's, on the same computer.
     const isInvite = first === "invite"
     if (isSignedIn && !isInvite && appRequest !== undefined) {
-      return <BackToApp session={session} query={appRequest} onSignedOut={onSignedOut} onSignedIn={onSignedIn} />
+      return <BackToApp session={session} asked={appRequest} onSignedOut={onSignedOut} onSignedIn={onSignedIn} />
     }
     if (isSignedIn && !isInvite) return <Dashboard key={session.me?.id} session={session} onSignedOut={onSignedOut} />
     return (

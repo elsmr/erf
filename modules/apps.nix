@@ -98,6 +98,13 @@ let
           default = config.signIn.callbacks or [ ] != [ ] && cfg.state.apps.${name}.signIn or false;
           description = "Whether people sign in to it with their account of the box.";
         };
+        hasDoor = mkOption {
+          type = types.bool;
+          readOnly = true;
+          # Not for one that takes a name in a header yet: another app that may reach it could say any name.
+          default = cfg.address != null && config.signIn.door or false && config.signIn.header == null;
+          description = "Whether the box's sign-in is in front of it, at its https address, and its port is closed.";
+        };
         target = mkOption {
           type = types.str;
           readOnly = true;

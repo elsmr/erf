@@ -25,11 +25,17 @@ services:
             key = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, 100000)
             hashed = ":".join(base64.b64encode(part).decode() for part in (salt, key))
             at = lines.index("[WebUI]") if "[WebUI]" in lines else len(lines)
-            new = lines[:at] + ["[WebUI]", f"Username={name}", f'Password_PBKDF2="@ByteArray({hashed})"'] + lines[at + 1:]
-            part = conf.with_suffix(".part")
-            with part.open("w") as file:
-                file.write("\n".join(new) + "\n"); file.flush(); os.fsync(file.fileno())
-            part.replace(conf)
+            lines = lines[:at] + ["[WebUI]", f"Username={name}", f'Password_PBKDF2="@ByteArray({hashed})"'] + lines[at + 1:]
+        # Behind the box's sign-in nobody has to type that password. It stays, for when that is gone.
+        anyone = ["AuthSubnetWhitelistEnabled=true", "AuthSubnetWhitelist=0.0.0.0/0"]
+        lines = [line for line in lines if line not in anyone]
+        if os.environ.pop("DOOR", ""):
+            at = lines.index("[WebUI]") + 1
+            lines = lines[:at] + anyone + [line for line in lines[at:] if not line.startswith("AuthSubnetWhitelist")]
+        part = conf.with_suffix(".part")
+        with part.open("w") as file:
+            file.write("\n".join(lines) + "\n"); file.flush(); os.fsync(file.fileno())
+        part.replace(conf)
         os.execv("/init", ["/init"])
     environment:
       # Root in the realm is the app's own user on the box.
@@ -39,6 +45,7 @@ services:
       TORRENTING_PORT: 6881
       PASSWORD: ${PASSWORD}
       ACCOUNT_NAME: ${ACCOUNT_NAME}
+      DOOR: ${SIGN_IN_DOOR}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:8085"]
       interval: 30s

@@ -25,6 +25,9 @@ compose = "https://docs.stirlingpdf.com/Installation/Docker%20Install"
 [limits]
 memory = "2G"
 
+[signIn]
+door = true
+
 [folders.config]
 kind = "data"
 name = "Settings"

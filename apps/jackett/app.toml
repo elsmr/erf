@@ -23,6 +23,9 @@ disk = "1G"
 PASSWORD = "${password:20}"
 API_KEY = "${password:32}"
 
+[signIn]
+door = true
+
 [account]
 name = ""
 password = "PASSWORD"
@@ -39,6 +42,12 @@ rm $cookies
 echo -n "password=$PASSWORD" | ask -d @- $url/UI/Dashboard > /dev/null
 code=$(ask $url/api/v2.0/server/config)
 [ "$code" = 200 ] || { echo "signing in: $code"; exit 1; }
+# As in compose.yml, for the start that this is the end of.
+if [ -n "$DOOR" ]; then
+  jq -r .AdminPassword /config/Jackett/ServerConfig.json > /config/Jackett/.box-password
+  code=$(echo '""' | ask -H 'Content-Type: application/json' -d @- $url/api/v2.0/server/adminpassword)
+  [ "$code" = 204 ] || { echo "without its own password: $code"; exit 1; }
+fi
 ''']
 
 [egress.internet]

@@ -71,6 +71,7 @@ import {
   withdrawInvite,
 } from "./people.ts";
 import { addRemoteDevice, askRemote, changeAddress, dropRemoteDevices, remoteInfo, remoteNotices, turnOnWireguard } from "./remote.ts";
+import { answerDoor, type Door, openDoor } from "./door.ts";
 import { addressInfo, addressNotices, askAddress } from "./address.ts";
 import { answerApps, isForApps, isForServers } from "./oauth.ts";
 import { provider } from "./oauth-config.ts";
@@ -131,7 +132,7 @@ import {
 import type { Found } from "./updates.ts";
 import { currentVersion, isNewer } from "./versions.ts";
 
-type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "url" | "enabled" | "running"> & {
+type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "url" | "hasDoor" | "enabled" | "running"> & {
   target: string;
   slice: string;
   uid: number;
@@ -147,7 +148,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   /** Missing then too. As in app.toml: "2G". */
   needs?: { memory?: string; disk?: string };
   /** Missing then too. */
-  signIn?: { callbacks: string[]; signOut: string | null } | null;
+  signIn?: { callbacks: string[]; signOut: string | null; door?: boolean; header?: string | null } | null;
   signsIn?: boolean;
   hasAccount?: boolean;
   /** Missing then too. */
@@ -464,6 +465,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       port: app.port,
       path: app.path,
       url: app.url,
+      ...(app.hasDoor && { hasDoor: true as const }),
       exposure: networkNow(id, apps).ingress.from,
       enabled: app.enabled,
       running: app.running,
@@ -587,6 +589,12 @@ const enteredFor = async (id: string, { inputs = {} }: App): Promise<Record<stri
 /** The first account that the box made in it, if it did. With the password: only for who gave their own. */
 const accountOf = async (id: string, { enabled, hasAccount }: App): Promise<AppAccount | null> =>
   enabled && hasAccount ? JSON.parse(await answerOver(RUN_SOCKET, `account ${id}`)) : null;
+
+function doorOf(id: string): Door | null {
+  const { apps } = readBox();
+  const app = Object.hasOwn(apps, id) ? apps[id]! : undefined;
+  return app?.enabled && app.hasDoor && app.url ? { id, name: app.name, url: app.url, hasAccount: app.hasAccount } : null;
+}
 
 async function showAccount(id: string, caller: Caller): Promise<Response> {
   const app = readBox().apps[id];
@@ -945,9 +953,10 @@ async function changePersonHere(id: string, body: Record<string, unknown> | null
 // --- its own address ---
 
 function addressPage(): AddressPage {
-  const knowsIt = (app: App) => app.signsIn || fs.readFileSync(join(app.compose, "compose.json"), "utf8").includes("APP_URL");
+  const wantsDoor = ({ signIn }: App) => signIn?.door === true && !signIn.header;
+  const knowsIt = (app: App) => app.signsIn || wantsDoor(app) || fs.readFileSync(join(app.compose, "compose.json"), "utf8").includes("APP_URL");
   const running = Object.values(readBox().apps).filter(({ enabled, running, compose }) => enabled && running && fs.existsSync(join(compose, "compose.json")));
-  return { ...addressInfo(), restarts: running.filter(knowsIt).map(({ name }) => name) };
+  return { ...addressInfo(), restarts: running.filter(knowsIt).map(({ name }) => name), closes: running.filter(wantsDoor).map(({ name }) => name) };
 }
 
 async function switchAddress(action: "on" | "again" | "off", { domain, key, goOn }: Record<string, unknown>, caller: Caller) {
@@ -1114,6 +1123,7 @@ const ROUTES: Record<string, Route> = {
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
   // Whoever has the cookie could sign in to the app with it.
+  "POST apps/:id/open": { needs: "status.read", run: ({ id, body, caller }) => openDoor(caller, doorOf(id), body.to) },
   "POST apps/:id/account": { needs: "apps.install", asksPassword: true, run: ({ id, caller }) => showAccount(id, caller) },
   "POST apps/:id/remove": { needs: "apps.remove", run: ({ id, body, caller, request }) => change(id, "remove", byOf(caller), { deleteData: body.deleteData }, () => refuseUnconfirmed(caller, request)) },
   "POST apps/:id/delete-data": { needs: "apps.remove", asksPassword: true, run: ({ id, caller }) => deleteData(id, byOf(caller)) },
@@ -1337,6 +1347,12 @@ if (ADDRESS) {
     unix: path,
     fetch(request, server) {
       if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);
+      const { hostname } = new URL(request.url);
+      // At an app's own name the proxy only comes for the door.
+      if (hostname !== ADDRESS && isOwnAddress(hostname)) {
+        const door = doorOf(hostname.slice(0, -ADDRESS.length - 1));
+        return door ? answerDoor(overHttps(request), door, ADDRESS) : json({ error: "not found" }, 404);
+      }
       return handle(overHttps(request), { isAdmin: false, address: request.headers.get("x-forwarded-for") ?? "unknown", keepOpen: () => server.timeout(request, 0) });
     },
   });

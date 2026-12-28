@@ -15,7 +15,7 @@ import { roleName } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { deviceName, isOpenLine, useProblem } from "@/lib/session"
 import { boxNameOf, rich, t } from "@/lib/text"
-import { type CodeInfo, type ConfirmPassword, type ConsentRequest, type Continue, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type NewName, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { type CodeInfo, type ConfirmPassword, type ConsentRequest, type Continue, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type NewName, type OpenApp, type Proof, type Session, type SignIn } from "../../server/request.ts"
 import { AskToConnect } from "./Connected.tsx"
 import { Back, Mark, Section, Title } from "./parts.tsx"
 
@@ -160,16 +160,18 @@ export function SignInPage({ session, note, onSignedIn }: { session: Session; no
   )
 }
 
-type BackProps = { session: Session; query: string; onSignedOut: () => void } & Done
+/** `path` and `body`: what to ask the box, which says where to go. */
+export type AppRequest = { path: string; body: Continue | OpenApp }
+type BackProps = { session: Session; asked: AppRequest; onSignedOut: () => void } & Done
 
 /** An app sent someone here, and they are signed in: back to it. The box may want the password first. */
-export function BackToApp({ session, query, onSignedOut, onSignedIn }: BackProps) {
+export function BackToApp({ session, asked, onSignedOut, onSignedIn }: BackProps) {
   const [tries, setTries] = useState(0)
   const [error, setError] = useState<Error>()
   const [ask, setAsk] = useState<ConsentRequest>()
   useEffect(() => {
     let isStopped = false
-    post<{ to: string } | { ask: ConsentRequest }>("continue", { query } satisfies Continue).then(
+    post<{ to: string } | { ask: ConsentRequest }>(asked.path, asked.body).then(
       (next) => {
         if (isStopped) return
         if ("ask" in next) setAsk(next.ask)
@@ -184,7 +186,7 @@ export function BackToApp({ session, query, onSignedOut, onSignedIn }: BackProps
     return () => {
       isStopped = true
     }
-  }, [query, tries, onSignedOut])
+  }, [asked, tries, onSignedOut])
   const again = () => {
     setError(undefined)
     setTries(tries + 1)

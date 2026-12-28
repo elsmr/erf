@@ -302,7 +302,7 @@ let
                 door = mkOption {
                   type = types.bool;
                   default = false;
-                  description = "At its https address, only who is signed in to the box gets to the app. For one without a sign-in of its own, or that takes a name in `header`. Its port is closed then. Without an https address the app stays as it is.";
+                  description = "At its https address, only who is signed in to the box gets to the app. For one without a sign-in of its own, or that takes a name in `header`. Its port is closed then, and compose.yml gets \${SIGN_IN_DOOR}, to turn off a sign-in of its own; what is in `environment` with it is left out otherwise. Without an https address the app stays as it is.";
                 };
                 header = mkOption {
                   # Not one that means something to the proxy or the browser.

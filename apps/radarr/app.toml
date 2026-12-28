@@ -24,6 +24,11 @@ compose = "https://github.com/linuxserver/docker-radarr#docker-compose-recommend
 PASSWORD = "${password:20}"
 API_KEY = "${hex:16}"
 
+# `open`: with its key, for phone apps.
+[signIn]
+door = true
+open = ["/api/", "/feed/"]
+
 [account]
 password = "PASSWORD"
 key = "API_KEY"
@@ -35,6 +40,8 @@ ask() { curl -fsS --max-time 30 -H @<(echo "X-Api-Key: $API_KEY") -H "Content-Ty
 now=$(ask $url/api/v3/config/host) || exit
 [ -n "$(jq -r .username <<< "$now")" ] ||
   jq '.username = env.ACCOUNT_NAME | .password = env.PASSWORD | .passwordConfirmation = env.PASSWORD' <<< "$now" | ask $url/api/v3/config/host/1 -X PUT -d @- > /dev/null || exit
+# Behind the box's sign-in nobody can sign in here, nor could anyone else have made this account.
+[ "${RADARR__AUTH__METHOD:-}" != External ] || exit 0
 to=$(echo -n "username=$ACCOUNT_NAME&password=$PASSWORD" | curl -fsS -o /dev/null -w '%{redirect_url}' -d @- $url/login)
 [[ $to = $url/ ]] || { echo "signing in goes to $to"; exit 1; }
 ''']

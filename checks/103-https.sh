@@ -17,7 +17,7 @@ fail() { echo "FAIL: $1"; journalctl -u erf-dashboard -u "erf-address*" -u caddy
 is_state() { sees address ".state == \"$1\""; }
 reaches() { until_true sees address ".state == \"$1\" or .state == \"failed\""; is_state $1 || fail "not $1: $(cat /tmp/body)"; }
 # From another device at home.
-home() { ip netns exec check-home curl -sS -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$domain:80:$me" --resolve "echo.$domain:443:$me" --resolve "none.$domain:443:$me" "$@"; }
+home() { ip netns exec check-home curl -sS -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$domain:80:$me" --resolve "echo.$domain:443:$me" --resolve "front.$domain:443:$me" --resolve "none.$domain:443:$me" "$@"; }
 code() { home -o /dev/null -w "%{http_code}" "$@"; }
 EOL
 lib="$realm_lib$story_lib$own_lib"$'\n'
@@ -61,7 +61,13 @@ services:
     command: ["sh", "-c", "mkdir -p /www/cgi-bin; printf '#!/bin/sh\\\\necho; env\\\\n' > /www/cgi-bin/env; chmod +x /www/cgi-bin/env; echo hi > /www/index.html; exec httpd -f -p 3103 -h /www"]
     ports: ["3103:3103"]
 YML
+# One that has the box's sign-in in front.
+mkdir -p ${app%echo}front; sed "s/50103/50104/; s/Echo/Front/; s/3103/3104/; s|^signIn.*|signIn = { door = true, open = [\"/open/\"] }|" $app/app.toml > ${app%echo}front/app.toml
+sed "s/^name: echo/name: front/; s/3103/3104/g; s|\"SIGN_IN=.*\"|\"DOOR=\${SIGN_IN_DOOR}\"|; s|mkdir -p /www/cgi-bin;|mkdir -p /www/cgi-bin /www/open; echo hi > /www/open/x;|" $app/compose.yml > ${app%echo}front/compose.yml
 switch
+does apps/front/install "{}"; until_true sees apps ".apps.front.busy == null"; sees apps ".apps.front | .failure == null and .healthy" || fail "$(jq -c .apps.front /tmp/body)"
+[ "$(home http://$me:3104)" = hi ] || fail "the port of an app that wants the sign-in in front is closed without an address"
+! in_app front env | grep -q ^DOOR || fail "it hears of a sign-in in front that is not there"
 does apps/echo/install "{}"; until_true sees apps ".apps.echo.busy == null"; sees apps ".apps.echo | .failure == null and .healthy" || fail "$(jq -c .apps.echo /tmp/body)"
 in_app echo env | grep -q "^AT=http://$(hostname).local:3103$" || fail "echo has another address: $(in_app echo env)"
 did "installs an app"
@@ -121,6 +127,33 @@ in_app echo wget -q --no-check-certificate -O - --header "Authorization: Basic $
 [ "$(jq -r .id_token /tmp/https/token | cut -d . -f 2 | basenc --base64url -di 2>/dev/null | jq -r ".iss, .preferred_username" | xargs)" = "https://$domain/auth ann" ] || fail "who the app hears it is: $(jq -r .id_token /tmp/https/token | cut -d . -f 2 | basenc --base64url -di 2>/dev/null)"
 did "signs in to her app with the box"
 
+at=https://front.$domain; as_page=(-H "Accept: text/html" -H "Sec-Fetch-Mode: navigate")
+! home -o /dev/null http://$me:3104 2>/dev/null || fail "its port is open"
+[ "$(curl -s localhost:3104)" = hi ] || fail "control: nothing is at that port"
+for path in / /cgi-bin/env /open /opened/ /open/../cgi-bin/env /open/%2e%2e/cgi-bin/env /open%2f../cgi-bin/env //open/../cgi-bin/env /.erf/door/../../cgi-bin/env; do
+  [ "$(code --path-as-is $at$path)" = 401 ] || fail "$path: $(code --path-as-is $at$path)"
+done
+[ "$(home $at/open/x)" = hi ] || fail "a path that is open asks to sign in"
+to=$(home "${as_page[@]}" -o /dev/null -w "%{redirect_url}" "$at/cgi-bin/env?a=b"); [ "$to" = "https://$domain/?door=front&to=%2Fcgi-bin%2Fenv%3Fa%3Db" ] || fail "leads to $to"
+opens() { home -b /tmp/https/jar -H "Origin: https://$domain" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"to\":\"$1\"}" https://$domain/api/apps/front/open | jq -r .to; }
+to=$(opens /cgi-bin/env); [[ $to = $at/.erf/door?code=* ]] || fail "opening it leads to $to"
+[ "$(home -c /tmp/https/door -o /dev/null -w "%{redirect_url}" "$to")" = $at/cgi-bin/env ] || fail "and does not go on"
+[[ $(home -o /dev/null -w "%{redirect_url}" "$to") = https://$domain/* ]] || fail "a code works twice"
+for bad in https://evil.example/ //evil.example /\\\\evil.example; do
+  [[ $(home -o /dev/null -w "%{redirect_url}" "$(opens "$bad")") = $at/* ]] || fail "leads to $bad"
+done
+home -b /tmp/https/door -b "a=b" $at/cgi-bin/env > /dev/null
+home -b /tmp/https/door -H "Cookie: c=d" $at/cgi-bin/env > /tmp/https/env; grep -qx DOOR=true /tmp/https/env && ! grep -q "erf-door" /tmp/https/env || fail "the app gets: $(cat /tmp/https/env)"
+[ "$(code -b "$(grep -oP "__Host-erf-door\t\K.*" /tmp/https/door | sed "s/^/__Host-erf-door=/")" https://echo.$domain/)" = 200 ] || fail "control: another app"
+for header in "Sec-Fetch-Site: same-site" "Sec-Fetch-Site: cross-site" "Origin: https://echo.$domain" "Origin: null"; do
+  [ "$(code -b /tmp/https/door -H "$header" $at/)" = 403 ] || fail "$header gets in"
+done
+[ "$(code -b /tmp/https/door -H "Origin: $at" -d x=y $at/)" != 403 ] || fail "its own page can not send anything"
+for forged in "X-Forwarded-Uri: /open/x" "X-Forwarded-Method: GET" "X-Forwarded-Host: $domain"; do [ "$(code -H "$forged" $at/)" = 401 ] || fail "$forged gets in"; done
+home -b /tmp/https/jar -c /tmp/https/jar -o /dev/null -H "Origin: https://$domain" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{}" https://$domain/api/sign-out
+[ "$(code -b /tmp/https/door $at/)" = 401 ] || fail "still in after signing out"
+did "opens an app with the box's sign-in in front, and nobody else does"
+
 setup=/var/lib/erf/secrets/address.json
 [ "$(stat -c "%a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem | paste -sd " ")" = "700 root 640 root" ] || fail "who can read the key: $(stat -c "%n %a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem)"
 touch /tmp/revoked; jq ".looked = 0" $setup > $setup.new; mv $setup.new $setup; systemctl start erf-address
@@ -133,6 +166,7 @@ does address/off "{}"; reaches off
 [ "$(now)" = null ] && [ ! -e $setup ] && [ ! -e /var/lib/erf/tls/box.pem ] || fail "something is left"
 [ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "records: $(cat /tmp/https/records.json)"
 until_true eval 'in_app echo env | grep -q "^AT=http://$(hostname).local:3103$"'
+until_true eval '[ "$(home http://$me:3104)" = hi ]'
 ! systemctl -q is-active caddy || fail "the proxy still runs"
 [ "$(curl -s -o /dev/null -w "%{http_code}" localhost/)" = 200 ] || fail "no dashboard"
 sees history "[.lines[].what] | index(\"address-off\") != null and index(\"address-on\") != null" || fail "not in the history"

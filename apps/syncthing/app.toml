@@ -31,6 +31,9 @@ compose = "https://github.com/syncthing/syncthing/blob/main/README-Docker.md"
 [secrets]
 PASSWORD = "${password:20}"
 
+[signIn]
+door = true
+
 [account]
 password = "PASSWORD"
 
