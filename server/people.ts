@@ -813,7 +813,7 @@ const addAdmin = db.transaction((name: string, password: string) => {
   const [id, now] = [crypto.randomUUID(), new Date().toISOString()];
   db.query(
     `insert into user (id, name, displayUsername, username, email, emailVerified, role, createdAt, updatedAt)
-     values (?, ?, ?, ?, ?, 0, 'admin', ?, ?)`,
+     values (?, ?, ?, ?, ?, 1, 'admin', ?, ?)`,
   ).run(id, name, name, normalize(name), newEmail(), now, now);
   db.query(
     `insert into account (id, accountId, providerId, userId, password, createdAt, updatedAt)

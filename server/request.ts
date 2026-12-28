@@ -140,11 +140,8 @@ export type AppInfo = {
   needs?: { memory?: number; disk?: number };
   /** Put on the box by its owner, not from the catalog: nobody looked at it for them. */
   isOwn?: boolean;
-  /**
-   * People sign in with their account of the box, or will once it is installed. `stays`: someone who is removed from the box
-   * can still be signed in there.
-   */
-  signIn?: "ends" | "stays";
+  /** People sign in with their account of the box, or will once it is installed. */
+  signIn?: true;
   enabled: boolean;
   running: boolean;
   /**

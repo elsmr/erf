@@ -106,6 +106,7 @@ export async function answerApps(request: Request, url: URL, address: string): P
   if (isAuthorize) {
     // OAuth doesn't allow it, and of a form Better Auth would take the last one, where we look at the first.
     if ([...asked.keys()].some((name) => name !== "resource" && asked.getAll(name).length > 1)) return toPage({ error: "invalid_request" });
+    if (isStranger(asked.get("client_id") ?? "") && !provider()?.tools) return toPage({ error: "invalid_client" });
     prepare(asked);
     // Or anyone, and any site open in a browser here, could use up what the box fetches in a minute.
     if (isStranger(asked.get("client_id") ?? "") && !isVisitor(request)) {

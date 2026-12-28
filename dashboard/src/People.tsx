@@ -302,8 +302,8 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
   const [isRemoving, setIsRemoving] = useState(false)
   const names = { name: person.name, box: boxName }
   const remote = useRemote(person.isSupport)
-  // One that is stopped doesn't hear that someone is gone.
-  const apps = Object.values(box.apps).filter(({ enabled, running, signIn }) => enabled && (signIn !== "ends" || !running)).map(({ name }) => name).join(", ")
+  // Also those that hear of it: the keys that someone made there for other programs go on.
+  const apps = Object.values(box.apps).filter(({ enabled }) => enabled).map(({ name }) => name).join(", ")
   // So that apps hear of it too.
   const endsSignIns = person.hasPassword && changed.role !== saved.role
   const isSame = JSON.stringify(sent(changed)) === JSON.stringify(sent(saved))

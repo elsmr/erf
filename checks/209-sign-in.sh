@@ -5,10 +5,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
-lib="$realm_lib$story_lib"
-box() { on_box bash -c "$lib$(cat)"; }
-
-box <<'EOF'
+read -r -d '' home_lib <<'EOF' || true
 box=$(hostname).local port=2283 me=10.66.9.1
 # Another device at home: the box refuses to show itself its page for signing in.
 ip netns add check-home 2>/dev/null || true
@@ -32,7 +29,11 @@ opens_immich() {
   web $1 -H "Content-Type: application/json" -d "{\"url\":\"$back\"}" http://$box:$port/api/oauth/callback > /tmp/$1.json
 }
 is_in() { [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/api/users/me)" = 200 ]; }
+EOF
+lib="$realm_lib$story_lib$home_lib"$'\n'
+box() { on_box bash -c "$lib$(cat)"; }
 
+box <<'EOF'
 claims
 does apps/immich/install "{}"; until_true sees apps ".apps.immich.busy == null"; sees apps ".apps.immich | .failure == null and .healthy" || fail "$(jq -c .apps.immich /tmp/body)"
 did "installs Immich"
@@ -44,11 +45,19 @@ code=$(erf people add Bob | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}" | head -n 1)
 [ "$(curl -s -o /tmp/body -w "%{http_code}" -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"device\":\"laptop\"}" localhost/api/codes/use)" = 200 ] || fail "Bob: $(cat /tmp/body)"
 signs_in Bob; opens_immich Bob; jq -e ".name == \"Bob\" and (.isAdmin | not)" /tmp/Bob.json >/dev/null || fail "Bob in Immich: $(cat /tmp/Bob.json)"
 is_in Bob || fail "Bob is not in"
+acts immich stop
+EOF
+# The box gets to know an app when the app starts. It must not forget before that who is signed in there.
+reboot_box
+box <<'EOF'
+until_true curl -sf -o /dev/null localhost/api/session
+[ "$(web Bob -o /dev/null -w "%{http_code}" http://$box/auth/jwks)" = 200 ] || fail "the box does not answer"
+acts immich start; is_in Bob || fail "control: Bob is out after a restart"
 erf people remove Bob
 for _ in $(seq 50); do is_in Bob || break; sleep 0.2; done
 ! is_in Bob || fail "Bob is still in Immich"
 is_in Ann || fail "Ann went with him"
-did "gives Bob a place in it, and takes it away with his account"
+did "gives Bob a place in it, and takes it away with his account, also after a restart"
 
 server=$(d immich ps -qf name=immich-server)
 asks() { d immich exec $server curl -s -m 5 -o /dev/null -w "%{http_code}" "$@" || true; }
@@ -56,8 +65,14 @@ asks() { d immich exec $server curl -s -m 5 -o /dev/null -w "%{http_code}" "$@" 
 for path in /api/session /api/apps / /auth/oauth2/authorize /auth/oauth2/register /auth/oauth2/end-session /auth/sign-in/username; do
   [ "$(asks http://$box$path)" = 404 ] || fail "Immich reaches $path"
 done
+for path in /auth/jwks/../../api/session //api/session /auth/jwks/%2e%2e/%2e%2e/api/session /auth/jwks%2f..%2f..%2fapi/session /AUTH/jwks /auth/jwks/ "/auth/jwks;/api/session"; do
+  [ "$(asks --path-as-is http://$box$path)" = 404 ] || fail "Immich gets something at $path"
+done
+[ "$(asks -H "Host: example.org" http://$box/auth/jwks)" = 404 ] || fail "the box answers to another name"
 for to in http://$me/ http://$me:22 http://127.0.0.1:65080/auth/jwks http://192.0.2.1:22; do [ "$(asks $to)" = 000 ] || fail "Immich reaches $to"; done
 [ "$(web Ann -o /dev/null -w "%{http_code}" -H "Content-Type: application/json" -d "{\"redirect_uris\":[\"https://example.org/\"]}" http://$box/auth/oauth2/register)" = 404 ] || fail "anyone can register an app"
+signs_in Ann; opens_immich Ann
+[ "$(web Ann -o /dev/null -w "%{redirect_url}" "${start/client_id=immich/client_id=https%3A%2F%2Fexample.org%2Ftool.json}")" = "http://$box/?error=invalid_client" ] || fail "a tool that nobody installed can ask"
 did "has an Immich that reaches only that of the box"
 
 acts immich remove

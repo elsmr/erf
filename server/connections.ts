@@ -76,25 +76,31 @@ type SignsIn = { name: string; port: number; enabled: boolean; signIn?: { callba
 export function knowCatalog() {
   const { names, apps } = readJson<{ names: string[]; apps: Record<string, SignsIn> }>("/etc/erf/apps.json");
   const addresses = Object.values(networkInterfaces()).flatMap((all) => (all ?? []).flatMap(({ family, internal, address }) => (family === "IPv4" && !internal ? [address] : [])));
-  const known = Object.entries(apps).flatMap(([id, { name, port, enabled, signIn, signsIn }]) => {
+  const installed = Object.entries(apps).filter(([, { enabled, signIn, signsIn }]) => enabled && signIn && signsIn);
+  const known = installed.flatMap(([id, { name, port, signIn }]) => {
+    // Made when the app starts, so after a restart of the box it isn't there yet.
     const secret = `/run/erf/sign-in/${id}`;
-    if (!enabled || !signIn || !signsIn || !fs.existsSync(secret)) return [];
-    const callbacks = signIn.callbacks.flatMap((to) => (to.startsWith("/") ? [...names, ...addresses].map((host) => `http://${host}:${port}${to}`) : [to]));
+    if (!fs.existsSync(secret)) return [];
+    const callbacks = signIn!.callbacks.flatMap((to) => (to.startsWith("/") ? [...names, ...addresses].map((host) => `http://${host}:${port}${to}`) : [to]));
     // Straight to the app: the box doesn't look up its own name.
-    const signOut = signIn.signOut && `http://127.0.0.1:${port}${signIn.signOut}`;
+    const signOut = signIn!.signOut && `http://127.0.0.1:${port}${signIn!.signOut}`;
     return [{ clientId: id, name, clientSecret: fs.readFileSync(secret, "utf8"), redirectUris: JSON.stringify(callbacks), backchannelLogoutUri: signOut }];
   });
+  type Row = (typeof known)[number];
   const ours = "skipConsent = 1 and softwareId = 'erf'";
-  const before = db.query(`select clientId, name, clientSecret, redirectUris, backchannelLogoutUri from oauthClient where ${ours} order by clientId`).all();
-  if (isDeepStrictEqual(before, known.toSorted((a, b) => (a.clientId < b.clientId ? -1 : 1)))) return;
+  const rows = new Map(db.query<Row, []>(`select clientId, name, clientSecret, redirectUris, backchannelLogoutUri from oauthClient where ${ours}`).all().map((row) => [row.clientId, row]));
+  // With a row go the app's tokens, without which it would never hear that someone signed out: only when it is removed.
+  const gone = [...rows.keys()].filter((id) => !installed.some(([one]) => one === id));
+  const changed = known.filter((one) => !isDeepStrictEqual(rows.get(one.clientId), one));
+  if (gone.length + changed.length === 0) return;
   db.transaction(() => {
-    db.query(`delete from oauthClient where ${ours} and clientId not in (select value from json_each(?))`).run(JSON.stringify(known.map(({ clientId }) => clientId)));
+    for (const id of gone) db.query(`delete from oauthClient where ${ours} and clientId = ?`).run(id);
     const add = db.query(
       `insert into oauthClient (id, clientId, name, clientSecret, redirectUris, backchannelLogoutUri, tokenEndpointAuthMethod, applicationType, grantTypes, responseTypes, requirePKCE, skipConsent, enableEndSession, softwareId, createdAt)
        values ($id, $clientId, $name, $clientSecret, $redirectUris, $backchannelLogoutUri, 'client_secret_basic', 'web', '["authorization_code","refresh_token"]', '["code"]', 1, 1, 1, 'erf', $now)
        on conflict (clientId) do update set name = $name, clientSecret = $clientSecret, redirectUris = $redirectUris, backchannelLogoutUri = $backchannelLogoutUri`,
     );
-    for (const one of known) add.run({ ...one, id: crypto.randomUUID(), now: new Date().toISOString() });
+    for (const one of changed) add.run({ ...one, id: crypto.randomUUID(), now: new Date().toISOString() });
   })();
 }
 
