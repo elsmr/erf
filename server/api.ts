@@ -34,6 +34,7 @@ import { openLive } from "./live.ts";
 import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
 import { startNetworkLog } from "./network-log.ts";
 import {
+  addPasskey,
   addPerson,
   byOf,
   type Caller,
@@ -43,9 +44,13 @@ import {
   changePassword,
   changePerson,
   claimCode,
+  askPasskey,
   confirm,
   appCookieFor,
   firstCode,
+  confirmWithPasskey,
+  dropPasskey,
+  hasPasskeys,
   installerOf,
   invite,
   isConfirmed,
@@ -56,15 +61,19 @@ import {
   mayDo,
   meOf,
   nameOf,
+  listPasskeys,
   parseName,
   refuseIfEnded,
   removeAll,
   removeDevice,
   removeSshKey,
+  renamePasskey,
   renameDevice,
   sessionOf,
   type SignedIn,
   signIn,
+  signInWithPasskey,
+  startPasskey,
   signOut,
   sshNotices,
   useCode,
@@ -1056,11 +1065,12 @@ async function wifi(path: string, body?: Record<string, unknown>) {
 }
 
 /**
- * `asksPassword`: for what would let whoever has a copy of the cookie stay; "now" also when they typed it minutes ago.
+ * `asksPassword`: for what would let whoever has a copy of the cookie stay; "now" also when they typed it minutes ago;
+ * "typed" also when they used a passkey instead.
  * `isWork`: for what goes on for a while. An app on another port can't read an answer, but the cookie comes along, so its
  * page could start them again and again.
  */
-type Route = { needs: Permission; asksPassword?: true | "now"; isWork?: true; run: (call: Call) => unknown };
+type Route = { needs: Permission; asksPassword?: true | "now" | "typed"; isWork?: true; run: (call: Call) => unknown };
 
 const answered = ({ status, body }: Answer) => json(body, status);
 
@@ -1189,6 +1199,12 @@ const ROUTES: Record<string, Route> = {
   },
   "GET connections": { needs: "devices.own", run: ({ caller }) => listConnections(caller) },
   "POST connections/:id/remove": { needs: "devices.own", run: ({ id, caller }) => disconnect(id, caller) },
+  "GET passkeys": { needs: "devices.own", run: ({ caller }) => (caller === "root" ? [] : listPasskeys(caller.person.id)) },
+  "POST passkeys/start": { needs: "devices.own", asksPassword: "typed", run: ({ caller, request }) => startPasskey(atAddress(caller, request)) },
+  "POST passkeys/add": { needs: "devices.own", asksPassword: "typed", run: ({ body, caller, request }) => addPasskey(atAddress(caller, request), body) },
+  "POST passkeys/confirm": { needs: "devices.own", run: ({ body, caller, request }) => confirmWithPasskey(atAddress(caller, request), body) },
+  "POST passkeys/:id/rename": { needs: "devices.own", run: ({ id, body, caller }) => renamePasskey(id, parseName(body.name), asPerson(caller)) },
+  "POST passkeys/:id/remove": { needs: "devices.own", run: ({ id, caller }) => dropPasskey(asPerson(caller).person.id, id, byOf(caller)) },
   "GET devices": { needs: "devices.own", run: ({ caller }) => listDevices(caller) },
   "POST devices/:id/rename": { needs: "devices.own", run: ({ id, body, caller }) => renameDevice(id, parseName(body.name), caller) },
   "POST devices/:id/remove": { needs: "devices.own", run: ({ id, caller }) => removeDevice(id, caller) },
@@ -1205,7 +1221,7 @@ function findRoute(method: string, segments: string[]) {
 }
 
 /** For anyone, as this is how they get in. */
-const PUBLIC = ["GET /api/session", "POST /api/sign-in", "POST /api/codes/look", "POST /api/codes/use"];
+const PUBLIC = ["GET /api/session", "POST /api/sign-in", "POST /api/passkeys/ask", "POST /api/passkeys/sign-in", "POST /api/codes/look", "POST /api/codes/use"];
 
 async function api(request: Request, url: URL, client: Client): Promise<Response> {
   if (!client.isAdmin && isFromBox(client.address)) return json({ error: "not allowed" }, 403);
@@ -1228,9 +1244,13 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   const answer = async () => {
     switch (name) {
       case "GET /api/session":
-        return json({ ...sessionOf(caller, readBox().hostName), ...(ADDRESS && { address: ADDRESS }) } satisfies Session);
+        return json({ ...sessionOf(caller, readBox().hostName), ...(ADDRESS && { address: ADDRESS }), ...(hasPasskeys() && { hasPasskeys: true as const }) } satisfies Session);
       case "POST /api/sign-in":
         return signedIn(await signIn(body, place));
+      case "POST /api/passkeys/ask":
+        return isAtAddress(request) ? json(await askPasskey(caller, place.address)) : json({ error: "not found" }, 404);
+      case "POST /api/passkeys/sign-in":
+        return isAtAddress(request) ? signedIn(await signInWithPasskey(body, place)) : json({ error: "not found" }, 404);
       case "POST /api/codes/look":
         return json(lookAtCode(body.code, place.address));
       case "POST /api/codes/use":
@@ -1263,6 +1283,17 @@ const JUST_NOW = 30;
 
 function refuseUnconfirmed(caller: Caller, request: Request, seconds?: number) {
   if (!isConfirmed(caller, request, seconds)) throw new Refused(403, "Type your password first", "password-needed");
+}
+
+/** Passkeys are for this name only. */
+const isAtAddress = (request: Request) => ADDRESS !== undefined && new URL(request.url).origin === `https://${ADDRESS}`;
+function asPerson(caller: Caller) {
+  if (caller === "root") throw new Refused(400, "root has no passkeys");
+  return caller;
+}
+function atAddress(caller: Caller, request: Request) {
+  if (!isAtAddress(request)) throw new Refused(404, "not found");
+  return asPerson(caller);
 }
 
 /** Someone who is signed in, or root. */
@@ -1298,6 +1329,7 @@ async function answerTo(
   if (!found) return json({ error: "not found" }, 404);
   if (!mayDo(caller, found.route.needs)) return json({ error: "You can’t do that here. Ask an Admin" }, 403);
   if (found.route.isWork && caller !== "root" && !isAsked(request, url)) return json({ error: "not allowed" }, 403);
+  if (found.route.asksPassword === "typed" && !isConfirmed(caller, request, undefined, true)) throw new Refused(403, "Type your password first", "password-typed");
   if (found.route.asksPassword) refuseUnconfirmed(caller, request, found.route.asksPassword === "now" ? JUST_NOW : undefined);
   const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body, request, keepOpen: client.keepOpen });
   return result instanceof Response ? result : json(result ?? {});

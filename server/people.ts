@@ -13,11 +13,13 @@ import { Database } from "bun:sqlite";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import * as fs from "node:fs";
 import { join } from "node:path";
+import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { makeSignature } from "better-auth/crypto";
 import { getMigrations } from "better-auth/db/migration";
 import { username } from "better-auth/plugins/username";
+import { addressInfo } from "./address.ts";
 import {
   type Counted,
   countInMinute,
@@ -44,6 +46,8 @@ import {
   type Me,
   MIN_PASSWORD,
   type Notice,
+  type Passkey,
+  type PasskeyStart,
   type Permission,
   permissionsOf,
   type PersonInfo,
@@ -54,8 +58,8 @@ import {
   type SshKey,
 } from "./request.ts";
 
-/** The id is for good: apps will know people by it. `expiresAt`: Unix seconds. `isSupport` and `hasPassword`: 0 or 1. */
-type Person = { id: string; name: string; role: string; expiresAt: number | null; isSupport: number; hasPassword: number };
+/** The id is for good: apps will know people by it. `expiresAt`: Unix seconds. `isSupport` and `has…`: 0 or 1. */
+type Person = { id: string; name: string; role: string; expiresAt: number | null; isSupport: number; hasPassword: number; hasPasskey: number };
 type Device = {
   id: string;
   person: string;
@@ -152,7 +156,10 @@ function usernameFor({ id, username }: { id: string; username: string }) {
 }
 
 const field = (type: "string" | "number" | "boolean", required = false) => ({ type, required, input: false }) as const;
-const auth = betterAuth({
+/** With HTTPS; only there can people use a passkey. */
+const ADDRESS = process.env.ERF_OWN_ADDRESS;
+/** `domain`: of the passkeys, for good. Only known a while after the start, and Better Auth reads its options once. */
+const authFor = (domain?: string) => betterAuth({
   database: db,
   // By which of the box's names an app or a browser came; api.ts only lets those through. Else it doesn't matter.
   baseURL: { allowedHosts: ["*"], protocol: "auto", fallback: "http://localhost" },
@@ -176,6 +183,8 @@ const auth = betterAuth({
     expiresIn: COOKIE_DAYS * DAY,
     // With the cookie: see `callerOf`.
     disableSessionRefresh: true,
+    // Adding a passkey takes the password here, not a session of today.
+    freshAge: 0,
     additionalFields: {
       deviceName: field("string"),
       hash: field("string"),
@@ -205,9 +214,17 @@ const auth = betterAuth({
       usernameValidator: () => true,
       usernameNormalization: normalize,
     }),
+    passkey({
+      rpID: domain,
+      rpName: ADDRESS,
+      // Other sites of the domain, like those of apps, can ask for the same passkeys.
+      origin: `https://${ADDRESS}`,
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    }),
     ...oauthPlugins(isActive, usernameFor),
   ],
 });
+const auth = authFor();
 
 const migrations = await getMigrations(auth.options);
 if (migrations.toBeCreated.length + migrations.toBeAdded.length > 0) {
@@ -227,6 +244,8 @@ db.run("create index if not exists erf_session_hash on session (hash)");
 db.run("create index if not exists erf_session_previous on session (previous)");
 // The box makes these addresses up, so nobody else can have one. Some apps let nobody in without this.
 db.run("update user set emailVerified = 1 where emailVerified = 0");
+// One key is one person's.
+db.run("create unique index if not exists erf_passkey_credential on passkey (credentialID)");
 // Left by a power cut in the middle of signing in.
 db.run("delete from session where hash is null");
 // `person`: null for a claim code.
@@ -236,7 +255,8 @@ const { internalAdapter, password: hashing, authCookies } = await auth.$context;
 
 // All of these are done before anything else gets a turn, so what was just checked still holds.
 const PERSON = `select id, name, role, endsAt as expiresAt, coalesce(support, 0) as isSupport, exists(
-  select 1 from account where userId = user.id and providerId = 'credential' and password is not null) as hasPassword from user`;
+  select 1 from account where userId = user.id and providerId = 'credential' and password is not null) as hasPassword,
+  exists(select 1 from passkey where userId = user.id) as hasPasskey from user`;
 const allPeople = () => db.query<Person, []>(`${PERSON} order by rowid`).all();
 export const personById = (id: string) => db.query<Person, [string]>(`${PERSON} where id = ?`).get(id);
 const personNamed = (name: string) => db.query<Person, [string]>(`${PERSON} where username = ?`).get(normalize(name));
@@ -367,6 +387,7 @@ export const meOf = ({ person }: Visitor): Me => ({
   name: person.name,
   role: person.role,
   permissions: permissionsOf(person),
+  ...(person.hasPasskey === 1 && { hasPasskey: true as const }),
 });
 
 export function sessionOf(caller: Caller | undefined, hostName: string): Session {
@@ -419,7 +440,7 @@ async function check(name: string, password: string) {
  * `token`: of a session that was just made. On a browser where this person is signed in already, that one goes on: apps
  * have theirs from it.
  */
-async function finish(token: string, person: Person, deviceName: string, { request, address, secure }: Place): Promise<SignedIn> {
+async function finish(token: string, person: Person, deviceName: string, { request, address, secure }: Place, isTyped = true): Promise<SignedIn> {
   const [cookie, now] = [newToken(), seconds()];
   const old = cookiesOf(request, COOKIE).map((value) => hashOf(hashOf(value)));
   const same = devicesOf(person.id).find((device) => old.includes(device.hash));
@@ -438,7 +459,7 @@ async function finish(token: string, person: Person, deviceName: string, { reque
   console.log(`${person.name} (${person.role}) signed in on ${id} (${deviceName}) at ${address}`);
   const known = `${person.id}.${knownAs(person, request) ?? newToken()}`;
   return {
-    proof: proofFor(id),
+    proof: proofFor(id, isTyped),
     cookies: [
       ...cookiesFor(cookie, secure),
       cookieFor(KNOWN_COOKIE, `${known}.${signature(known)}`, "/api/sign-in", secure),
@@ -472,15 +493,23 @@ export async function signIn(body: Record<string, unknown>, place: Place): Promi
     if (!token || !now) throw new Refused(403, "That name and password don’t belong together", "wrong-password");
     wasRight();
     countInMinute(`right ${now.id}`);
-    if (!isActive(now)) {
-      db.query("delete from session where token = ?").run(token);
-      throw new Refused(403, "Your access to this box has ended. Ask an Admin", "access-ended");
-    }
-    const done = await finish(token, now, deviceName, place);
-    if (!known) note({ id: now.id, name: now.name }, { what: "sign-in", device: deviceName });
-    return done;
+    return enter(token, now, deviceName, place);
   });
 }
+
+/** With a password or passkey that was right. */
+async function enter(token: string, person: Person, deviceName: string, place: Place, isTyped = true) {
+  if (!isActive(person)) {
+    dropSession(token);
+    throw new Refused(403, "Your access to this box has ended. Ask an Admin", "access-ended");
+  }
+  const done = await finish(token, person, deviceName, place, isTyped);
+  if (!knownAs(person, place.request)) note({ id: person.id, name: person.name }, { what: "sign-in", device: deviceName });
+  return done;
+}
+
+/** One that nobody got yet. */
+const dropSession = (token: string) => void db.query("delete from session where token = ?").run(token);
 
 /** Checking a password takes the box some work, one at a time. Nobody gets to keep it busy, also not with their own. */
 const limitRight = ({ id, name }: Person) =>
@@ -655,12 +684,13 @@ export async function changePassword(caller: Visitor, body: Record<string, unkno
 
 // Whoever has a copy of someone's cookie could otherwise make themselves an Admin for good. The box keeps only hashes, and
 // only as long as it runs. The page doesn't keep it in a cookie, as apps would see that as well.
-const proofs = new Map<string, { hash: string; until: number }>();
+const proofs = new Map<string, { hash: string; until: number; isTyped: boolean }>();
 
-function proofFor(device: string): Proof {
+/** `isTyped`: with the password, not a passkey. */
+function proofFor(device: string, isTyped = true): Proof {
   const [proof, now] = [newToken(), performance.now()];
   for (const [id, { until }] of proofs) if (until < now) proofs.delete(id);
-  proofs.set(device, { hash: hashOf(proof), until: now + PROOF_SECONDS * 1000 });
+  proofs.set(device, { hash: hashOf(proof), until: now + PROOF_SECONDS * 1000, isTyped });
   return { proof, seconds: PROOF_SECONDS };
 }
 
@@ -673,12 +703,149 @@ export async function confirm(caller: Visitor, body: Record<string, unknown>): P
   });
 }
 
-/** Whether the page asked for the password in the last minutes, or for some things in the last `seconds`. */
-export function isConfirmed(caller: Caller, request: Request, seconds = PROOF_SECONDS) {
+/** Whether the page asked for the password or a passkey in the last minutes, or for some things in the last `seconds`. */
+export function isConfirmed(caller: Caller, request: Request, seconds = PROOF_SECONDS, needsTyped = false) {
   if (caller === "root") return true;
   const known = proofs.get(caller.device.id);
   const isRecent = known !== undefined && known.until - (PROOF_SECONDS - seconds) * 1000 > performance.now();
-  return isRecent && known.hash === hashOf(request.headers.get(PROOF_HEADER) ?? "");
+  return isRecent && (known.isTyped || !needsTyped) && known.hash === hashOf(request.headers.get(PROOF_HEADER) ?? "");
+}
+
+// --- passkeys ---
+
+const PASSKEY_DOMAIN = "passkey-domain";
+const passkeyDomain = () => db.query<{ value: string }, [string]>("select value from erf_setting where name = ?").get(PASSKEY_DOMAIN)?.value;
+const isIn = (address: string, domain: string) => address === domain || address.endsWith(`.${domain}`);
+// They never work at another domain.
+if (ADDRESS && passkeyDomain() && !isIn(ADDRESS, passkeyDomain()!)) {
+  console.log(`the passkeys for ${passkeyDomain()} are gone: the address is ${ADDRESS}`);
+  db.run("delete from passkey");
+  db.query("delete from erf_setting where name = ?").run(PASSKEY_DOMAIN);
+}
+
+/** The whole domain, so that they also work at another name of the box in it. */
+function domainNow() {
+  const kept = passkeyDomain();
+  if (kept) return kept;
+  const info = addressInfo();
+  // With a problem it can be a guess.
+  if (info.state === "on" && info.domain === ADDRESS && (!info.problem || info.zone !== info.domain)) return info.zone;
+  throw new Refused(503, "The box is still busy with its address. Try again in a few minutes");
+}
+
+const auths = new Map<string, typeof auth>();
+function passkeyApi() {
+  const domain = domainNow();
+  const made = auths.get(domain) ?? authFor(domain);
+  auths.set(domain, made);
+  return made.api;
+}
+
+/** Better Auth wants it in a cookie; here the page keeps it, as apps at the same address could see or plant one. */
+const CHALLENGE_COOKIE = `${authCookies.sessionToken.name.split(".")[0]}.better-auth-passkey`;
+const MAX_CHALLENGES = 60;
+
+async function passkeyHeaders(device: string | null, challenge?: unknown) {
+  // Or another cookie could come after it.
+  const kept = challenge === undefined ? [] : [`${CHALLENGE_COOKIE}=${textOf(challenge).replace(/[^\w.%-]/g, "")}`];
+  const session = device && (await sessionCookieOf(device));
+  return new Headers({ cookie: [...kept, ...(session ? [session] : [])].join("; ") });
+}
+
+const started = <T>({ headers, response }: { headers: Headers; response: T }) => {
+  const cookie = headers.getSetCookie().find((one) => one.startsWith(`${CHALLENGE_COOKIE}=`))!;
+  return { options: response, challenge: cookie.slice(CHALLENGE_COOKIE.length + 1).split(";")[0]! };
+};
+
+async function orRefused<T>(work: Promise<T>) {
+  try {
+    return await work;
+  } catch (error) {
+    if (error instanceof APIError && error.statusCode < 500) throw new Refused(403, "That passkey doesn’t work here", "passkey-refused");
+    throw error;
+  }
+}
+
+/** Each is kept for five minutes, so not as many as someone likes. */
+function limitChallenges(address: string) {
+  const key = `challenge ${address}`;
+  limitPerMinute("passkey", key, MAX_CHALLENGES, `at ${address}`);
+  countInMinute(key);
+}
+
+/** For signing in, or for `caller` to show that it is them. */
+export async function askPasskey(caller: Caller | undefined, address: string): Promise<PasskeyStart> {
+  limitChallenges(address);
+  const headers = await passkeyHeaders(caller && caller !== "root" ? caller.device.id : null);
+  return started(await passkeyApi().generatePasskeyAuthenticationOptions({ headers, returnHeaders: true }));
+}
+
+/** In turn. Resolves to who it is, and a new session of theirs. */
+async function checkPasskey({ response, challenge }: Record<string, unknown>) {
+  const answer = (response ?? {}) as Record<string, unknown>;
+  if (textOf(answer.id) === "") throw new Refused(400, "That passkey doesn’t work here", "passkey-refused");
+  const headers = await passkeyHeaders(null, challenge);
+  const { session, user } = await orRefused(passkeyApi().verifyPasskeyAuthentication({ body: { response: answer as never }, headers }));
+  return { token: session.token, person: personById(user.id)! };
+}
+
+/** Doesn't count as a try, and never has to wait for those of others: it can't be guessed. */
+export async function signInWithPasskey(body: Record<string, unknown>, place: Place): Promise<SignedIn> {
+  const deviceName = parseName(body.device);
+  return inTurn(async () => {
+    const { token, person } = await checkPasskey(body);
+    return enter(token, person, deviceName, place, false);
+  });
+}
+
+export const confirmWithPasskey = (caller: Visitor, body: Record<string, unknown>): Promise<Proof> =>
+  inTurn(async () => {
+    const { token, person } = await checkPasskey(body);
+    dropSession(token);
+    if (person.id !== caller.person.id) throw new Refused(403, "That is someone else’s passkey", "passkey-refused");
+    refuseIfEnded(caller);
+    return proofFor(caller.device.id, false);
+  });
+
+export async function startPasskey(caller: Visitor): Promise<PasskeyStart> {
+  limitChallenges(`device ${caller.device.id}`);
+  const { name } = caller.person;
+  const headers = await passkeyHeaders(caller.device.id);
+  const { options, challenge } = started(
+    await orRefused(passkeyApi().generatePasskeyRegistrationOptions({ headers, query: { name }, returnHeaders: true })),
+  );
+  // Better Auth puts the address there that it made up.
+  return { options: { ...options, user: { ...options.user, displayName: name } }, challenge };
+}
+
+export const addPasskey = (caller: Visitor, body: Record<string, unknown>) =>
+  inTurn(async () => {
+    refuseIfEnded(caller);
+    const [name, domain] = [parseName(body.name), domainNow()];
+    const headers = await passkeyHeaders(caller.device.id, body.challenge);
+    await orRefused(passkeyApi().verifyPasskeyRegistration({ body: { response: body.response, name }, headers }));
+    db.query("insert or ignore into erf_setting values (?, ?)").run(PASSKEY_DOMAIN, domain);
+    console.log(`${nameOf(caller)} added the passkey ${name}`);
+    note(byOf(caller), { what: "passkey-add", passkey: name });
+  });
+
+/** Whether anyone can sign in with one here. */
+export const hasPasskeys = () =>
+  ADDRESS !== undefined && db.query<{ found: number }, []>("select exists(select 1 from passkey) as found").get()!.found === 1;
+
+export const listPasskeys = (person: string) =>
+  db.query<Passkey, [string]>("select id, name, unixepoch(createdAt) as added from passkey where userId = ? order by rowid").all(person);
+
+export function renamePasskey(id: string, name: string, caller: Visitor) {
+  const done = db.query("update passkey set name = ? where id = ? and userId = ?").run(name, id, caller.person.id);
+  if (done.changes === 0) throw new Refused(404, "That passkey was already removed");
+}
+
+export function dropPasskey(person: string, id: string, by: By) {
+  const gone = db.query<{ name: string }, [string, string]>("delete from passkey where id = ? and userId = ? returning name").get(id, person);
+  if (!gone) throw new Refused(404, "That passkey was already removed");
+  console.log(`the passkey ${gone.name} of ${personById(person)?.name} was removed`);
+  note(by, { what: "passkey-remove", passkey: gone.name });
 }
 
 // --- signing in to apps; see oauth.ts ---
@@ -870,7 +1037,8 @@ export async function useCode(body: Record<string, unknown>, place: Place): Prom
     db.query("delete from erf_code where hash = ?").run(code);
     if (person?.hasPassword) await internalAdapter.updatePassword(id, hash);
     else if (person) await internalAdapter.linkAccount({ userId: id, providerId: "credential", accountId: id, password: hash });
-    // Whoever knew the old one is out as well.
+    // Whoever knew the old one is out as well, also with a passkey that they added.
+    for (const { id: key } of listPasskeys(id)) dropPasskey(id, key, { id, name });
     await endAccess(id);
     console.log(`${name} chose a password with a code`);
     note({ id, name }, { what: person ? "sign-in" : "claim", device: deviceName });
@@ -923,6 +1091,7 @@ export function listPeople(caller: Caller): PersonInfo[] {
     ...person,
     isSupport: person.isSupport === 1,
     hasPassword: person.hasPassword === 1,
+    hasPasskey: person.hasPasskey === 1,
     invite: invites.get(person.id) ?? null,
     isMe: caller !== "root" && person.id === caller.person.id,
   }));
@@ -1006,7 +1175,7 @@ export async function removeAll() {
   db.transaction(() => {
     for (const table of ["erf_code", "user", "oauthClient", "verification"]) db.run(`delete from ${table}`);
     db.query("update jwks set expiresAt = $now where expiresAt is null or expiresAt > $now").run({ now: new Date().toISOString() });
-    db.query("delete from erf_setting where name = ?").run(FIRST_CODE);
+    db.query("delete from erf_setting where name in (?, ?)").run(FIRST_CODE, PASSKEY_DOMAIN);
   })();
   fs.rmSync(COPY, { force: true });
   forgetTries();

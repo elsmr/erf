@@ -132,7 +132,7 @@ jobs:
           (cd server && npm ci --ignore-scripts)
           cd dashboard && pnpm install --frozen-lockfile --ignore-scripts && pnpm build
       - name: What drives the browser of this machine
-        if: matrix.check == '198-first-day'
+        if: matrix.check == '198-first-day' || matrix.check == '103-https'
         run: |
           npm install --silent --ignore-scripts --prefix "$RUNNER_TEMP/browser" playwright-core@1.66.1
           echo "PLAYWRIGHT=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"

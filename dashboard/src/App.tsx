@@ -210,7 +210,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const setting = (id: string, box: BoxInfo) => {
     switch (id) {
       case "account":
-        return box.me && <AccountPage me={box.me} onChanged={refresh} />
+        return box.me && <AccountPage me={box.me} address={session.address} onChanged={refresh} />
       case "my-devices":
         return <Devices key="mine" isMine box={box} boxName={boxName} send={send} />
       case "connected":
@@ -310,7 +310,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         <div key={app ? second : place}>{page()}</div>
       </main>
       {box && <Palette box={box} mode={palette} onClose={() => setPalette(null)} />}
-      {box?.me && <AskPassword name={box.me.name} />}
+      {box?.me && <AskPassword me={box.me} />}
       {problem && <Problem text={problem} onHide={() => setProblem(undefined)} />}
     </>
   )

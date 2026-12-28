@@ -117,6 +117,7 @@ export type Change =
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
   /** `person`: whose it is; null for the installer's. */
   | { what: "ssh-add" | "ssh-remove"; key: string; person: string | null }
+  | { what: "passkey-add" | "passkey-remove"; passkey: string }
   | { what: "person-change"; person: string; name?: string; role?: string; expiresAt?: number | null; isSupport?: boolean };
 /** `folder`: as "Films/Kids". `of`: the app's folder that it takes the place of. null: nothing, so before or after it has its own. */
 export type AccessChange = { folder: string; of: string; before: Access["can"] | null; after: Access["can"] | null };
@@ -789,6 +790,9 @@ export type ErrorCode =
   /** Changing people takes the password again: ask for it, `POST /api/password/confirm`, then the same request once more. */
   | "password-needed"
   | "password-short"
+  /** The same as `password-needed`, but a passkey won't do. */
+  | "password-typed"
+  | "passkey-refused"
   | "too-many-changes"
   | "wait"
   /** The box is on it, without a cable: `evenIfConnected` forgets it all the same. */
@@ -888,7 +892,7 @@ export const ROLES: Record<string, readonly Permission[]> = {
 };
 export const permissionsOf = ({ role }: { role: string }) => ROLES[role] ?? [];
 
-export type Me = { id: string; name: string; role: string; permissions: readonly Permission[] };
+export type Me = { id: string; name: string; role: string; permissions: readonly Permission[]; hasPasskey?: true };
 /**
  * One in `GET /api/ssh-keys`, for SSH, which can do everything on the box. `person`: their id, null for the installer's. An
  * Admin adds one for an Admin with `POST /api/people/<id>/ssh-key` `{ key }`, and removes one with
@@ -908,6 +912,7 @@ export type PersonInfo = {
   isSupport: boolean;
   isMe: boolean;
   hasPassword: boolean;
+  hasPasskey: boolean;
   invite: number | null;
 };
 /** `POST /api/people/add`, which answers an Invite and the `id`. `role`: member if missing. */
@@ -938,8 +943,20 @@ export type NewPassword = { current: string; password: string };
 export type NewName = { name: string };
 /** `POST /api/password/confirm`, after `password-needed`. Answers a Proof. */
 export type ConfirmPassword = { password: string };
+/** One in `GET /api/passkeys`, one's own. `POST /api/passkeys/<id>/rename` with a `name`, and `/remove`. */
+export type Passkey = { id: string; name: string; added: number };
 /**
- * That someone just typed their password, for `seconds`. `POST /api/sign-in` and `/api/codes/use` answer one too. To be sent
+ * What a browser needs to use or make one, for its `parse…FromJSON`: from `POST /api/passkeys/ask`, for anyone, and
+ * `POST /api/passkeys/start`. `challenge`: to send back within five minutes, works once. All of it only at the box's address
+ * with HTTPS.
+ */
+export type PasskeyStart = { options: object; challenge: string };
+/** `POST /api/passkeys/sign-in` with a `device` too, and `/confirm`, as another way to answer `password-needed`; both answer a Proof. `response`: the browser's `toJSON()`. */
+export type PasskeyAnswer = { response: unknown; challenge: string };
+/** `POST /api/passkeys/add`. */
+export type NewPasskey = PasskeyAnswer & { name: string };
+/**
+ * That someone just typed their password, or used a passkey, for `seconds`. `POST /api/sign-in` and `/api/codes/use` answer one too. To be sent
  * back as PROOF_HEADER, and kept in memory only: apps get to see the cookie, but not what is in the page.
  */
 export type Proof = { proof: string; seconds: number };
@@ -976,8 +993,8 @@ export type AppConnection = {
   canChange: boolean;
 };
 /** `GET /api/session`, the one thing anyone can see. `name`: of Look. */
-/** `address`: with HTTPS, if the box has one. */
-export type Session = { hostName: string; name?: string | null; address?: string } & (
+/** `address`: with HTTPS, if the box has one. `hasPasskeys`: someone on the box has one. */
+export type Session = { hostName: string; name?: string | null; address?: string; hasPasskeys?: true } & (
   /** `me`: missing for root. */
   | { state: "signed-in"; me?: Me }
   /** `isNew`: nobody is on it yet, so it takes the code that the box shows. */

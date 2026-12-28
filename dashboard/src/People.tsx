@@ -334,7 +334,7 @@ function SignInOf({ person, box, boxName, invite, setInvite, send }: SignInProps
   }
   const state = () => {
     if (person.invite !== null) return t(person.hasPassword ? "person.reset" : "person.invited", { date: formatDate(person.invite) })
-    return t(person.hasPassword ? "person.hasPassword" : "person.noPassword")
+    return t(person.hasPasskey ? "person.hasPasskey" : person.hasPassword ? "person.hasPassword" : "person.noPassword")
   }
   return (
     <Section title={t("person.signIn")}>

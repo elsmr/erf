@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # The box's own address with HTTPS: what is wrong with a key or a name, setting it up, an app at its own name, a failing
 # renewal, and removing it. With a Cloudflare and DNS of our own (103-names.mts) and Pebble as Let's Encrypt. Needs a box that
-# checks/01 has been on.
+# checks/01 has been on. With PLAYWRIGHT, as for 198-first-day.mjs, also passkeys.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
 read -r -d '' own_lib <<'EOL' || true
 domain=lab.brabo.test ca=/tmp/https/ca.pem me=10.66.9.1 me6=fd66:9::1 key=right-key-for-brabo-test
+others="[\"used.brabo.test\",\"box2.brabo.test\"]" setup=/var/lib/erf/secrets/address.json
 now() { jq -r .address /etc/erf/apps.json; }
 # tries <domain> <key> [more JSON]: with the password typed just now.
 tries() { confirms; does address/on "{\"domain\":\"$1\",\"key\":\"$2\"${3:-}}"; }
@@ -89,7 +90,6 @@ tries $domain $key; until_true is_state failed
 sees address ".problem == \"router-blocks\"" || fail "the router: $(cat /tmp/body)"
 [ "$(now)" = null ] || fail "the address changed already"
 does address/off "{}"; reaches off; [ ! -e /var/lib/erf/secrets/address.json ] || fail "cancelling leaves the key"
-others="[\"used.brabo.test\",\"box2.brabo.test\"]"
 [ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "cancelling leaves records: $(cat /tmp/https/records.json)"
 tries $domain $key; until_true is_state failed
 # Cut off in the middle, as by a power cut.
@@ -159,13 +159,45 @@ home -b /tmp/https/jar -c /tmp/https/jar -o /dev/null -H "Origin: https://$domai
 [ "$(code -b /tmp/https/door $at/)" = 401 ] || fail "still in after signing out"
 did "opens an app with the box's sign-in in front, and nobody else does"
 
-setup=/var/lib/erf/secrets/address.json
 [ "$(stat -c "%a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem | paste -sd " ")" = "700 root 640 root" ] || fail "who can read the key: $(stat -c "%n %a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem)"
 touch /tmp/revoked; jq ".looked = 0" $setup > $setup.new; mv $setup.new $setup; systemctl start erf-address
 sees address ".state == \"on\" and .problem == \"key-wrong\"" || fail "a key that is gone: $(cat /tmp/body)"
 [ "$(code https://$domain/)" = 200 ] || fail "it stopped with the key"
 rm /tmp/revoked; tries $domain $key; until_true sees address ".state == \"on\" and .problem == null"
 did "gives it a new key"
+EOF
+
+if [ -n "${PLAYWRIGHT:-}" ]; then
+  "${ssh_keyed[@]}" "${target_ssh[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -N -L 8443:127.0.0.1:443 "admin@$target_host" & tunnel=$!
+  trap 'kill $tunnel' EXIT
+  # Chrome trusts it by its key: where someone clicks a warning away, there are no passkeys.
+  key_of() { openssl s_client -connect 127.0.0.1:8443 -servername lab.brabo.test </dev/null 2>/dev/null | openssl x509 -pubkey -noout 2>/dev/null; }
+  for _ in $(seq 50); do ! key_of >/dev/null || break; sleep 0.2; done
+  PORT=8443 KEY=$(key_of | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64) node "$repo/checks/103-passkeys.mjs"
+  box <<'EOF'
+ask() { curl -s -o /dev/null -w "%{http_code}" -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{}" localhost/$1; }
+[ "$(ask api/passkeys/ask) $(ask api/passkeys/sign-in)" = "404 404" ] || fail "passkeys without HTTPS"
+[ "$(code https://$domain/auth/passkey/generate-authenticate-options)" = 404 ] || fail "Better Auth's own paths are open"
+sees passkeys "map(.name) == [\"Another\"]" || fail "her list: $(cat /tmp/body)"
+sees people "map(select(.name == \"Ann\"))[0].hasPasskey" || fail "an Admin does not see who has one"
+id=$(jq -r "map(select(.name == \"Ann\"))[0].id" /tmp/body)
+confirms; does people/$id/invite "{}"
+does codes/use "{\"code\":\"$(jq -r .code /tmp/body)\",\"password\":\"correct horse battery\",\"device\":\"laptop\"}"
+sees passkeys "length == 0" || fail "an invite link leaves them: $(cat /tmp/body)"
+did "loses her passkeys with an invite link"
+
+bun=$(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun
+# after <SQL>: the dashboard starts again after a change to its people.
+after() { $bun -e "new (require(\"bun:sqlite\").Database)(\"/var/lib/erf/people/people.sqlite\").run(process.argv[1])" "$1"; systemctl restart erf-dashboard; until_true sees session ".state == \"signed-in\""; }
+after "insert into passkey (id, name, publicKey, userId, credentialID, counter, deviceType, backedUp) values ('k', 'Old', '', '$id', 'k', 0, 'singleDevice', 0)"
+sees passkeys "length == 1" || fail "a restart loses them: $(cat /tmp/body)"
+after "update erf_setting set value = 'elsewhere.test' where name = 'passkey-domain'"
+sees passkeys "length == 0" || fail "one of another domain stays: $(cat /tmp/body)"
+did "keeps her passkeys, but not at another domain"
+EOF
+fi
+
+box <<'EOF'
 
 does address/off "{}"; reaches off
 [ "$(now)" = null ] && [ ! -e $setup ] && [ ! -e /var/lib/erf/tls/box.pem ] || fail "something is left"

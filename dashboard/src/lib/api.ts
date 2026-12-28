@@ -48,16 +48,16 @@ const send = <T,>(path: string, body: Record<string, unknown>) =>
     body: JSON.stringify(body),
   })
 
-/** Set by AskPassword while it is on the page. Answers whether the password was right, or false when they gave up. */
-export const passwordPrompt: { ask?: () => Promise<boolean> } = {}
+/** Set by AskPassword while it is on the page. Answers whether the password was right, or false when they gave up. `isTyped`: a passkey won't do. */
+export const passwordPrompt: { ask?: (isTyped: boolean) => Promise<boolean> } = {}
 
 /** Some changes take the password again. The box says which and when, so no page has to know. */
 export const post = async <T,>(path: string, body: Record<string, unknown> = {}): Promise<T> => {
   try {
     return await send<T>(path, body)
   } catch (cause) {
-    if (!(cause instanceof ApiError) || cause.code !== "password-needed" || !passwordPrompt.ask) throw cause
-    if (!(await passwordPrompt.ask())) throw new ApiError(cause.status, t("askPassword.cancelled"), { code: cause.code })
+    if (!(cause instanceof ApiError) || (cause.code !== "password-needed" && cause.code !== "password-typed") || !passwordPrompt.ask) throw cause
+    if (!(await passwordPrompt.ask(cause.code === "password-typed"))) throw new ApiError(cause.status, t("askPassword.cancelled"), { code: cause.code })
     return send<T>(path, body)
   }
 }

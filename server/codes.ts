@@ -50,7 +50,7 @@ const MAX_WAIT = 15 * MINUTE;
 // 1 in 1,800,000.
 const MAX_TOTAL = 60;
 
-type Kind = "code" | "password";
+type Kind = "code" | "password" | "passkey";
 /** What wrong tries count for. `label` is for the log: a name that someone typed can be their password. */
 export type Counted = { key: string; label: string };
 

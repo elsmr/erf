@@ -11,9 +11,10 @@ import { Back, Rows, Section, Title } from "./parts.tsx"
 
 export type Send = (path: string, body?: Record<string, unknown>, failed?: string) => Promise<boolean>
 
-type RowProps = { device: DeviceInfo; hasOthers: boolean; onRemove: () => void; send: Send }
+type RowProps = { name: string; text: string; remove: { text: string; label: string }; onRename?: (name: string) => void; onRemove: () => void }
 
-function DeviceRow({ device, hasOthers, onRemove, send }: RowProps) {
+/** Without `onRename` it can't be changed. */
+export function NamedRow({ name: saved, text, remove, onRename, onRemove }: RowProps) {
   const [name, setName] = useState<string>()
   if (name !== undefined) {
     return (
@@ -22,7 +23,7 @@ function DeviceRow({ device, hasOthers, onRemove, send }: RowProps) {
           className="flex min-h-13 flex-wrap items-center gap-2 py-3"
           onSubmit={(e) => {
             e.preventDefault()
-            send(`devices/${device.id}/rename`, { name })
+            onRename?.(name)
             setName(undefined)
           }}
         >
@@ -44,27 +45,39 @@ function DeviceRow({ device, hasOthers, onRemove, send }: RowProps) {
       </li>
     )
   }
-  const added = formatDay(device.added)
   return (
     <li className="flex min-h-13 flex-wrap items-center gap-x-4 gap-y-1 py-3">
       <div className="min-w-40 flex-1">
-        <p className="font-medium break-words">{device.name}</p>
-        <p className="text-xs text-muted-foreground">
-          {hasOthers && `${device.personName}. `}
-          {device.current ? t("devices.this", { added }) : t("devices.other", { used: formatDay(device.used), added })}
-        </p>
+        <p className="font-medium break-words">{saved}</p>
+        <p className="text-xs text-muted-foreground">{text}</p>
       </div>
-      {device.canChange && (
+      {onRename && (
         <div className="-mx-3.5 flex">
-          <Button variant="ghost" aria-label={t("devices.renameOne", { device: device.name })} onClick={() => setName(device.name)}>
+          <Button variant="ghost" aria-label={t("devices.renameOne", { device: saved })} onClick={() => setName(saved)}>
             {t("devices.rename")}
           </Button>
-          <Button variant="ghost" aria-label={t("devices.removeOne", { device: device.name })} onClick={onRemove}>
-            {t("devices.remove")}
+          <Button variant="ghost" aria-label={remove.label} onClick={onRemove}>
+            {remove.text}
           </Button>
         </div>
       )}
     </li>
+  )
+}
+
+type DeviceProps = { device: DeviceInfo; hasOthers: boolean; onRemove: () => void; send: Send }
+
+function DeviceRow({ device, hasOthers, onRemove, send }: DeviceProps) {
+  const added = formatDay(device.added)
+  const last = device.current ? t("devices.this", { added }) : t("devices.other", { used: formatDay(device.used), added })
+  return (
+    <NamedRow
+      name={device.name}
+      text={hasOthers ? `${device.personName}. ${last}` : last}
+      remove={{ text: t("devices.remove"), label: t("devices.removeOne", { device: device.name }) }}
+      onRename={device.canChange ? (name) => void send(`devices/${device.id}/rename`, { name }) : undefined}
+      onRemove={onRemove}
+    />
   )
 }
 

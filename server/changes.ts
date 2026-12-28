@@ -51,7 +51,7 @@ export function note(by: By, change: Noted) {
   answerOver(RUN_SOCKET, `note ${JSON.stringify({ ...change, by })}`).catch((error: unknown) => console.error("not in the history:", error));
 }
 
-const NOTED = ["restart", "sign-in", "claim", "person-add", "person-invite", "person-withdraw", "person-change", "person-remove"] as const;
+const NOTED = ["restart", "sign-in", "claim", "person-add", "person-invite", "person-withdraw", "person-change", "person-remove", "passkey-add", "passkey-remove"] as const;
 type Noted = Extract<Change, { what: (typeof NOTED)[number] }>;
 
 /** The other end of `note`. All else root writes down when it does it, so the dashboard can't make that up. */

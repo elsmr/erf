@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from "lucide-react"
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react"
+import { type FormEvent, type ReactNode, useCallback, useEffect, useEffectEvent, useId, useState } from "react"
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -10,14 +10,17 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { ApiError, keepProof, passwordPrompt, post } from "@/lib/api"
+import { ApiError, get, keepProof, passwordPrompt, post } from "@/lib/api"
+import { askPasskey, canUsePasskeys, isCancelled, makePasskey, suggestPasskeys } from "@/lib/passkeys"
 import { roleName } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { deviceName, isOpenLine, useProblem } from "@/lib/session"
-import { boxNameOf, rich, t } from "@/lib/text"
-import { type CodeInfo, type ConfirmPassword, type ConsentRequest, type Continue, type UseCode, type Me, MIN_PASSWORD, type NewPassword, type NewName, type OpenApp, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { boxNameOf, formatDay, rich, t } from "@/lib/text"
+import { type CodeInfo, type ConfirmPassword, type ConsentRequest, type Continue, type UseCode, type Me, MIN_PASSWORD, type NewPasskey, type NewPassword, type NewName, type OpenApp, type Passkey, type PasskeyAnswer, type Proof, type Session, type SignIn } from "../../server/request.ts"
+import { Confirm } from "./Confirm.tsx"
 import { AskToConnect } from "./Connected.tsx"
-import { Back, Mark, Section, Title } from "./parts.tsx"
+import { NamedRow } from "./Devices.tsx"
+import { Back, Mark, Rows, Section, Title } from "./parts.tsx"
 
 function Frame({ box, isFirst = false, children }: { box: string; isFirst?: boolean; children: ReactNode }) {
   return (
@@ -93,13 +96,14 @@ export function Password({ label, value, set, kind }: PasswordProps) {
   )
 }
 
-function Name({ value, set }: { value: string; set: (value: string) => void }) {
+/** `autoComplete`: with `webauthn`, browsers suggest passkeys there too. */
+function Name({ value, set, autoComplete = "username" }: { value: string; set: (value: string) => void; autoComplete?: string }) {
   return (
     <label className="block space-y-1.5">
       <span className="block text-sm font-medium">{t("signIn.name")}</span>
       <Input
         name="username"
-        autoComplete="username"
+        autoComplete={autoComplete}
         autoCapitalize="words"
         spellCheck={false}
         maxLength={40}
@@ -119,6 +123,25 @@ export function SignInPage({ session, note, onSignedIn }: { session: Session; no
   const [isSending, setIsSending] = useState(false)
   const { problem, isWaiting, show, clear } = useProblem()
   const box = boxNameOf(session)
+  const hasPasskeys = session.hasPasskeys === true && canUsePasskeys
+  const signIn = (answer: Promise<PasskeyAnswer>) => {
+    setIsSending(true)
+    clear()
+    answer
+      .then(({ response, challenge }) => post<Proof>("passkeys/sign-in", { response, challenge, device: deviceName() }))
+      .then(keepProof)
+      .then(onSignedIn)
+      .catch((cause) => isCancelled(cause) || show(cause))
+      .finally(() => setIsSending(false))
+  }
+  const suggested = useEffectEvent((answer: PasskeyAnswer) => signIn(Promise.resolve(answer)))
+  // Browsers take one question at a time.
+  useEffect(() => {
+    if (!hasPasskeys || isSending) return
+    const stop = new AbortController()
+    void suggestPasskeys((answer) => suggested(answer), stop.signal)
+    return () => stop.abort()
+  }, [hasPasskeys, isSending])
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setIsSending(true)
@@ -136,13 +159,18 @@ export function SignInPage({ session, note, onSignedIn }: { session: Session; no
         {note && <p className="text-muted-foreground">{note}</p>}
       </div>
       <form className="space-y-4" onSubmit={submit}>
-        <Name value={name} set={setName} />
+        <Name value={name} set={setName} autoComplete={hasPasskeys ? "username webauthn" : undefined} />
         <Password kind="current-password" label={t("signIn.password")} value={password} set={setPassword} />
         <Problem>{problem}</Problem>
         {isWaiting && <p className="text-sm text-muted-foreground">{t("signIn.wait.invite")}</p>}
         <Button type="submit" className="w-full" disabled={isSending || isWaiting || !name.trim() || !password}>
           {t("signIn.yes")}
         </Button>
+        {hasPasskeys && (
+          <Button type="button" variant="outline" className="w-full" disabled={isSending} onClick={() => signIn(askPasskey())}>
+            {t("signIn.passkey")}
+          </Button>
+        )}
       </form>
       <details className="text-sm">
         <summary className="w-fit cursor-pointer rounded-md text-muted-foreground hover:text-foreground">{t("signIn.trouble")}</summary>
@@ -417,13 +445,13 @@ const ownPassword = (cause: unknown) =>
   cause instanceof ApiError && cause.code === "wrong-password" ? new Error(t("password.wrong")) : cause
 
 /** Comes up when `post` hears that the box wants the password again. */
-export function AskPassword({ name }: { name: string }) {
-  const [asked, setAsked] = useState<{ answer: (isRight: boolean) => void }>()
+export function AskPassword({ me }: { me: Me }) {
+  const [asked, setAsked] = useState<{ isTyped: boolean; answer: (isRight: boolean) => void }>()
   const [password, setPassword] = useState("")
   const [isSending, setIsSending] = useState(false)
   const { problem, isWaiting, show, clear } = useProblem()
   useEffect(() => {
-    passwordPrompt.ask = () => new Promise<boolean>((answer) => setAsked({ answer }))
+    passwordPrompt.ask = (isTyped) => new Promise<boolean>((answer) => setAsked({ isTyped, answer }))
     return () => {
       passwordPrompt.ask = undefined
     }
@@ -436,15 +464,18 @@ export function AskPassword({ name }: { name: string }) {
     setPassword("")
     clear()
   }
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
+  const confirm = (proof: Promise<Proof>) => {
     setIsSending(true)
     clear()
-    post<Proof>("password/confirm", { password } satisfies ConfirmPassword)
+    proof
       .then(keepProof)
       .then(() => close(true))
-      .catch((cause) => show(ownPassword(cause)))
+      .catch((cause) => isCancelled(cause) || show(ownPassword(cause)))
       .finally(() => setIsSending(false))
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    confirm(post<Proof>("password/confirm", { password } satisfies ConfirmPassword))
   }
   return (
     <AlertDialog open={asked !== undefined} onOpenChange={(isOpen) => !isOpen && close(false)}>
@@ -457,9 +488,20 @@ export function AskPassword({ name }: { name: string }) {
         <AlertDialogTitle>{t("askPassword.title")}</AlertDialogTitle>
         <AlertDialogDescription>{t("askPassword.text")}</AlertDialogDescription>
         <form className="space-y-4" onSubmit={submit}>
-          <input type="text" name="username" autoComplete="username" value={name} readOnly hidden />
+          <input type="text" name="username" autoComplete="username" value={me.name} readOnly hidden />
           <Password kind="current-password" label={t("askPassword.label")} value={password} set={setPassword} />
           <Problem>{problem}</Problem>
+          {me.hasPasskey && canUsePasskeys && !asked?.isTyped && (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              disabled={isSending}
+              onClick={() => confirm(askPasskey().then((answer) => post<Proof>("passkeys/confirm", answer)))}
+            >
+              {t("askPassword.passkey")}
+            </Button>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel type="button">{t("cancel")}</AlertDialogCancel>
             <Button type="submit" disabled={isSending || isWaiting || !password}>
@@ -506,8 +548,77 @@ function OwnName({ name, onChanged }: { name: string; onChanged: () => Promise<u
   )
 }
 
+/** `address`: where people can use them; a box without one has none. */
+function Passkeys({ address, onChanged }: { address?: string; onChanged: () => Promise<unknown> }) {
+  const [passkeys, setPasskeys] = useState<Passkey[]>([])
+  const [removing, setRemoving] = useState<Passkey>()
+  const [isSending, setIsSending] = useState(false)
+  const { problem, show, clear } = useProblem()
+  const load = useCallback(() => get<Passkey[]>("passkeys").then(setPasskeys), [])
+  useEffect(() => void load().catch(show), [load, show])
+  const send = (path: string, body: Record<string, unknown> = {}) => {
+    clear()
+    void post(`passkeys/${path}`, body).then(load).then(onChanged).catch(show)
+  }
+  const add = () => {
+    setIsSending(true)
+    clear()
+    makePasskey()
+      .then((answer) => post("passkeys/add", { ...answer, name: deviceName() } satisfies NewPasskey))
+      .then(load)
+      .then(onChanged)
+      .catch((cause) => {
+        if (isCancelled(cause)) return
+        const isKnown = cause instanceof DOMException && cause.name === "InvalidStateError"
+        show(cause instanceof ApiError ? cause : new Error(t(isKnown ? "passkeys.known" : "passkeys.failed")))
+      })
+      .finally(() => setIsSending(false))
+  }
+  if (!address && passkeys.length === 0) return null
+  return (
+    <Section title={t("passkeys.title")}>
+      <p className="text-muted-foreground">{t("passkeys.text")}</p>
+      {passkeys.length > 0 && (
+        <Rows>
+          {passkeys.map((passkey) => (
+            <NamedRow
+              key={passkey.id}
+              name={passkey.name}
+              text={t("passkeys.added", { added: formatDay(passkey.added) })}
+              remove={{ text: t("passkeys.remove"), label: t("passkeys.removeOne", { passkey: passkey.name }) }}
+              onRename={(name) => send(`${passkey.id}/rename`, { name })}
+              onRemove={() => setRemoving(passkey)}
+            />
+          ))}
+        </Rows>
+      )}
+      <Problem>{problem}</Problem>
+      {canUsePasskeys && (
+        <Button variant="outline" disabled={isSending} onClick={add}>
+          {t("passkeys.add")}
+        </Button>
+      )}
+      {address && location.protocol !== "https:" && (
+        <p>
+          <a className="underline decoration-input underline-offset-3 hover:decoration-current" href={`https://${address}/${location.hash}`}>
+            {t("passkeys.at", { address: `https://${address}` })}
+          </a>
+        </p>
+      )}
+      <Confirm
+        isOpen={removing !== undefined}
+        onClose={() => setRemoving(undefined)}
+        title={t("removePasskey.title", { passkey: removing?.name ?? "" })}
+        text={t("removePasskey.text")}
+        yes={t("removePasskey.yes")}
+        onYes={() => removing && send(`${removing.id}/remove`)}
+      />
+    </Section>
+  )
+}
+
 /** Everyone has this one, also who can't change anything about the box. */
-export function AccountPage({ me, onChanged }: { me: Me; onChanged: () => Promise<unknown> }) {
+export function AccountPage({ me, address, onChanged }: { me: Me; address?: string; onChanged: () => Promise<unknown> }) {
   const [current, setCurrent] = useState("")
   const [password, setPassword] = useState("")
   const [isSending, setIsSending] = useState(false)
@@ -537,6 +648,7 @@ export function AccountPage({ me, onChanged }: { me: Me; onChanged: () => Promis
           <p>{t("account.name", { name: me.name, role: roleName(me.role) })}</p>
         </div>
         <OwnName name={me.name} onChanged={onChanged} />
+        <Passkeys address={address} onChanged={onChanged} />
         <Section title={t("password.title")}>
           <p className="text-muted-foreground">{t("password.text")}</p>
           <form className="max-w-sm space-y-4" onSubmit={submit}>
