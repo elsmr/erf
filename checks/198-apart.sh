@@ -7,7 +7,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
 lib="$realm_lib$story_lib"'
-me=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
+me=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2) name=$(hostname).local
 # get <app> <host> <port>
 get() { in_app $1 nc -w 3 $2 $3 </dev/null >/dev/null 2>&1; }
 reaches() { get "$@" || fail "$1 does not reach $2:$3"; }
@@ -38,7 +38,7 @@ for app in photos guest; do does apps/$app/install "{}"; done; acts nosy install
 in_app photos sh -c "echo beach > /data/photo"
 did "installs three apps"
 
-for to in "$me 9982" "$me 80" "$me 22" "10.66.0.1 80" "10.66.0.2 80" "1.1.1.1 80" "192.0.2.1 80"; do blocked nosy $to; done
+for to in "$me 9982" "$me 80" "$me 22" "10.66.0.1 80" "10.66.0.2 80" "1.1.1.1 80" "$name 80" "$name 9982"; do blocked nosy $to; done
 ! in_app nosy nslookup example.com >/dev/null 2>&1 || fail "nosy looks up names"
 # Even as whoever controls its Docker, which is more than the app itself gets.
 mighty() { d nosy run --rm --privileged --pid=host -v /:/h $(image busybox) "$@" 2>&1; }
@@ -49,8 +49,8 @@ grep -q "Permission denied" <<<"$(mighty touch /h/etc/nixos/x || true)" || fail 
 grep -q "not permitted" <<<"$(mighty kill -9 $(pgrep -u erf-photos -x dockerd | head -n 1) || true)" || fail "nosy stops photos"
 did "has an app that reaches no other app, not the box, not her home and not the internet"
 
-for to in "$me 9982" "10.66.0.2 80" "example.com 80"; do reaches guest $to; done
-for to in "$me 9981" "$me 80" "$me 22" "10.66.0.3 80" "1.1.1.1 80"; do blocked guest $to; done
+for to in "$me 9982" "$name 9982" "10.66.0.2 80" "example.com 80"; do reaches guest $to; done
+for to in "$me 9981" "$name 9981" "$name 80" "$name 22" "$me 80" "$me 22" "10.66.0.3 80" "1.1.1.1 80"; do blocked guest $to; done
 ip netns exec check-lan curl -s -m 5 -o /dev/null http://10.66.0.1:9982/ || fail "her home does not reach photos"
 did "has one that reaches what it may, and no more"
 
@@ -61,13 +61,13 @@ started=$(d guest inspect -f '{{.State.StartedAt}}' guest-web-1)
 jq '.apps.guest.egress = { lan: { mode: "none" }, apps: [] }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; switch
 size=$(stat -c %s /tmp/got); sleep 1; [ $(stat -c %s /tmp/got) = $size ] || fail "an open connection goes on"
 kill $device 2>/dev/null || true
-blocked guest 10.66.0.2 80; blocked guest $me 9982; reaches guest example.com 80
+blocked guest 10.66.0.2 80; blocked guest $me 9982; blocked guest $name 9982; reaches guest example.com 80
 [ "$(d guest inspect -f '{{.State.StartedAt}}' guest-web-1)" = "$started" ] || fail "control: guest was restarted, which ends connections too"
 did "takes that away, which ends at once what was open"
 
 nft flush chain inet erf output
-for to in "$me 9982" "$me 80" "10.66.0.2 80"; do get nosy $to || fail "control: nosy does not reach $to without the rules either"; done
-systemctl reload erf-egress; blocked nosy $me 9982
+for to in "$me 9982" "$name 9982" "$me 80" "10.66.0.2 80"; do get nosy $to || fail "control: nosy does not reach $to without the rules either"; done
+systemctl reload erf-egress; blocked nosy $me 9982; blocked nosy $name 9982
 did "is safe because of the rules: without them it reaches all of that"
 EOF
 echo PASS

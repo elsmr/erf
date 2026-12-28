@@ -71,6 +71,7 @@ export const en = {
   "app.open": "Open",
   "app.website": "Website",
   "app.docs": "How to use it",
+  "app.forApps": "Address for other apps",
 
   "category.all": "All",
   "category.documents": "Documents",

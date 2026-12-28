@@ -26,6 +26,7 @@ import { Charts, RangeSwitch } from "./Chart.tsx"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { BeforeInstalling, Installing } from "./Installing.tsx"
+import { CopyField } from "./InviteLink.tsx"
 import { Notices } from "./Notices.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
@@ -143,12 +144,14 @@ function LastDestinations({ id }: { id: string }) {
 
 type OverviewProps = {
   id: string
+  /** Where other apps find it. */
+  address?: string
   box: BoxInfo
   range: MetricsRange
   setRange: (range: MetricsRange) => void
 }
 
-function AppOverview({ id, box, range, setRange }: OverviewProps) {
+function AppOverview({ id, address, box, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
   const disk = shareOfApp(id, box, "disk")
@@ -161,6 +164,13 @@ function AppOverview({ id, box, range, setRange }: OverviewProps) {
           <RangeSwitch range={range} setRange={setRange} />
           <Charts metrics={metrics} range={range} icons={{ cpu: ProcessorIcon, memory: MemoryIcon, network: TrafficIcon, disk: DiskIcon }} />
         </div>
+      )}
+      {address && (
+        <Section title={t("app.forApps")}>
+          <div className="max-w-md">
+            <CopyField label={t("app.forApps")} value={address} />
+          </div>
+        </Section>
       )}
       {(disk || memory) && (
         <Section title={t("space.title")}>
@@ -444,7 +454,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} />
       default:
-        return <AppOverview id={id} box={box} range={range} setRange={setRange} />
+        return <AppOverview id={id} address={detail?.network?.forApps} box={box} range={range} setRange={setRange} />
     }
   }
   return (

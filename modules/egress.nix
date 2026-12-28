@@ -182,6 +182,8 @@ let
             "meta skuid { ${toString app.uid}, ${range app} } ip daddr ${signInDoor.address} tcp dport 80 dnat ip to 127.0.0.1:${toString signInDoor.port}"
           ) withSignIn
         )}
+        # The box's name in containers; see `host` in realms.nix. Which ports of it an app may reach is up to the chain below.
+        meta skuid { 31000-59999, 524288-1901068287 } ip daddr ${signInDoor.address} dnat ip to 127.0.0.1
       }
       chain output {
         type filter hook output priority filter; policy accept;
