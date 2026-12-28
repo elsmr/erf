@@ -15,7 +15,6 @@ import { BackupSetup } from "./BackupSetup.tsx"
 import { Connected } from "./Connected.tsx"
 import { Devices } from "./Devices.tsx"
 import { AddFolder, FolderPage, Folders, GiveFolder } from "./Folders.tsx"
-import { Help, HelpBar } from "./Help.tsx"
 import { History } from "./History.tsx"
 import { Home } from "./Home.tsx"
 import { LookPage } from "./LookPage.tsx"
@@ -25,6 +24,7 @@ import { Palette, type PaletteMode } from "./Palette.tsx"
 import { Mark, Offline } from "./parts.tsx"
 import { AddPerson, People, PersonPage } from "./People.tsx"
 import { RecoverySheetPage } from "./RecoverySheetPage.tsx"
+import { Remote } from "./Remote.tsx"
 import { About, ModePage, SettingsFrame } from "./Settings.tsx"
 import { AccountPage, AppRefused, AskPassword, BackToApp, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
 import { Space } from "./Space.tsx"
@@ -229,8 +229,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         return <Backups box={box} boxName={boxName} send={send} />
       case "history":
         return <History box={box} boxName={boxName} />
-      case "help":
-        return <Help help={box.help} boxName={boxName} send={send} />
+      case "remote":
+        return <Remote boxName={boxName} send={send} />
       case "network":
         if (third === "wifi") return <AddWifi boxName={boxName} wanted={fourth ? decodeURIComponent(fourth) : undefined} />
         if (third === "address") return <ChangeAddress box={box} boxName={boxName} />
@@ -297,7 +297,6 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     <>
       <title>{isHome ? boxName : `${placeTitle} · ${boxName}`}</title>
       <Header box={box} boxName={boxName} place={place} search={() => setPalette("all")} onSignedOut={onSignedOut} />
-      {box?.help && !(isSettings && second === "help" && may(box, "help.manage")) && <HelpBar help={box.help} box={box} boxName={boxName} send={send} />}
       <main className="mx-auto max-w-5xl px-4 pt-7 pb-24 sm:px-6 sm:pt-10">
         {!isHome && box && isOffline && (
           <div className="mb-10 max-w-2xl rounded-lg bg-destructive-soft px-5 py-4" role="alert">

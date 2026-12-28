@@ -35,11 +35,7 @@ erf handover <box>                      ERASE everything people left on it, to g
 A box is found as <name>.internal where the network knows that name, else as <name>.local. <name> is <box>, unless erf new
 got --name. When another box with that name answers, erf sees that by its key, and leaves it alone. check, pull, deploy,
 claim, backup, wifi and handover take --target too, for when neither works. A target is <host[:port]>. Wi-Fi passwords are
-asked for, or read from ~/.config/erf/secrets/wifi-<network>.
-
-With a key in ~/.config/erf/secrets/<box>-help-key, erf install prepares the box so that its people can let you in from
-outside: an Admin does that in the dashboard, under Settings, Ask for help. The key is from your Tailscale account: it works once,
-has a tag, is not ephemeral.`;
+asked for, or read from ~/.config/erf/secrets/wifi-<network>.`;
 
 const HOME = homedir();
 const ERF = resolve(import.meta.dirname, "..");
@@ -350,7 +346,7 @@ const tokensFor = (box: string, { hostName, secrets }: Plan) =>
   Object.entries(secrets).flatMap(([app, { enable, secret }]) => {
     if (!secret) return [];
     // A box can change its own host.nix, and here are those of all boxes. A Mac finds a file in any case.
-    if (/-(recovery-code|help-key)$/i.test(secret)) stop(`${app} asks for ${secret}, which is no sign-in`);
+    if (/-recovery-code$/i.test(secret)) stop(`${app} asks for ${secret}, which is no sign-in`);
     // The box names its backups' sign-ins after itself, and here another box can have that name.
     const own = `${hostName}-backup-`;
     const file = join(SECRETS, secret.startsWith(own) ? `${box}-backup-${secret.slice(own.length)}` : secret);
@@ -446,9 +442,6 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   }
   const plan = undecided ? planOf(source) : first;
   const tokens = tokensFor(box, plan);
-  const helpKey = join(SECRETS, `${box}-help-key`);
-  const canHelp = fs.existsSync(helpKey);
-  if (!canHelp) console.log(`note: no key in ${helpKey}, so ${box}'s people can't let you in from outside`);
 
   const lines = plan.disks.map(({ device, destroy }) => {
     const name = onInstaller(`readlink -f -- ${quote(device)}`).split("/").at(-1);
@@ -480,7 +473,6 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   must("ssh", [...options, `root@${target.host}`, "tar -x --no-same-owner -C /run/erf-install/box"], input(tar(source, ["."])));
   for (const { name, value } of tokens) onInstaller(`umask 077; cat > /run/erf-install/tokens/${name}`, value);
   if (firstWifi) onInstaller("umask 077; cat > /run/erf-install/first-wifi.json", Buffer.from(firstWifi));
-  if (canHelp) onInstaller("umask 077; cat > /run/erf-install/help-key", fs.readFileSync(helpKey));
   // The platform comes from this computer, the rest the machine downloads.
   const { inputs } = JSON.parse(nix(["flake", "archive", "--json", `path:${source}`])) as { inputs: { erf: { path: string } } };
   nix(["copy", "--no-check-sigs", "--to", `ssh-ng://root@${target.host}`, inputs.erf.path], {
@@ -904,7 +896,7 @@ const erase = (kept: string[]) => `cd /var/lib/erf; system=$(realpath new-system
   find /data -mindepth 1 -type d -inum 256 -prune -exec btrfs -q subvolume delete --recursive {} +
   find /data -mindepth 1 -delete
   find /var/lib/erf -mindepth 1 ${[HANDOVER, "/var/lib/erf/secrets", ...kept].map((path) => `! -path ${quote(path)}`).join(" ")} -delete
-  rm -rf /var/lib/systemd/coredump
+  rm -rf /var/lib/systemd/coredump /var/lib/erf-help
   find /root /home/admin /tmp /var/tmp /var/cache -mindepth 1 -delete
   sync; echo erased > ${HANDOVER}; sync; systemctl reboot`;
 
@@ -980,9 +972,9 @@ They still have to choose where its backups go: until then there are none. And w
 
 Still on the box:
 - your SSH key, from host.nix: you can get in, and the new people should know that
-- if you prepared it for help from outside: that. You can only get in that way after they start it, for a day at most
 - its name, which apps it has, and the rest of host.nix. Services you added there keep what they stored, such as a VPN's
   sign-in: take those out first${signIns.map((file) => `\n- ${file}, to download that app: whoever has the box can read it`).join("")}
+Was it in someone's Tailscale? It has left that, but may still be listed there.
 If one of its backup places was a disk, take that out: the backups on it are not erased.
 With special tools, some of what was erased may still be read from the disk. If that matters, put in a new one.
 `));

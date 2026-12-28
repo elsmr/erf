@@ -1,6 +1,8 @@
 # Who can reach the box: devices on the home network by <hostName>.local (or <hostName>.internal, where the router makes
 # that from the name dhcpcd tells it), and the admin over SSH. "On the home network"
-# means a private address: a VPN router that hides where its traffic comes from lets its users in as well.
+# means a private address: a VPN router that hides where its traffic comes from lets its users in as well. And devices that
+# come through Tailscale (remote.nix), to what is let in here. Before that, tailscaled itself answers them on a port of its
+# own: who they are, and within the same account it looks up names.
 {
   config,
   lib,
@@ -17,6 +19,12 @@ let
       :erf-lan - [0:0]
       -A erf-lan -i lo -j RETURN
       -A erf-lan -m conntrack --ctstate ESTABLISHED,RELATED,UNTRACKED -j RETURN
+      ${lib.concatMapStringsSep "\n" (port: "-A erf-lan -i erf-remote -p tcp --dport ${toString port} -j RETURN") (
+        [ config.erf.dashboardPort ] ++ config.services.openssh.ports
+      )}
+      # Before the ranges: Tailscale's own are among those for IPv6.
+      -A erf-lan -i erf-remote -p tcp -j REJECT --reject-with tcp-reset
+      -A erf-lan -i erf-remote -j DROP
       ${lib.concatMapStringsSep "\n" (range: "-A erf-lan -s ${range} -j RETURN") ranges}
       -A erf-lan -p tcp -j REJECT --reject-with tcp-reset
       -A erf-lan -j DROP

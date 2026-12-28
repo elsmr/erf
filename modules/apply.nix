@@ -114,7 +114,7 @@ in
       fi
     '';
 
-  # For the dashboard, beside erf-apply, which can be busy for an hour. Not a polkit rule, for the same reason as in help.nix.
+  # For the dashboard, beside erf-apply, which can be busy for an hour. Not a polkit rule, for the same reason as in remote.nix.
   systemd.sockets.erf-run = {
     wantedBy = [ "sockets.target" ];
     socketConfig = {

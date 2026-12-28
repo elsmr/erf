@@ -28,6 +28,8 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
         title: t("notice.address", { box: boxName, address: `http://${notice.address}` }),
         text: t("notice.address.text", { name: box.hostName }),
       }
+    case "remote-ends":
+      return { title: t("notice.remote"), text: t("notice.remote.text", names) }
     case "update-available":
       return { title: t("notice.update", names), text: t("notice.update.text", { version: notice.version }) }
     case "updating":
@@ -58,6 +60,8 @@ function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } 
       return { link: links.overview, label: t("notice.full.look") }
     case "address-taken":
       return { link: links.address, label: t("notice.address.look") }
+    case "remote-ends":
+      return { link: links.remote, label: t("remote.again") }
     case "backup-none":
     case "backup-late":
       return { link: links.backups, label: t("notice.backup.look") }
