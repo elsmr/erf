@@ -1,0 +1,173 @@
+# Shared folders: /data/folders/<id>, of the box and not of an app. An app that was given one, or a folder inside it, gets
+# it mounted in /data/given/<app>, from where server/compose.ts puts it in the place of the app's own folder. Being mounted
+# there is the access: nothing else of an app can reach a shared folder.
+#
+# "folders": { "k3f9": { "name": "Films", "limit": "500G" } } in state.json, and in an app there
+# "folders": { "media": { "use": "k3f9/Kids", "can": "read" } }, or "change".
+#
+# The mount translates the owners of files, so that each app sees those of the others as if they were its own.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.erf;
+  inherit (lib) mkOption types;
+  givenDir = "${cfg.dataDir}/given";
+
+  # As root, while nothing of the app runs. Its list is from server/compose.ts; the one it was called with last stays in
+  # /run, for as long as the mounts do.
+  place = pkgs.writeShellScript "erf-folders" ''
+    set -euo pipefail
+    PATH=${
+      lib.makeBinPath [
+        pkgs.acl
+        pkgs.btrfs-progs
+        pkgs.coreutils
+        pkgs.findutils
+        pkgs.util-linux
+      ]
+    }
+    app=$2 given=${givenDir}/$2 placed=/run/erf-folders/$2
+    # The owner of what apps may not move, replace or delete: BOX_ON_DISK in server/compose.ts.
+    box=524287
+
+    # Two apps can start at once.
+    mkdir -p -m 0700 /run/erf-folders
+    exec 9> /run/erf-folders/.lock; flock 9
+
+    if [ -e $placed ]; then
+      while IFS=$'\t' read -r _ name _; do
+        ! mountpoint -q "$given/$name" || umount --lazy "$given/$name"
+      done < $placed
+      rm $placed
+    fi
+    [ ! -d $given ] || find $given -xdev -mindepth 1 -type d -empty -delete
+    [ "$1" = place ] || exit 0
+
+    # Makes it the box's own, with files in it that stay with who made them (sticky), and that every app with access can
+    # change, whatever its umask. In this order: an app that has it already can't undo what comes after the first.
+    take() {
+      # Left from when an app swapped it halfway: no app can delete what is the box's.
+      [ -d "$1" ] || [ "$(stat -c %u "$1" 2>/dev/null)" != $box ] || rm "$1"
+      [ -d "$1" ] || mkdir "$1"
+      chown --no-dereference $box:$box "$1"
+      # Also away with what the app that made it had set, which could keep others out.
+      setfacl --remove-all -m d:u::rwx,d:g::rwx,d:o::rwx "$1"
+      chmod 1777 "$1"
+      [ -d "$1" ] && [ "$(stat -c %u "$1")" = $box ] || { echo "not a folder: ''${1#$view}" >&2; exit 1; }
+    }
+
+    install -d -m 0700 ${cfg.dataDir}/folders
+    install -d -m 0711 ${givenDir}
+    install -d -m 0750 -g erf-$app $given
+    cp "$3" $placed
+    # Apps can put links to anywhere in a shared folder. Through this view of it, none is followed.
+    view=/run/erf-folders/.view
+    mkdir -p $view
+    ! mountpoint -q $view || umount --lazy $view
+    while IFS=$'\t' read -r use name mode limit idmap; do
+      folder=${cfg.dataDir}/folders/''${use%%/*}
+      [ "$(stat -c %i "$folder" 2>/dev/null)" = 256 ] || btrfs subvolume create "$folder"
+      case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * 10#''${limit%\%})) ;; esac
+      # Of a group, as with apps: an app can make subvolumes in it, which would not count otherwise.
+      id=$(btrfs inspect-internal rootid "$folder")
+      btrfs qgroup create 2/$id ${cfg.dataDir} 2>/dev/null || true
+      btrfs qgroup assign 0/$id 2/$id ${cfg.dataDir} 2>/dev/null || true
+      btrfs qgroup limit $limit 2/$id ${cfg.dataDir}
+
+      mount --bind -o nosymfollow,nosuid,nodev "$folder" $view
+      mount --make-private $view
+      path=$view
+      take $path
+      IFS=/ read -r -a parts <<< "$use"
+      for part in "''${parts[@]:1}"; do path+=/$part; take "$path"; done
+
+      mkdir -p "$given/$name"
+      mount --no-canonicalize --bind -o "X-mount.idmap=$idmap,nosuid,nodev,nosymfollow,$mode" "$path" "$given/$name"
+      # Or the next one on it would be on the shared folder itself as well.
+      mount --make-private "$given/$name"
+      umount $view
+    done < $placed
+  '';
+
+  # What starts the containers that use a shared folder, each time, also when Docker does that by itself.
+  # Docker doesn't know nosymfollow, and drops it from what it mounts for a container. Without it, an app would follow a
+  # link that another one made, to a file of its own that nobody else may see.
+  runtime = pkgs.writeShellScript "erf-runc" ''
+    bundle= last=
+    for argument in "$@"; do
+      [ "$last" != --bundle ] || bundle=$argument
+      last=$argument
+    done
+    if [ -n "$bundle" ]; then
+      set -euo pipefail
+      given='def given: .source // "" | startswith("${givenDir}/");'
+      folders=$(${lib.getExe pkgs.jq} -r "$given .mounts[] | select(given).source" "$bundle/config.json")
+      # Or the app would find an empty folder, and take that for the shared one.
+      while IFS= read -r folder; do
+        ${pkgs.util-linux}/bin/mountpoint -q "$folder" || { echo "$folder is not there" >&2; exit 1; }
+      done <<< "$folders"
+      ${lib.getExe pkgs.jq} "$given"' .mounts |= map(if given then .options += ["nosymfollow"] else . end)' \
+        "$bundle/config.json" > "$bundle/config.new"
+      ${pkgs.coreutils}/bin/mv "$bundle/config.new" "$bundle/config.json"
+    fi
+    exec ${pkgs.docker.moby}/libexec/docker/runc "$@"
+  '';
+
+  using = lib.filterAttrs (_: app: app.sharedFolders != { }) cfg.apps;
+in
+{
+  options.erf = {
+    folderTools = mkOption {
+      internal = true;
+      readOnly = true;
+      type = types.attrsOf types.package;
+      default = { inherit place runtime; };
+      description = "For realms.nix.";
+    };
+    apps = mkOption {
+      type = types.attrsOf (
+        types.submodule (
+          { name, config, ... }:
+          {
+            options = {
+              sharedFolders = mkOption {
+                # As someone wrote it: server/compose.ts refuses mistakes, or one would keep the whole box from changes.
+                type = types.raw;
+                readOnly = true;
+                default = if config.enable then cfg.state.apps.${name}.folders or { } else { };
+                description = "Its folders that are a shared one, or one inside it.";
+              };
+              givenDir = mkOption {
+                type = types.str;
+                readOnly = true;
+                default = "${givenDir}/${name}";
+              };
+            };
+          }
+        )
+      );
+    };
+  };
+
+  # What was taken away or changed. Before anything starts again, and first the app: one with a file open goes on writing.
+  config.system.activationScripts.erf-folders = ''
+    if [ "''${NIXOS_ACTION:-dry-activate}" != dry-activate ]; then
+      for placed in /run/erf-folders/*; do
+        app=''${placed##*/} new=
+        case $app in
+          ${lib.concatStrings (
+            lib.mapAttrsToList (id: app: "${id}) new=${app.compose}/folders ;;\n") using
+          )}
+        esac
+        if [ -e "$placed" ] && ! ${pkgs.diffutils}/bin/cmp -s "$placed" "$new"; then
+          ${pkgs.systemd}/bin/systemctl stop "user@$(${pkgs.coreutils}/bin/stat -c %g ${givenDir}/$app).service"
+          ${place} clear $app
+        fi
+      done
+    fi
+  '';
+}

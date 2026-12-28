@@ -18,8 +18,22 @@ type Policy = {
   ports: string[];
   /** Names of the secrets that people enter. */
   entered: string[];
+  /** Only when it uses a shared folder. */
+  shared?: SharedFolders;
 };
-type Volume = { type: string; source?: string; target: string };
+type SharedFolders = {
+  /** From state.json, so perhaps written by hand. Folder in the app's data -> the shared one, or one inside it, that takes its place. */
+  uses: Record<string, { use?: unknown; can?: unknown }>;
+  /** Their limits. */
+  folders: Record<string, string>;
+  /** Where the box mounts them for this app. */
+  givenDir: string;
+  uid: number;
+  subidBase: number;
+  /** Who the app runs as in its containers, when compose.yml doesn't say. */
+  user: number;
+};
+type Volume = { type: string; source?: string; target: string; read_only?: boolean; volume?: { subpath?: string } };
 type Service = Record<string, unknown> & {
   image?: string;
   user?: string;
@@ -61,6 +75,60 @@ function shipped(volume: Volume, policy: Policy): string | undefined {
   if (volume.type !== "bind" || !within(volume.source!, policy)) return undefined;
   const path = join(policy.source, volume.source!.slice(policy.dataDir.length));
   return fs.existsSync(path) && fs.realpathSync(path) === path && fs.statSync(path).isFile() ? path : undefined;
+}
+
+const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+
+/** A volume as the app gets it: with a shared folder in the place of its own, or on a folder inside it. */
+function withShared(volume: Volume, policy: Policy): Volume[] {
+  if (!policy.shared || volume.type === "tmpfs" || shipped(volume, policy)) return [volume];
+  const { uses, givenDir } = policy.shared;
+  const folder = folderOf(volume, policy);
+  const names = Object.keys(uses).filter((name) => isIn(`${policy.dataDir}/${name}`, folder));
+  // Without anything else of how the app mounts its own folder. And Docker must not make one that isn't there.
+  const given = names.map((name) => ({
+    type: "bind",
+    source: `${givenDir}/${name}`,
+    target: join(volume.target, `${policy.dataDir}/${name}`.slice(folder.length)),
+    read_only: uses[name]!.can === "read" || volume.read_only === true,
+    bind: { create_host_path: false },
+  }));
+  return names.some((name) => `${policy.dataDir}/${name}` === folder) ? given : [volume, ...given];
+}
+
+/** What state.json says about shared folders that can't be, in words for the box's people. */
+function sharedProblems(mounts: (Volume & { folder: string })[], { dataDir, shared }: Policy): string[] {
+  if (!shared) return [];
+  if (typeof shared.uses !== "object" || shared.uses === null || Array.isArray(shared.uses)) return ["its folders in state.json are not a list with names"];
+  const names = Object.keys(shared.uses);
+  return names.flatMap((name) => {
+    const { use, can }: { use?: unknown; can?: unknown } = Object(shared.uses[name]);
+    const own = mounts.filter(({ folder }) => isIn(`${dataDir}/${name}`, folder));
+    const isPath = typeof use === "string" && !/[\x00-\x1f\x7f]/.test(use) && !use.split("/").some((part) => ["", ".", ".."].includes(part));
+    return [
+      (own.length === 0 || !/^[A-Za-z0-9._ -]+(\/[A-Za-z0-9._ -]+)*$/.test(name) || normalize(name) !== name) && `it has no folder "${name}" that can be a shared one`,
+      own.some(({ volume }) => volume?.subpath) && `it uses only a part of its volume for "${name}", which can't be a shared folder`,
+      names.some((other) => other !== name && isIn(name, other)) && `"${name}" is inside another folder that is a shared one`,
+      !(isPath && /^\d+[KMGT%]$/.test(shared.folders[use.split("/")[0]!] ?? "")) && `the shared folder for "${name}" is not there`,
+      can !== "read" && can !== "change" && `it doesn't say whether it can read or change "${name}"`,
+    ].filter((problem) => typeof problem === "string");
+  });
+}
+
+/** The ids in shared folders on disk, the same on every box: below those of the first app, see subidBase in realms.nix. */
+const DISK_IDS = 524288 - 65536;
+/** Who the files of each app's main user belong to there, so that `chmod 600` doesn't close them to another app's. */
+const MAIN_ON_DISK = 1000;
+/** Of the box itself. Mounted for every app, and no app has it. */
+const BOX_ON_DISK = DISK_IDS + 65535;
+
+/** For X-mount.idmap: "b:<on disk>:<on the box>:<how many>", for the ids that the app has in its containers. */
+function idmap(main: number, { uid, subidBase }: SharedFolders) {
+  const onBox = (id: number) => (id === 0 ? uid : subidBase + id - 1);
+  const onDisk = (id: number) => DISK_IDS + (id === main ? MAIN_ON_DISK : id === MAIN_ON_DISK ? main : id);
+  const starts = [...new Set([0, main, MAIN_ON_DISK].flatMap((id) => [id, id + 1]))].filter((id) => id < 65535).sort((a, b) => a - b);
+  const ranges = starts.map((id, index) => `b:${onDisk(id)}:${onBox(id)}:${(starts[index + 1] ?? 65535) - id}`);
+  return [...ranges, `b:${BOX_ON_DISK}:${BOX_ON_DISK}:1`].join(" ");
 }
 
 /** What a service asks for that no app gets, in words for the box's people. */
@@ -116,11 +184,13 @@ function refusals(service: Service, policy: Policy): string[] {
 const resolved = ({ devices: _, ...service }: Service, policy: Policy): Service => ({
   ...service,
   ...(service.volumes && {
-    volumes: service.volumes.map((volume) => {
+    volumes: service.volumes.flatMap((volume) => {
       const file = shipped(volume, policy);
-      return file ? { ...volume, source: file, read_only: true } : volume;
+      return file ? [{ ...volume, source: file, read_only: true }] : withShared(volume, policy);
     }),
   }),
+  // Links in a shared folder lead nowhere; see modules/folders.nix.
+  ...(service.volumes?.some((volume) => withShared(volume, policy).some((one) => one !== volume)) && { runtime: "erf" }),
   // The engine must be the last to go when the app runs out of memory.
   oom_score_adj: service.oom_score_adj ?? 500,
   // Below what the app may have in all, or a fork bomb takes the engine down as well.
@@ -155,7 +225,7 @@ const whole = [
   ...nested.map((source) => `a directory inside another one of its volumes (${source})`),
   ...twice.map((name) => `the same directory for a volume and for ./${name}; give one of them another name`),
 ].map((reason) => `it wants ${reason}`);
-const refused = whole.concat(services.flatMap(([name, service]) => refusals(service, policy).map((reason) => `its part "${name}" wants ${reason}`)));
+const refused = whole.concat(sharedProblems(mounts, policy), services.flatMap(([name, service]) => refusals(service, policy).map((reason) => `its part "${name}" wants ${reason}`)));
 if (refused.length > 0 || services.length === 0) {
   console.error(`erf: ${policy.id} can't be installed: ${refused.join("; ") || "its compose.yml has nothing to run"}`);
   process.exit(1);
@@ -172,6 +242,21 @@ const volumes = Object.fromEntries(
     { driver: "local", driver_opts: { type: "none", o: "bind", device: `${policy.dataDir}/${name}` } },
   ]),
 );
+// What modules/folders.nix mounts before the app starts.
+const { shared } = policy;
+const given = Object.entries(shared?.uses ?? {}).map(([name, { use, can }]) => {
+  const own = `${policy.dataDir}/${name}`;
+  const users = mounts.filter(({ folder }) => isIn(own, folder)).map(({ user }) => ownerOf(user).split(":")[0]!);
+  const main = Number(users.find((user) => user !== "-") ?? shared!.user);
+  return [use, name, can === "read" ? "ro" : "rw", shared!.folders[String(use).split("/")[0]!], idmap(main < 65535 ? main : 0, shared!)].join("\t");
+});
+// Where a shared folder goes inside one of the app's own. Not in a volume, which Docker only fills while it is empty.
+const places = mounts.flatMap(({ type, user, folder }) =>
+  Object.keys(shared?.uses ?? {})
+    .map((name) => `${policy.dataDir}/${name}`)
+    .filter((own) => type === "bind" && own !== folder && isIn(own, folder))
+    .map((own) => `${ownerOf(user)} ${own}`),
+);
 const images = services.map(([, { image, platform }]): Image => ({
   image: image!,
   ...(typeof platform === "string" && { platform }),
@@ -182,5 +267,6 @@ const running = Object.fromEntries(services.map(([name, service]) => [name, reso
 write("compose.json", JSON.stringify({ ...compose, services: running, ...(compose.volumes && { volumes }) }, null, 2));
 if (devices.length > 0) write("devices.json", JSON.stringify({ services: Object.fromEntries(devices) }));
 // "<uid>:<gid> <path>", ids as in the container, "-" to leave it to the image.
-write("directories", [...new Set(directories)].map((line) => `${line}\n`).join(""));
+write("directories", [...new Set([...directories, ...places])].map((line) => `${line}\n`).join(""));
+if (given.length > 0) write("folders", given.map((line) => `${line}\n`).join(""));
 write("images.json", JSON.stringify(images));

@@ -154,6 +154,15 @@ is "$(nix eval --json "path:$work/box#nixosConfigurations.box.config.erf.apps.ow
   '{"asks":[true,["/dev/dri"],["jackett"],"open","all"],"isBroken":false,"kept":["50%","x","media"],"ports":{"tcp-5353":[5353,"tcp",null],"tcp-5701":[5701,"tcp",null],"udp-5701":[5701,"udp",null],"web":[5700,"tcp","/web"]},"secrets":{"KEY":"${base64:32}","TOKEN":"${hex:32}"},"uid":35700}' "says the same as before"
 sed -i.bak 's/^ports = .*/ports = ["5701"]/' "$work/box/apps/own/app.toml"; off "is not of type" "a mistake in a file of 0.1.0"
 
+# Whoever writes state.json by hand: only that app is off, see checks/183.
+for folders in '{"media":"k3f9"}' '{"media":{"use":{},"can":"read"}}' '{"media":null}' null '[]' '"k3f9"'; do
+  box '' "{\"own\":{\"enabled\":true,\"folders\":$folders}}"; expect ok "a mistake in its shared folders does not stop the box: $folders"
+done
+for folders in '[]' null '{"k3f9":"Films"}' '{"k3f9":{"limit":{}}}'; do
+  box; echo "{\"version\":1,\"folders\":$folders,\"apps\":{\"own\":{\"enabled\":true,\"folders\":{\"media\":{\"use\":\"k3f9\",\"can\":\"read\"}}}}}" > "$work/box/state.json"
+  expect ok "nor one in the shared folders themselves: $folders"
+done
+
 for link in http://example.org 'javascript:alert(1)' https://example.org@evil 'https://example.org/ x' https://localhost; do box "links.docs = \"$link\""; off "option \`links.docs' is not of type" "not a link: $link"; done
 box $'links.website = "https://example.org"\nlinks.source = "https://example.org/x?y=1"'
 is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own.links')" '{"website":"https://example.org"}' "links, of which the page gets the two for people"

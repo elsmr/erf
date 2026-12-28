@@ -17,6 +17,8 @@ let
   apps = cfg.apps;
   installed = lib.filterAttrs (_: app: app.enable) apps;
 
+  attrsOrNone = value: if lib.isAttrs value then value else { };
+
   # compose.yml checked and resolved, once, at build time; see server/compose.ts. For an app that is refused only `refused`,
   # with the reason: that must not keep the box and its other apps from changes and updates.
   resolve =
@@ -34,6 +36,24 @@ let
           devices = lib.attrNames app.devices;
           ports = lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") app.ports;
           entered = lib.attrNames (lib.filterAttrs (_: input: input.kind == "secret") app.inputs);
+          ${if app.sharedFolders != { } then "shared" else null} = {
+            uses = app.sharedFolders;
+            # Only those: a change to another folder is nothing to restart this app for.
+            folders = lib.mapAttrs (_: folder: folder.limit or "90%") (
+              lib.filterAttrs (
+                folder: _:
+                lib.any (one: lib.isString (one.use or null) && lib.hasPrefix "${folder}/" "${one.use}/") (
+                  lib.attrValues (attrsOrNone app.sharedFolders)
+                )
+              ) (attrsOrNone (cfg.state.folders or { }))
+            );
+            inherit (app)
+              givenDir
+              uid
+              subidBase
+              user
+              ;
+          };
         };
       }
       ''
@@ -94,12 +114,14 @@ let
       dns = [ "10.0.2.3" ];
       # Visitors keep their address.
       userland-proxy = false;
+      # Only for the parts of an app that use a shared folder; see server/compose.ts.
+      runtimes.erf.path = "${cfg.folderTools.runtime}";
     }
   );
 
   # As root, before the app's user manager starts, so while nothing of the app runs.
   prepareRealm =
-    app:
+    id: app:
     pkgs.writeShellScript "erf-realm" ''
       set -eu
       PATH=${
@@ -124,7 +146,12 @@ let
       ${lib.optionalString (hasSecrets app) (makeSecrets app)}
       limit=${app.limits.disk}
       case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * ''${limit%\%})) ;; esac
-      btrfs qgroup limit $limit $group ${cfg.dataDir}
+      btrfs qgroup limit $limit $group ${cfg.dataDir}${
+        # With its own journal (LogNamespace) this unit has mounts of its own as well, also here. `clear` for when it was
+        # started in the middle of the switch that took its folders away.
+        "\n${pkgs.util-linux}/bin/nsenter --mount=/proc/1/ns/mnt ${cfg.folderTools.place} "
+        + (if app.sharedFolders == { } then "clear ${id}" else "place ${id} ${app.compose}/folders")
+      }
     '';
 
   # What people entered is in the same file; see server/inputs.ts.
@@ -401,7 +428,7 @@ in
             # Of all its containers together: they share the room there is, and one that never stops would push the others out.
             LogRateLimitIntervalSec = "5min";
             LogRateLimitBurst = 1000;
-            ExecStartPre = "+${prepareRealm app}";
+            ExecStartPre = "+${prepareRealm id app}";
             # NixOS leaves users alone. Not of a removed app, or the switch that stops it would start it again.
             X-RestartIfChanged = app.enable;
             # See UserStopDelaySec.

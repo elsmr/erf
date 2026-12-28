@@ -26,6 +26,7 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
      big. `media` for what can be downloaded again, `cache` for what the app makes again by itself.
    - Hints for who lets other apps use a folder: `share = "useful"` (films) or `"risky"` (a database), and `writes = false`
      when the app only reads it. People decide.
+   - `user` when the app changes who it runs as after the start, as images with `PUID` do: that number.
    - `egress` as small as it can be, with a `reason` that people understand. `devices`, `hostNetwork` and folders take one too.
 3. **`icon.svg`** or `icon.png`, from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) or
    [selfh.st/icons](https://github.com/selfhst/icons).

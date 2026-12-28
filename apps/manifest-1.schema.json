@@ -376,6 +376,12 @@
       "minimum": 31000,
       "type": "integer"
     },
+    "user": {
+      "description": "Who the app runs as in its containers, for when it changes that itself after the start. In a shared folder, other apps can then also open what it keeps to itself. `user` in compose.yml goes first.",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    },
     "version": {
       "description": "The maker's version, then our own number for it, from 1: any change to a file of the app is a new version.",
       "pattern": "^([0-9A-Za-z][0-9A-Za-z._+-]*-[1-9][0-9]*)$",

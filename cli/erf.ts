@@ -861,7 +861,7 @@ function prepareEmpty(box: string, target: Target, dir: string, isNew: boolean) 
     box,
     target,
     `mountpoint -q /data || { echo "the data disk is not there" >&2; exit 1; }
-    ! findmnt -rno TARGET | grep -E '^/(data|root|home/admin|var/cache|var/lib/erf)/' >&2 || { echo "these are other disks or shares, and would be erased as well: take them out of host.nix, then erf deploy" >&2; exit 1; }
+    ! findmnt -rno TARGET | grep -v '^/data/given/' | grep -E '^/(data|root|home/admin|var/cache|var/lib/erf)/' >&2 || { echo "these are other disks or shares, and would be erased as well: take them out of host.nix, then erf deploy" >&2; exit 1; }
     ${isNew ? asPulled(dir) : ""}
     cd /var/lib/erf; rm -rf new-repo; git clone -q /etc/nixos new-repo; rm -rf new-repo/.git; cat > new-repo/state.json
     git init -q -b master new-repo; git -C new-repo add -Af
@@ -883,6 +883,8 @@ const erase = (kept: string[]) => `cd /var/lib/erf; system=$(realpath new-system
   systemctl stop 'erf-*.service' 'erf-*.target' 'user@[345]????.service' || true
   if systemctl is-active 'erf-*.service' 'user@[345]????.service'; then echo "these do not stop"; exit 1; fi
   mountpoint -q /data
+  # Shared folders, where apps have them; see modules/folders.nix.
+  findmnt --list --noheadings --output TARGET | { grep '^/data/given/' || true; } | xargs --no-run-if-empty -d '\\n' umount
   # First what starts after a power cut: the old system would make backups in the old place, with a new recovery code.
   mv --exchange -T new-repo /etc/nixos
   nix-env -p ${PROFILE} --set "$system"; nix-env -p ${PROFILE} --delete-generations old
@@ -913,12 +915,12 @@ async function handover(box: string, target: Target, direct: boolean) {
   needGit();
   const dir = reach(box, target);
   const look = onBox(box, target, `! systemctl is-active -q handover || { echo "it is still erasing, and restarts after that" >&2; exit 1; }
-    cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *) 2>/dev/null | tr '\\t' ' ' || true`);
+    cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *; cd /data && du -sh -- folders/*) 2>/dev/null | tr '\\t' ' ' || true`);
   if (!look.ok) stop(`cannot start on ${box} now; run this again in a few minutes`);
   const [stage, ...stored] = look.out.split("\n");
   confirm(
     `${stage === "new" ? "" : `The handover of ${box} was interrupted; this goes on with it.\n`}This ERASES from ${box}, for good:
-- everyone on it, and everything its apps stored:
+- everyone on it, everything its apps stored, and its shared folders:
 ${plain(stored.join("\n")) || "(nothing)"}
 - its backup places with their sign-ins, and the recovery code. The backups themselves stay where they are, but only
   open with that code: erf backup code ${box} keeps a copy of it here

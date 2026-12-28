@@ -62,6 +62,7 @@ in
     ./apply.nix
     ./backup.nix
     ./egress.nix
+    ./folders.nix
     ./help.nix
     ./network.nix
     ./people.nix

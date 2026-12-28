@@ -45,7 +45,7 @@ jobs:
           mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vxE 'jackett|norish' | sed 's/^/182-catalog /')
           case $CHECK in
             release) checks=(08-apps 09-apply 12-update 24-backups 32-realms) ;;
-            all) checks=(08-apps 09-apply 10-api 12-update 13-install 14-wifi 16-sign-in 19-help 24-backups 32-realms 34-metrics 35-own-apps 148-reach 188-inputs "${catalog[@]}") ;;
+            all) checks=(08-apps 09-apply 10-api 12-update 13-install 14-wifi 16-sign-in 19-help 24-backups 32-realms 34-metrics 35-own-apps 148-reach 183-shared 188-inputs "${catalog[@]}") ;;
             182-catalog) checks=("${catalog[@]}") ;;
             *) checks=("$CHECK") ;;
           esac

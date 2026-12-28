@@ -131,6 +131,12 @@ let
           type = types.ints.between uids.min uids.max;
           description = "Its user on the box. Never changes: the app's files belong to it. An own app takes one from 50000 on that no other app has; the catalog has those below.";
         };
+        user = mkOption {
+          type = types.ints.u16;
+          default = 0;
+          example = 911;
+          description = "Who the app runs as in its containers, for when it changes that itself after the start. In a shared folder, other apps can then also open what it keeps to itself. `user` in compose.yml goes first.";
+        };
         devices = mkOption {
           type = named (lib.all (name: builtins.match "/dev/[A-Za-z0-9/_:-]+" name != null)) (
             types.submodule { options = { inherit reason; }; }
