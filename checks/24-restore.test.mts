@@ -53,7 +53,8 @@ function makeBox({ port = web.port, folders = { ".": true, cache: false } as Rec
   put("var/lib/erf/secrets/apps/app.env", "TOKEN=old\n", 0o600);
   put("var/lib/erf/secrets/recovery-code", "code\n", 0o600);
   put("backup/data/db", "new"); put("backup/secrets.env", "TOKEN=new\n");
-  fs.mkdirSync(at("var/lib/erf/backup"), { recursive: true }); fs.mkdirSync(at("run"), { recursive: true });
+  for (const dir of ["backup", "history"]) fs.mkdirSync(at(`var/lib/erf/${dir}`), { recursive: true });
+  fs.mkdirSync(at("run"), { recursive: true });
   put("sys/fs/cgroup/user.slice/user-39025.slice/cgroup.events", "populated 1\nfrozen 1\n");
   put("sys/fs/cgroup/user.slice/user-39025.slice/cgroup.freeze", "0");
   put("active", "active");
