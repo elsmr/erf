@@ -48,7 +48,7 @@ let
     name:
     builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null
     &&
-      builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL" name
+      builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|SIGN_IN_.*" name
       == null
   );
   # Nor one of the variables of erf-up in modules/realms.nix.
@@ -257,6 +257,31 @@ let
               };
             }
           );
+        };
+        signIn = mkOption {
+          type = types.nullOr (
+            types.submodule {
+              options = {
+                callbacks = mkOption {
+                  # Without a dot it could be `javascript:`.
+                  type = types.listOf (types.strMatching "/[!-~]*|[a-z][a-z0-9+-]*\\.[a-z0-9.+-]*:/[!-~]*");
+                  example = [
+                    "/auth/login"
+                    "app.immich:///oauth-callback"
+                  ];
+                  description = "Where people come back to: a path on the app's own address, or the address of a phone app, which has a dot in what is before the colon.";
+                };
+                signOut = mkOption {
+                  type = types.nullOr (types.strMatching "/[!-~]*");
+                  default = null;
+                  example = "/api/oauth/backchannel-logout";
+                  description = "The path where it hears from the box that someone signed out (back-channel logout), if it can.";
+                };
+              };
+            }
+          );
+          default = null;
+          description = "When it is there, people can sign in with their account of the box, by OpenID Connect. compose.yml gets \${SIGN_IN_URL} (the issuer), \${SIGN_IN_ID} and \${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off.";
         };
         limits = {
           memory = mkOption {

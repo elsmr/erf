@@ -92,6 +92,8 @@ assert.match(one({ networks: { proxy: null } }, {}, traefik).refused, /leaveOut 
 assert.deepEqual(one({ environment: ["A", "B=${S}=1", "C=", "D"] }, { settings: { A: "a" }, secrets: { S: "", D: "" } }).services.part.environment, { A: "a", B: "${S}=1", C: "", D: null });
 const alone = JSON.parse(one({ networks: { proxy: null } }, { leaveOut: ["networks.proxy", "secrets", "nothing"] }, traefik).text);
 assert.deepEqual([alone.networks, alone.secrets], [{ proxy: { name: "x_proxy" } }, undefined]);
+const signIn = one({ environment: ["ON=${SIGN_IN_ID:+true}", "SECRET=${SIGN_IN_SECRET}", "A=b"] }, { signIn: { callbacks: ["/x"] } });
+assert.deepEqual([signIn.refused, signIn.services.part.environment], ["", { A: "b" }], "signing in with the box is off");
 assert.match(one({}, { leaveOut: ["nothing"] }).changed.join(), /names nothing, which it doesn't ask for/);
 const volume = { volumes: [{ type: "volume", source: "db", target: "/x" }] };
 assert.equal(one(volume, {}, { volumes: { db: { external: false, driver_opts: {}, "x-a": 1 } } }).refused, "");

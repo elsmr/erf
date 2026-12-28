@@ -27,6 +27,8 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - Hints for who lets other apps use a folder: `share = "useful"` (films) or `"risky"` (a database), and `writes = false`
      when the app only reads it. People decide.
    - `user` when the app changes who it runs as after the start, as images with `PUID` do: that number.
+   - `[signIn]` when the app takes OpenID Connect from its settings alone and accepts a provider on http. compose.yml turns it on
+     with `${SIGN_IN_ID:+true}`: what is in `environment` with a `SIGN_IN_` variable is left out where it is off.
    - `[needs]`: `memory` and `disk` as people will see them, such as `"2G"`: round, and rather too much than too little.
    - `egress` as small as it can be, with a `reason` that people understand. `devices`, `hostNetwork` and folders take one too.
 3. **`icon.svg`** or `icon.png`, from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) or

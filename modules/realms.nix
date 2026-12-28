@@ -36,7 +36,13 @@ let
           devices = lib.attrNames app.devices;
           ports = lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") app.ports;
           entered = lib.attrNames (lib.filterAttrs (_: input: input.kind == "secret") app.inputs);
-          later = lib.attrNames (app.secrets // app.inputs);
+          later =
+            lib.attrNames (app.secrets // app.inputs)
+            ++ lib.optionals (app.signIn != null) [
+              "SIGN_IN_URL"
+              "SIGN_IN_ID"
+              "SIGN_IN_SECRET"
+            ];
           inherit (app) settings leaveOut mounts;
           inherit (config.time) timeZone;
           ${if app.sharedFolders != { } then "shared" else null} = {

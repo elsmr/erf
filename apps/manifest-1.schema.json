@@ -406,6 +406,29 @@
       "description": "Values for ${NAME} in compose.yml, and of the .env that it reads. Everyone with the box's settings can see them: what is secret goes under `secrets` or `inputs`.",
       "type": "object"
     },
+    "signIn": {
+      "additionalProperties": false,
+      "description": "When it is there, people can sign in with their account of the box, by OpenID Connect. compose.yml gets ${SIGN_IN_URL} (the issuer), ${SIGN_IN_ID} and ${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off.",
+      "properties": {
+        "callbacks": {
+          "description": "Where people come back to: a path on the app's own address, or the address of a phone app, which has a dot in what is before the colon.",
+          "items": {
+            "pattern": "^(/[!-~]*|[a-z][a-z0-9+-]*\\.[a-z0-9.+-]*:/[!-~]*)$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "signOut": {
+          "description": "The path where it hears from the box that someone signed out (back-channel logout), if it can.",
+          "pattern": "^(/[!-~]*)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "callbacks"
+      ],
+      "type": "object"
+    },
     "startTimeout": {
       "description": "Seconds until every part of the app must be healthy.",
       "minimum": 1,

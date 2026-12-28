@@ -34,6 +34,7 @@ type Manifest = {
   devices?: Record<string, object>;
   hostNetwork?: object;
   settings?: Record<string, string>;
+  signIn?: object;
   leaveOut?: string[];
   mounts?: Record<string, string>;
 };
@@ -72,7 +73,7 @@ function misplaced({ id, files }: Folder): string[] {
 }
 
 /** What server/compose.ts goes by, as in modules/realms.nix. */
-export const policyOf = (id: string, source: string, { ports = {}, devices = {}, secrets = {}, inputs = {}, hostNetwork, settings = {}, leaveOut = [], mounts = {} }: Partial<Manifest>) => ({
+export const policyOf = (id: string, source: string, { ports = {}, devices = {}, secrets = {}, inputs = {}, hostNetwork, settings = {}, signIn, leaveOut = [], mounts = {} }: Partial<Manifest>) => ({
   id,
   dataDir: `/data/apps/${id}`,
   source,
@@ -80,7 +81,7 @@ export const policyOf = (id: string, source: string, { ports = {}, devices = {},
   devices: Object.keys(devices),
   ports: Object.values(ports).map(({ port, protocol = "tcp" }) => `${port}/${protocol}`),
   entered: Object.keys(inputs).filter((name) => inputs[name]!.kind === "secret"),
-  later: [...Object.keys(secrets), ...Object.keys(inputs)],
+  later: [...Object.keys(secrets), ...Object.keys(inputs), ...(signIn ? ["SIGN_IN_URL", "SIGN_IN_ID", "SIGN_IN_SECRET"] : [])],
   settings,
   leaveOut,
   mounts,
