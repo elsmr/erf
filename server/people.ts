@@ -36,6 +36,7 @@ import { note } from "./changes.ts";
 import { askSsh, keepKeys, parseKey, sshKeys } from "./ssh.ts";
 import { oauthPlugins, provider, REFRESH_DAYS } from "./oauth-config.ts";
 import {
+  appNameOf,
   type By,
   type DeviceInfo,
   type Invite,
@@ -138,13 +139,15 @@ db.run("create table if not exists erf_app_name (hash text primary key, person t
 const NOT_IN_APPS = ["admin", "administrator", "root"];
 const IS_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-/** Their own name, unless an app may know someone else by it; or their id, when nothing else is left. */
+/** Their own name, unless an app may know someone else by it; or their id, when nothing else is left. In the letters of the first
+ *  account that the box makes in an app: some apps give that to who comes with its name. */
 function usernameFor({ id, username }: { id: string; username: string }) {
   const isTheirs = (name: string) => {
     db.query("insert or ignore into erf_app_name values (?, ?)").run(hashOf(name), id);
     return db.query<{ person: string }, [string]>("select person from erf_app_name where hash = ?").get(hashOf(name))!.person === id;
   };
-  return [username, `${username}-${id.slice(0, 8)}`].find((name) => !NOT_IN_APPS.includes(name) && !IS_ID.test(name) && isTheirs(name)) ?? id;
+  const own = appNameOf(username);
+  return [own, `${own}-${id.slice(0, 8)}`].find((name) => own && !NOT_IN_APPS.includes(name) && !IS_ID.test(name) && isTheirs(name)) ?? id;
 }
 
 const field = (type: "string" | "number" | "boolean", required = false) => ({ type, required, input: false }) as const;

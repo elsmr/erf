@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { writeSecret } from "./backup.ts";
 import { readJson, write } from "./lib.ts";
 import type { App } from "./realm.ts";
-import type { AppAccount, By, InputSpec, InputValues } from "./request.ts";
+import { type AppAccount, appNameOf, type By, type InputSpec, type InputValues } from "./request.ts";
 
 /** Of the job that erf-apply is at: `<request>.json` is what someone asked for, `<app>.before.json` the lines from before. */
 const INPUTS = "/var/lib/erf/inputs";
@@ -46,8 +46,8 @@ export const enteredIn = ({ secretsFile, inputs }: Entered): Record<string, stri
   );
 
 const ACCOUNT = "ACCOUNT_NAME";
-/** Of the first account in an app. All apps take these letters, also where it is part of a command. */
-const accountOf = (by: By) => (by && typeof by === "object" ? by.name : "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z0-9]+/, "") || "admin";
+/** Of the first account in an app. */
+const accountOf = (by: By) => appNameOf(by && typeof by === "object" ? by.name : "") || "admin";
 export function nameAccount({ secretsFile, account }: Pick<App, "secretsFile" | "account">, by: By) {
   if (!account) return;
   const { [ACCOUNT]: name, [account.password]: password } = linesOf(secretsFile, [ACCOUNT, account.password]);

@@ -81,6 +81,9 @@ export type ApplyStatus = {
   dataFrom?: Record<string, number>;
 };
 
+/** Someone's name with only the letters that all apps take, also as part of a command. Can be empty. */
+export const appNameOf = (name: string) => name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z0-9]+/, "");
+
 /** `root`: at the command line. `box`: by itself. null: the dashboard did not say. */
 export type By = { id: string; name: string } | "root" | "box" | null;
 /**
