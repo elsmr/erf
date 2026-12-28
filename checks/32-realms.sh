@@ -610,7 +610,9 @@ systemctl is-active -q erf-app-checkslow && answers 9997 || fail "an app that st
 rm /data/apps/checkslow/data/slow
 ok "a power cut, and an app that needs longer than it gets"
 EOF
-  for moment in "during 0.2" "during 0.6" "during 1.5" "after 0" "after 1" "after 4" "after 15"; do
+  short=("during 0.6" "after 1")
+  moments "during 0.2" "during 0.6" "during 1.5" "after 0" "after 1" "after 4" "after 15"
+  for moment in "${moments[@]}"; do
     read -r when seconds <<<"$moment"
     id=cut$(date +%s)
     { echo "id=$id when=$when seconds=$seconds"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue

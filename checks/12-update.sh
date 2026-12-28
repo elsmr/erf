@@ -423,7 +423,9 @@ EOF
 if wants cuts; then
   from=one
   # Until when to wait, and how much longer. With a version that is undone, the last one.
-  for moment in "claimed 0" "claimed 0.3" "committed 0" "committed 3" "switching 0" "switching 2" "switched 0" "undoing 0" "undoing 2"; do
+  short=("committed 0" "undoing 0")
+  moments "claimed 0" "claimed 0.3" "committed 0" "committed 3" "switching 0" "switching 2" "switched 0" "undoing 0" "undoing 2"
+  for moment in "${moments[@]}"; do
     read -r when seconds <<<"$moment"
     [ $from = one ] && to=two || to=one
     [ $when != undoing ] || to=noapp
@@ -567,7 +569,9 @@ ok "a disk that is almost full: older copies go, and an update can still be undo
 EOF
 
   # Until when to wait, and how much longer.
-  for moment in "stopped 0" "copied 0" "switching 3" "undoing 0" "replaced 0" "switched_back 0" "switched_back 4"; do
+  short=("copied 0" "replaced 0")
+  moments "stopped 0" "copied 0" "switching 3" "undoing 0" "replaced 0" "switched_back 0" "switched_back 4"
+  for moment in "${moments[@]}"; do
     read -r when seconds <<<"$moment"
     vars="when=$when seconds=$seconds moment='$moment'"
     { echo "$vars"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
@@ -728,7 +732,9 @@ ended reverted "the box didn't start with this version"; runs one; on_kernel old
 ok "the old system started instead: undone"
 EOF
 
-  for moment in restarting started done; do
+  short=(started)
+  moments restarting started done
+  for moment in "${moments[@]}"; do
     { echo "moment=$moment"; cat <<'EOF'; } | box
 if [ $moment = restarting ]; then
   # Or the power goes out too late. A mask: /etc goes before what `systemctl mask --runtime` makes.

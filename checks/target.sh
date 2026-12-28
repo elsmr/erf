@@ -4,6 +4,9 @@ target=${ERF_TARGET:?set it to lab:<name>, see checks/README.md}
 target_name=${target#*:}
 repo=${repo:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 
+# moments <moment...>: when a check cuts the power. With ERF_SHORT, as before a release, only those in `short`.
+moments() { if [ -n "${ERF_SHORT:-}" ]; then moments=("${short[@]}"); else moments=("$@"); fi; }
+
 # Apple's ssh: macOS keeps other programs off the local network when a background process started them.
 ssh_keyed=(/usr/bin/ssh -F none -i "${ERF_KEY:-$HOME/.ssh/erf_admin}" -o IdentityAgent=none -o IdentitiesOnly=yes -o LogLevel=ERROR)
 lab_ssh=("${ssh_keyed[@]}" -o BatchMode=yes -o ConnectTimeout=10

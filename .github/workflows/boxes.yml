@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       check:
-        description: A script in checks/ without .sh, 182-catalog with or without an app, stories, or all
+        description: A script in checks/ without .sh, with or without its parts or an app; or stories, release, or all
         type: string
         default: all
   # By release.yml: on the file that boxes are going to download, instead of the code.
@@ -65,7 +65,10 @@ jobs:
           mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vxE 'jackett|norish' | sed 's/^/182-catalog /')
           case $CHECK in
             stories) checks=(198-first-day 198-update 198-backup 198-apart) ;;
-            release) checks=(08-apps 09-apply 12-update 24-backups 32-realms 198-folder-backup) ;;
+            # Side by side, each at most half an hour; the parts of one check that share nothing are jobs of their own.
+            release) checks=(198-first-day 198-update 198-backup 198-apart 198-folder-backup 08-apps 09-apply
+              "12-update versions list" "12-update cuts data" "12-update restart" "12-update menu" "12-update starts"
+              24-backups "32-realms isolation tricks names limits updates" "32-realms cuts") ;;
             all) checks=(08-apps 09-apply 10-api 107-history 12-update 13-install 14-wifi 16-sign-in 19-help 24-backups 32-realms 34-metrics 35-own-apps 148-reach 183-give 183-shared 188-inputs 198-folder-backup "${catalog[@]}") ;;
             182-catalog) checks=("${catalog[@]}") ;;
             *) checks=("$CHECK") ;;
@@ -90,6 +93,7 @@ jobs:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
     env:
       CHECK: ${{ matrix.check }}
+      ERF_SHORT: ${{ inputs.check == 'release' && '1' || '' }}
     defaults:
       run:
         # With pipefail, unlike the default.
@@ -104,12 +108,12 @@ jobs:
       - if: matrix.check != '01-skeleton' && !startsWith(matrix.check, '198-')
         run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#bun | sed 's|$|/bin|' >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: inputs.check == 'release'
+        if: inputs.files
         with:
           name: version
           path: ${{ runner.temp }}/version
       - name: The file to check
-        if: inputs.check == 'release'
+        if: inputs.files
         run: |
           cd "$RUNNER_TEMP/version"
           sha256sum -c <<< "$FILES"

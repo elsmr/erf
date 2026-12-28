@@ -417,7 +417,9 @@ btrfs subvolume create /data/.backup/restore/jackett/next; mv /data/apps/jackett
 echo cue
 EOF
 # While a restore swaps, at different moments. Whatever it became, the app has the passwords that its data has.
-for moment in 0 0.05 0.2 1; do
+short=(0 0.2)
+moments 0 0.05 0.2 1
+for moment in "${moments[@]}"; do
   { echo "moment=$moment"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue
 up 9990; before=$(token)
 if [ $moment = 0 ]; then

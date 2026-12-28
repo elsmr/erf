@@ -304,7 +304,9 @@ EOF
 # Power cuts at different moments of an apply. A cut drops whatever the guest had not written out yet.
 # done_applying twice: only from a version that has started, the next one's line in the start menu gets no count.
 running=true
-for moment in in_switch "sleep 0" "sleep 2" "sleep 4" "sleep 6" "sleep 8" "sleep 11" in_switch done_applying done_applying; do
+short=(in_switch done_applying)
+moments in_switch "sleep 0" "sleep 2" "sleep 4" "sleep 6" "sleep 8" "sleep 11" in_switch done_applying done_applying
+for moment in "${moments[@]}"; do
   [ $running = true ] && running=false || running=true
   vars="id=cut-$(date +%s) running=$running moment='$moment'"
   { echo "$vars"; cat <<'EOF'; } | { box || true; } | cut_power_on_cue

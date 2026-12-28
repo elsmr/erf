@@ -36,8 +36,8 @@ What someone does with a box, from start to end, on one that `checks/01` just wa
 ## On GitHub
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
-more than texts, `08`, `09`, `12`, `24`, `32` and `198-folder-backup` before a release,
-on its own file (`ERF_FILE`), and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`,
+more than texts; those, `198-folder-backup`, `08`, `09`, `12`, `24` and `32` before a release, side by side,
+on its own file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`,
 `188` and `182`, that one for each app in `apps/` but Jackett and Norish: hours of work, so not without a reason. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
 the older:
@@ -53,6 +53,20 @@ takes 5 minutes more the first time, until someone makes one for all:
 `gh workflow run boxes.yml --ref master -f check=01-skeleton`.
 
 `13` runs there without skoop. Not there: `08b` and `11`, which need it.
+
+## Which one, for which change
+
+What a mistake would cost decides, not how much there is to run. A pull request always runs the stories, 3 minutes.
+
+| Change | Besides the pull request |
+|---|---|
+| Texts, pages, an app in the catalog that others can undo | nothing |
+| An API, a setting, an app that is new in the catalog | the one check of that part, once, at most 5 minutes |
+| Data, updates, what keeps apps apart, who may do what | the same, and one person who tries to break it: half an hour, once |
+
+All moments of a power cut only after a change to how `erf-apply`, a backup or the start does that. A mistake that costs no data and
+nobody's access can be found by using it.
+
 
 ## Good to know
 
