@@ -27,10 +27,13 @@
   # Ends up in the journal of the VM's unit on lab.
   boot.kernelParams = [ "console=ttyS0" ];
 
+  # A quarter of the image, for hardware that a VM doesn't have.
+  hardware.enableRedistributableFirmware = false;
+
   # What lab needs to run it.
   system.build.testVm = pkgs.linkFarm "erf-test-vm" {
     image = config.system.build.diskoImages;
-    qemu = pkgs.qemu_kvm;
+    qemu = pkgs.qemu_test;
     firmware = pkgs.OVMF.fd;
   };
 

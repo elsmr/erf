@@ -2,8 +2,11 @@
 name: Boxes
 run-name: Boxes${{ inputs.check && format(' ({0})', inputs.check) || '' }}
 
-# By hand and before a release only: together they take hours.
+# For a pull request only someone's first day, in a few minutes. The rest by hand and before a release: together they take hours.
 on:
+  # Never pull_request_target: this runs the code of strangers.
+  pull_request:
+    paths-ignore: ["**.md", LICENSE]
   workflow_dispatch:
     inputs:
       check:
@@ -51,7 +54,7 @@ jobs:
           esac
           echo "checks=$(printf '%s\n' "${checks[@]}" | jq -Rnc '[inputs]')" | tee -a "$GITHUB_OUTPUT"
         env:
-          CHECK: ${{ inputs.check }}
+          CHECK: ${{ inputs.check || '198-first-day' }}
 
   box:
     needs: list
