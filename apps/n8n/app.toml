@@ -31,10 +31,11 @@ name = "${ACCOUNT_NAME}@people.invalid"
 password = "PASSWORD"
 part = "n8n"
 command = ["sh", "-c", '''
-url=http://127.0.0.1:5678/rest
-wget -qO- $url/settings | grep -q '"showSetupOnFirstLoad":false' && exit
-echo "{\"email\":\"$ACCOUNT_NAME@people.invalid\",\"firstName\":\"$ACCOUNT_NAME\",\"lastName\":\".\",\"password\":\"$PASSWORD\"}" |
-  wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/owner/setup
+url=http://127.0.0.1:5678/rest email=$ACCOUNT_NAME@people.invalid
+post() { wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/$1; }
+wget -qO- $url/settings | grep -q '"showSetupOnFirstLoad":false' ||
+  echo "{\"email\":\"$email\",\"firstName\":\"$ACCOUNT_NAME\",\"lastName\":\".\",\"password\":\"$PASSWORD\"}" | post owner/setup
+echo "{\"emailOrLdapLoginId\":\"$email\",\"password\":\"$PASSWORD\"}" | post login
 ''']
 
 [limits]

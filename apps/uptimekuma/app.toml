@@ -30,12 +30,10 @@ part = "uptimekuma"
 command = ["node", "-e", '''
 const socket = require("socket.io-client").io("ws://localhost:3001");
 const { ACCOUNT_NAME, PASSWORD } = process.env;
-const fail = (why) => { console.error(why); process.exit(1); };
-setTimeout(() => fail("it doesn't answer"), 60_000);
-socket.emit("needSetup", (isNew) => {
-  if (!isNew) process.exit(0);
-  socket.emit("setup", ACCOUNT_NAME, PASSWORD, ({ ok, msg }) => (ok ? process.exit(0) : fail(msg)));
-});
+const end = (why) => { if (why) console.error(why); process.exit(why ? 1 : 0); };
+const signIn = () => socket.emit("login", { username: ACCOUNT_NAME, password: PASSWORD, token: "" }, ({ ok, msg }) => end(ok ? "" : msg || "no"));
+setTimeout(() => end("it doesn't answer"), 60_000);
+socket.emit("needSetup", (isNew) => (isNew ? socket.emit("setup", ACCOUNT_NAME, PASSWORD, signIn) : signIn()));
 ''']
 
 [folders.data]

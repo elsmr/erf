@@ -28,9 +28,10 @@ password = "PASSWORD"
 part = "kavita"
 command = ["sh", "-c", '''
 url=http://localhost:5000/api
-[ "$(curl -fsS $url/admin/exists)" = true ] && exit
-echo "{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}" |
-  curl -fsS -o /dev/null -H 'Content-Type: application/json' -d @- $url/account/register
+post() { curl -fsS -o /dev/null -H 'Content-Type: application/json' -d @- $url/account/$1; }
+account="{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}"
+[ "$(curl -fsS $url/admin/exists)" = true ] || echo "$account" | post register
+echo "$account" | post login
 ''']
 
 [folders.books]

@@ -28,9 +28,10 @@ password = "PASSWORD"
 part = "audiobookshelf"
 command = ["sh", "-c", '''
 url=http://127.0.0.1
-wget -qO- $url/status | grep -q '"isInit":true' && exit
-echo "{\"newRoot\":{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}}" |
-  wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/init
+post() { wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/$1; }
+account="{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}"
+wget -qO- $url/status | grep -q '"isInit":true' || echo "{\"newRoot\":$account}" | post init
+echo "$account" | post login
 ''']
 
 [folders.audiobooks]

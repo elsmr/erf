@@ -28,9 +28,10 @@ password = "PASSWORD"
 part = "navidrome"
 command = ["sh", "-c", '''
 url=http://127.0.0.1:4533
-wget -qO- $url/app/ | grep -q 'firstTime[^,]*false' && exit
-echo "{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}" |
-  wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/auth/createAdmin
+post() { wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/$1; }
+account="{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}"
+wget -qO- $url/app/ | grep -q 'firstTime[^,]*false' || echo "$account" | post auth/createAdmin
+echo "$account" | post auth/login
 ''']
 
 [folders.music]
