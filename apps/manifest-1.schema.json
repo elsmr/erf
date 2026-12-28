@@ -336,6 +336,23 @@
       "description": "What people call it.",
       "type": "string"
     },
+    "needs": {
+      "additionalProperties": false,
+      "properties": {
+        "disk": {
+          "description": "Its images and its own data, about, without people's own files.",
+          "pattern": "^([1-9][0-9]*[KMGT])$",
+          "type": "string"
+        },
+        "memory": {
+          "description": "What all of the app takes in ordinary use, about.",
+          "pattern": "^([1-9][0-9]*[KMGT])$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "ports": {
       "additionalProperties": {
         "additionalProperties": false,

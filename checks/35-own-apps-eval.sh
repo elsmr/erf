@@ -40,6 +40,8 @@ is() { if [ "$1" = "$2" ]; then echo "ok    $3"; else echo "FAIL  $3: $1"; faile
 box; expect ok "an own app"
 box 'limits.memory = "25%\nTasksMax=infinity\n[Unit]\nConflicts=erf-dashboard.service"'; off "is not of type" "no more lines in its slice"
 box 'limits.memory = "50%"'; expect ok "a limit"
+box $'needs.memory = "2G"\nneeds.disk = "500M"'; expect ok "what it needs"
+box 'needs.memory = "50%"'; off "is not of type" "not as a part of the box"
 box 'devices."/dev/null ]; id; [ -e /dev/null" = {}'; off "is not of type" "no commands in a device"
 box 'devices."/dev/dri".reason = "To play films."'; expect ok "a device"
 box 'ports.web.path = "@example.org/"'; off "is not of type" "no other host in its path"

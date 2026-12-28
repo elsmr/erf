@@ -18,6 +18,7 @@ let
     ];
   };
   size = types.strMatching "[0-9]+[KMGT%]";
+  amount = types.strMatching "[1-9][0-9]*[KMGT]";
   domain = "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]";
   website = types.strMatching domain;
   address = types.strMatching "((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])";
@@ -269,6 +270,20 @@ let
             default = "90%";
             example = "50G";
             description = "Its data and its images together.";
+          };
+        };
+        needs = {
+          memory = mkOption {
+            type = types.nullOr amount;
+            default = null;
+            example = "2G";
+            description = "What all of the app takes in ordinary use, about.";
+          };
+          disk = mkOption {
+            type = types.nullOr amount;
+            default = null;
+            example = "5G";
+            description = "Its images and its own data, about, without people's own files.";
           };
         };
         folders = mkOption {
