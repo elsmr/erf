@@ -183,6 +183,12 @@ let
   # Someone stopped it: see STOPPED_APPS in server/lib.ts.
   stopped = id: "/var/lib/erf/stopped/${id}";
 
+  mayStart = id: [
+    # See erf-hold in apply.nix.
+    "!/run/erf-held/${id}"
+    "!${stopped id}"
+  ];
+
   # The command that prints a new secret of a form such as ${password:32}.
   makeValue =
     form:
@@ -198,8 +204,8 @@ let
     }
     .${lib.head parts};
 
-  # Right before the app, so that one that gets its first secret in an update has it. As root, and so without the
-  # environment: that has the secrets, and bash runs what BASH_ENV says.
+  # As root, so in a unit of its own: erf-app-<id> has names in its environment that the app chose, which bash and glibc
+  # could go by. Right before that one, and not in user@, or an app that gets its first secret in an update has none.
   makeSecrets =
     id: app:
     pkgs.writeShellScript "erf-secrets" ''
@@ -219,8 +225,9 @@ let
         '') (app.secrets // lib.optionalAttrs app.signsIn { SIGN_IN_SECRET = "\${hex:32}"; })
       )}
       ${lib.optionalString (app.account != null) ''
-        # Whoever asked is in there already (server/apply.ts). In an app with data people have made an account themselves.
-        [[ -n $(ls -A ${app.dataDir}) || $existing = *$'\n'ACCOUNT_NAME=* ]] || echo ACCOUNT_NAME=admin >> ${app.secretsFile}
+        # Whoever asked is in there already (server/apply.ts). In an app with data people have made an account themselves,
+        # and a password without a name is one that someone made up.
+        [[ -n $(ls -A ${app.dataDir}) || $existing = *$'\n'@(ACCOUNT_NAME|${app.account.password})=* ]] || echo ACCOUNT_NAME=admin >> ${app.secretsFile}
       ''}
       sync ${app.secretsFile} ${dirOf app.secretsFile}
       ${lib.optionalString app.signsIn ''
@@ -258,6 +265,9 @@ let
           [ -n "''${${name}}" ] || { echo ${lib.escapeShellArg "it needs something that nobody entered: ${input.name}"}; exit 1; }
         '') (lib.filterAttrs (_: input: input.required) app.inputs)
       )}
+      for name in ${toString (lib.attrNames app.secrets)}; do
+        [ -n "''${!name:-}" ] || { echo "$name is empty"; exit 1; }
+      done
       # Compose makes the new version of a container under another name first. Interrupted there, by a power cut or a
       # restart, it trips over that the next time.
       docker=${pkgs.docker-client}/bin/docker
@@ -293,9 +303,15 @@ let
         made=${app.dataDir}/.erf-account
         if [ -n "''${ACCOUNT_NAME:-}" ] && [ ! -e $made ]; then
           part=$("''${compose[@]}" ps --quiet ${app.account.part})
-          timeout 120 $docker exec ${
+          # What it says goes to the box's own log.
+          if ! timeout 120 $docker exec ${
             lib.concatMapStringsSep " " (name: "--env ${name}") ([ "ACCOUNT_NAME" ] ++ lib.attrNames app.secrets)
-          } "$part" ${lib.escapeShellArgs app.account.command} || { echo "its first account could not be made"; exit 1; }
+          } "$part" ${lib.escapeShellArgs app.account.command} 2>&1 | tail -c 200 | tr -cd '[:print:]\n'; then
+            echo "its first account could not be made"
+            # Out of time, the command still runs in there.
+            $docker restart "$part" > /dev/null || true
+            exit 1
+          fi
           touch $made; sync $made ${app.dataDir}
         fi
       ''}
@@ -489,16 +505,32 @@ in
       ) apps
       // lib.mapAttrs' (
         id: app:
+        lib.nameValuePair "erf-secrets-${id}" {
+          after = [ "user@${toString app.uid}.service" ];
+          unitConfig = {
+            RequiresMountsFor = cfg.dataDir;
+            ConditionPathExists = mayStart id;
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = makeSecrets id app;
+          };
+        }
+      ) (lib.filterAttrs (_: hasSecrets) installed)
+      // lib.mapAttrs' (
+        id: app:
         lib.nameValuePair "erf-app-${id}" {
           wantedBy = [ app.target ];
           partOf = [ app.target ];
-          requires = [ "user@${toString app.uid}.service" ];
-          after = [ "user@${toString app.uid}.service" ];
-          unitConfig.ConditionPathExists = [
-            # See erf-hold in apply.nix.
-            "!/run/erf-held/${id}"
-            "!${stopped id}"
+          requires = [
+            "user@${toString app.uid}.service"
+          ]
+          ++ lib.optional (hasSecrets app) "erf-secrets-${id}.service";
+          after = [
+            "user@${toString app.uid}.service"
+            "erf-secrets-${id}.service"
           ];
+          unitConfig.ConditionPathExists = mayStart id;
           # systemd would give up on it, also for the start after its images came back. RestartSec is pause enough.
           startLimitIntervalSec = 0;
           # Restarting it only recreates the containers that changed.
@@ -529,13 +561,12 @@ in
             RemainAfterExit = true;
             User = "erf-${id}";
             Slice = app.slice;
-            ExecStartPre =
-              lib.optional (hasSecrets app) "+${pkgs.coreutils}/bin/env -i ${makeSecrets id app}"
-              ++ [ (makeDirectories app) ];
-            # Not there yet for the first of these.
-            EnvironmentFile = lib.optional (hasSecrets app) "-${app.secretsFile}";
+            ExecStartPre = makeDirectories app;
+            EnvironmentFile = lib.optional (hasSecrets app) app.secretsFile;
             ExecStart = up id app;
-            TimeoutStartSec = app.startTimeout + 60;
+            TimeoutStartSec = app.startTimeout + 180;
+            # An app's words could say how urgent they are.
+            SyslogLevelPrefix = false;
             Restart = "on-failure";
             RestartSec = 10;
             RestartSteps = 5;

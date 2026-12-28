@@ -33,7 +33,8 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
      For an app without a sign-in, or that takes a name in a header: `door`, with `header` and `open`.
    - `[account]` for any other app with accounts, so that nobody makes one by hand: the box makes the first and shows its name
      and password. With settings if the app can, `${ACCOUNT_NAME}` and the password from `[secrets]` in compose.yml; or with a
-     `command` in one of its parts, that does what its first page does. Both leave an account that is there as it is.
+     `command` in one of its parts, that does what its first page does. Both leave an account that is there as it is. The
+     command ends with signing in: someone at home can have been faster, and then the install has to fail.
    - `[needs]`: `memory` and `disk` as people will see them, such as `"2G"`: round, and rather too much than too little.
    - `egress` as small as it can be, with a `reason` that people understand. `devices`, `hostNetwork` and folders take one too.
 3. **`icon.svg`** or `icon.png`, from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) or

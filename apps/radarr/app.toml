@@ -30,11 +30,13 @@ key = "API_KEY"
 part = "radarr"
 command = ["bash", "-c", '''
 set -o pipefail
-url=http://localhost:7878/api/v3/config/host
+url=http://localhost:7878
 ask() { curl -fsS --max-time 30 -H @<(echo "X-Api-Key: $API_KEY") -H "Content-Type: application/json" "$@"; }
-now=$(ask $url) || exit
-[ -z "$(jq -r .username <<< "$now")" ] || exit 0
-jq '.username = env.ACCOUNT_NAME | .password = env.PASSWORD | .passwordConfirmation = env.PASSWORD' <<< "$now" | ask $url/1 -X PUT -d @- > /dev/null
+now=$(ask $url/api/v3/config/host) || exit
+[ -n "$(jq -r .username <<< "$now")" ] ||
+  jq '.username = env.ACCOUNT_NAME | .password = env.PASSWORD | .passwordConfirmation = env.PASSWORD' <<< "$now" | ask $url/api/v3/config/host/1 -X PUT -d @- > /dev/null || exit
+to=$(echo -n "username=$ACCOUNT_NAME&password=$PASSWORD" | curl -fsS -o /dev/null -w '%{redirect_url}' -d @- $url/login)
+[[ $to = $url/ ]] || { echo "signing in goes to $to"; exit 1; }
 ''']
 
 [folders.films]

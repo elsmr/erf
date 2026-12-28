@@ -234,7 +234,7 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
     }
   }
   if (request.inputs) keepAsked(id, inputs);
-  if (enabled && specOf(app).account && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app).secretsFile, asked);
+  if (enabled && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app), asked);
   const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
   return { id, app, patch: { ...withoutValues(request), ...signIn }, by: userName(uid), ...(line && { line }) };
 }

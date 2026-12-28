@@ -28,14 +28,17 @@ PASSWORD = "${password:20}"
 [account]
 password = "PASSWORD"
 part = "jellyfin"
-# What its own first pages do. A password that is there already is from a time that this was cut off.
+# What its own first pages do.
 command = ["sh", "-c", '''
 url=http://localhost:8096
-curl -fsS $url/System/Info/Public | grep -q '"StartupWizardCompleted":true' && exit
-curl -fsS -o /dev/null $url/Startup/User || exit
-code=$(echo "{\"Name\":\"$ACCOUNT_NAME\",\"Password\":\"$PASSWORD\"}" | curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d @- $url/Startup/User)
-[ "$code" = 204 ] || [ "$code" = 403 ] || { echo "Jellyfin says $code"; exit 1; }
-curl -fsS -X POST $url/Startup/Complete
+post() { curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H 'Authorization: MediaBrowser Client="box", Device="box", DeviceId="box", Version="1"' -d @- $url/$1; }
+if ! curl -fsS $url/System/Info/Public | grep -q '"StartupWizardCompleted":true'; then
+  curl -fsS -o /dev/null $url/Startup/User || exit
+  echo "{\"Name\":\"$ACCOUNT_NAME\",\"Password\":\"$PASSWORD\"}" | post Startup/User > /dev/null
+  curl -fsS -X POST $url/Startup/Complete || exit
+fi
+code=$(echo "{\"Username\":\"$ACCOUNT_NAME\",\"Pw\":\"$PASSWORD\"}" | post Users/AuthenticateByName)
+[ "$code" = 200 ] || { echo "signing in: $code"; exit 1; }
 ''']
 
 [limits]
