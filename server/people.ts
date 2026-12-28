@@ -33,7 +33,7 @@ import {
   textOf,
 } from "./codes.ts";
 import { note } from "./changes.ts";
-import { oauthPlugins, provider, REFRESH_DAYS, roleInApps } from "./oauth-config.ts";
+import { oauthPlugins, provider, REFRESH_DAYS } from "./oauth-config.ts";
 import {
   type By,
   type DeviceInfo,
@@ -49,8 +49,8 @@ import {
   type Session,
 } from "./request.ts";
 
-/** The id is for good: apps will know people by it. `expiresAt`: Unix seconds. `hasPassword`: 0 or 1. */
-type Person = { id: string; name: string; role: string; expiresAt: number | null; hasPassword: number };
+/** The id is for good: apps will know people by it. `expiresAt`: Unix seconds. `isSupport` and `hasPassword`: 0 or 1. */
+type Person = { id: string; name: string; role: string; expiresAt: number | null; isSupport: number; hasPassword: number };
 type Device = {
   id: string;
   person: string;
@@ -142,7 +142,7 @@ function usernameFor({ id, username }: { id: string; username: string }) {
   return [username, `${username}-${id.slice(0, 8)}`].find((name) => !NOT_IN_APPS.includes(name) && !IS_ID.test(name) && isTheirs(name)) ?? id;
 }
 
-const field = (type: "string" | "number", required = false) => ({ type, required, input: false }) as const;
+const field = (type: "string" | "number" | "boolean", required = false) => ({ type, required, input: false }) as const;
 const auth = betterAuth({
   database: db,
   // By which of the box's names an app or a browser came; api.ts only lets those through. Else it doesn't matter.
@@ -162,7 +162,7 @@ const auth = betterAuth({
       verify: ({ hash, password }) => Bun.password.verify(password.normalize("NFKC"), hash),
     },
   },
-  user: { additionalFields: { role: field("string", true), endsAt: field("number") } },
+  user: { additionalFields: { role: field("string", true), endsAt: field("number"), support: field("boolean") } },
   session: {
     expiresIn: COOKIE_DAYS * DAY,
     // With the cookie: see `callerOf`.
@@ -224,7 +224,7 @@ db.run(`create table if not exists erf_code (
 const { internalAdapter, password: hashing, authCookies } = await auth.$context;
 
 // All of these are done before anything else gets a turn, so what was just checked still holds.
-const PERSON = `select id, name, role, endsAt as expiresAt, exists(
+const PERSON = `select id, name, role, endsAt as expiresAt, coalesce(support, 0) as isSupport, exists(
   select 1 from account where userId = user.id and providerId = 'credential' and password is not null) as hasPassword from user`;
 const allPeople = () => db.query<Person, []>(`${PERSON} order by rowid`).all();
 export const personById = (id: string) => db.query<Person, [string]>(`${PERSON} where id = ?`).get(id);
@@ -847,10 +847,10 @@ export async function useCode(body: Record<string, unknown>, place: Place): Prom
 
 // --- people ---
 
-type Details = Pick<Person, "name" | "role" | "expiresAt">;
+type Details = Pick<Person, "name" | "role" | "expiresAt" | "isSupport">;
 
-const describe = ({ name, role, expiresAt }: Details) =>
-  `${name} (${role}${expiresAt === null ? "" : `, until ${new Date(expiresAt * 1000).toISOString()}`})`;
+const describe = ({ name, role, expiresAt, isSupport }: Details) =>
+  `${name} (${role}${isSupport ? ", support" : ""}${expiresAt === null ? "" : `, until ${new Date(expiresAt * 1000).toISOString()}`})`;
 
 /** By name is how people sign in, and tell who someone is. */
 function refuseIfTaken(name: string, except?: string) {
@@ -858,11 +858,12 @@ function refuseIfTaken(name: string, except?: string) {
   if (other && other.id !== except) throw new Refused(409, `There is already someone called ${other.name}`, "name-taken");
 }
 
-function parseDetails({ name, role, expiresAt }: Record<string, unknown>, before: Omit<Details, "name">): Details {
+function parseDetails({ name, role, expiresAt, isSupport }: Record<string, unknown>, before: Omit<Details, "name">): Details {
   const parsed = {
     name: parseName(name),
     role: role === undefined ? before.role : textOf(role),
     expiresAt: expiresAt === undefined ? before.expiresAt : (expiresAt as number | null),
+    isSupport: isSupport === undefined ? before.isSupport : Number(isSupport === true),
   };
   if (!Object.hasOwn(ROLES, parsed.role)) throw new Refused(400, `A role is one of ${Object.keys(ROLES).join(", ")}`);
   const isDate = Number.isSafeInteger(parsed.expiresAt) && !Number.isNaN(new Date(parsed.expiresAt! * 1000).getTime());
@@ -874,9 +875,9 @@ function parseDetails({ name, role, expiresAt }: Record<string, unknown>, before
 const newEmail = () => `${crypto.randomUUID()}@people.invalid`;
 
 /** Resolves to the id. */
-async function create({ name, role, expiresAt }: Details) {
+async function create({ name, role, expiresAt, isSupport }: Details) {
   return (await internalAdapter.createUser(
-    { name, email: newEmail(), emailVerified: false, username: name, role, endsAt: expiresAt },
+    { name, email: newEmail(), emailVerified: false, username: name, role, endsAt: expiresAt, support: isSupport === 1 },
     { method: "admin" },
   )).id;
 }
@@ -887,6 +888,7 @@ export function listPeople(caller: Caller): PersonInfo[] {
   );
   return allPeople().map((person) => ({
     ...person,
+    isSupport: person.isSupport === 1,
     hasPassword: person.hasPassword === 1,
     invite: invites.get(person.id) ?? null,
     isMe: caller !== "root" && person.id === caller.person.id,
@@ -896,7 +898,7 @@ export function listPeople(caller: Caller): PersonInfo[] {
 export const addPerson = (body: Record<string, unknown>, by: Caller): Promise<Invite & { id: string }> =>
   inTurn(async () => {
     refuseIfEnded(by, "people.manage");
-    const details = parseDetails(body, { role: "member", expiresAt: null });
+    const details = parseDetails(body, { role: "member", expiresAt: null, isSupport: 0 });
     if (details.expiresAt !== null && details.expiresAt <= seconds()) throw new Refused(400, "That day is over");
     refuseIfTaken(details.name);
     const id = await create(details);
@@ -915,36 +917,38 @@ export async function changePerson(id: string, body: Record<string, unknown> | n
   const changed: Person | null = body && { ...person, ...parseDetails({ name: person.name, ...body }, person) };
   if (changed) refuseIfTaken(changed.name, id);
   const after = allPeople().flatMap((other) => (other.id !== id ? [other] : changed ? [changed] : []));
-  const isKeeper = (other: Person) => other.hasPassword === 1 && permissionsOf(other).includes("people.manage");
+  const isKeeper = (other: Person) => other.hasPassword === 1 && other.expiresAt === null && permissionsOf(other).includes("people.manage");
   // Root can leave a box without one. Then people can still change their own name.
   if (by !== "root" && allPeople().some(isKeeper) && !after.some(isKeeper)) {
     throw new Refused(409, "Someone else has to be an Admin first, without a last day and with a password", "last-admin");
   }
-  const { name, role, expiresAt } = changed ?? { ...person, expiresAt: LONG_OVER };
-  db.query("update user set name = ?, displayUsername = ?, username = ?, role = ?, endsAt = ?, updatedAt = ? where id = ?").run(
+  const { name, role, expiresAt, isSupport } = changed ?? { ...person, expiresAt: LONG_OVER };
+  db.query("update user set name = ?, displayUsername = ?, username = ?, role = ?, endsAt = ?, support = ?, updatedAt = ? where id = ?").run(
     name,
     name,
     normalize(name),
     role,
     expiresAt,
+    isSupport,
     new Date().toISOString(),
     id,
   );
   console.log(`${nameOf(by)} ${changed ? "changed" : "removed"} ${describe(person)}${changed ? ` to ${describe(changed)}` : ""}`);
   if (!changed) note(byOf(by), { what: "person-remove", person: person.name });
-  else if (name !== person.name || role !== person.role || expiresAt !== person.expiresAt) {
+  else if (name !== person.name || role !== person.role || expiresAt !== person.expiresAt || isSupport !== person.isSupport) {
     note(byOf(by), {
       what: "person-change",
       person: person.name,
       ...(name !== person.name && { name }),
       ...(role !== person.role && { role }),
       ...(expiresAt !== person.expiresAt && { expiresAt }),
+      ...(isSupport !== person.isSupport && { isSupport: isSupport === 1 }),
     });
   }
   // Also when their time was over until now, and `endPassed` didn't get to it.
   const isOver = !changed || !isActive(changed) || !isActive(person);
   // Apps only hear about another role when people sign in again.
-  if (isOver || changed.role !== person.role || roleInApps(changed) !== roleInApps(person)) await endAccess(id);
+  if (isOver || changed.role !== person.role) await endAccess(id);
   if (!changed) db.query("delete from user where id = ?").run(id);
 }
 
@@ -973,7 +977,7 @@ type Owned = Pick<Device, "person">;
 export const maySee = (caller: Caller, device: Owned) =>
   mayDo(caller, "devices.manage") || (caller !== "root" && device.person === caller.person.id);
 
-/** Who has a last day can't sign out those who could end it sooner. */
+/** Who manages devices but not people can't sign out those who do. */
 export function mayChange(caller: Caller, device: Owned) {
   if (mayDo(caller, "people.manage") || (caller !== "root" && device.person === caller.person.id)) return true;
   const role = personById(device.person)?.role ?? "";
@@ -992,7 +996,7 @@ export const listDevices = (caller: Caller): DeviceInfo[] =>
 function findDevice(id: string, by: Caller) {
   const device = deviceById(id);
   if (!device || !maySee(by, device)) throw new Refused(404, "That device was already signed out");
-  if (!mayChange(by, device)) throw new Refused(403, "Only an Admin without a last day can change that device");
+  if (!mayChange(by, device)) throw new Refused(403, "Only an Admin can change that device");
   return device;
 }
 

@@ -70,12 +70,13 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
     case "person-remove":
       return [t(`history.${line.what}`, { who, person: line.person })]
     case "person-change": {
-      const { person, name, role, expiresAt } = line
+      const { person, name, role, expiresAt, isSupport } = line
       return [
         ...(name !== undefined ? [t("history.person-name", { who, person, name })] : []),
         ...(role !== undefined ? [t("history.person-role", { who, person, role: roleName(role) })] : []),
         ...(expiresAt === null ? [t("history.person-noLastDay", { who, person })] : []),
         ...(typeof expiresAt === "number" ? [t("history.person-lastDay", { who, person, date: formatDate(expiresAt) })] : []),
+        ...(isSupport !== undefined ? [t(isSupport ? "history.person-support" : "history.person-noSupport", { who, person })] : []),
       ]
     }
     // From a newer version, which the box went back from.

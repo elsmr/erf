@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { links } from "@/lib/route"
 import { formatDate, t } from "@/lib/text"
-import type { BoxInfo, Invite } from "../../server/request.ts"
+import type { Invite } from "../../server/request.ts"
 
 export function CopyField({ label, value }: { label: string; value: string }) {
   const [isCopied, setIsCopied] = useState(false)
@@ -32,14 +32,14 @@ export function CopyField({ label, value }: { label: string; value: string }) {
 }
 
 /** Only here and now: the box doesn't keep the link itself. */
-export function InviteLink({ box, name, invite }: { box: BoxInfo; name: string; invite: Invite }) {
+export function InviteLink({ name, address, isOutside = false, invite }: { name: string; address: string; isOutside?: boolean; invite: Invite }) {
   return (
     <div className="space-y-3 rounded-lg border border-input p-4" role="status">
       <div>
         <p className="font-medium">{t("inviteLink.title", { name })}</p>
-        <p className="text-sm text-muted-foreground">{t("inviteLink.text", { name, date: formatDate(invite.until) })}</p>
+        <p className="text-sm text-muted-foreground">{t(isOutside ? "inviteLink.outside" : "inviteLink.text", { name, date: formatDate(invite.until) })}</p>
       </div>
-      <CopyField label={t("inviteLink.label")} value={`http://${box.hostName}.local/${links.invite(invite.code)}`} />
+      <CopyField label={t("inviteLink.label")} value={`http://${address}/${links.invite(invite.code)}`} />
       <p className="text-xs text-muted-foreground">{t("inviteLink.once")}</p>
     </div>
   )

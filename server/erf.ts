@@ -48,9 +48,10 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 const formatDay = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("sv");
 const isOver = (seconds: number) => seconds * 1000 <= Date.now();
 
-function describe({ name, role, expiresAt, hasPassword, invite }: PersonInfo) {
+function describe({ name, role, expiresAt, isSupport, hasPassword, invite }: PersonInfo) {
   const notes = [
     role,
+    ...(isSupport ? ["support"] : []),
     ...(expiresAt === null ? [] : [`${isOver(expiresAt) ? "ended" : "until"} ${formatDay(expiresAt)}`]),
     ...(hasPassword ? [] : ["no password yet"]),
     ...(invite === null ? [] : [`invite link works until ${formatDay(invite)}`]),

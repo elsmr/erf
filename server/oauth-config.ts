@@ -19,14 +19,11 @@ export const provider = () => readJson<{ oauth?: { address: string } }>("/etc/er
 
 type User = { id: string; name: string; username?: string; role: string; endsAt: number | null };
 
-/** Who has a last day could make an account in an app that outlasts it. */
-export const roleInApps = ({ role, expiresAt }: { role: string; expiresAt: number | null }) => (expiresAt === null ? role : "member");
-
 type UsernameFor = (user: { id: string; username: string }) => string;
 
-const claimsFor = ({ id, username = id, role, endsAt }: User, scopes: string[], usernameFor: UsernameFor) => ({
+const claimsFor = ({ id, username = id, role }: User, scopes: string[], usernameFor: UsernameFor) => ({
   ...(scopes.includes("profile") && { preferred_username: usernameFor({ id, username }) }),
-  ...(scopes.includes("groups") && { groups: [roleInApps({ role, expiresAt: endsAt })] }),
+  ...(scopes.includes("groups") && { groups: [role] }),
 });
 
 /** `isActive`: whether someone's last day hasn't passed. `usernameFor`: some apps go by it, though they should by the id. */

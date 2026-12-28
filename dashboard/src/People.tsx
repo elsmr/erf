@@ -2,25 +2,22 @@ import { ChevronRight } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { get, post } from "@/lib/api"
-import { dayOf, endOfDay, roleName, roleText, standing, today, usePeople } from "@/lib/people"
+import { dayOf, endOfDay, isOver, roleName, roleText, standing, today, usePeople } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { formatDate, formatDay, t } from "@/lib/text"
-import { type BoxInfo, type DeviceInfo, type Invite, permissionsOf, type PersonInfo, ROLES } from "../../server/request.ts"
+import { type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, type RemoteInfo, ROLES } from "../../server/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { InviteLink } from "./InviteLink.tsx"
 import { Back, Choice, Rows, Section, Title } from "./parts.tsx"
 
-export type Person = { name: string; role: string; lastDay: string }
-const NOBODY: Person = { name: "", role: "member", lastDay: "" }
-const sent = ({ name, role, lastDay }: Person) => ({ name: name.trim(), role, expiresAt: endOfDay(lastDay) })
+export type Person = { name: string; role: string; lastDay: string; isSupport: boolean }
+const NOBODY: Person = { name: "", role: "member", lastDay: "", isSupport: false }
+const sent = ({ name, role, lastDay, isSupport }: Person) => ({ name: name.trim(), role, expiresAt: endOfDay(lastDay), isSupport })
 
-const mayManagePeople = ({ role, lastDay }: Person) => permissionsOf({ role, expiresAt: endOfDay(lastDay) }).includes("people.manage")
-
-function Fields({ person, change }: { person: Person; change: (person: Person) => void }) {
-  // Could manage people, but not with a last day.
-  const isHelper = mayManagePeople({ ...person, lastDay: "" }) && !mayManagePeople(person)
+function Fields({ person, boxName, change }: { person: Person; boxName: string; change: (person: Person) => void }) {
   return (
     <>
       <label className="block max-w-64 space-y-1.5">
@@ -47,6 +44,13 @@ function Fields({ person, change }: { person: Person; change: (person: Person) =
           ))}
         </div>
       </fieldset>
+      <label className="flex cursor-pointer items-center gap-4">
+        <span className="min-w-0 flex-1">
+          {t("person.support")}
+          <span className="block text-xs text-muted-foreground">{t("person.support.text", { box: boxName })}</span>
+        </span>
+        <Switch checked={person.isSupport} onChange={(e) => change({ ...person, isSupport: e.target.checked })} />
+      </label>
       <div className="space-y-1.5">
         <label className="block max-w-64 space-y-1.5">
           <span className="block text-sm font-medium">{t("person.lastDay")}</span>
@@ -57,9 +61,79 @@ function Fields({ person, change }: { person: Person; change: (person: Person) =
             onChange={(e) => change({ ...person, lastDay: e.target.value })}
           />
         </label>
-        <p className="text-xs text-muted-foreground">
-          {t(isHelper ? "person.lastDay.admin" : "person.lastDay.text")}
-        </p>
+        <p className="text-xs text-muted-foreground">{t("person.lastDay.text")}</p>
+      </div>
+    </>
+  )
+}
+
+/** Null until it is known, and when nobody asks. */
+function useRemote(isWanted: boolean) {
+  const [remote, setRemote] = useState<RemoteInfo | null>(null)
+  useEffect(() => {
+    if (isWanted) void get<RemoteInfo>("remote").then(setRemote, () => setRemote({ state: "off" }))
+  }, [isWanted])
+  return remote
+}
+
+export function PeopleRows({ people }: { people: PersonInfo[] }) {
+  return (
+    <Rows>
+      {people.map((person) => (
+        <li key={person.id}>
+          <a href={links.person(person.id)} className="group flex min-h-13 items-center gap-3 rounded-md py-3">
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium break-words underline-offset-3 group-hover:underline">
+                {person.isMe ? t("people.me", { name: person.name }) : person.name}
+              </span>
+              <span className="block text-xs text-muted-foreground">{standing(person)}</span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+          </a>
+        </li>
+      ))}
+    </Rows>
+  )
+}
+
+const OpenTailscale = () => (
+  <Button variant="outline" asChild>
+    <a href="https://console.tailscale.com/admin/machines" target="_blank" rel="noreferrer">
+      {t("support.open")}
+    </a>
+  </Button>
+)
+
+type LinkFor = { box: BoxInfo; boxName: string; name: string; isSupport: boolean; invite: Invite }
+
+/** Whoever helps mostly does that from elsewhere, with a Tailscale account of their own. */
+function LinkFor({ box, boxName, name, isSupport, invite }: LinkFor) {
+  const remote = useRemote(isSupport)
+  if (isSupport && !remote) return <p role="status">{t("loading")}</p>
+  if (remote?.state !== "on") {
+    return (
+      <>
+        <InviteLink name={name} address={`${box.hostName}.local`} invite={invite} />
+        {isSupport && (
+          <p className="text-sm">
+            {t("inviteLink.atHome", { name })}{" "}
+            <a className="underline decoration-input underline-offset-3 hover:decoration-current" href={links.remote}>
+              {t("remote.title")}
+            </a>
+          </p>
+        )}
+      </>
+    )
+  }
+  return (
+    <>
+      <InviteLink name={name} address={remote.address} isOutside invite={invite} />
+      <div className="space-y-3 rounded-lg border border-input p-4">
+        <div>
+          <p className="font-medium">{t("support.share", { name, box: boxName })}</p>
+          <p className="text-sm text-muted-foreground">{t("support.share.text", { name })}</p>
+        </div>
+        <OpenTailscale />
       </div>
     </>
   )
@@ -76,21 +150,7 @@ export function People({ box, boxName }: { box: BoxInfo; boxName: string }) {
           <p className="text-muted-foreground">{t("people.text", { box: boxName })}</p>
         </div>
         {people ? (
-          <Rows>
-            {people.map((person) => (
-              <li key={person.id}>
-                <a href={links.person(person.id)} className="group flex min-h-13 items-center gap-3 rounded-md py-3">
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium break-words underline-offset-3 group-hover:underline">
-                      {person.isMe ? t("people.me", { name: person.name }) : person.name}
-                    </span>
-                    <span className="block text-xs text-muted-foreground">{standing(person)}</span>
-                  </span>
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-                </a>
-              </li>
-            ))}
-          </Rows>
+          <PeopleRows people={people} />
         ) : (
           <p className="text-muted-foreground" role="status">
             {t("loading")}
@@ -104,7 +164,7 @@ export function People({ box, boxName }: { box: BoxInfo; boxName: string }) {
   )
 }
 
-export function AddPerson({ box }: { box: BoxInfo }) {
+export function AddPerson({ box, boxName }: { box: BoxInfo; boxName: string }) {
   const [person, setPerson] = useState(NOBODY)
   const [invite, setInvite] = useState<Invite>()
   const [problem, setProblem] = useState<string>()
@@ -113,7 +173,7 @@ export function AddPerson({ box }: { box: BoxInfo }) {
     return (
       <div className="space-y-6">
         <Title>{t("people.added", { name: person.name.trim() })}</Title>
-        <InviteLink box={box} name={person.name.trim()} invite={invite} />
+        <LinkFor box={box} boxName={boxName} name={person.name.trim()} isSupport={person.isSupport} invite={invite} />
         <Button asChild>
           <a href={links.people}>{t("people.done")}</a>
         </Button>
@@ -138,7 +198,7 @@ export function AddPerson({ box }: { box: BoxInfo }) {
           <Title>{t("people.add")}</Title>
           <p className="text-muted-foreground">{t("people.add.text")}</p>
         </div>
-        <Fields person={person} change={setPerson} />
+        <Fields person={person} boxName={boxName} change={setPerson} />
         {problem && (
           <p className="text-destructive" role="alert">
             {problem}
@@ -153,9 +213,9 @@ export function AddPerson({ box }: { box: BoxInfo }) {
 }
 
 /** Making a new link is also what helps against a forgotten password. */
-type SignInProps = { person: PersonInfo; box: BoxInfo; invite?: Invite; setInvite: (invite?: Invite) => void; send: Send }
+type SignInProps = { person: PersonInfo; box: BoxInfo; boxName: string; invite?: Invite; setInvite: (invite?: Invite) => void; send: Send }
 
-function SignInOf({ person, box, invite, setInvite, send }: SignInProps) {
+function SignInOf({ person, box, boxName, invite, setInvite, send }: SignInProps) {
   const [problem, setProblem] = useState<string>()
   const [isSending, setIsSending] = useState(false)
   const make = () => {
@@ -179,7 +239,7 @@ function SignInOf({ person, box, invite, setInvite, send }: SignInProps) {
   }
   return (
     <Section title={t("person.signIn")}>
-      {invite ? <InviteLink box={box} name={person.name} invite={invite} /> : <p className="text-muted-foreground">{state()}</p>}
+      {invite ? <LinkFor box={box} boxName={boxName} name={person.name} isSupport={person.isSupport} invite={invite} /> : <p className="text-muted-foreground">{state()}</p>}
       <div className="flex flex-wrap gap-2">
         {!invite && (
           <Button variant="outline" disabled={isSending} onClick={make}>
@@ -232,7 +292,7 @@ function DevicesOf({ person, box }: { person: PersonInfo; box: BoxInfo }) {
 }
 
 function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo; boxName: string; send: Send }) {
-  const saved = { name: person.name, role: person.role, lastDay: dayOf(person.expiresAt) }
+  const saved = { name: person.name, role: person.role, lastDay: dayOf(person.expiresAt), isSupport: person.isSupport }
   const [changed, setChanged] = useState<Person>(saved)
   const [isSending, setIsSending] = useState(false)
   const [isSaved, setIsSaved] = useState(false)
@@ -241,8 +301,9 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
   const [hadInvite, setHadInvite] = useState(false)
   const [isRemoving, setIsRemoving] = useState(false)
   const names = { name: person.name, box: boxName }
+  const remote = useRemote(person.isSupport)
   // So that apps hear of it too.
-  const endsSignIns = person.hasPassword && (changed.role !== saved.role || mayManagePeople(changed) !== mayManagePeople(saved))
+  const endsSignIns = person.hasPassword && changed.role !== saved.role
   const isSame = JSON.stringify(sent(changed)) === JSON.stringify(sent(saved))
   return (
     <div className="space-y-12">
@@ -268,8 +329,15 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
           <Title>{person.isMe ? t("people.me", names) : person.name}</Title>
           <p className="text-muted-foreground">{standing(person)}</p>
         </div>
+        {person.isSupport && isOver(person) && remote?.state === "on" && (
+          <div className="space-y-3">
+            <p>{t("support.stop", names)}</p>
+            <OpenTailscale />
+          </div>
+        )}
         <Fields
           person={changed}
+          boxName={boxName}
           change={(next) => {
             setChanged(next)
             setIsSaved(false)
@@ -290,7 +358,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
           {t("password.title")}
         </a>
       ) : (
-        <SignInOf person={person} box={box} invite={invite} setInvite={setInvite} send={send} />
+        <SignInOf person={person} box={box} boxName={boxName} invite={invite} setInvite={setInvite} send={send} />
       )}
       <DevicesOf person={person} box={box} />
       <Button variant="outline" onClick={() => setIsRemoving(true)}>
@@ -300,7 +368,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
         isOpen={isRemoving}
         onClose={() => setIsRemoving(false)}
         title={person.isMe ? t("removePerson.me") : t("removePerson.title", names)}
-        text={t(person.isMe ? "removePerson.me.text" : "removePerson.text", names)}
+        text={[t(person.isMe ? "removePerson.me.text" : "removePerson.text", names), person.isSupport && remote?.state === "on" && t("support.stop", names)].filter(Boolean).join(" ")}
         yes={t("removePerson.yes")}
         onYes={() => void send(`people/${person.id}/remove`).then((isDone) => isDone && go(links.people))}
       />

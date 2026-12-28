@@ -425,14 +425,10 @@ step("apps hear who is an Admin for good, and get a name that nobody had before"
   const later = Math.floor(Date.now() / 1000) + 3600;
 
   const bob = await add("Bob", { role: "admin", expiresAt: later });
-  same(await known("Bob"), ["bob", ["member"]], "an Admin with a last day");
+  same(await known("Bob"), ["bob", ["admin"]], "an Admin with a last day");
   heard.length = 0;
-  await change(bob, { expiresAt: null });
-  await until(() => heard.length > 0, "photos wasn't told that the last day is gone");
-  same(await known("Bob"), ["bob", ["admin"]], "an Admin");
-  heard.length = 0;
-  await change(bob, { expiresAt: later });
-  await until(() => heard.length > 0, "photos wasn't told of a last day");
+  await change(bob, { role: "member" });
+  await until(() => heard.length > 0, "photos wasn't told of another role");
   await ann.api(`people/${bob}/remove`, {});
 
   const eve = await add("Eve");

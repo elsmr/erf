@@ -24,7 +24,7 @@ export const isOver = ({ expiresAt }: PersonInfo) => expiresAt !== null && isOld
 
 /** "Admin, until Dec 28, 2026. Invited: the link works until Dec 30, 2026." */
 export const standing = (person: PersonInfo) => {
-  const role = roleName(person.role)
+  const role = [roleName(person.role), person.isSupport && t("person.support")].filter(Boolean).join(", ")
   const until = person.expiresAt && formatDate(person.expiresAt)
   const standing = until ? t(isOver(person) ? "people.over" : "people.until", { role, date: until }) : role
   if (person.hasPassword || isOver(person)) return standing

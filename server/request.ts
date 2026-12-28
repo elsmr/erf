@@ -100,7 +100,7 @@ export type Change =
   | { what: "sign-in" | "claim"; device: string }
   | { what: "person-add"; person: string; role: string }
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
-  | { what: "person-change"; person: string; name?: string; role?: string; expiresAt?: number | null };
+  | { what: "person-change"; person: string; name?: string; role?: string; expiresAt?: number | null; isSupport?: boolean };
 /** `folder`: as "Films/Kids". `of`: the app's folder that it takes the place of. null: nothing, so before or after it has its own. */
 export type AccessChange = { folder: string; of: string; before: Access["can"] | null; after: Access["can"] | null };
 /** `time`: Unix seconds, with a fraction. `failure`: missing when it worked. */
@@ -775,7 +775,7 @@ export const PERMISSIONS = [
   "devices.manage",
   /** Who changed what, of everyone; one's own takes `devices.own`. */
   "history.all",
-  /** Includes a new password for anyone. So it is as good as all others; see `permissionsOf`. */
+  /** Includes a new password for anyone. So it is as good as all others. */
   "people.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
@@ -785,30 +785,25 @@ export const ROLES: Record<string, readonly Permission[]> = {
   admin: PERMISSIONS,
   member: ["status.read", "apps.open", "apps.restart", "devices.own"],
 };
-/**
- * Not for who has a last day. With `people.manage` they could move that day, or sign in as someone else; what they open to
- * everyone would stay open after they are gone, and they would still have the recovery code.
- */
-const LASTING: readonly Permission[] = ["people.manage", "apps.public", "backups.code"];
-export const permissionsOf = ({ role, expiresAt }: { role: string; expiresAt: number | null }) =>
-  (ROLES[role] ?? []).filter((permission) => expiresAt === null || !LASTING.includes(permission));
+export const permissionsOf = ({ role }: { role: string }) => ROLES[role] ?? [];
 
 export type Me = { id: string; name: string; role: string; permissions: readonly Permission[] };
 /**
  * One in `GET /api/people`. `expiresAt`: the end of their last day, in Unix seconds; from then on none of their devices can
- * do anything. `invite`: until when their unused invite link works.
+ * do anything. `invite`: until when their unused invite link works. `isSupport`: helps with the box; only a mark.
  */
 export type PersonInfo = {
   id: string;
   name: string;
   role: string;
   expiresAt: number | null;
+  isSupport: boolean;
   isMe: boolean;
   hasPassword: boolean;
   invite: number | null;
 };
 /** `POST /api/people/add`, which answers an Invite and the `id`. `role`: member if missing. */
-export type NewPerson = { name: string; role?: string; expiresAt?: number | null };
+export type NewPerson = { name: string; role?: string; expiresAt?: number | null; isSupport?: boolean };
 /** `POST /api/people/<id>/change`. The name is what they sign in with. */
 export type PersonChange = Partial<NewPerson>;
 /**
@@ -882,7 +877,7 @@ export const MIN_PASSWORD = 12;
 
 /**
  * One in `GET /api/devices`: one's own, or everyone's with `devices.manage`. `person`: the id. `added` and `used`: Unix
- * seconds; `used` is right to the day. `canChange`: rename and sign out; not an Admin's by someone with a last day.
+ * seconds; `used` is right to the day. `canChange`: rename and sign out.
  */
 export type DeviceInfo = {
   id: string;

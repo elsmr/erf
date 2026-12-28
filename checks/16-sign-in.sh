@@ -336,27 +336,21 @@ expect 400 "an end beyond all days" sam "{\"expiresAt\":9000000000000}"
 
 restart; sure first; expect 200 "an Admin with a last day" sam "{\"role\":\"admin\",\"expiresAt\":$(($(date +%s) + 3600))}"
 in_as sam3 Sam >/dev/null
-# May do all else, but not make that last.
 sure sam3
-expect 403 "with a last day, GET people" as sam3 people
-for path in people/add people/$sam/change people/$ann/{change,remove,invite}; do
-  expect 403 "with a last day, POST $path" as sam3 $path "{\"name\":\"Eve\",\"expiresAt\":null}"
-done
-for what in show replace; do expect 403 "with a last day, the recovery code" as sam3 backup-code/$what "{}"; [ "$(body .code)" = null ] || fail "asks for a password that does not help"; done
+expect 200 "with a last day, GET people" as sam3 people
+expect 200 "with a last day, marking someone as Support" as sam3 people/$sam/change "{\"isSupport\":true}"
+expect 200 "with a last day, the people again" as sam3 people
+[ "$(body "map(select(.isSupport).name) | join(\" \")")" = Sam ] && [ "$(body "map(select(.name == \"Sam\"))[0].role")" = admin ] || fail "the mark: $(cat $work/body)"
 expect 404 "with a last day, installing" as sam3 apps/nope/install "{}"
-expect 403 "with a last day, renaming the device of an Admin" as sam3 devices/$anns/rename "{\"name\":\"x\"}"
-expect 403 "with a last day, signing out the device of an Admin" as sam3 devices/$anns/remove "{}"
 sure first; expect 200 "adding a member" as first people/add "{\"name\":\"Kim\"}"
 kim=$(body .id); expect 200 "the member" use kim $(body .code) "$good"
-as sam3 devices >/dev/null
-[ "$(body "map(select(.canChange | not).personName) | unique | join(\" \")")" = Ann ] || fail "what an Admin with a last day can change: $(cat $work/body)"
 kims=$(device kim)
 expect 200 "with a last day, renaming the device of a member" as sam3 devices/$kims/rename "{\"name\":\"Kims\"}"
 logged "^Sam (device .*) renamed device $kims from kim to Kims$" || fail "renaming is not in the log"
 expect 200 "with a last day, signing out the device of a member" as sam3 devices/$kims/remove "{}"
 expect 401 "that device" as kim apps
 as sam3 session >/dev/null
-[ "$(body ".me.permissions as \$has | [\"people.manage\", \"apps.public\", \"backups.code\", \"devices.manage\", \"apps.network\"] | map(. as \$one | \$has | index(\$one) != null) | join(\" \")")" = "false false false true true" ] || fail "with a last day: $(body .me)"
+[ "$(body ".me.permissions as \$has | [\"people.manage\", \"apps.public\", \"backups.code\", \"devices.manage\", \"apps.network\"] | map(. as \$one | \$has | index(\$one) != null) | all")" = true ] || fail "with a last day: $(body .me)"
 
 expect 200 "an Admin without a password" as first people/add "{\"name\":\"Bo\",\"role\":\"admin\"}"
 for change in "change {\"role\":\"member\"}" "change {\"expiresAt\":1999999999}" "remove {}"; do

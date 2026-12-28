@@ -140,7 +140,7 @@ export const listConnections = (caller: Caller): AppConnection[] =>
 export function disconnect(id: string, caller: Caller) {
   const row = db.query<Row, [string]>(`${ROWS} where consent.id = ?`).get(id);
   if (!row || !maySee(caller, row)) throw new Refused(404, "That app was already disconnected");
-  if (!mayChange(caller, row)) throw new Refused(403, "Only an Admin without a last day can disconnect that app");
+  if (!mayChange(caller, row)) throw new Refused(403, "Only an Admin can disconnect that app");
   const { clientId, person } = row;
   db.transaction(() => {
     db.query("delete from oauthConsent where id = ?").run(id);
