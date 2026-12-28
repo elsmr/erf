@@ -99,7 +99,7 @@ export function Devices({ box, boxName, send, isMine = false }: Props) {
         <div className="space-y-6">
           <div className="space-y-1">
             <Title>{t(isMine ? "me.devices" : "devices.title")}</Title>
-            <p className="text-muted-foreground">{t(isMine ? "devices.own" : "devices.text", { box: boxName })}</p>
+            <p className="text-muted-foreground">{t(isMine ? "devices.own" : "devices.text")}</p>
           </div>
           {devices ? (
             <Rows>

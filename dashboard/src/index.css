@@ -60,7 +60,7 @@
   --shadow-lg: var(--shadow-overlay);
 }
 
-/* What moves when the page changes; the classes are those of <ViewTransition>, the springs come from lib/motion.ts. */
+/* What moves when an app or a message comes or goes; the classes are those of <ViewTransition>, the springs come from lib/motion.ts. */
 ::view-transition-group(*) {
   animation-duration: var(--gentle-time);
   animation-timing-function: var(--gentle-ease);
@@ -69,10 +69,6 @@
 ::view-transition-old(*),
 ::view-transition-new(*) {
   animation-duration: 150ms;
-}
-/* Over the page that comes in, not behind it. */
-::view-transition-group(.shared) {
-  z-index: 1;
 }
 ::view-transition-new(.grow) {
   animation: grow var(--snappy-time) var(--snappy-ease);

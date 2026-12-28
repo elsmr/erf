@@ -520,9 +520,10 @@ const detail = (id: string): AppDetail => ({
   download: id === "nextcloud" ? 21 * GB : 0.4 * GB,
   ...(id === "immich" && {
     folders: [
-      { path: "upload", name: "Photos and videos", size: 212 * GB },
-      { path: "thumbs", name: "Small previews", size: 1.8 * GB },
-      { path: ".", name: null, size: 0.2 * GB },
+      { path: "library", name: "Photos and videos", kind: "data", size: 212 * GB },
+      { path: "thumbs", name: "Small previews", kind: "cache", size: 1.8 * GB },
+      { path: "database", name: "Albums, people and accounts", kind: "data", size: 0.9 * GB },
+      { path: ".", name: null, kind: null, size: 0.2 * GB },
     ],
   }),
   links: { website: "https://example.org", docs: "https://example.org/docs" },

@@ -85,6 +85,7 @@ import {
   type Busy,
   type By,
   DOMAIN,
+  type FolderKind,
   foldersIn,
   type HistoryLine,
   idIn,
@@ -129,7 +130,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
   /** What app.toml says about sharing its folders. */
-  hints?: Record<string, { share: "useful" | "risky" | null; writes: boolean }>;
+  hints?: Record<string, { kind: FolderKind; share: "useful" | "risky" | null; writes: boolean }>;
   /** What it can do in shared folders, as in state.json. */
   access?: unknown;
   network: AppNetwork;
@@ -211,16 +212,16 @@ function diskUsage() {
 }
 
 /** Written every hour by erf-folder-sizes. */
-function foldersOf({ uid, folders }: App): AppDetail["folders"] {
+function foldersOf({ uid, folders, hints }: App): AppDetail["folders"] {
   if (!fs.existsSync(FOLDER_SIZES)) return undefined;
   const measured = fs.readFileSync(FOLDER_SIZES, "utf8").split("\n").flatMap((line) => {
     const [, owner, size, path] = line.match(/^(\d+) (\d+) (.+)$/) ?? [];
-    return path !== undefined && Number(owner) === uid ? [{ path, name: folders[path] ?? null, size: Number(size) }] : [];
+    return path !== undefined && Number(owner) === uid ? [{ path, name: folders[path] ?? null, kind: hints?.[path]?.kind ?? null, size: Number(size) }] : [];
   });
   const all = diskUsage().get(String(uid));
   if (measured.length === 0 || all === undefined) return undefined;
   const rest = measured.reduce((left, { size }) => left - size, all);
-  return [...measured, { path: ".", name: null, size: Math.max(0, rest) }];
+  return [...measured, { path: ".", name: null, kind: null, size: Math.max(0, rest) }];
 }
 
 function isFull() {

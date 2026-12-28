@@ -276,13 +276,12 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
                 trouble={config.warning && troubleOf(config.warning)}
               />
             </Rows>
-            <p className="text-xs text-muted-foreground">{t("backup.choose")}</p>
           </Section>
         )}
         {hasPlace && <Places backups={backups} send={(...args) => send(...args).finally(load)} />}
         {hasPlace && sheetShown !== null && (
           <Section title={t("sheet.title")}>
-            <p className="text-muted-foreground">{t("sheet.shown", { date: formatDate(sheetShown), box: boxName })}</p>
+            <p className="text-muted-foreground">{t("sheet.shown", { date: formatDate(sheetShown) })}</p>
             {canShowCode && (
               <Button variant="outline" asChild>
                 <a href={links.backupSheet}>{t("sheet.open")}</a>
@@ -329,9 +328,7 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
               <div className="min-w-0 flex-1">
                 <p className="font-medium break-words">{label}</p>
                 <p className="text-xs text-muted-foreground">
-                  {[folder.size !== null && `${formatBytes(folder.size)}.`, isUseless && t("backup.again", { app: name })]
-                    .filter(Boolean)
-                    .join(" ")}
+                  {folder.size !== null && formatBytes(folder.size)}
                 </p>
               </div>
               {isUseless ? (
@@ -356,7 +353,7 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
             <li key={folder.path} className="flex min-h-13 items-center gap-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className="font-medium break-words">{folder.name ?? folder.path}</p>
-                <p className="text-xs text-muted-foreground">{t(!its ? "backup.shared.unknown" : its.on ? "backup.shared" : "backup.shared.off", called)}</p>
+                <p className="text-xs text-muted-foreground">{t(its?.on === false ? "backup.shared.off" : "backup.shared", called)}</p>
               </div>
               <Button variant="ghost" className="-mr-3.5" asChild>
                 <a href={links.folder(idIn(folder.now!))} aria-label={t("backup.shared.lookOne", called)}>
@@ -402,7 +399,7 @@ export function FolderWaits({ id, name, boxName }: { id: string; name: string; b
     <div className="space-y-3 rounded-lg bg-warning-soft px-5 py-4" role="alert">
       <div>
         <p className="font-medium break-words">{t("folderWaits.title", names)}</p>
-        <p>{t("folderWaits.text", names)}</p>
+        <p>{t("folderWaits.text")}</p>
       </div>
       <p>{t("folderWaits.restore", names)}</p>
       <Command>{commandOf("restore", id)}</Command>
@@ -426,7 +423,7 @@ export function FolderBackupSection({ id, backups, load, boxName, send }: Folder
   if (Object.keys(backups.places).length === 0) {
     return (
       <Section title={t("backup.section")}>
-        <p>{t(isMedia ? "folderBackup.noPlaceMedia" : "folderBackup.noPlace", names)}</p>
+        <p>{t("notice.backupNone", names)}</p>
         <Button variant="outline" asChild>
           <a href={links.backupSetup}>{t("backup.setUp")}</a>
         </Button>

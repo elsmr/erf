@@ -114,7 +114,6 @@ export function LookPage({ look: saved, hostName, boxName, save }: Props) {
               />
             </label>
           </div>
-          <p className="text-xs text-muted-foreground">{t("look.color.text")}</p>
         </Section>
       </div>
     </div>

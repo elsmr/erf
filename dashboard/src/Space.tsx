@@ -1,39 +1,49 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { useFolders } from "@/lib/folders"
 import { DiskIcon, MemoryIcon } from "@/lib/icons"
+import { may } from "@/lib/people"
 import { links } from "@/lib/route"
-import { shareOfBox } from "@/lib/share"
+import { shareOfBox, shareOfFolders } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
-import type { AppInfo, BoxInfo } from "../../server/request.ts"
+import type { AppDetail, AppInfo, BoxInfo, SharedFolder } from "../../server/request.ts"
 import type { Act } from "./AppPage.tsx"
 import { Confirm } from "./Confirm.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
 
+/** What one app uses, by folder. */
+export function AppSpace({ id, app, detail, folders }: { id: string; app: AppInfo; detail?: AppDetail; folders?: SharedFolder[] }) {
+  const whole = shareOfFolders(id, app, detail, folders)
+  return (
+    <div className="max-w-2xl">
+      <Back href={links.app(id)}>{app.name}</Back>
+      <div className="space-y-8">
+        <Title>{t("space.of", { app: app.name })}</Title>
+        {whole.total > 0 ? <Share icon={DiskIcon} title={t("use.disk")} whole={whole} hasRows /> : <p>{t("space.nothing")}</p>}
+      </div>
+    </div>
+  )
+}
+
 type Entry = [id: string, app: AppInfo]
 
 export function Space({ box, boxName, act }: { box: BoxInfo; boxName: string; act: Act }) {
   const [deleting, setDeleting] = useState<Entry>()
-  const { capacity } = box
+  const { folders } = useFolders(box, may(box, "folders.manage"))
   const names = { app: deleting?.[1].name ?? "", box: boxName, size: formatBytes(deleting?.[1].disk ?? 0) }
   const leftovers = Object.entries(box.apps)
     .filter(([, app]) => !app.enabled && app.disk !== null && app.busy?.action !== "install")
     .toSorted(([, a], [, b]) => (b.disk ?? 0) - (a.disk ?? 0))
-  const [disk, memory] = [shareOfBox(box, boxName, "disk"), shareOfBox(box, boxName, "memory")]
+  const [disk, memory] = [shareOfBox(box, boxName, "disk", folders, true), shareOfBox(box, boxName, "memory", folders)]
   return (
     <div>
       <Back href={links.settings}>{t("settings.title")}</Back>
       <div className="space-y-12">
         <div className="space-y-8">
-          <div className="space-y-1">
-            <Title>{t("space.title")}</Title>
-            {capacity && <p className="text-muted-foreground">{t("space.free", { size: formatBytes(capacity.diskFree) })}</p>}
-          </div>
-          {disk && <Share icon={DiskIcon} title={t("use.disk")} whole={disk} />}
+          <Title>{t("space.title")}</Title>
+          {disk && <Share icon={DiskIcon} title={t("use.disk")} whole={disk} hasRows />}
           {memory && <Share icon={MemoryIcon} title={t("use.memory")} whole={memory} />}
-          <a className="inline-block rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.overview}>
-            {t("space.perApp")}
-          </a>
         </div>
         {leftovers.length > 0 && (
           <Section title={t("space.left")}>
@@ -62,7 +72,6 @@ export function Space({ box, boxName, act }: { box: BoxInfo; boxName: string; ac
                 )
               })}
             </Rows>
-            <p className="text-xs text-muted-foreground">{t("space.left.text")}</p>
           </Section>
         )}
       </div>

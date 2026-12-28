@@ -2,8 +2,10 @@ import type { LucideIcon } from "lucide-react"
 import { ArrowDown } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { isHere } from "@/lib/app"
+import { useFolders } from "@/lib/folders"
 import { BackupsIcon, DiskIcon, MemoryIcon, ProcessorIcon, TemperatureIcon, TrafficIcon, UptimeIcon } from "@/lib/icons"
 import { useLive } from "@/lib/live"
+import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { shareOfBox } from "@/lib/share"
 import { formatBytes, formatShare, formatSpan, formatWhen, t } from "@/lib/text"
@@ -73,7 +75,15 @@ function WhatUsesIt({ box }: { box: BoxInfo }) {
               </th>
               {COLUMNS.map((one) => (
                 <td key={one} className="py-2.5 pl-2 text-right text-sm tabular-nums">
-                  {one === "memory" && !app.running ? <AppState app={app} /> : show(app, one)}
+                  {one === "memory" && !app.running ? (
+                    <AppState app={app} />
+                  ) : one === "disk" && app.disk !== null ? (
+                    <a href={links.appSpace(id)} className="rounded-md underline decoration-input underline-offset-3 hover:decoration-current">
+                      {show(app, one)}
+                    </a>
+                  ) : (
+                    show(app, one)
+                  )}
                   {one === column && (
                     <span className="mt-1 ml-auto block h-1 max-w-24 overflow-hidden rounded-full bg-accent" aria-hidden>
                       <span
@@ -96,8 +106,9 @@ type Props = { box: BoxInfo; boxName: string; range: MetricsRange; setRange: (ra
 
 export function Overview({ box, boxName, range, setRange }: Props) {
   const { metrics } = useLive({ range })
+  const { folders } = useFolders(box, may(box, "folders.manage"))
   const { health, lastBackup } = box
-  const [disk, memory] = [shareOfBox(box, boxName, "disk"), shareOfBox(box, boxName, "memory")]
+  const [disk, memory] = [shareOfBox(box, boxName, "disk", folders), shareOfBox(box, boxName, "memory", folders)]
   return (
     <div className="space-y-10">
       <div className="space-y-5">
@@ -129,7 +140,7 @@ export function Overview({ box, boxName, range, setRange }: Props) {
         )}
       </div>
       {(disk || memory) && (
-        <Section title={t("share.title")}>
+        <Section title={t("space.title")}>
           <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
             {disk && <Share icon={DiskIcon} title={t("use.disk")} whole={disk} />}
             {memory && <Share icon={MemoryIcon} title={t("use.memory")} whole={memory} />}

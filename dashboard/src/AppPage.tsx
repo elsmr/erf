@@ -26,8 +26,9 @@ import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { BeforeInstalling, Installing } from "./Installing.tsx"
 import { Notices } from "./Notices.tsx"
-import { AppIcon, AppState, Back, Rows, Section, Shared, Title } from "./parts.tsx"
+import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
+import { AppSpace } from "./Space.tsx"
 
 /** Answers whether the box took it. */
 export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => Promise<boolean>
@@ -62,13 +63,13 @@ function Actions({ app, box, act }: ActionsProps) {
   )
 }
 
-function WaitsForFiles({ app, folders, boxName }: { app: AppInfo; folders?: SharedFolder[]; boxName: string }) {
+function WaitsForFiles({ app, folders }: { app: AppInfo; folders?: SharedFolder[] }) {
   const ids = app.waitsFor ?? []
   const names = ids.map((id) => folders?.find((one) => one.id === id)?.name ?? t("app.waitsFor.unknown")).join(", ") || t("app.waitsFor.unknown")
   return (
     <Callout
       title={t("app.waitsFor.title", { app: app.name, folders: names })}
-      text={`${t("app.waitsFor.text", { app: app.name, box: boxName })}${ids[0] ? "" : ` ${t("app.waitsFor.ask")}`}`}
+      text={`${t("app.waitsFor.text", { app: app.name })}${ids[0] ? "" : ` ${t("app.waitsFor.ask")}`}`}
       action={ids[0] && <a href={links.folder(ids[0])}>{t("app.waitsFor.look")}</a>}
     />
   )
@@ -142,21 +143,16 @@ function LastDestinations({ id, box }: { id: string; box: BoxInfo }) {
 type OverviewProps = {
   id: string
   box: BoxInfo
-  boxName: string
-  folders: NonNullable<AppDetail["folders"]>
   range: MetricsRange
   setRange: (range: MetricsRange) => void
 }
 
-function AppOverview({ id, box, boxName, folders, range, setRange }: OverviewProps) {
+function AppOverview({ id, box, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
-  const disk = shareOfApp(id, box, boxName, "disk")
+  const disk = shareOfApp(id, box, "disk")
   // A stopped app has none, so there is nothing to compare.
-  const memory = app?.running ? shareOfApp(id, box, boxName, "memory") : null
-  const parts = folders
-    .toSorted((a, b) => b.size - a.size)
-    .map(({ path, name, size }) => `${name ?? (path === "." ? t("use.rest") : path)} ${formatBytes(size)}`)
+  const memory = app?.running ? shareOfApp(id, box, "memory") : null
   return (
     <div className="space-y-8">
       {metrics && (
@@ -166,13 +162,9 @@ function AppOverview({ id, box, boxName, folders, range, setRange }: OverviewPro
         </div>
       )}
       {(disk || memory) && (
-        <Section title={t("share.ofApp")}>
+        <Section title={t("space.title")}>
           <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
-            {disk && (
-              <Share icon={DiskIcon} title={t("use.disk")} whole={disk}>
-                {parts.length > 1 && <p className="text-xs text-muted-foreground">{t("use.folders", { folders: parts.join(", ") })}</p>}
-              </Share>
-            )}
+            {disk && <Share icon={DiskIcon} title={t("use.disk")} whole={disk} />}
             {memory && <Share icon={MemoryIcon} title={t("use.memory")} whole={memory} />}
           </div>
         </Section>
@@ -426,6 +418,10 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       </div>
     )
   }
+  if (tab === "space") {
+    if (status === "loading" && may(box, "apps.install")) return <p role="status">{t("loading")}</p>
+    return <AppSpace id={id} app={app} detail={detail} folders={folders} />
+  }
   const tabs = TABS.filter(({ needs }) => needs.some((permission) => may(box, permission)))
   const current = tabs.find((one) => one.tab === tab)?.tab ?? "overview"
   const content = () => {
@@ -437,7 +433,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} />
       default:
-        return <AppOverview id={id} box={box} boxName={boxName} folders={detail?.folders ?? []} range={range} setRange={setRange} />
+        return <AppOverview id={id} box={box} range={range} setRange={setRange} />
     }
   }
   return (
@@ -446,15 +442,9 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5">
           <div className="flex min-w-0 items-center gap-4">
-            <Shared part="icon" id={id}>
-              <AppIcon src={app.icon} isOff={app.enabled && !app.running && !app.busy} className="size-16 p-2.5" />
-            </Shared>
+            <AppIcon src={app.icon} isOff={app.enabled && !app.running && !app.busy} className="size-16 p-2.5" />
             <div className="min-w-0 space-y-0.5">
-              <Title>
-                <Shared part="name" id={id}>
-                  <span>{app.name}</span>
-                </Shared>
-              </Title>
+              <Title>{app.name}</Title>
               <p className="text-muted-foreground">{app.description}</p>
               {(detail?.links?.website || detail?.links?.docs) && (
                 <p className="flex gap-4 text-sm">
@@ -475,7 +465,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
             <Actions app={app} box={box} act={(action) => (action === "install" ? install() : void act(id, action))} />
           </div>
         </div>
-        {app.waitsFor && !app.busy && <WaitsForFiles app={app} folders={folders} boxName={boxName} />}
+        {app.waitsFor && !app.busy && <WaitsForFiles app={app} folders={folders} />}
         {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
         {app.enabled ? (
           <>

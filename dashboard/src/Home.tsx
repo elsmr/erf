@@ -7,7 +7,7 @@ import { links } from "@/lib/route"
 import { formatWhen, t } from "@/lib/text"
 import type { AppInfo, BoxInfo, Notice } from "../../server/request.ts"
 import { Notices } from "./Notices.tsx"
-import { AppIcon, AppState, Offline, Shared, Title } from "./parts.tsx"
+import { AppIcon, AppState, Offline, Title } from "./parts.tsx"
 
 /** Enough to start with; the rest is one click away. */
 const FIRST_APPS = 5
@@ -16,18 +16,14 @@ function Tile({ id, app }: { id: string; app: AppInfo }) {
   const isReady = app.enabled && app.running && app.healthy !== false && !app.busy
   return (
     <li className="relative flex items-center gap-3.5 py-3 sm:min-h-21 sm:rounded-lg sm:border sm:bg-card sm:p-4 sm:pr-2 sm:hover:border-input">
-      <Shared part="icon" id={id}>
-        <AppIcon src={app.icon} isOff={!app.running && !app.busy} />
-      </Shared>
+      <AppIcon src={app.icon} isOff={!app.running && !app.busy} />
       <div className="min-w-0 flex-1">
         <a
           href={isReady ? appUrl(app) : links.app(id)}
           // Stretched over the tile; the other link sits above it.
           className="line-clamp-2 font-medium break-words outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-ring"
         >
-          <Shared part="name" id={id}>
-            <span>{app.name}</span>
-          </Shared>
+          {app.name}
         </a>
         <div className="line-clamp-2 text-xs">
           {isReady ? <p className="text-muted-foreground">{app.description}</p> : <AppState app={app} />}
@@ -107,10 +103,8 @@ export function Home({ box, boxName, notices, needsAdmin, isOffline, dismiss, ad
                 ))}
               </p>
             )}
-            {isFirst && (
-              <p className="text-muted-foreground">
-                {!canInstall ? t("home.first.ask") : all.length > 0 ? t("home.first.text") : t("home.noCatalog", { box: boxName })}
-              </p>
+            {isFirst && !(canInstall && all.length > 0) && (
+              <p className="text-muted-foreground">{canInstall ? t("home.noCatalog", { box: boxName }) : t("home.first.ask")}</p>
             )}
           </div>
           {canInstall && all.length > 0 && (

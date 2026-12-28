@@ -1,4 +1,4 @@
-import { useDeferredValue, useSyncExternalStore } from "react"
+import { useSyncExternalStore } from "react"
 
 // After the #, because the box only serves "/".
 export const links = {
@@ -38,6 +38,7 @@ export const links = {
   appFolder: (id: string, path: string) => `#/apps/${id}/settings/folders/${encodeURIComponent(path)}`,
   appNetwork: (id: string, part: string) => `#/apps/${id}/settings/${part}`,
   appTab: (id: string, tab: string) => (tab === "overview" ? `#/apps/${id}` : `#/apps/${id}/${tab}`),
+  appSpace: (id: string) => `#/apps/${id}/space`,
   app: (id: string) => `#/apps/${id}`,
 }
 
@@ -53,8 +54,8 @@ const subscribe = (onChange: () => void) => {
   return () => window.removeEventListener("hashchange", onHashChange)
 }
 
-/** Where we are, as "/apps/immich". Deferred, because React only animates a change that may wait. */
-export const useRoute = () => useDeferredValue(useSyncExternalStore(subscribe, () => location.hash.slice(1) || "/"))
+/** Where we are, as "/apps/immich". */
+export const useRoute = () => useSyncExternalStore(subscribe, () => location.hash.slice(1) || "/")
 
 export const go = (link: string) => {
   location.hash = link

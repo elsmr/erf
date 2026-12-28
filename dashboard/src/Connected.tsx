@@ -87,7 +87,6 @@ export function AskToConnect({ ask: { app, goesTo, scopes, query }, boxName, per
           {t("connect.yes")}
         </Button>
       </div>
-      <p className="text-xs text-muted-foreground">{t("connect.end")}</p>
     </>
   )
 }
@@ -117,7 +116,7 @@ export function Connected({ box, boxName, send }: Props) {
       <div className="space-y-6">
         <div className="space-y-1">
           <Title>{t("connected.title")}</Title>
-          <p className="text-muted-foreground">{t("connected.text", { box: boxName })}</p>
+          <p className="text-muted-foreground">{t("connected.text")}</p>
         </div>
         {!all && (
           <p className="text-muted-foreground" role="status">

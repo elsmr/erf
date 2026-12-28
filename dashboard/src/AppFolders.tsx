@@ -18,7 +18,7 @@ export function FoldersSection({ id, app, sharing, folders, chosen = {}, boxName
   const shown = app.enabled ? sharing.folders : sharing.folders.filter(({ share }) => share === "useful")
   if (shown.length === 0) return null
   const rest = () => {
-    if (!sharing.isChanging) return t(app.enabled ? "folders.rest" : "folders.before", { app: app.name })
+    if (!sharing.isChanging) return ""
     return app.busy?.queued ? waitText(app, boxName) : t("network.changing")
   }
   return (
@@ -37,7 +37,7 @@ export function FoldersSection({ id, app, sharing, folders, chosen = {}, boxName
           </li>
         ))}
       </Rows>
-      <p className="text-xs text-muted-foreground" role="status">
+      <p className="text-xs text-muted-foreground empty:hidden" role="status">
         {rest()}
       </p>
     </Section>

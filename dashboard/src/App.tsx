@@ -1,5 +1,5 @@
 import { Search, X } from "lucide-react"
-import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, ViewTransition } from "react"
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ApiError, get, post } from "@/lib/api"
 import { isHere } from "@/lib/app"
@@ -157,7 +157,6 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   }, [route])
 
   useEffect(() => {
-    // Not with the new page, which comes a moment later: by then there can be a new problem.
     const onHashChange = () => setProblem(undefined)
     window.addEventListener("hashchange", onHashChange)
     return () => window.removeEventListener("hashchange", onHashChange)
@@ -242,7 +241,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         if (third === "add") return <AddFolder box={box} boxName={boxName} />
         if (third && fourth === "give") return <GiveFolder key={third} id={third} box={box} boxName={boxName} send={send} />
         if (third) return <FolderPage key={third} id={third} box={box} boxName={boxName} send={send} />
-        return <Folders box={box} boxName={boxName} />
+        return <Folders box={box} />
       case "space":
         return <Space box={box} boxName={boxName} act={act} />
       case "look": {
@@ -306,9 +305,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
             <p>{t(box.updates?.installing ? "offline.updating" : "offline.text", { box: boxName })}</p>
           </div>
         )}
-        <ViewTransition key={app ? second : place} default="none" enter="auto" exit="auto">
-          <div>{page()}</div>
-        </ViewTransition>
+        <div key={app ? second : place}>{page()}</div>
       </main>
       {box && <Palette box={box} mode={palette} onClose={() => setPalette(null)} />}
       {box?.me && <AskPassword name={box.me.name} />}

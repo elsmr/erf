@@ -38,6 +38,8 @@ export type PlaceSetting = { repository: string } | { disk: string } | { removed
 /** With a name after it: what a request has as its `app` when it is about a backup place. */
 export const PLACE = "backup:";
 
+/** As folders have it in app.toml. */
+export type FolderKind = "settings" | "data" | "media" | "cache";
 /** What an app may do in a shared folder. `use`: its id, or a folder inside it: `k3f9/Kids`. */
 export type Access = { use: string; can: "read" | "change" };
 /**
@@ -354,7 +356,7 @@ export type AppDetail = {
    * What takes its space, at most an hour old. `name`: for people, from the catalog; null for what has none. "." is the
    * rest, with the app itself.
    */
-  folders?: { path: string; name: string | null; size: number }[];
+  folders?: { path: string; name: string | null; kind: FolderKind | null; size: number }[];
   /**
    * Missing for an app that asks for nothing. `POST /api/apps/<id>/inputs`, with InputValues of what changes, restarts the
    * app, and is undone when that doesn't work. An install takes the same as `{ inputs }`.

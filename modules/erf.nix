@@ -182,7 +182,7 @@ in
           inputs
           ;
         folders = lib.mapAttrs (_: folder: folder.name) app.folders;
-        hints = lib.mapAttrs (_: folder: { inherit (folder) share writes; }) app.folders;
+        hints = lib.mapAttrs (_: folder: { inherit (folder) kind share writes; }) app.folders;
         access = app.sharedFolders;
         inherit (app.ports.web) port path;
         links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };

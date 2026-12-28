@@ -237,7 +237,7 @@ function PlaceForm({ backups, load, boxName, name }: FormProps) {
             ) : (
               <S3Fields values={values} change={change} boxName={boxName} />
             )}
-            <p className="text-xs text-muted-foreground">{t(isSame ? "setup.keep" : "setup.stored", { box: boxName })}</p>
+            {isSame && <p className="text-xs text-muted-foreground">{t("setup.keep", { box: boxName })}</p>}
           </div>
         )}
       </Section>
@@ -280,10 +280,7 @@ export function BackupSetup({ boxName, name }: { boxName: string; name?: string 
     <div>
       <Back href={links.backups}>{t("backup.title")}</Back>
       <div className="space-y-8">
-        <div className="space-y-1">
-          <Title>{t(name ? "setup.change" : "setup.title")}</Title>
-          <p className="text-muted-foreground">{t("setup.text", { box: boxName })}</p>
-        </div>
+        <Title>{t(name ? "setup.change" : "setup.title")}</Title>
         {backups ? (
           <PlaceForm key={name} backups={backups} load={load} boxName={boxName} name={name} />
         ) : (

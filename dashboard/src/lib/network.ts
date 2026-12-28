@@ -72,7 +72,7 @@ const shortened = (reason: string) => {
   const signs = [...reason]
   return signs.length > 500 ? `${signs.slice(0, 500).join("")}…` : reason
 }
-export const reasonLine = (reason: string | null | undefined) => (reason ? t("reach.reason", { reason: shortened(reason) }) : null)
+export const reasonLine = (reason: string | null | undefined) => (reason ? shortened(reason) : null)
 
 /** What the app needs this part for: a line, or one for each other app. */
 export function reasonLines(part: Part, reasons: Reasons | undefined, box: BoxInfo) {

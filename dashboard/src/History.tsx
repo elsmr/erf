@@ -101,7 +101,7 @@ export function History({ box, boxName }: { box: BoxInfo; boxName: string }) {
       <div className="space-y-6">
         <div className="space-y-1">
           <Title>{t("history.title")}</Title>
-          <p className="text-muted-foreground">{t(may(box, "history.all") ? "history.text" : "history.text.own", { box: boxName })}</p>
+          {!may(box, "history.all") && <p className="text-muted-foreground">{t("history.text.own")}</p>}
         </div>
         {page?.lines.length === 0 && <p>{t("history.none")}</p>}
         {page && page.lines.length > 0 && (

@@ -46,19 +46,16 @@ function State({ folder }: { folder: SharedFolder }) {
 const usersIn = ({ uses }: SharedFolder, box: BoxInfo) =>
   uses.map(({ app, can, inside }) => `${box.apps[app]?.name ?? app} ${canText(can, inside)}`).join(". ") || t("folder.nobody")
 
-export function Folders({ box, boxName }: Omit<Props, "send">) {
+export function Folders({ box }: Pick<Props, "box">) {
   const { folders, hasFailed } = useFolders(box)
   const { backups } = useBackups(may(box, "backups.manage"))
   return (
     <div>
       <Back href={links.settings}>{t("settings.title")}</Back>
       <div className="space-y-6">
-        <div className="space-y-1">
-          <Title>{t("folders.title")}</Title>
-          <p className="text-muted-foreground">{t("folders.text", { box: boxName })}</p>
-        </div>
+        <Title>{t("folders.title")}</Title>
         {!folders && <Loading hasFailed={hasFailed} />}
-        {folders?.length === 0 && <p>{t("folders.none.text")}</p>}
+        {folders?.length === 0 && <p>{t("folders.none")}</p>}
         {folders && folders.length > 0 && (
           <Rows>
             {folders.map((folder) => (
@@ -114,10 +111,7 @@ export function AddFolder({ box, boxName }: Omit<Props, "send">) {
     <div>
       <Back href={links.folders}>{t("folders.title")}</Back>
       <form className="space-y-6" onSubmit={submit}>
-        <div className="space-y-1">
-          <Title>{t("folders.add")}</Title>
-          <p className="text-muted-foreground">{t("folders.add.text")}</p>
-        </div>
+        <Title>{t("folders.add")}</Title>
         <label className="block max-w-64 space-y-1.5">
           <span className="block text-sm font-medium">{t("folder.name")}</span>
           <Input value={name} maxLength={60} autoComplete="off" placeholder={t("folder.name.example")} onChange={(e) => setFolder({ name: e.target.value, kind })} />
@@ -130,7 +124,7 @@ export function AddFolder({ box, boxName }: Omit<Props, "send">) {
             ))}
           </div>
         </fieldset>
-        {backups && Object.keys(backups.places).length === 0 && <p className="rounded-lg bg-warning-soft px-5 py-4">{t("folders.add.noPlace", { box: boxName })}</p>}
+        {backups && Object.keys(backups.places).length === 0 && <p className="rounded-lg bg-warning-soft px-5 py-4">{t("notice.backupNone", { box: boxName })}</p>}
         {problem && (
           <p className="text-destructive" role="alert">
             {problem}
@@ -187,7 +181,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
         {backup?.waiting && <FolderWaits id={id} name={folder.name} boxName={boxName} />}
         {isUsable(folder) && (
           <Section id="users" title={t("folder.users")}>
-            {users.size === 0 && <p>{t("folder.nobody.text")}</p>}
+            {users.size === 0 && <p>{t("folder.nobody")}</p>}
             {users.size > 0 && (
               <Rows>
                 {uses.map((use) => (
@@ -219,7 +213,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
         <div className="space-y-3">
           <p>
             <a className="rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.history}>
-              {t("folder.history")}
+              {t("history.title")}
             </a>
           </p>
           {!busy && gone !== "not-made" && (
@@ -337,10 +331,7 @@ export function GiveFolder({ id, box, boxName, send }: Props & { id: string }) {
     <div>
       <Back href={links.folder(id)}>{shared.name}</Back>
       <form className="space-y-8" onSubmit={(e) => e.preventDefault()}>
-        <div className="space-y-1">
-          <Title>{t("give.title", { folder: shared.name })}</Title>
-          <p className="text-muted-foreground">{t("give.text")}</p>
-        </div>
+        <Title>{t("give.title", { folder: shared.name })}</Title>
         {installed.length === 0 ? (
           <p>{t("give.noApps")}</p>
         ) : (

@@ -16,7 +16,7 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
     case "box-full":
       return { title: t("notice.full", names), text: t("notice.full.text") }
     case "backup-none":
-      return { title: t("notice.backupNone", names), text: t("notice.backupNone.text", names) }
+      return { title: t("notice.backupNone", names), text: t("notice.backupNone.text") }
     case "backup-code-unseen":
       return { title: t("sheet.missing"), text: t("sheet.missing.text", names) }
     case "backup-late":

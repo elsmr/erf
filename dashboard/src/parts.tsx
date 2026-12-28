@@ -72,15 +72,6 @@ export function AppIcon({ src, isOff, className }: { src?: string; isOff?: boole
   )
 }
 
-/** The icon or the name of an app, which Home and the app's own page both show: it moves from one to the other. */
-export function Shared({ part, id, children }: { part: "icon" | "name"; id: string; children: React.ReactNode }) {
-  return (
-    <ViewTransition name={`${part}-${id}`} default="none" share="shared">
-      {children}
-    </ViewTransition>
-  )
-}
-
 const stateOf = ({ busy, enabled, running, healthy, waitsFor }: AppInfo) => {
   if (busy) return busy.queued ? "app.waiting" : (`doing.${busy.action}` as const)
   if (!enabled) return "app.notInstalled"
