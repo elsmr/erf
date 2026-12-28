@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "0.36.0-1"
+version = "0.36.0-2"
 name = "Karakeep"
 description = "Web pages, notes and pictures that you want to keep"
 # Its user on the box; never changes.
@@ -19,6 +19,19 @@ compose = "https://github.com/karakeep-app/karakeep/blob/main/docker/docker-comp
 [secrets]
 NEXTAUTH_SECRET = "${base64:36}"
 MEILI_MASTER_KEY = "${password:32}"
+
+[inputs.OPENAI_API_KEY]
+kind = "secret"
+name = "OpenAI key"
+description = "With it, AI puts tags on what you save. All that you save then goes to OpenAI, which asks money for it. Without it you add tags yourself."
+link = "https://platform.openai.com/api-keys"
+
+[inputs.DISABLE_SIGNUPS]
+kind = "choice"
+name = "New accounts"
+description = "Karakeep needs one account to begin with, so only close this once you have made yours. You can still add others then, in Karakeep's own admin settings."
+options = { false = "Anyone at home can make one", true = "Closed" }
+default = "false"
 
 [limits]
 memory = "3G"

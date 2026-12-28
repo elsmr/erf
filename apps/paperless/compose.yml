@@ -10,6 +10,27 @@ services:
       - ./data:/usr/src/paperless/data
       - ./media:/usr/src/paperless/media
       - ./consume:/usr/src/paperless/consume
+      - ./languages:/languages
+    # It has five languages. PAPERLESS_OCR_LANGUAGES gets more from Debian, again for every new container, and Paperless
+    # doesn't start when one of PAPERLESS_OCR_LANGUAGE is missing. This keeps them, and goes on without what it can't get.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        from=https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185
+        tessdata=$$(echo /usr/share/tesseract-ocr/*/tessdata)
+        for language in ${LANGUAGES}; do
+          file=$$language.traineddata
+          if [ ! -e $$tessdata/$$file ]; then
+            [ -s /languages/$$file ] ||
+              { curl -fsS --connect-timeout 10 --max-time 120 -o /languages/.part $$from/$$file && sync /languages/.part && mv /languages/.part /languages/$$file; }
+            ln -sf /languages/$$file $$tessdata/
+          fi
+          if [ -e $$tessdata/$$file ]; then found=$$found+$$language; else echo "Going on without $$language"; fi
+        done
+        found=$${found:-+eng}
+        export PAPERLESS_OCR_LANGUAGE=$${found#+}
+        exec /init
     environment:
       PAPERLESS_SECRET_KEY: ${SECRET_KEY}
       PAPERLESS_REDIS: redis://broker:6379

@@ -85,7 +85,7 @@ back() { for _ in $(seq 90); do systemctl -q is-active erf-app-checkasks && curl
 file=/var/lib/erf/secrets/apps/checkasks.env
 
 refuses admin install '{}' 400; grep -q '"Password\\"' /tmp/check-188/body || fail "does not say what is missing: $(cat /tmp/check-188/body)"
-for wrong in '"PASSWORD":""' '"PASSWORD":null' '"PASSWORD":"a\nb"' '"PASSWORD":1' '"PASSWORD":"x","OTHER":"x"' '"PASSWORD":"x","LANGUAGES":"eng fra"' '"PASSWORD":"x","SIZE":"s l"' '"PASSWORD":"x","OPEN":"maybe"'; do
+for wrong in '"PASSWORD":""' '"PASSWORD":null' '"PASSWORD":"a\nb"' '"PASSWORD":"x "' '"PASSWORD":1' '"PASSWORD":"x","OTHER":"x"' '"PASSWORD":"x","LANGUAGES":"eng fra"' '"PASSWORD":"x","SIZE":"s l"' '"PASSWORD":"x","OPEN":"maybe"'; do
   refuses admin install "{\"inputs\":{$wrong}}" 400
 done
 confirms; refuses admin inputs '{"KEY":"x"}' 409

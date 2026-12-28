@@ -1,0 +1,41 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "1.1.1-1"
+name = "Hermes"
+description = "An AI assistant that remembers and does things for you"
+# Its user on the box; never changes.
+uid = 39120
+# Its first start sets up its skills and plugins.
+startTimeout = 600
+
+[ports.web]
+port = 9120
+
+[links]
+website = "https://hermes-agent.nousresearch.com"
+docs = "https://hermes-agent.nousresearch.com/docs"
+source = "https://github.com/NousResearch/hermes-agent"
+releases = "https://github.com/NousResearch/hermes-agent/releases"
+compose = "https://github.com/NousResearch/hermes-agent/blob/main/docker-compose.yml"
+
+[inputs.PASSWORD]
+kind = "secret"
+name = "Password for Hermes"
+description = "You make it up here, and sign in to Hermes with the name hermes and this password. Take at least 12 characters: who has it can read your chats and let Hermes do things for you. With another password, everyone has to sign in again."
+required = true
+
+[secrets]
+SESSION_SECRET = "${hex:32}"
+
+# The most it gets; the maker advises this for when it uses its browser.
+[limits]
+memory = "4G"
+
+[folders.data]
+kind = "data"
+name = "Chats, memory, settings and keys"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "For the AI model you choose, whose maker gets what you tell Hermes and often asks money for it, and to read any website. A website can trick it into sending away what is in it, so only give it keys and papers that you could do without."

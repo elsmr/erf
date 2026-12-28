@@ -1,0 +1,26 @@
+# The maker's: https://github.com/NousResearch/hermes-agent/blob/main/docker-compose.yml
+# What is new: https://github.com/NousResearch/hermes-agent/releases
+name: hermes
+services:
+  hermes:
+    image: docker.io/nousresearch/hermes-agent:v1.1.1@sha256:ddd4943cdf27b97202d3d045490bc4413cddfffd7d91ba7b04f06964b977ec6f
+    restart: always
+    # The page is off in config.yaml, which Hermes writes itself. --listen turns it on whatever that says, but not with the
+    # image's own supervisor, which `init` keeps out. So Docker starts it again, also when someone presses restart in it.
+    init: true
+    command: ["gateway", "run", "--external-supervisor", "--listen", "0.0.0.0:9120"]
+    ports: ["9120:9120"]
+    volumes: ["./data:/opt/data"]
+    # For its browser.
+    shm_size: 1gb
+    environment:
+      # Without a way to sign in it keeps the page off.
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: hermes
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${PASSWORD}
+      # Or everyone is signed out at each restart.
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${SESSION_SECRET}
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9120/api/health"]
+      interval: 30s
+      start_period: 10m
+      start_interval: 2s

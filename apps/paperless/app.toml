@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "3.6.3-1"
+version = "3.6.3-2"
 name = "Paperless-ngx"
 description = "Letters and other papers, scanned and easy to find"
 # Its user on the box; never changes.
@@ -20,6 +20,51 @@ compose = "https://github.com/paperless-ngx/paperless-ngx/blob/main/docker/compo
 
 [secrets]
 SECRET_KEY = "${hex:32}"
+
+[inputs.LANGUAGES]
+kind = "choices"
+name = "Languages of your papers"
+description = "Paperless reads your scans in these, so that you can find them by what is in them. Only choose what you have: each one makes it slower. Papers that it has read already stay as they are, until you ask it there to read them again. A language that can't be downloaded is tried again at the next start."
+required = true
+default = "eng"
+
+[inputs.LANGUAGES.options]
+ara = "Arabic"
+bul = "Bulgarian"
+cat = "Catalan"
+ces = "Czech"
+chi_sim = "Chinese (simplified)"
+chi_tra = "Chinese (traditional)"
+dan = "Danish"
+deu = "German"
+ell = "Greek"
+eng = "English"
+est = "Estonian"
+fin = "Finnish"
+fra = "French"
+heb = "Hebrew"
+hin = "Hindi"
+hrv = "Croatian"
+hun = "Hungarian"
+isl = "Icelandic"
+ita = "Italian"
+jpn = "Japanese"
+kor = "Korean"
+lav = "Latvian"
+lit = "Lithuanian"
+nld = "Dutch"
+nor = "Norwegian"
+pol = "Polish"
+por = "Portuguese"
+ron = "Romanian"
+rus = "Russian"
+slk = "Slovak"
+slv = "Slovenian"
+spa = "Spanish"
+swe = "Swedish"
+tur = "Turkish"
+ukr = "Ukrainian"
+vie = "Vietnamese"
 
 [limits]
 memory = "3G"
@@ -43,3 +88,12 @@ reason = "What is put in here is added to the documents, and then removed from h
 [folders.broker]
 kind = "cache"
 name = "Work that is waiting"
+
+[folders.languages]
+kind = "cache"
+name = "Languages it can read"
+
+[egress.internet]
+mode = "listed"
+names = ["raw.githubusercontent.com"]
+reason = "To download the languages of your papers. The papers stay on the box."

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 182-catalog.sh <app>: installs an app of the catalog, puts something in it as its own page would, and looks whether that
 # is still there after a restart of the box, after restoring a backup, and after restoring it to a box without its data.
-# A new app needs two functions here: <app>_fill and <app>_has.
+# A new app needs two functions here: <app>_fill and <app>_has. One with [inputs] three more: <app>_chooses and
+# <app>_replaces print what is entered when installing and after it, as JSON, and <app>_replaced looks whether it has that.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 app=${1:?usage: 182-catalog.sh <app>}
@@ -24,11 +25,42 @@ json() { local path=$1; shift; curl -sSf --max-time 120 -H "Authorization: $sche
 post() { local path=$1 body=$2; shift 2; json "$path" -H "Content-Type: application/json" -d "$body" "$@"; }
 # until_ <seconds> <command>...
 until_() { local n=$1; shift; for _ in $(seq $n); do ! "$@" > /dev/null 2>&1 || return 0; sleep 1; done; return 1; }
-set_enabled() {
+# asks <name> <JSON>: of erf-apply, as the dashboard does
+asks() {
   local id=check-182-$1 status=/var/lib/erf/apply/check-182-$1.json; rm -f $status
-  echo "{ \"app\": \"$app\", \"enabled\": $1 }" > /run/erf/requests/.$id; mv /run/erf/requests/.$id /run/erf/requests/$id.json
+  jq -c --arg app $app "{ app: \$app } + ." <<<"$2" > /run/erf/requests/.$id; mv /run/erf/requests/.$id /run/erf/requests/$id.json
   until grep -qE "\"state\": \"(applied|failed|reverted|rejected)\"" $status 2>/dev/null; do sleep 1; done
-  grep -q "\"state\": \"applied\"" $status || { cat $status; fail "$app enabled=$1"; }
+  grep -q "\"state\": \"applied\"" $status || { cat $status; fail "$app $1"; }
+}
+set_enabled() { asks $1 "{\"enabled\":$1}"; }
+has_inputs() { declare -F ${app}_chooses > /dev/null; }
+
+hermes_chooses() { echo "{\"PASSWORD\":\"first horse\"}"; }
+# With the last one, unless it says which.
+hermes_sign_in() { post /auth/password-login "{\"provider\":\"basic\",\"username\":\"hermes\",\"password\":\"${1:-$(cat /root/check-182-password)}\"}" -c /root/check-182-cookies > /dev/null; }
+hermes_fill() {
+  rm -rf /root/check-182-*; echo "first horse" > /root/check-182-password
+  hermes_sign_in; local as="-b /root/check-182-cookies"
+  post /api/profiles/default/soul "{\"content\":\"You are Emma.\"}" -X PUT $as > /dev/null
+  post /api/env "{\"key\":\"OPENROUTER_API_KEY\",\"value\":\"check-182-no-key\"}" -X PUT $as > /dev/null
+  # The page must not depend on a file that Hermes itself writes.
+  post /api/config "{\"config\":{\"webapp\":{\"enabled\":false}}}" -X PUT $as > /dev/null
+}
+# hermes_code [curl option]...: what someone gets who asks for the keys
+hermes_code() { curl -s -o /dev/null -w "%{http_code}" "$@" localhost:$port/api/env; }
+hermes_has() {
+  [ "$(hermes_code)" = 401 ] || return 1
+  hermes_sign_in; local as="-b /root/check-182-cookies"
+  json /api/profiles/default/soul $as | jq -e ".content == \"You are Emma.\"" > /dev/null || return 1
+  json /api/env $as | jq -e ".OPENROUTER_API_KEY.is_set" > /dev/null
+}
+hermes_replaces() {
+  hermes_sign_in; cp /root/check-182-cookies /root/check-182-before; echo "second horse" > /root/check-182-password
+  [ "$(hermes_code -b /root/check-182-before)" = 200 ] && echo "{\"PASSWORD\":\"second horse\"}"
+}
+hermes_replaced() {
+  [ "$(hermes_code -b /root/check-182-before)" = 401 ] || { echo "who was signed in still is"; return 1; }
+  ! hermes_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }
 }
 
 audiobookshelf_sign_in() { token=$(post /login "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -r .user.accessToken); }
@@ -65,6 +97,15 @@ immich_has() {
 # page <path> [curl option]...: for apps without an API to sign in to, with cookies as a browser has them
 page() { json "$@" -L -b /root/check-182-cookies -c /root/check-182-cookies; }
 
+paperless_chooses() { echo "{\"LANGUAGES\":\"nld eng\"}"; }
+paperless_replaces() { echo "{\"LANGUAGES\":\"nld pol\"}"; }
+# With letters that English does not have.
+paperless_replaced() {
+  paperless_scan "Zażółć gęślą jaźń" > /root/check-182-pol.png
+  json /api/documents/post_document/ -F "document=@/root/check-182-pol.png" > /dev/null
+  until_ 120 paperless_read "Zażółć"
+}
+paperless_read() { json "/api/documents/?query=$(jq -rn --arg word "$1" "\$word | @uri")" | jq -e --arg word "$1" ".results | length == 1 and (.[0].content | contains(\$word))" > /dev/null; }
 paperless_sign_in() { scheme=Bearer; token=$(post /api/token/ "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -r .token); scheme=Token; }
 paperless_fill() {
   rm -f /root/check-182-cookies
@@ -73,16 +114,18 @@ paperless_fill() {
   paperless_sign_in
   paperless_scan "Invoice from the plumber" > /root/check-182-file
   json /api/documents/post_document/ -F "document=@/root/check-182-file;filename=plumber.png" > /dev/null
+  paperless_scan "Eén patiënt, geïnd" > /root/check-182-nld.png
+  json /api/documents/post_document/ -F "document=@/root/check-182-nld.png" > /dev/null
   paperless_scan "Letter from the school" | d $app exec -i $app-webserver-1 sh -c "cat > /tmp/school.png; chown paperless: /tmp/school.png; mv /tmp/school.png ../consume/"
 }
 paperless_scan() {
   d $app exec $app-webserver-1 python3 -c "
 import sys; from PIL import Image, ImageDraw, ImageFont
-page = Image.new(\"RGB\", (1240, 1754), \"white\"); ImageDraw.Draw(page).text((100, 200), sys.argv[1], \"black\", ImageFont.load_default(60)); page.save(sys.stdout.buffer, \"PNG\", dpi=(150, 150))" "$1"
+page = Image.new(\"RGB\", (1240, 1754), \"white\"); ImageDraw.Draw(page).text((100, 200), sys.argv[1], \"black\", ImageFont.truetype(\"LiberationSerif-Regular.ttf\", 60)); page.save(sys.stdout.buffer, \"PNG\", dpi=(150, 150))" "$1"
 }
 paperless_has() {
   paperless_sign_in
-  json "/api/documents/?query=school" | jq -e ".count == 1" > /dev/null &&
+  json "/api/documents/?query=school" | jq -e ".count == 1" > /dev/null && paperless_read "patiënt" &&
     json /api/documents/$(json "/api/documents/?query=plumber" | jq -er ".results[0].id")/download/?original=true | cmp - /root/check-182-file
 }
 
@@ -125,13 +168,23 @@ forgejo_has() {
     json /ann/garden/raw/branch/main/plan | cmp - /root/check-182-file
 }
 
+karakeep_chooses() { echo "{\"OPENAI_API_KEY\":\"check-182-no-key\"}"; }
+karakeep_replaces() {
+  karakeep_config ".inference.isConfigured and (.auth.disableSignups | not)" && echo "{\"OPENAI_API_KEY\":null,\"DISABLE_SIGNUPS\":\"true\"}"
+}
+karakeep_replaced() {
+  karakeep_config "(.inference.isConfigured | not) and .auth.disableSignups" || { echo "does not have what was chosen"; return 1; }
+  ! karakeep_sign_up bob > /dev/null 2>&1 || { echo "lets others make an account"; return 1; }
+}
+karakeep_config() { json /api/trpc/config.clientConfig | jq -e ".result.data.json | $1" > /dev/null; }
+karakeep_sign_up() { post /api/auth/sign-up/email "{\"name\":\"$1\",\"email\":\"$1@example.com\",\"password\":\"correct horse\"}"; }
 karakeep_sign_in() {
   # A name can be used once.
   token=$(post /api/trpc/apiKeys.exchange "{\"json\":{\"keyName\":\"$(date +%s%N)\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}}" | jq -er .result.data.json.key)
 }
 karakeep_fill() {
   rm -rf /root/check-182-*
-  post /api/auth/sign-up/email "{\"name\":\"ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -e ".user.role == \"admin\"" > /dev/null || { echo "the first does not manage it"; return 1; }
+  karakeep_sign_up ann | jq -e ".user.role == \"admin\"" > /dev/null || { echo "the first does not manage it"; return 1; }
   karakeep_sign_in
   post /api/v1/bookmarks "{\"type\":\"link\",\"url\":\"https://nixos.org/\"}" | jq -er .id > /root/check-182-page
   until_ 180 karakeep_saved || { json /api/v1/bookmarks/$(cat /root/check-182-page); return 1; }
@@ -145,6 +198,15 @@ karakeep_has() {
     json /api/assets/$(cat /root/check-182-picture) | cmp - /root/check-182-file
 }
 
+romm_chooses() { echo "{\"IGDB_CLIENT_ID\":\"check182\",\"IGDB_CLIENT_SECRET\":\"check-182-no-key\",\"STEAMGRIDDB_API_KEY\":\"check-182-no-key\"}"; }
+romm_replaces() {
+  romm_uses "[true,true,false,false,true]" && echo "{\"IGDB_CLIENT_ID\":null,\"IGDB_CLIENT_SECRET\":null,\"SCREENSCRAPER_USER\":\"check182\",\"SCREENSCRAPER_PASSWORD\":\"check-182-no-key\",\"RETROACHIEVEMENTS_API_KEY\":\"check-182-no-key\"}"
+}
+romm_replaced() { romm_uses "[false,true,true,true,true]"; }
+romm_uses() {
+  local now; now=$(json /api/heartbeat | jq -c ".METADATA_SOURCES | [.IGDB_API_ENABLED, .STEAMGRIDDB_API_ENABLED, .SS_API_ENABLED, .RA_API_ENABLED, .HASHEOUS_API_ENABLED]")
+  [ "$now" = "$1" ] || { echo "uses $now" >&2; return 1; }
+}
 romm_sign_in() { scheme=Basic token=$(printf "ann:correct horse" | base64); json /api/users/me; }
 romm_user() { post /api/users "{\"username\":\"$1\",\"email\":\"$1@example.com\",\"password\":\"correct horse\",\"role\":\"admin\"}"; }
 romm_fill() {
@@ -197,12 +259,18 @@ EOF
 ok "a box with a backup place"
 
 box <<'EOF'
-set_enabled true
+if has_inputs; then asks install "{\"enabled\":true,\"inputs\":$(${app}_chooses)}"; else set_enabled true; fi
 systemctl is-active -q erf-app-$app || fail "$app does not run"
 ${app}_fill || fail "cannot fill $app"
 until_ 120 ${app}_has || fail "$app does not have what was put in it"
 d $app ps --format "{{.Names}} {{.Status}}"
 echo "memory: $(($(cat $(slice $app)/memory.peak) / 1048576)) MB at most"
+if has_inputs; then
+  new=$(${app}_replaces) || fail "$app does not have what was chosen when installing"
+  before=$(date +%s); asks replace "{\"inputs\":$new}"; echo "replaced in $(($(date +%s) - before)) s"
+  ${app}_replaced || fail "$app does not have what replaces it"
+  until_ 60 ${app}_has || fail "gone after replacing what was chosen"
+fi
 EOF
 ok "installed, with something in it"
 

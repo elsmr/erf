@@ -851,7 +851,7 @@ const isInputs = (value: unknown): value is InputValues =>
 function fits({ kind, options }: InputSpec, value: string) {
   const chosen = kind === "choices" ? value.split(" ") : [value];
   if (kind === "yes-no") return value === "true" || value === "false";
-  if (kind === "secret" || kind === "text") return ONE_LINE.test(value) && value.trim() !== "";
+  if (kind === "secret" || kind === "text") return ONE_LINE.test(value) && value.trim() === value;
   return new Set(chosen).size === chosen.length && chosen.every((one) => Object.hasOwn(options, one));
 }
 
@@ -859,7 +859,7 @@ function fits({ kind, options }: InputSpec, value: string) {
 export function inputProblem(specs: Record<string, InputSpec>, values: InputValues, isThere: (name: string) => boolean): string | null {
   for (const [name, value] of Object.entries(values)) {
     if (!Object.hasOwn(specs, name)) return "the app does not ask for that";
-    if (value !== null && !fits(specs[name]!, value)) return `the app can't use what you entered for "${specs[name]!.name}"`;
+    if (value !== null && !fits(specs[name]!, value)) return `the app can't use what you entered for "${specs[name]!.name}"${value.trim() === value ? "" : ": there is a space at its start or end"}`;
   }
   const has = (name: string) => (Object.hasOwn(values, name) ? values[name] !== null : isThere(name));
   const missing = Object.entries(specs).find(([name, spec]) => spec.required && spec.default === null && !has(name));

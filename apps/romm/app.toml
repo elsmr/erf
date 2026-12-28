@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "5.5.2-1"
+version = "5.5.2-2"
 name = "RomM"
 description = "Your old console games, to look through and play in the browser"
 # Its user on the box; never changes.
@@ -22,6 +22,42 @@ compose = "https://github.com/rommapp/romm/blob/master/examples/docker-compose.e
 AUTH_SECRET_KEY = "${hex:32}"
 DB_PASSWORD = "${hex:32}"
 DB_ROOT_PASSWORD = "${hex:32}"
+
+[inputs.IGDB_CLIENT_ID]
+kind = "text"
+name = "Client ID of IGDB"
+description = "IGDB knows almost every game. RomM asks it by the name of the file; without it, RomM only knows games that are an exact copy of the original. Free, but it takes an account at Twitch with your phone number."
+link = "https://docs.romm.app/latest/getting-started/metadata-providers/#igdb"
+
+[inputs.IGDB_CLIENT_SECRET]
+kind = "secret"
+name = "Client secret of IGDB"
+description = "Comes with the client ID; one doesn't work without the other."
+link = "https://docs.romm.app/latest/getting-started/metadata-providers/#igdb"
+
+[inputs.SCREENSCRAPER_USER]
+kind = "text"
+name = "Your name at ScreenScraper"
+description = "Another place that knows most games, also without a Twitch account, and that has their manuals. Free; you make an account there."
+link = "https://www.screenscraper.fr/membreinscription.php"
+
+[inputs.SCREENSCRAPER_PASSWORD]
+kind = "secret"
+name = "Your password at ScreenScraper"
+description = "RomM signs in there with it, so take one that you use nowhere else. One doesn't work without the other."
+link = "https://www.screenscraper.fr/membreinscription.php"
+
+[inputs.STEAMGRIDDB_API_KEY]
+kind = "secret"
+name = "Key of SteamGridDB"
+description = "For more covers to choose from. Without it you get the cover of the place that knows the game. Free, with a Steam account."
+link = "https://www.steamgriddb.com/profile/preferences/api"
+
+[inputs.RETROACHIEVEMENTS_API_KEY]
+kind = "secret"
+name = "Key of RetroAchievements"
+description = "Shows which achievements a game has, and which are yours. Without it RomM shows none. Free; you make an account there."
+link = "https://retroachievements.org/settings"
 
 [limits]
 memory = "3G"
@@ -54,5 +90,13 @@ name = "Work that is waiting"
 
 [egress.internet]
 mode = "listed"
-names = ["hasheous.org", "images.igdb.com", "thumbnails.libretro.com"]
+names = [
+  "hasheous.org",
+  "id.twitch.tv", # IGDB's sign-in
+  "igdb.com",
+  "retroachievements.org",
+  "screenscraper.fr",
+  "steamgriddb.com",
+  "thumbnails.libretro.com",
+]
 reason = "To find out what your games are, with their covers."

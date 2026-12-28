@@ -19,8 +19,14 @@ services:
       DB_NAME: romm
       DB_USER: romm
       DB_PASSWD: ${DB_PASSWORD}
-      # Needs no account, unlike most of its databases of games.
+      # Needs no account, unlike those below, which are off when empty.
       HASHEOUS_API_ENABLED: "true"
+      IGDB_CLIENT_ID: ${IGDB_CLIENT_ID}
+      IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET}
+      SCREENSCRAPER_USER: ${SCREENSCRAPER_USER}
+      SCREENSCRAPER_PASSWORD: ${SCREENSCRAPER_PASSWORD}
+      STEAMGRIDDB_API_KEY: ${STEAMGRIDDB_API_KEY}
+      RETROACHIEVEMENTS_API_KEY: ${RETROACHIEVEMENTS_API_KEY}
     healthcheck:
       test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://127.0.0.1:8080/api/heartbeat"]
       interval: 30s
