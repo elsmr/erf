@@ -174,7 +174,7 @@ step("an app learns who someone is, no more than it asked", async () => {
   const { payload } = await jwtVerify(got.id_token, await keys(), { issuer: ISSUER, audience: "photos" });
   same([payload.sub, payload.nonce, payload.preferred_username, payload.groups], [id.ann, "a nonce", "ann", ["admin"]], "id token");
   const info = await userInfo(got.access_token);
-  same([info.body.sub, info.body.name, info.body.groups, info.body.email_verified], [id.ann, "Ann", ["admin"], false], "userinfo");
+  same([info.body.sub, info.body.name, info.body.groups, info.body.email_verified], [id.ann, "Ann", ["admin"], true], "userinfo");
   isTrue(/@people\.invalid$/.test(info.body.email), "an address that can't exist");
   const less = await exchange(await code(ann, { scope: "openid" }));
   same(Object.keys((await userInfo(less.access_token)).body), ["sub"], "only openid");
@@ -753,7 +753,8 @@ step("the backup knows every table", async () => {
 step("starting over leaves no app, key or token", async () => {
   await exchange(await code(ann, offline));
   await root("reset-people");
-  for (const table of ["user", "session", "oauthClient", "oauthRefreshToken", "oauthAccessToken", "oauthConsent", "jwks", "verification", "erf_app_name"]) same(sql(`select 1 from ${table}`), [], table);
+  for (const table of ["user", "session", "oauthClient", "oauthRefreshToken", "oauthAccessToken", "oauthConsent", "jwks", "verification"]) same(sql(`select 1 from ${table}`), [], table);
+  isTrue(sql("select 1 from erf_app_name").length > 0, "someone new can get a name that an app knows");
 });
 
 for (const [what, run] of steps) {

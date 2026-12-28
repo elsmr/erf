@@ -980,9 +980,10 @@ export async function removeAll() {
   for (const { person } of sshKeys()) if (person !== null) await keepKeys(person, 0);
   db.query("update user set endsAt = ?").run(LONG_OVER);
   for (const { id } of allPeople()) await endAccess(id);
-  // For whoever gets the box next: no keys, and no apps that know it.
+  // For whoever gets the box next: no keys, and no apps that know it. The names that apps heard stay, as what people had in
+  // apps does: a new Ann would get to see it, or be refused.
   db.transaction(() => {
-    for (const table of ["erf_code", "erf_app_name", "user", "oauthClient", "jwks", "verification"]) db.run(`delete from ${table}`);
+    for (const table of ["erf_code", "user", "oauthClient", "jwks", "verification"]) db.run(`delete from ${table}`);
     db.query("delete from erf_setting where name = ?").run(FIRST_CODE);
   })();
   fs.rmSync(COPY, { force: true });
