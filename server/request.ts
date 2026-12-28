@@ -636,6 +636,8 @@ export type AppNetworkInfo = {
   exposures: Exposure[];
   /** Where it answers from outside, null when it does not. */
   link: string | null;
+  /** Where other apps find it; missing when none may use it. */
+  forApps?: string;
 };
 /** What an app gets after a change, as far as is known before it is made. */
 export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, egress = {} }: NetworkChange): AppNetwork {

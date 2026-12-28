@@ -44,7 +44,8 @@ const isNameAtHome = (name: string) => !name.includes(".") || /\.(lan|local|inte
 
 function placeOf(interfaceName: string, address: string, port: number | null, appAt: AppAt): Place {
   if (isToAll(address)) return { to: "lan", id: SOME_PLACES.discovery };
-  if (interfaceName === "lo") {
+  // By the box's name it still says where it was going before the rules sent it here.
+  if (interfaceName === "lo" || address.startsWith("127.")) {
     const other = port === null ? undefined : appAt(port);
     return other === undefined ? { to: "lan", id: SOME_PLACES.box } : { to: "app", id: other };
   }

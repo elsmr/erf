@@ -592,10 +592,11 @@ function sharingOf(id: string, app: App, apps: Box["apps"]): AppSharing {
 }
 
 async function detailOf(id: string, caller: Caller): Promise<AppDetail | Response> {
-  const { apps } = readBox();
+  const { apps, hostName } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
   const inputs = await inputsOf(id, app);
+  const isForApps = app.enabled && Object.entries(apps).some(([other, { enabled }]) => enabled && networkNow(other, apps).egress.apps.includes(id));
   return {
     ...(inputs.length > 0 && { inputs }),
     ...(mayDo(caller, "folders.manage") && { sharing: sharingOf(id, app, apps) }),
@@ -615,6 +616,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
       exposures: ["lan"],
       link: null,
+      ...(isForApps && { forApps: `http://${hostName}.local:${app.port}` }),
     },
   };
 }

@@ -9,8 +9,8 @@ let
     min = 31000;
     max = 59999;
   };
-  # Where the servers of apps that people sign in to with the box find it: `port` is on the box's loopback, `address` what
-  # their containers think it is, one that is for examples and leads nowhere. See egress.nix and server/oauth.ts.
+  # `address`: what containers think the box is, one that is for examples and leads nowhere. `port`: on the box's loopback,
+  # where its port 80 leads for apps that people sign in to with the box. See egress.nix and server/oauth.ts.
   signInDoor = {
     port = 65080;
     address = "192.0.2.1";
