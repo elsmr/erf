@@ -8,7 +8,7 @@ export checks=$repo/checks
 export port=8033
 . "$repo/checks/local-box.sh"
 start_local_box
-jq ".oauth = { address: \"$url\" }" "$dir/etc/apps.json" > "$dir/etc/new"; mv "$dir/etc/new" "$dir/etc/apps.json"; restart
+jq ".oauth = { address: \"$url\", port: 8034, tools: true }" "$dir/etc/apps.json" > "$dir/etc/new"; mv "$dir/etc/new" "$dir/etc/apps.json"; restart
 cp "$repo/checks/33-oauth.mts" "$dir/"; ln -s "$repo/server/node_modules" "$dir/node_modules"
 export dir; bun "$dir/33-oauth.mts" || { tail -n 30 "$dir/log"; exit 1; }
 if [ -n "${PLAYWRIGHT:-}" ]; then

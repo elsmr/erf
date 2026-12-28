@@ -19,6 +19,8 @@ export type App = {
   /** What its Docker, and nothing else of it, talks to the network as; see egress.nix. */
   engineGid: number;
   inputs: Record<string, InputSpec>;
+  /** Whether people sign in to it with their account of the box, or would when it is installed. */
+  signsIn: boolean;
   /** Of root: what the box made for the app, and what people entered. */
   secretsFile: string;
   /** Output of compose.ts. */

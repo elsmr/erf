@@ -38,7 +38,7 @@ for app in photos guest; do does apps/$app/install "{}"; done; acts nosy install
 in_app photos sh -c "echo beach > /data/photo"
 did "installs three apps"
 
-for to in "$me 9982" "$me 80" "$me 22" "10.66.0.1 80" "10.66.0.2 80" "1.1.1.1 80"; do blocked nosy $to; done
+for to in "$me 9982" "$me 80" "$me 22" "10.66.0.1 80" "10.66.0.2 80" "1.1.1.1 80" "192.0.2.1 80"; do blocked nosy $to; done
 ! in_app nosy nslookup example.com >/dev/null 2>&1 || fail "nosy looks up names"
 # Even as whoever controls its Docker, which is more than the app itself gets.
 mighty() { d nosy run --rm --privileged --pid=host -v /:/h $(image busybox) "$@" 2>&1; }

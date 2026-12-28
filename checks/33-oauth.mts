@@ -268,7 +268,7 @@ step("refresh tokens change each time; an old one ends them all", async () => {
 step("the cookie for apps doesn't open the dashboard, and the other way round", async () => {
   const mine = new Browser();
   await mine.signIn("Ann");
-  const apps = mine.cookies.get("erf-apps /auth")!.value, box = mine.cookies.get("erf-device /api")!.value;
+  const apps = mine.cookies.get("erf-apps /auth/oauth2")!.value, box = mine.cookies.get("erf-device /api")!.value;
   const line = seenCookies.findLast((one) => one.startsWith("erf-apps="))!;
   isTrue(/HttpOnly/.test(line) && /SameSite=Lax/.test(line) && /Path=\/auth/.test(line), line);
   same((await fetch(`${BOX}/api/apps`, { headers: { cookie: `erf-device=${apps}` } })).status, 401, "the apps' cookie at the dashboard");
@@ -282,7 +282,7 @@ step("the cookie for apps doesn't open the dashboard, and the other way round", 
   isTrue(paramsOf(await mine.send(authorize({ prompt: "none" }))).get("code"), "an app that can't show a page");
   const back = await mine.page((await mine.send(authorize())).headers.get("location")!);
   isTrue(paramsOf(await mine.send(back.body.to)).get("code"), "after that");
-  isTrue(mine.cookies.get("erf-apps /auth")!.value !== apps, "the same cookie on a new day");
+  isTrue(mine.cookies.get("erf-apps /auth/oauth2")!.value !== apps, "the same cookie on a new day");
   for (let day = 0; day < 7; day++) {
     sql("update session set used = used - ?", DAY);
     const next = await mine.page((await mine.send(authorize())).headers.get("location")!);
@@ -454,7 +454,7 @@ step("a new password puts out who copied this device's cookies", async () => {
   const mine = new Browser();
   await mine.signIn("Ann");
   const got = await exchange(await code(mine, offline));
-  const copies = [mine.cookies.get("erf-device /api")!.value, mine.cookies.get("erf-apps /auth")!.value];
+  const copies = [mine.cookies.get("erf-device /api")!.value, mine.cookies.get("erf-apps /auth/oauth2")!.value];
   const work = async () => [
     ((await (await fetch(`${BOX}/api/session`, { headers: { cookie: `erf-device=${copies[0]}` } })).json()) as { state: string }).state === "signed-in",
     paramsOf(await fetch(new URL(authorize(), BOX), { redirect: "manual", headers: { cookie: `erf-apps=${copies[1]}` } })).has("code"),
@@ -473,7 +473,7 @@ step("a new password puts out who copied this device's cookies", async () => {
   await restart();
   for (let round = 0; round < 6; round++) {
     await mine.signIn("Ann");
-    const cookie = `erf-apps=${mine.cookies.get("erf-apps /auth")!.value}`;
+    const cookie = `erf-apps=${mine.cookies.get("erf-apps /auth/oauth2")!.value}`;
     const codes: string[] = [];
     let isDone = false;
     const asking = Array.from({ length: 3 }, async () => {
@@ -618,7 +618,7 @@ step("a yes counts for whom the page asked, and for the address it showed", asyn
 step("nothing in a request twice, as a form from another port could skip the page with it", async () => {
   await say(ann, (await ask(ann, { client_id: tool, scope: "openid" })).ask.query, true);
   const asked = [...new URLSearchParams(authorize({ client_id: tool, scope: "openid", redirect_uri: null }).split("?")[1])];
-  const cookie = `erf-apps=${ann.cookies.get("erf-apps /auth")!.value}`;
+  const cookie = `erf-apps=${ann.cookies.get("erf-apps /auth/oauth2")!.value}`;
   for (const more of [[["redirect_uri", "https://x.example/"], ["redirect_uri", LOCAL]], [["redirect_uri", LOCAL], ["prompt", "consent"], ["prompt", "none"]]]) {
     const answer = await fetch(`${ISSUER}/oauth2/authorize`, { method: "POST", redirect: "manual", headers: { cookie, origin: "http://localhost:9033" }, body: new URLSearchParams([...asked, ...more] as [string, string][]) });
     same(answer.headers.get("location"), "/?error=invalid_request", JSON.stringify(more));

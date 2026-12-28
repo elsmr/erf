@@ -13,6 +13,8 @@ export type AppPatch = {
   folders?: Record<string, Access | null>;
   /** Not of an app either: see SHARED_FOLDER. null takes it away, with its files. */
   sharedFolder?: SharedFolderSetting | Required<Pick<SharedFolderSetting, "backup">> | null;
+  /** Only erf-apply writes it: people sign in with their account of the box. */
+  signIn?: true;
   /** Names of what someone entered. Not kept in state.json, and the values nowhere but in the app's own secrets: see inputs.ts. */
   inputs?: string[];
   /** For good, and only of an app that is not installed, or together with removing it: its files, passwords and settings. */
@@ -138,6 +140,11 @@ export type AppInfo = {
   needs?: { memory?: number; disk?: number };
   /** Put on the box by its owner, not from the catalog: nobody looked at it for them. */
   isOwn?: boolean;
+  /**
+   * People sign in with their account of the box, or will once it is installed. `stays`: someone who is removed from the box
+   * can still be signed in there.
+   */
+  signIn?: "ends" | "stays";
   enabled: boolean;
   running: boolean;
   /**

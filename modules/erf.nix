@@ -7,6 +7,7 @@
 let
   cfg = config.erf;
 
+  inherit (import ../lib/app-file.nix { inherit lib; }) signInDoor;
   # A release brings them built: nothing from npm on the box.
   built = dir: if builtins.pathExists (dir + "/built") then dir + "/built" else pkgs.callPackage dir { };
 
@@ -102,9 +103,9 @@ in
       default = 80;
     };
     oauth = {
-      enable = lib.mkEnableOption ''
-        signing in to apps with the box, as an OpenID Connect provider. Not together with apps on ports of the box's own
-        name, which is all of them for now: they would get the cookie for it, if they have something under /auth'';
+      tools = lib.mkEnableOption ''
+        connecting tools that nobody installed: they make themselves known, and the box asks the person first. There is
+        nothing yet that they could do with the box'';
       address = lib.mkOption {
         type = lib.types.str;
         default = "http://${config.networking.hostName}.local";
@@ -129,11 +130,6 @@ in
         assertion = config.fileSystems ? ${cfg.dataDir};
         message = "erf: ${cfg.dataDir} must be its own filesystem so data stays separate from config";
       }
-      {
-        # Until apps have names of their own.
-        assertion = !cfg.oauth.enable || !lib.any (app: app.enable) (lib.attrValues cfg.apps);
-        message = "erf: erf.oauth.enable doesn't work together with apps on ports of the box's own name: they could get the cookie for signing in to apps. Remove the apps, or turn it off";
-      }
     ];
 
     # Not tmpfiles: it can run before the mount and write onto the root fs underneath it.
@@ -157,7 +153,10 @@ in
     environment.etc."erf/apps.json".text = builtins.toJSON {
       inherit (cfg.state) version;
       inherit (config.networking) hostName;
-      ${if cfg.oauth.enable then "oauth" else null} = { inherit (cfg.oauth) address; };
+      oauth = {
+        inherit (cfg.oauth) address tools;
+        inherit (signInDoor) port;
+      };
       inherit (cfg) dataDir;
       sharedFolders = cfg.state.folders or { };
       # Lowercase, as browsers send them.
@@ -191,6 +190,7 @@ in
         standard = networkInfo (networkInFile id);
         reasons = reasonsOf (networkInFile id) app;
         enabled = app.enable;
+        ${if app.signsIn then "signIn" else null} = app.signIn;
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;
       }) cfg.apps;

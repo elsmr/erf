@@ -302,6 +302,8 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
   const [isRemoving, setIsRemoving] = useState(false)
   const names = { name: person.name, box: boxName }
   const remote = useRemote(person.isSupport)
+  // One that is stopped doesn't hear that someone is gone.
+  const apps = Object.values(box.apps).filter(({ enabled, running, signIn }) => enabled && (signIn !== "ends" || !running)).map(({ name }) => name).join(", ")
   // So that apps hear of it too.
   const endsSignIns = person.hasPassword && changed.role !== saved.role
   const isSame = JSON.stringify(sent(changed)) === JSON.stringify(sent(saved))
@@ -368,7 +370,13 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
         isOpen={isRemoving}
         onClose={() => setIsRemoving(false)}
         title={person.isMe ? t("removePerson.me") : t("removePerson.title", names)}
-        text={[t(person.isMe ? "removePerson.me.text" : "removePerson.text", names), person.isSupport && remote?.state === "on" && t("support.stop", names)].filter(Boolean).join(" ")}
+        text={[
+          t(person.isMe ? "removePerson.me.text" : "removePerson.text", names),
+          !person.isMe && apps && t("removePerson.apps", { ...names, apps }),
+          person.isSupport && remote?.state === "on" && t("support.stop", names),
+        ]
+          .filter(Boolean)
+          .join(" ")}
         yes={t("removePerson.yes")}
         onYes={() => void send(`people/${person.id}/remove`).then((isDone) => isDone && go(links.people))}
       />

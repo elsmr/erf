@@ -84,6 +84,7 @@ export function BeforeInstalling({ app, box, boxName }: { app: AppInfo; box: Box
   return (
     <>
       {app.isOwn && <p>{t("before.own")}</p>}
+      {app.signIn && <p>{t("before.signIn", { box: boxName })}</p>}
       {needsOf(app) && (
         <Section title={t("needs.title")}>
           <div>

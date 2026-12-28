@@ -13,6 +13,7 @@
 let
   cfg = config.erf;
   inherit (lib) mkOption types;
+  inherit (import ../lib/app-file.nix { inherit lib; }) signInDoor;
   # Every app of the catalog has its user and engine, installed or not: images are downloaded before the app is.
   apps = cfg.apps;
   installed = lib.filterAttrs (_: app: app.enable) apps;
@@ -43,6 +44,8 @@ let
               "SIGN_IN_ID"
               "SIGN_IN_SECRET"
             ];
+          ${if app.signsIn then "signIn" else null} =
+            "${lib.removePrefix "http://" cfg.oauth.address}=${signInDoor.address}";
           inherit (app) settings leaveOut mounts;
           inherit (config.time) timeZone;
           ${if app.sharedFolders != { } then "shared" else null} = {
@@ -163,7 +166,7 @@ let
         # When it was last used; see clearUnused in server/apply.ts.
         touch $dir
       done
-      ${lib.optionalString (hasSecrets app) (makeSecrets app)}
+      ${lib.optionalString (hasSecrets app) (makeSecrets id app)}
       limit=${app.limits.disk}
       case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * ''${limit%\%})) ;; esac
       btrfs qgroup limit $limit $group ${cfg.dataDir}${
@@ -175,7 +178,7 @@ let
     '';
 
   # What people entered is in the same file; see server/inputs.ts.
-  hasSecrets = app: app.secrets != { } || app.inputs != { };
+  hasSecrets = app: app.secrets != { } || app.inputs != { } || app.signsIn;
 
   # Someone stopped it: see STOPPED_APPS in server/lib.ts.
   stopped = id: "/var/lib/erf/stopped/${id}";
@@ -197,10 +200,10 @@ let
 
   # As root, so not in erf-app-<id>: that has the secrets in its environment, and bash runs what BASH_ENV says.
   makeSecrets =
-    app:
+    id: app:
     pkgs.writeShellScript "erf-secrets" ''
       set -euo pipefail
-      PATH=${pkgs.coreutils}/bin
+      PATH=${pkgs.coreutils}/bin:${pkgs.gnused}/bin
       umask 077
       mkdir -p ${dirOf app.secretsFile}
       touch ${app.secretsFile}
@@ -212,9 +215,15 @@ let
             value=$(${makeValue form})
             printf '%s=%s\n' ${lib.escapeShellArg name} "$value" >> ${app.secretsFile}
           fi
-        '') app.secrets
+        '') (app.secrets // lib.optionalAttrs app.signsIn { SIGN_IN_SECRET = "\${hex:32}"; })
       )}
       sync ${app.secretsFile} ${dirOf app.secretsFile}
+      ${lib.optionalString app.signsIn ''
+        # The dashboard only gets to know its hash, as Better Auth keeps it.
+        sed -n 's/^SIGN_IN_SECRET=//p' ${app.secretsFile} | tr -d '\n' | sha256sum | cut -c 1-64 | tr a-f A-F |
+          basenc --base16 -di | basenc --base64url -w0 | tr -d = > /run/erf/sign-in/.${id}
+        chmod 0644 /run/erf/sign-in/.${id}; mv /run/erf/sign-in/.${id} /run/erf/sign-in/${id}
+      ''}
     '';
 
   # Directories must belong to who writes to them in the container. As the app and with only its own ids, never as root:
@@ -485,6 +494,10 @@ in
             # Not from the app's home, where its containers may have put something.
             DOCKER_CONFIG = "/var/empty";
             APP_URL = "http://${config.networking.hostName}.local:${toString app.ports.web.port}";
+          }
+          // lib.optionalAttrs app.signsIn {
+            SIGN_IN_URL = "${cfg.oauth.address}/auth";
+            SIGN_IN_ID = id;
           }
           # EnvironmentFile goes before these.
           // lib.mapAttrs (

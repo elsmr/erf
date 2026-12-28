@@ -1,5 +1,5 @@
 // How the box signs people in to apps: as an OAuth 2.1 and OpenID Connect provider, by Better Auth's plugin. Its requests
-// are answered in oauth.ts. Off unless the box's configuration says so; the tables are there either way.
+// are answered in oauth.ts.
 
 import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
@@ -14,8 +14,11 @@ export const IDENTITY_SCOPES = ["openid", "profile", "email", "groups", "offline
 /** A stolen refresh token ends after this, however often it is used. */
 export const REFRESH_DAYS = 180;
 
-/** `address`: where apps know the box, as an origin. Read each time, like all of apps.json. */
-export const provider = () => readJson<{ oauth?: { address: string } }>("/etc/erf/apps.json").oauth;
+/**
+ * `address`: where apps know the box, as an origin. `port`: on loopback, for the apps' own servers. `tools`: whether people can
+ * connect what nobody installed. Read each time, like all of apps.json.
+ */
+export const provider = () => readJson<{ oauth?: { address: string; port: number; tools: boolean } }>("/etc/erf/apps.json").oauth;
 
 type User = { id: string; name: string; username?: string; role: string; endsAt: number | null };
 

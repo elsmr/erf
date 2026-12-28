@@ -1,7 +1,7 @@
 // Signing in to apps with the box: what is under /auth, as Better Auth answers it. Only the paths below are open.
 
 import { isFromBox, textOf } from "./codes.ts";
-import { forgetStranger, isStranger, prepare, registrationOf } from "./connections.ts";
+import { forgetStranger, isStranger, knowCatalog, prepare, registrationOf } from "./connections.ts";
 import { provider } from "./oauth-config.ts";
 import { askBetterAuth, isVisitor } from "./people.ts";
 
@@ -32,6 +32,9 @@ const ALSO: Record<string, string> = {
 // All others stay here: some would change what Better Auth thinks the box's address is.
 const HEADERS = ["accept", "authorization", "content-type", "dpop", "origin", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site"];
 
+/** What apps can ask the box themselves, where nothing else of the box is open to them. */
+export const isForServers = (path: string) => path !== REGISTER && PATHS[ALSO[path] ?? path]?.who === "app";
+
 export const isForApps = (path: string) => path.startsWith("/auth/") || Object.hasOwn(ALSO, path);
 
 const refuse = (status: number, error: string) =>
@@ -39,7 +42,8 @@ const refuse = (status: number, error: string) =>
 
 /** Better Auth's metadata, without what is closed here. */
 async function withoutClosed(answer: Response) {
-  const all = Object.entries((await answer.json()) as Record<string, unknown>).filter(([name]) => !name.startsWith("introspection_"));
+  const closed = provider()?.tools ? /^introspection_/ : /^(introspection_|registration_|client_id_metadata_document_)/;
+  const all = Object.entries((await answer.json()) as Record<string, unknown>).filter(([name]) => !closed.test(name));
   return Response.json({ ...Object.fromEntries(all), claims_parameter_supported: false }, { headers: { "cache-control": answer.headers.get("cache-control") ?? "no-store" } });
 }
 
@@ -72,7 +76,9 @@ function saidBy(asked: URLSearchParams, headers: Headers) {
 
 export async function answerApps(request: Request, url: URL, address: string): Promise<Response> {
   const path = ALSO[url.pathname] ?? url.pathname;
-  if (!provider() || !Object.hasOwn(PATHS, path)) return refuse(404, "not_found");
+  const isOpen = provider()?.tools || path !== REGISTER;
+  if (!provider() || !Object.hasOwn(PATHS, path) || !isOpen) return refuse(404, "not_found");
+  knowCatalog();
   const { methods, who } = PATHS[path]!;
   const method = request.method === "HEAD" ? "GET" : request.method;
   if (!methods.includes(method)) return refuse(405, "method_not_allowed");

@@ -91,6 +91,15 @@ let
           readOnly = true;
           default = cfg.state.apps.${name}.enabled or false;
         };
+        signsIn = mkOption {
+          type = types.bool;
+          readOnly = true;
+          # Not in an app that was there before this: people have accounts there, and would get an empty one besides. See readRequest in
+          # server/apply.ts.
+          default =
+            config.signIn != null && cfg.state.apps.${name}.signIn or (!(cfg.state.apps.${name} or { } ? enabled));
+          description = "Whether people sign in to it with their account of the box, or would when it is installed.";
+        };
         target = mkOption {
           type = types.str;
           readOnly = true;

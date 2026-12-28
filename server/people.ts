@@ -78,6 +78,8 @@ const COOKIE = "erf-device";
  * open the dashboard to whoever gets hold of it.
  */
 const APP_COOKIE = "erf-apps";
+// Browsers send it to every port of the box: a path that no app has.
+const APP_COOKIE_PATH = "/auth/oauth2";
 /** Which person signed in on this browser before, for counting wrong tries. Only sent where it is needed. */
 const KNOWN_COOKIE = "erf-known";
 // The longest browsers allow, since the last visit.
@@ -216,6 +218,8 @@ if (migrations.toBeCreated.length + migrations.toBeAdded.length > 0) {
 if (isNewSecret) db.run("delete from jwks");
 db.run("create index if not exists erf_session_hash on session (hash)");
 db.run("create index if not exists erf_session_previous on session (previous)");
+// The box makes these addresses up, so nobody else can have one. Some apps let nobody in without this.
+db.run("update user set emailVerified = 1 where emailVerified = 0");
 // Left by a power cut in the middle of signing in.
 db.run("delete from session where hash is null");
 // `person`: null for a claim code.
@@ -268,7 +272,7 @@ const cookieFor = (name: string, value: string, path: string, secure: boolean, {
   `${name}=${value}; Path=${path}; Max-Age=${days * DAY}; HttpOnly; SameSite=${sameSite}${secure ? "; Secure" : ""}`;
 
 /** Lax, or browsers leave it out when an app sends someone here. */
-const appCookie = (token: string, secure: boolean) => cookieFor(APP_COOKIE, hashOf(token), "/auth", secure, { sameSite: "Lax" });
+const appCookie = (token: string, secure: boolean) => cookieFor(APP_COOKIE, hashOf(token), APP_COOKIE_PATH, secure, { sameSite: "Lax" });
 
 /** Of a new token. */
 const cookiesFor = (token: string, secure: boolean) => [
@@ -277,7 +281,7 @@ const cookiesFor = (token: string, secure: boolean) => [
 ];
 const noCookies = (secure: boolean) => [
   cookieFor(COOKIE, "", "/api", secure, { days: 0 }),
-  cookieFor(APP_COOKIE, "", "/auth", secure, { days: 0, sameSite: "Lax" }),
+  cookieFor(APP_COOKIE, "", APP_COOKIE_PATH, secure, { days: 0, sameSite: "Lax" }),
 ];
 
 /** For the log. */
@@ -877,7 +881,7 @@ const newEmail = () => `${crypto.randomUUID()}@people.invalid`;
 /** Resolves to the id. */
 async function create({ name, role, expiresAt, isSupport }: Details) {
   return (await internalAdapter.createUser(
-    { name, email: newEmail(), emailVerified: false, username: name, role, endsAt: expiresAt, support: isSupport === 1 },
+    { name, email: newEmail(), emailVerified: true, username: name, role, endsAt: expiresAt, support: isSupport === 1 },
     { method: "admin" },
   )).id;
 }

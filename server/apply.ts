@@ -227,7 +227,9 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
     }
   }
   if (request.inputs) keepAsked(id, inputs);
-  return { id, app, patch: withoutValues(request), by: userName(uid), ...(line && { line }) };
+  // The same condition as in modules/apps.nix, from now on.
+  const signIn = enabled && entryOf(state, app)?.enabled === undefined && specOf(app).signsIn && { signIn: true as const };
+  return { id, app, patch: { ...withoutValues(request), ...signIn }, by: userName(uid), ...(line && { line }) };
 }
 
 type Running = { name: string; enabled: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
