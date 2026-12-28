@@ -1,0 +1,23 @@
+# The maker's: https://github.com/linuxserver/docker-radarr#docker-compose-recommended-click-here-for-more-info
+# What is new: https://github.com/linuxserver/docker-radarr/releases
+name: radarr
+services:
+  radarr:
+    image: lscr.io/linuxserver/radarr:7.1.2.11103-ls333@sha256:19c62708aa10459ab1a71261e0b3d4827f619a08a6b0d9b10deea854b587f25a
+    restart: unless-stopped
+    ports: ["7878:7878"]
+    volumes:
+      - ./config:/config
+      - ./films:/films
+      - ./downloads:/downloads
+    environment:
+      # Root in the realm is the app's own user on the box.
+      PUID: 0
+      PGID: 0
+      RADARR__LOG__ANALYTICSENABLED: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:7878/ping"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

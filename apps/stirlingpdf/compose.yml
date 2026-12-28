@@ -1,0 +1,20 @@
+# The maker's: https://docs.stirlingpdf.com/Installation/Docker%20Install
+# What is new: https://github.com/Stirling-Tools/Stirling-PDF/releases
+name: stirlingpdf
+services:
+  stirlingpdf:
+    image: docker.io/stirlingtools/stirling-pdf:3.6.3@sha256:140fb187a1a4d6b3fc2d10713c24c52eced6f0898743ce277a77d14ca57d8667
+    restart: unless-stopped
+    ports: ["8082:8080"]
+    volumes: ["./config:/configs"]
+    environment:
+      # It keeps no files, and signing in would begin with a password that everyone knows.
+      SECURITY_ENABLELOGIN: "false"
+      SYSTEM_ENABLEANALYTICS: "false"
+      SYSTEM_SHOWUPDATE: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "10", "-o", "/dev/null", "http://localhost:8080/api/v1/info/status"]
+      interval: 30s
+      timeout: 15s
+      start_period: 10m
+      start_interval: 3s

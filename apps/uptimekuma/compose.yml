@@ -1,0 +1,18 @@
+# The maker's: https://github.com/louislam/uptime-kuma/blob/master/compose.yaml
+# What is new: https://github.com/louislam/uptime-kuma/releases
+name: uptimekuma
+services:
+  uptimekuma:
+    image: docker.io/louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e
+    restart: unless-stopped
+    ports: ["3001:3001"]
+    volumes: ["./data:/app/data"]
+    environment:
+      # Or its first page asks which database to use.
+      UPTIME_KUMA_DB_TYPE: sqlite
+    healthcheck:
+      test: ["CMD", "extra/healthcheck"]
+      interval: 1m
+      timeout: 30s
+      start_period: 3m
+      start_interval: 3s

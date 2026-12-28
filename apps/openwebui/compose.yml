@@ -1,0 +1,22 @@
+# The maker's: https://github.com/open-webui/open-webui/blob/main/docker-compose.yaml
+# What is new: https://github.com/open-webui/open-webui/releases
+name: openwebui
+services:
+  openwebui:
+    image: ghcr.io/open-webui/open-webui:v0.14.3@sha256:49abb55aed2a250949a39c37078a997b8ab3df6a4dee1affc3e52f706349d076
+    restart: unless-stopped
+    ports: ["8083:8080"]
+    volumes: ["./data:/app/backend/data"]
+    environment:
+      # Or everyone is signed out at each update.
+      WEBUI_SECRET_KEY: ${SECRET_KEY}
+      WEBUI_URL: ${APP_URL}
+      # It would look for one on the box. People can still add theirs.
+      ENABLE_OLLAMA_API: "false"
+      ENABLE_VERSION_UPDATE_CHECK: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m
+      start_interval: 3s

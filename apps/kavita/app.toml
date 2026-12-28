@@ -1,0 +1,38 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "0.9.2-1"
+name = "Kavita"
+description = "Books, comics and manga, to read in the browser"
+# Its user on the box; never changes.
+uid = 35000
+
+[ports.web]
+port = 5000
+
+[needs]
+memory = "1G"
+disk = "1G"
+
+[links]
+website = "https://www.kavitareader.com"
+docs = "https://wiki.kavitareader.com"
+source = "https://github.com/Kareadita/Kavita"
+releases = "https://github.com/Kareadita/Kavita/releases"
+compose = "https://github.com/Kareadita/Kavita/blob/develop/docker-compose.yml"
+
+[folders.books]
+kind = "media"
+name = "Books"
+share = "useful"
+writes = false
+
+[folders.comics]
+kind = "media"
+name = "Comics"
+share = "useful"
+writes = false
+
+[folders.config]
+kind = "data"
+name = "Accounts, settings and where you were"
+share = "risky"

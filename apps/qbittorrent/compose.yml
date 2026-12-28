@@ -1,0 +1,45 @@
+# The maker's: https://github.com/linuxserver/docker-qbittorrent#docker-compose-recommended-click-here-for-more-info
+# What is new: https://github.com/linuxserver/docker-qbittorrent/releases
+name: qbittorrent
+services:
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:5.3.2_v2.1.3-ls497@sha256:5f60c84225b8798b5e5d80773b5f9788858062ae925984be76718bea912f32a7
+    restart: unless-stopped
+    # It refuses a page that is opened on another port than its own.
+    ports: ["8085:8085", "6881:6881", "6881:6881/udp"]
+    volumes:
+      - ./config:/config
+      - ./downloads:/downloads
+    # Without a password in its settings it makes another one at each start, that only its log has.
+    entrypoint:
+      - python3
+      - -c
+      - |
+        import base64, hashlib, os, pathlib
+        conf = pathlib.Path("/config/qBittorrent/qBittorrent.conf")
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        lines = (conf if conf.exists() else pathlib.Path("/defaults/qBittorrent.conf")).read_text().splitlines()
+        salt = os.urandom(16)
+        key = hashlib.pbkdf2_hmac("sha512", os.environ.pop("PASSWORD").encode(), salt, 100000)
+        hashed = ":".join(base64.b64encode(part).decode() for part in (salt, key))
+        kept = [line for line in lines if not line.startswith("Password_PBKDF2=")]
+        at = kept.index("[WebUI]") if "[WebUI]" in kept else len(kept)
+        new = kept[:at] + ["[WebUI]", f'Password_PBKDF2="@ByteArray({hashed})"'] + kept[at + 1:]
+        part = conf.with_suffix(".part")
+        with part.open("w") as file:
+            file.write("\n".join(new) + "\n"); file.flush(); os.fsync(file.fileno())
+        part.replace(conf)
+        os.execv("/init", ["/init"])
+    environment:
+      # Root in the realm is the app's own user on the box.
+      PUID: 0
+      PGID: 0
+      WEBUI_PORT: 8085
+      TORRENTING_PORT: 6881
+      PASSWORD: ${PASSWORD}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:8085"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

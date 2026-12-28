@@ -1,0 +1,38 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "0.14.3-1"
+name = "Open WebUI"
+description = "Chat with the AI models that you choose"
+# Its user on the box; never changes.
+uid = 38083
+# Its first start sets up the database.
+startTimeout = 600
+
+[ports.web]
+port = 8083
+
+[needs]
+memory = "2G"
+disk = "8G"
+
+[links]
+website = "https://openwebui.com"
+docs = "https://docs.openwebui.com"
+source = "https://github.com/open-webui/open-webui"
+releases = "https://github.com/open-webui/open-webui/releases"
+compose = "https://github.com/open-webui/open-webui/blob/main/docker-compose.yaml"
+
+[secrets]
+SECRET_KEY = "${hex:32}"
+
+[limits]
+memory = "3G"
+
+[folders.data]
+kind = "data"
+name = "Chats, files, accounts and keys"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "For the AI models that you choose, whose makers get your chats, and to read websites."

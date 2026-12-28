@@ -1,0 +1,34 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "2.5.13-1"
+name = "Uptime Kuma"
+description = "Tells you when a website or device stops working"
+# Its user on the box; never changes.
+uid = 33001
+
+[ports.web]
+port = 3001
+
+[needs]
+memory = "512M"
+disk = "2G"
+
+[links]
+website = "https://uptimekuma.org"
+docs = "https://github.com/louislam/uptime-kuma/wiki"
+source = "https://github.com/louislam/uptime-kuma"
+releases = "https://github.com/louislam/uptime-kuma/releases"
+compose = "https://github.com/louislam/uptime-kuma/blob/master/compose.yaml"
+
+[folders.data]
+kind = "data"
+name = "What it watches, accounts and history"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "The websites that you pick can be anywhere, as can the service that sends you a message."
+
+[egress.lan]
+mode = "all"
+reason = "To see whether your devices at home work."

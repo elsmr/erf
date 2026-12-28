@@ -1,0 +1,18 @@
+# The maker's: https://github.com/Kareadita/Kavita/blob/develop/docker-compose.yml
+# What is new: https://github.com/Kareadita/Kavita/releases
+name: kavita
+services:
+  kavita:
+    image: docker.io/jvmilazz0/kavita:0.9.2@sha256:699638256eaf484bb634deb9a68dbf93b9aeb77562bfe2f90c9b57dbdfff2571
+    restart: unless-stopped
+    ports: ["5000:5000"]
+    volumes:
+      - ./config:/kavita/config
+      - ./books:/books
+      - ./comics:/comics
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:5000/api/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

@@ -1,0 +1,40 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "3.5.2-1"
+name = "Seerr"
+description = "Ask for films and series, and see when they are there"
+# Its user on the box; never changes.
+uid = 35055
+
+[ports.web]
+port = 5055
+
+[needs]
+memory = "1G"
+disk = "1G"
+
+[links]
+website = "https://seerr.dev"
+docs = "https://docs.seerr.dev"
+source = "https://github.com/seerr-team/seerr"
+releases = "https://github.com/seerr-team/seerr/releases"
+compose = "https://docs.seerr.dev/getting-started/docker"
+
+[folders.config]
+kind = "data"
+name = "Accounts, requests and settings"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["themoviedb.org", "tmdb.org"]
+reason = "To find films and series."
+
+[egress.apps.jellyfin]
+reason = "To sign in with its accounts, and to see what is there."
+
+[egress.apps.sonarr]
+reason = "To give it the series that people ask for."
+
+[egress.apps.radarr]
+reason = "To give it the films that people ask for."

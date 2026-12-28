@@ -1,0 +1,53 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "2.2.0-1"
+name = "Syncthing"
+description = "The same files on all your devices"
+# Its user on the box; never changes.
+uid = 38384
+
+[ports.web]
+port = 8384
+
+[ports.sync]
+port = 22000
+name = "Your devices that sync with it"
+
+[ports.sync-udp]
+port = 22000
+protocol = "udp"
+name = "Your devices that sync with it"
+[needs]
+memory = "512M"
+disk = "1G"
+
+[links]
+website = "https://syncthing.net"
+docs = "https://docs.syncthing.net"
+source = "https://github.com/syncthing/syncthing"
+releases = "https://github.com/syncthing/syncthing/releases"
+compose = "https://github.com/syncthing/syncthing/blob/main/README-Docker.md"
+
+[inputs.PASSWORD]
+kind = "secret"
+name = "Password for Syncthing"
+description = "You make it up here. Sign in to Syncthing with the name syncthing and this password. To change it, do that here, not in Syncthing."
+required = true
+
+[folders.files]
+kind = "data"
+name = "Synced files"
+share = "useful"
+
+[folders.config]
+kind = "data"
+name = "Your devices and settings"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "To find your devices when they are not at home."
+
+[egress.lan]
+mode = "all"
+reason = "To sync with your devices at home."

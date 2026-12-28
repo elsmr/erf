@@ -1,0 +1,33 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "2.9.1-1"
+name = "Vikunja"
+description = "To-do lists and plans, alone or together"
+# Its user on the box; never changes.
+uid = 33456
+
+[ports.web]
+port = 3456
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[links]
+website = "https://vikunja.io"
+docs = "https://vikunja.io/docs/"
+source = "https://github.com/go-vikunja/vikunja"
+releases = "https://github.com/go-vikunja/vikunja/releases"
+compose = "https://vikunja.io/docs/full-docker-example/"
+
+[secrets]
+SECRET_KEY = "${hex:32}"
+
+[folders.database]
+kind = "data"
+name = "Lists, tasks and accounts"
+share = "risky"
+
+[folders.files]
+kind = "data"
+name = "Files with your tasks"

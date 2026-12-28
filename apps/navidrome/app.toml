@@ -1,0 +1,37 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "0.66.0-1"
+name = "Navidrome"
+description = "Your music, on your phone and in the browser"
+# Its user on the box; never changes.
+uid = 34533
+
+[ports.web]
+port = 4533
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[links]
+website = "https://www.navidrome.org"
+docs = "https://www.navidrome.org/docs/"
+source = "https://github.com/navidrome/navidrome"
+releases = "https://github.com/navidrome/navidrome/releases"
+compose = "https://www.navidrome.org/docs/installation/docker/"
+
+[folders.music]
+kind = "media"
+name = "Music"
+share = "useful"
+writes = false
+
+[folders.data]
+kind = "data"
+name = "Accounts, playlists and settings"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["deezer.com", "dzcdn.net", "listenbrainz.org"]
+reason = "Pictures of artists and music that is like yours."

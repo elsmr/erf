@@ -1,0 +1,50 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "7.1.2.11103-ls333-1"
+name = "Radarr"
+description = "Finds the films that you want"
+# Its user on the box; never changes.
+uid = 37878
+
+[ports.web]
+port = 7878
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[links]
+website = "https://radarr.video"
+docs = "https://wiki.servarr.com/radarr"
+source = "https://github.com/Radarr/Radarr"
+releases = "https://github.com/linuxserver/docker-radarr/releases"
+compose = "https://github.com/linuxserver/docker-radarr#docker-compose-recommended-click-here-for-more-info"
+
+[folders.films]
+kind = "media"
+name = "Films"
+share = "useful"
+
+[folders.downloads]
+kind = "media"
+name = "Downloads"
+share = "useful"
+
+[folders.config]
+kind = "data"
+name = "Your list of films, and settings"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["radarr.video", "servarr.com", "tmdb.org"]
+reason = "Names, dates and pictures of films."
+
+[egress.apps.prowlarr]
+reason = "To search with it."
+
+[egress.apps.jackett]
+reason = "To search with it."
+
+[egress.apps.qbittorrent]
+reason = "To download with it."

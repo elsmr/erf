@@ -1,0 +1,21 @@
+# The maker's: https://github.com/linuxserver/docker-prowlarr#docker-compose-recommended-click-here-for-more-info
+# What is new: https://github.com/linuxserver/docker-prowlarr/releases
+name: prowlarr
+services:
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:3.2.1.5871-ls174@sha256:e89b1e7cabe90c1764742170febaaf01bb8feb2e59c1bbcdb76a3db20fd33c3f
+    restart: unless-stopped
+    ports: ["9696:9696"]
+    volumes:
+      - ./config:/config
+    environment:
+      # Root in the realm is the app's own user on the box.
+      PUID: 0
+      PGID: 0
+      PROWLARR__LOG__ANALYTICSENABLED: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:9696/ping"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

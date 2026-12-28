@@ -232,6 +232,117 @@ romm_has() {
   json /api/roms/$(romm_game .id)/content/garden.gb | cmp - /root/check-182-file &&
     json $(romm_game .path_cover_large) | cmp - /root/check-182-cover
 }
+
+# What Jellyfin wants to know of every device, before someone signs in on it too.
+jellyfin_as() { scheme=MediaBrowser token="Client=\"check\", Device=\"check\", DeviceId=\"check\", Version=\"1\"${1:+, Token=\"$1\"}"; }
+jellyfin_sign_in() { jellyfin_as; jellyfin_as "$(post /Users/AuthenticateByName "{\"Username\":\"ann\",\"Pw\":\"correct horse\"}" | jq -er .AccessToken)"; }
+# Not by its name: it takes that from the internet, of a film with one like it.
+jellyfin_film() { json "/Items?recursive=true&includeItemTypes=Movie" | jq -er ".Items[0].Id"; }
+jellyfin_fill() {
+  jellyfin_as
+  post /Startup/Configuration "{\"UICulture\":\"en-US\",\"MetadataCountryCode\":\"US\",\"PreferredMetadataLanguage\":\"en\"}"
+  json /Startup/User > /dev/null
+  post /Startup/User "{\"Name\":\"ann\",\"Password\":\"correct horse\"}"
+  json /Startup/Complete -X POST
+  jellyfin_sign_in
+  d $app exec $app-$app-1 sh -c "mkdir -p \"/films/Garden (2020)\" && /usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=2 \"/films/Garden (2020)/Garden (2020).mp4\"" || return
+  d $app exec $app-$app-1 cat "/films/Garden (2020)/Garden (2020).mp4" > /root/check-182-file
+  post "/Library/VirtualFolders?name=Films&collectionType=movies&paths=/films&refreshLibrary=true" "{\"LibraryOptions\":{}}"
+  until_ 120 jellyfin_film || { json "/Items?recursive=true" | head -c 1000; return 1; }
+}
+jellyfin_has() { jellyfin_sign_in; json /Items/$(jellyfin_film)/Download | cmp - /root/check-182-file; }
+
+navidrome_asks() { json "/rest/$1?u=ann&p=correct%20horse&v=1.16.1&c=check&f=json${2:-}"; }
+navidrome_song() { navidrome_asks search3 "&query=Garden" | jq -er ".\"subsonic-response\".searchResult3.song[0].id"; }
+navidrome_fill() {
+  post /auth/createAdmin "{\"username\":\"ann\",\"password\":\"correct horse\"}" > /dev/null
+  d $app exec $app-$app-1 ffmpeg -loglevel error -y -f lavfi -i "sine=duration=5" -metadata title=Garden -metadata artist=Ann -metadata album=Green /music/garden.mp3 || return
+  d $app exec $app-$app-1 cat /music/garden.mp3 > /root/check-182-file
+  navidrome_asks startScan > /dev/null
+  until_ 60 navidrome_song
+}
+navidrome_has() { navidrome_asks download "&id=$(navidrome_song)" | cmp - /root/check-182-file; }
+
+# arr <path> [curl option]...: of Sonarr, Radarr and Prowlarr, with the key that they make
+arr() { json "$@" -H "Content-Type: application/json" -H "X-Api-Key: $(d $app exec $app-$app-1 cat /config/config.xml | grep -oP "<ApiKey>\K[^<]+")"; }
+sonarr_fill() { arr /api/v3/rootfolder -d "{\"path\":\"/series\"}" > /dev/null; }
+sonarr_has() { arr /api/v3/rootfolder | jq -e ".[0] | (.path | startswith(\"/series\")) and .accessible" > /dev/null; }
+radarr_fill() { arr /api/v3/rootfolder -d "{\"path\":\"/films\"}" > /dev/null; }
+radarr_has() { arr /api/v3/rootfolder | jq -e ".[0] | (.path | startswith(\"/films\")) and .accessible" > /dev/null; }
+prowlarr_fill() { arr /api/v1/tag -d "{\"label\":\"garden\"}" > /dev/null; }
+prowlarr_has() { arr /api/v1/tag | jq -e ".[0].label == \"garden\"" > /dev/null; }
+
+qbittorrent_chooses() { echo "{\"PASSWORD\":\"first horse\"}"; }
+qbittorrent_sign_in() {
+  # An empty Bearer is a wrong key.
+  scheme=None; rm -f /root/check-182-cookies
+  page /api/v2/auth/login -d username=admin --data-urlencode "password=${1:-$(cat /root/check-182-password)}" > /dev/null && page /api/v2/app/version > /dev/null
+}
+qbittorrent_fill() {
+  echo "first horse" > /root/check-182-password; qbittorrent_sign_in
+  page /api/v2/torrents/createCategory -d category=garden -d savePath=/downloads/garden > /dev/null
+}
+qbittorrent_has() { qbittorrent_sign_in; page /api/v2/torrents/categories | jq -e .garden > /dev/null; }
+qbittorrent_replaces() { echo "second horse" > /root/check-182-password; echo "{\"PASSWORD\":\"second horse\"}"; }
+qbittorrent_replaced() { ! qbittorrent_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }; }
+
+# Its first page asks for a Jellyfin to sign in with.
+seerr_key() { d $app exec $app-$app-1 cat /app/config/settings.json | jq -er .main.apiKey; }
+seerr_fill() { seerr_key > /root/check-182-file; }
+seerr_has() { json /api/v1/settings/public | jq -e "has(\"initialized\")" > /dev/null && seerr_key | cmp - /root/check-182-file; }
+
+syncthing_chooses() { echo "{\"PASSWORD\":\"first horse\"}"; }
+syncthing_asks() { json "$@" -H "Content-Type: application/json" -H "X-API-Key: $(d $app exec $app-$app-1 cat /config/config.xml | grep -oP "<apikey>\K[^<]+")"; }
+syncthing_sign_in() { post /rest/noauth/auth/password "{\"username\":\"syncthing\",\"password\":\"$1\"}"; }
+syncthing_fill() {
+  ! json /rest/config > /dev/null 2>&1 || { echo "open to anyone"; return 1; }
+  echo "first horse" > /root/check-182-password
+  syncthing_asks /rest/config/folders/garden -X PUT -d "{\"id\":\"garden\",\"label\":\"Garden\",\"path\":\"/var/syncthing/Garden\"}"
+}
+syncthing_has() { syncthing_sign_in "$(cat /root/check-182-password)" && syncthing_asks /rest/config/folders/garden | jq -e ".label == \"Garden\"" > /dev/null; }
+syncthing_replaces() { echo "second horse" > /root/check-182-password; echo "{\"PASSWORD\":\"second horse\"}"; }
+syncthing_replaced() { ! syncthing_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }; }
+
+n8n_sign_in() { rm -f /root/check-182-cookies; page /rest/login -H "Content-Type: application/json" -d "{\"emailOrLdapLoginId\":\"ann@example.com\",\"password\":\"Correct horse 1\"}" > /dev/null; }
+n8n_fill() {
+  post /rest/owner/setup "{\"email\":\"ann@example.com\",\"firstName\":\"Ann\",\"lastName\":\"Lee\",\"password\":\"Correct horse 1\"}" > /dev/null; n8n_sign_in
+  page /rest/workflows -H "Content-Type: application/json" -d "{\"name\":\"Garden\",\"nodes\":[],\"connections\":{},\"settings\":{}}" > /dev/null
+}
+n8n_has() { n8n_sign_in; page /rest/workflows | jq -e ".data[] | select(.name == \"Garden\")" > /dev/null; }
+
+kavita_fill() { post /api/account/register "{\"username\":\"ann\",\"password\":\"Correct horse 1\",\"email\":\"ann@example.com\"}" > /dev/null; }
+kavita_has() { post /api/account/login "{\"username\":\"ann\",\"password\":\"Correct horse 1\"}" | jq -e ".token | length > 0" > /dev/null; }
+
+# uptimekuma_does <JavaScript>: over its socket, the only way in
+uptimekuma_does() {
+  d $app exec $app-$app-1 timeout 60 node -e "
+const socket = require(\"socket.io-client\").io(\"ws://localhost:3001\");
+const ask = (...args) => new Promise((done, no) => socket.emit(...args, (answer) => (answer.ok ? done(answer) : no(new Error(JSON.stringify(answer))))));
+const login = () => ask(\"login\", { username: \"ann\", password: \"Correct horse 1\", token: \"\" });
+(async () => { $1 })().then(() => process.exit(0), (error) => { console.error(error.message); process.exit(1); });"
+}
+uptimekuma_fill() { uptimekuma_does "await ask(\"setup\", \"ann\", \"Correct horse 1\"); await login(); await ask(\"addTag\", { name: \"Garden\", color: \"#059669\" });"; }
+uptimekuma_has() { uptimekuma_does "await login(); if ((await ask(\"getTags\")).tags[0].name !== \"Garden\") throw new Error(\"no tag\");"; }
+
+# It keeps nothing: whether it still turns a page.
+stirlingpdf_fill() {
+  printf "%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%%%EOF\n" > /root/check-182-file
+}
+stirlingpdf_has() { json /api/v1/general/rotate-pdf -F "fileInput=@/root/check-182-file;filename=garden.pdf;type=application/pdf" -F angle=90 | head -c 5 | grep -q "%PDF-"; }
+
+openwebui_sign_in() { token=$(post /api/v1/auths/signin "{\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -er .token); }
+openwebui_fill() {
+  post /api/v1/auths/signup "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -e ".role == \"admin\"" > /dev/null || { echo "the first does not manage it"; return 1; }
+  openwebui_sign_in; post /api/v1/chats/new "{\"chat\":{\"title\":\"Garden\",\"messages\":[]}}" > /dev/null
+}
+openwebui_has() { openwebui_sign_in; json /api/v1/chats/ | jq -e ".[] | select(.title == \"Garden\")" > /dev/null; }
+
+vikunja_sign_in() { token=$(post /api/v1/login "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -er .token); }
+vikunja_fill() {
+  post /api/v1/register "{\"username\":\"ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" > /dev/null
+  vikunja_sign_in; post /api/v1/projects "{\"title\":\"Garden\"}" -X PUT > /dev/null
+}
+vikunja_has() { vikunja_sign_in; json /api/v1/projects | jq -e ".[] | select(.title == \"Garden\")" > /dev/null; }
 '
 box() { on_box bash -c "$lib$(cat)"; }
 

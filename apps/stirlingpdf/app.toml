@@ -1,0 +1,30 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "3.6.3-1"
+name = "Stirling PDF"
+description = "Merges, splits, signs and converts PDFs"
+# Its user on the box; never changes.
+uid = 38082
+# Java takes a while.
+startTimeout = 600
+
+[ports.web]
+port = 8082
+
+[needs]
+memory = "2G"
+disk = "3G"
+
+[links]
+website = "https://stirling.com"
+docs = "https://docs.stirlingpdf.com"
+source = "https://github.com/Stirling-Tools/Stirling-PDF"
+releases = "https://github.com/Stirling-Tools/Stirling-PDF/releases"
+compose = "https://docs.stirlingpdf.com/Installation/Docker%20Install"
+
+[limits]
+memory = "2G"
+
+[folders.config]
+kind = "data"
+name = "Settings"

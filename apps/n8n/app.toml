@@ -1,0 +1,38 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "3.7.6-1"
+name = "n8n"
+description = "Lets your apps and services do things by themselves"
+# Its user on the box; never changes.
+uid = 35678
+# Its first start sets up the database.
+startTimeout = 600
+
+[ports.web]
+port = 5678
+
+[needs]
+memory = "1G"
+disk = "2G"
+
+[links]
+website = "https://n8n.io"
+docs = "https://docs.n8n.io"
+source = "https://github.com/n8n-io/n8n"
+releases = "https://github.com/n8n-io/n8n/releases"
+compose = "https://docs.n8n.io/hosting/installation/docker/"
+
+[secrets]
+ENCRYPTION_KEY = "${hex:32}"
+
+[limits]
+memory = "2G"
+
+[folders.data]
+kind = "data"
+name = "Workflows, accounts and keys"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "The services that you connect can be anywhere."

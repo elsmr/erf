@@ -1,0 +1,24 @@
+# The maker's: https://docs.n8n.io/hosting/installation/docker/
+# What is new: https://github.com/n8n-io/n8n/releases
+name: n8n
+services:
+  n8n:
+    image: docker.io/n8nio/n8n:3.7.6@sha256:159f0a34add1ebc16dfc788997f2c2d7efafc505527ce735564245520df7d7b4
+    restart: unless-stopped
+    user: "1000:1000"
+    ports: ["5678:5678"]
+    volumes: ["./data:/home/node/.n8n"]
+    environment:
+      N8N_ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      N8N_EDITOR_BASE_URL: ${APP_URL}
+      WEBHOOK_URL: ${APP_URL}/
+      # At home there is no HTTPS, without which browsers don't send a secure one.
+      N8N_SECURE_COOKIE: "false"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:5678/healthz/readiness"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m
+      start_interval: 2s

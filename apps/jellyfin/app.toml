@@ -1,0 +1,70 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "12.4-1"
+name = "Jellyfin"
+description = "Films, series and music, on every screen at home"
+# Its user on the box; never changes.
+uid = 38096
+# Its first start sets up the database.
+startTimeout = 600
+
+[ports.web]
+port = 8096
+
+[needs]
+memory = "2G"
+disk = "3G"
+
+[links]
+website = "https://jellyfin.org"
+docs = "https://jellyfin.org/docs/"
+source = "https://github.com/jellyfin/jellyfin"
+releases = "https://github.com/jellyfin/jellyfin/releases"
+compose = "https://jellyfin.org/docs/general/installation/container"
+
+[limits]
+memory = "4G"
+
+[devices."/dev/dri"]
+reason = "To convert films on the graphics chip, for screens that can't play them as they are."
+
+[folders.films]
+kind = "media"
+name = "Films"
+share = "useful"
+writes = false
+
+[folders.series]
+kind = "media"
+name = "Series"
+share = "useful"
+writes = false
+
+[folders.music]
+kind = "media"
+name = "Music"
+share = "useful"
+writes = false
+
+[folders.config]
+kind = "data"
+name = "Accounts, settings and what you watched"
+share = "risky"
+
+[folders.cache]
+kind = "cache"
+name = "Converted films and small pictures"
+
+[egress.internet]
+mode = "listed"
+names = [
+  "themoviedb.org",
+  "tmdb.org",
+  "omdbapi.com",
+  "musicbrainz.org",
+  "coverartarchive.org",
+  "archive.org",
+  "theaudiodb.com",
+  "repo.jellyfin.org",
+]
+reason = "Posters and descriptions of your films, series and music, and plugins."

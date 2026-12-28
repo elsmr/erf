@@ -1,0 +1,31 @@
+# The maker's: https://github.com/syncthing/syncthing/blob/main/README-Docker.md
+# What is new: https://github.com/syncthing/syncthing/releases
+name: syncthing
+services:
+  syncthing:
+    image: docker.io/syncthing/syncthing:2.2.0@sha256:49a99e4b6c1304ecd7b726a0fc04c6481a51aa47b5b1cecfb7b595f2ef4f9078
+    restart: unless-stopped
+    ports: ["8384:8384", "22000:22000", "22000:22000/udp"]
+    volumes:
+      - ./config:/config
+      - ./files:/var/syncthing
+    # Without a password anyone at home could open it, and read every file.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        printf '%s\n' "$$PASSWORD" | syncthing generate --no-port-probing --gui-user=syncthing --gui-password=- || exit
+        unset PASSWORD
+        exec /bin/entrypoint.sh /bin/syncthing
+    environment:
+      # Root in the realm is the app's own user on the box.
+      PUID: 0
+      PGID: 0
+      STHOMEDIR: /config
+      PASSWORD: ${PASSWORD}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://127.0.0.1:8384/rest/noauth/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

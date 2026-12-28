@@ -1,0 +1,19 @@
+# The maker's: https://www.navidrome.org/docs/installation/docker/
+# What is new: https://github.com/navidrome/navidrome/releases
+name: navidrome
+services:
+  navidrome:
+    image: ghcr.io/navidrome/navidrome:0.66.0@sha256:3df0fca81d2b81d3ccff31ab654dff091f87925aaf88ff1724fc4a6baed2e04f
+    restart: unless-stopped
+    ports: ["4533:4533"]
+    volumes:
+      - ./data:/data
+      - ./music:/music
+    environment:
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:4533/ping"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

@@ -1,0 +1,21 @@
+# The maker's: https://vikunja.io/docs/full-docker-example/
+# What is new: https://github.com/go-vikunja/vikunja/releases
+name: vikunja
+services:
+  vikunja:
+    image: docker.io/vikunja/vikunja:2.9.1@sha256:16a1048ae97df4a591b5f58e7481445c96a1fbc66bf63c0d76533259612f200a
+    restart: unless-stopped
+    user: "1000:1000"
+    ports: ["3456:3456"]
+    volumes:
+      - ./database:/db
+      - ./files:/app/vikunja/files
+    environment:
+      VIKUNJA_SERVICE_SECRET: ${SECRET_KEY}
+      VIKUNJA_SERVICE_PUBLICURL: ${APP_URL}/
+    healthcheck:
+      test: ["CMD", "/app/vikunja/vikunja", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

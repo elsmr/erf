@@ -1,0 +1,50 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "4.0.20.3014-ls11-1"
+name = "Sonarr"
+description = "Finds new episodes of your series"
+# Its user on the box; never changes.
+uid = 38989
+
+[ports.web]
+port = 8989
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[links]
+website = "https://sonarr.tv"
+docs = "https://wiki.servarr.com/sonarr"
+source = "https://github.com/Sonarr/Sonarr"
+releases = "https://github.com/linuxserver/docker-sonarr/releases"
+compose = "https://github.com/linuxserver/docker-sonarr#docker-compose-recommended-click-here-for-more-info"
+
+[folders.series]
+kind = "media"
+name = "Series"
+share = "useful"
+
+[folders.downloads]
+kind = "media"
+name = "Downloads"
+share = "useful"
+
+[folders.config]
+kind = "data"
+name = "Your list of series, and settings"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["sonarr.tv", "thetvdb.com", "thexem.info"]
+reason = "Names, dates and pictures of series."
+
+[egress.apps.prowlarr]
+reason = "To search with it."
+
+[egress.apps.jackett]
+reason = "To search with it."
+
+[egress.apps.qbittorrent]
+reason = "To download with it."
