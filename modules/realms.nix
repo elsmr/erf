@@ -459,6 +459,8 @@ in
             "!/run/erf-held/${id}"
             "!${stopped id}"
           ];
+          # systemd would give up on it, also for the start after its images came back. RestartSec is pause enough.
+          startLimitIntervalSec = 0;
           # Restarting it only recreates the containers that changed.
           stopIfChanged = false;
           # newuidmap

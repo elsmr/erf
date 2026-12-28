@@ -1328,8 +1328,11 @@ async function downloadMissing() {
     // Which ends its download.
     if (isStopped(app)) continue;
     if (failure) setStatus({ ...status, reason: failure.message, log: failure.log });
-    // It may be waiting for its next try.
-    else await run("systemctl", "restart", "--no-block", serviceOf(spec));
+    else {
+      fs.rmSync(join(STATUS, `${status.id}.json`), { force: true });
+      // It may be waiting for its next try.
+      await run("systemctl", "restart", "--no-block", serviceOf(spec));
+    }
   }
 }
 

@@ -474,7 +474,7 @@ ok "a broken digest: undone, the app never stopped"
 sed 's/restart: unless-stopped/&\n    pid: host/' $yml.older > $yml
 update applied
 ! answers 9991 && answers 9992 || fail "not just the refused app is off"
-[ "$(status refused-checka reason)" = "checka can't be installed: its part \"hog\" wants to see all programs on the box (pid: host); its part \"web\" wants to see all programs on the box (pid: host)" ] || fail "reason: $(status refused-checka reason)"
+[ "$(status refused-checka reason)" = "checka can't be installed: its part \"hog\" wants to see all programs on the box (pid: host); its part \"web\" wants to see all programs on the box (pid: host). To run it without: leaveOut = [\"pid\"] in its app.toml" ] || fail "reason: $(status refused-checka reason)"
 systemctl start user@$(id -u erf-checka) 2>/dev/null && fail "its Docker runs"
 request again '{"app":"checka","running":true}'; await again failed
 cp $yml.older $yml; update applied; systemctl start erf-apply
