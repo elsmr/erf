@@ -6,18 +6,18 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
 read -r -d '' home_lib <<'EOF' || true
-box=$(hostname).local me=10.66.9.1
+box=$(hostname).local me=10.66.9.1 at=$(hostname).local
 # Another device at home: the box refuses to show itself its page for signing in.
 ip netns add check-home 2>/dev/null || true
 ip link add checkhome type veth peer name eth0 netns check-home 2>/dev/null || true
 ip addr replace $me/24 dev checkhome; ip link set checkhome up
 ip -n check-home addr replace 10.66.9.2/24 dev eth0; ip -n check-home link set eth0 up
 # As someone's browser there. <person> <arguments of curl>
-web() { local who=$1; shift; ip netns exec check-home curl -s -m 30 --resolve "$box:80:$me" --resolve "$box:$port:$me" -b /root/web-$who -c /root/web-$who "$@"; }
+web() { local who=$1; shift; ip netns exec check-home curl -s -m 30 --resolve "$at:80:$me" --resolve "$box:$port:$me" -b /root/web-$who -c /root/web-$who "$@"; }
 # signs_in <person>
 signs_in() {
   rm -f /root/web-$1
-  [ "$(web $1 -o /dev/null -w "%{http_code}" -H "Origin: http://$box" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"name\":\"$1\",\"password\":\"correct horse battery\",\"device\":\"phone\"}" "http://$box/api/sign-in")" = 200 ] || fail "$1 can't sign in"
+  [ "$(web $1 -o /dev/null -w "%{http_code}" -H "Origin: http://$at" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"name\":\"$1\",\"password\":\"correct horse battery\",\"device\":\"phone\"}" "http://$at/api/sign-in")" = 200 ] || fail "$1 can't sign in"
 }
 # opens_immich <person>: through the box, without typing anything. The answer is in /tmp/<person>.json.
 opens_immich() {
@@ -31,7 +31,7 @@ opens_immich() {
 # goes_by <person> <page that sends to the box>: prints with what code the box sends back
 goes_by() {
   local start; start=$(web $1 -o /dev/null -w "%{redirect_url}" "http://$box:$port$2")
-  [[ $start = "http://$box/auth/oauth2/authorize?"* ]] || { echo "$app does not send $1 to the box: $start" >&2; return 1; }
+  [[ $start = "http://$at/auth/oauth2/authorize?"* ]] || { echo "$app does not send $1 to the box: $start" >&2; return 1; }
   web $1 -o /dev/null -w "%{redirect_url}" "$start"
 }
 # <app>_opens <person>: prints admin, user or nothing
@@ -74,6 +74,14 @@ for who in Bob:user Ann:admin Bob:user; do
   signs_in ${who%:*}; is=$(${app}_opens ${who%:*}); [ "$is" = ${who#*:} ] || fail "${who%:*} is \"$is\" in $app"
 done
 did "manages $app, and Bob only uses it"
+cd /etc/nixos; cp host.nix host-before.nix; at=other.local
+echo "{ imports = [ ./host-before.nix ]; erf.oauth.address = \"http://$at\"; erf.extraNames = [ \"$at\" ]; }" > host.nix; switch
+until_true sees apps ".apps.$app.healthy"
+for who in Bob:user Ann:admin; do
+  signs_in ${who%:*}; is=$(${app}_opens ${who%:*}); [ "$is" = ${who#*:} ] || fail "${who%:*} is \"$is\" in $app after the box moved"
+done
+did "gives the box another address, and all are who they were in $app"
+mv host-before.nix host.nix; switch
 acts $app remove; confirms; does apps/$app/delete-data "{}"
 EOF
   echo PASS; exit

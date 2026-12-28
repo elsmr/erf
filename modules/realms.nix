@@ -255,17 +255,17 @@ let
         '
     '';
 
-  # For erf-up: a command of the app that has to succeed once.
+  # For erf-up: a command of the app that has to succeed once, and again for another `value`.
   once =
-    app: name: failure:
+    app: name: value: failure:
     { part, command, ... }:
     ''
       # In the app's data, so that it is in backups, and goes back together with what the command made.
-      made=${app.dataDir}/.erf-${name}
-      if [ ! -e $made ]; then
+      made=${app.dataDir}/.erf-${name} value=${value}
+      if [ ! -e $made ] || [ "$(cat $made)" != "$value" ]; then
         part=$("''${compose[@]}" ps --quiet ${part})
         # What it says goes to the box's own log.
-        if ! timeout 120 $docker exec ${
+        if timeout 120 $docker exec ${
           lib.concatMapStringsSep " " (name: "--env ${name}") (
             [ "ACCOUNT_NAME" ]
             ++ lib.optionals app.signsIn [
@@ -276,12 +276,14 @@ let
             ++ lib.attrNames app.secrets
           )
         } "$part" ${lib.escapeShellArgs command} 2>&1 | tail -c 200 | tr -cd '[:print:]\n'; then
+          printf %s "$value" > $made; sync $made ${app.dataDir}
+        else
           echo ${lib.escapeShellArg failure}
           # Out of time, the command still runs in there.
           $docker restart "$part" > /dev/null || true
-          exit 1
+          # Of an app that people use already, the rest goes on.
+          [ -e $made ] || exit 1
         fi
-        touch $made; sync $made ${app.dataDir}
       fi
     '';
 
@@ -330,11 +332,11 @@ let
         --wait --wait-timeout ${toString app.startTimeout} --remove-orphans --no-build --pull never
       ${lib.optionalString (app.account.part or null != null) ''
         if [ -n "''${ACCOUNT_NAME:-}" ]; then
-          ${once app "account" "its first account could not be made" app.account}
+          ${once app "account" "" "its first account could not be made" app.account}
         fi
       ''}
       ${lib.optionalString (app.signsIn && app.signIn.part != null) (
-        once app "sign-in" "people can't sign in to it with the box" app.signIn
+        once app "sign-in" "$SIGN_IN_URL" "people can't sign in to it with the box" app.signIn
       )}
     '';
 in

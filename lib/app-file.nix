@@ -321,7 +321,7 @@ let
                 command = mkOption {
                   type = types.listOf types.str;
                   default = [ ];
-                  description = "For an app that keeps this in its database: tells it about the box, once every part is healthy and after the command of `account`, with \$SIGN_IN_URL, \$SIGN_IN_ID, \$SIGN_IN_SECRET, \$ACCOUNT_NAME and all of `secrets` in its environment. Runs again until it succeeds once. `part` only reaches the box with one of the first three in its `environment`.";
+                  description = "For an app that keeps this in its database: tells it about the box, once every part is healthy and after the command of `account`, with \$SIGN_IN_URL, \$SIGN_IN_ID, \$SIGN_IN_SECRET, \$ACCOUNT_NAME and all of `secrets` in its environment. Runs again until it succeeds, and when the box has another address. `part` only reaches the box with one of the first three in its `environment`.";
                 };
               };
             }

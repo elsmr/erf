@@ -38,15 +38,25 @@ echo "$account" | post login
 callbacks = ["/auth/openid/callback", "/auth/openid/mobile-redirect"]
 part = "audiobookshelf"
 command = ["node", "-e", '''
+const fs = require("node:fs");
 const { ACCOUNT_NAME, PASSWORD, SIGN_IN_URL, SIGN_IN_ID, SIGN_IN_SECRET } = process.env;
-const ask = async (url, { token, ...options } = {}) => {
-  const answer = await fetch(url, { ...options, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` } });
+const ask = async (url, method = "GET", token, body) => {
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+  const answer = await fetch(url, { method, headers, body: body && JSON.stringify(body) });
   if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
   return answer.json();
 };
+// For when the box gets another address: someone can have changed the password by then.
+const kept = "/config/.box-key";
+const makeKey = async () => {
+  const { user } = await ask("http://127.0.0.1/login", "POST", "", { username: ACCOUNT_NAME, password: PASSWORD });
+  const { apiKey } = await ask("http://127.0.0.1/api/api-keys", "POST", user.accessToken, { name: "The box", userId: user.id, isActive: true });
+  fs.writeFileSync(kept, apiKey.apiKey, { mode: 0o600 });
+};
 (async () => {
   const box = await ask(`${SIGN_IN_URL}/.well-known/openid-configuration`);
-  const { user } = await ask("http://127.0.0.1/login", { method: "POST", body: JSON.stringify({ username: ACCOUNT_NAME, password: PASSWORD }) });
+  if (!fs.existsSync(kept)) await makeKey();
+  const set = (settings) => ask("http://127.0.0.1/api/auth-settings", "PATCH", fs.readFileSync(kept, "utf8"), settings);
   const settings = {
     authActiveAuthMethods: ["local", "openid"],
     authOpenIDIssuerURL: box.issuer,
@@ -64,7 +74,9 @@ const ask = async (url, { token, ...options } = {}) => {
     // Who installed it gets the first account, which manages it.
     authOpenIDMatchExistingBy: "username",
   };
-  await ask("http://127.0.0.1/api/auth-settings", { method: "PATCH", token: user.accessToken, body: JSON.stringify(settings) });
+  // It only looks at the others when this one is turned on.
+  await set({ authActiveAuthMethods: ["local"] });
+  await set(settings);
 })();
 ''']
 
