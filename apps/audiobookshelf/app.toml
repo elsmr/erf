@@ -20,6 +20,19 @@ compose = "https://github.com/audiobookshelf/audiobookshelf/blob/master/docker-c
 memory = "500M"
 disk = "1G"
 
+[secrets]
+PASSWORD = "${password:20}"
+
+[account]
+password = "PASSWORD"
+part = "audiobookshelf"
+command = ["sh", "-c", '''
+url=http://127.0.0.1
+wget -qO- $url/status | grep -q '"isInit":true' && exit
+echo "{\"newRoot\":{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}}" |
+  wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/init
+''']
+
 [folders.audiobooks]
 kind = "media"
 name = "Audiobooks"

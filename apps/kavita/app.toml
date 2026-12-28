@@ -20,6 +20,19 @@ source = "https://github.com/Kareadita/Kavita"
 releases = "https://github.com/Kareadita/Kavita/releases"
 compose = "https://github.com/Kareadita/Kavita/blob/develop/docker-compose.yml"
 
+[secrets]
+PASSWORD = "${password:20}"
+
+[account]
+password = "PASSWORD"
+part = "kavita"
+command = ["sh", "-c", '''
+url=http://localhost:5000/api
+[ "$(curl -fsS $url/admin/exists)" = true ] && exit
+echo "{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}" |
+  curl -fsS -o /dev/null -H 'Content-Type: application/json' -d @- $url/account/register
+''']
+
 [folders.books]
 kind = "media"
 name = "Books"

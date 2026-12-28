@@ -68,14 +68,15 @@ hermes_replaced() {
   ! hermes_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }
 }
 
-audiobookshelf_sign_in() { token=$(post /login "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -r .user.accessToken); }
+audiobookshelf_sign_in() { token=$(post /login "{\"username\":\"admin\",\"password\":\"$(password)\"}" | jq -r .user.accessToken); }
 audiobookshelf_fill() {
-  post /init "{\"newRoot\":{\"username\":\"ann\",\"password\":\"correct horse\"}}" > /dev/null; audiobookshelf_sign_in
+  audiobookshelf_sign_in
   local library; library=$(post /api/libraries "{\"name\":\"Books\",\"mediaType\":\"book\",\"provider\":\"google\",\"folders\":[{\"fullPath\":\"/audiobooks\"}]}")
   d $app exec $app-audiobookshelf-1 ffmpeg -loglevel error -y -f lavfi -i "sine=duration=5" /tmp/book.mp3
   d $app exec $app-audiobookshelf-1 cat /tmp/book.mp3 > /root/check-182-file
   json /api/upload -F title=Emma -F author=Austen -F "library=$(jq -r .id <<<"$library")" -F "folder=$(jq -r ".folders[0].id" <<<"$library")" -F "0=@/root/check-182-file;filename=emma.mp3" > /dev/null
 }
+audiobookshelf_changes() { audiobookshelf_sign_in; json /api/me/password -X PATCH -H "Content-Type: application/json" -d "{\"password\":\"$(password)\",\"newPassword\":\"$1\"}" > /dev/null; }
 audiobookshelf_has() {
   audiobookshelf_sign_in
   local library book; library=$(json /api/libraries | jq -er ".libraries[0].id")
@@ -254,14 +255,17 @@ jellyfin_fill() {
 jellyfin_changes() { jellyfin_sign_in; post /Users/Password "{\"CurrentPw\":\"$(password)\",\"NewPw\":\"$1\"}"; }
 jellyfin_has() { jellyfin_sign_in; json /Items/$(jellyfin_film)/Download | cmp - /root/check-182-file; }
 
-navidrome_asks() { json "/rest/$1?u=ann&p=correct%20horse&v=1.16.1&c=check&f=json${2:-}"; }
+navidrome_asks() { json "/rest/$1?u=admin&p=$(password)&v=1.16.1&c=check&f=json${2:-}"; }
 navidrome_song() { navidrome_asks search3 "&query=Garden" | jq -er ".\"subsonic-response\".searchResult3.song[0].id"; }
 navidrome_fill() {
-  post /auth/createAdmin "{\"username\":\"ann\",\"password\":\"correct horse\"}" > /dev/null
   d $app exec $app-$app-1 ffmpeg -loglevel error -y -f lavfi -i "sine=duration=5" -metadata title=Garden -metadata artist=Ann -metadata album=Green /music/garden.mp3 || return
   d $app exec $app-$app-1 cat /music/garden.mp3 > /root/check-182-file
   navidrome_asks startScan > /dev/null
   until_ 60 navidrome_song
+}
+navidrome_changes() {
+  local me; me=$(post /auth/login "{\"username\":\"admin\",\"password\":\"$(password)\"}")
+  json "/api/user/$(jq -r .id <<<"$me")" -X PUT -H "X-ND-Authorization: Bearer $(jq -r .token <<<"$me")" -H "Content-Type: application/json" -d "$(jq -c --arg old "$(password)" --arg new "$1" "{ id, userName: .username, name, isAdmin, changePassword: true, currentPassword: \$old, password: \$new }" <<<"$me")" > /dev/null
 }
 navidrome_has() { navidrome_asks download "&id=$(navidrome_song)" | cmp - /root/check-182-file; }
 
@@ -313,11 +317,12 @@ syncthing_has() { syncthing_sign_in "$(cat /root/check-182-password)" && syncthi
 syncthing_replaces() { echo "second horse" > /root/check-182-password; echo "{\"PASSWORD\":\"second horse\"}"; }
 syncthing_replaced() { ! syncthing_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }; }
 
-n8n_sign_in() { rm -f /root/check-182-cookies; page /rest/login -H "Content-Type: application/json" -d "{\"emailOrLdapLoginId\":\"ann@example.com\",\"password\":\"Correct horse 1\"}" > /dev/null; }
+n8n_sign_in() { rm -f /root/check-182-cookies; page /rest/login -H "Content-Type: application/json" -d "{\"emailOrLdapLoginId\":\"admin@people.invalid\",\"password\":\"$(password)\"}" > /dev/null; }
 n8n_fill() {
-  post /rest/owner/setup "{\"email\":\"ann@example.com\",\"firstName\":\"Ann\",\"lastName\":\"Lee\",\"password\":\"Correct horse 1\"}" > /dev/null; n8n_sign_in
+  n8n_sign_in
   page /rest/workflows -H "Content-Type: application/json" -d "{\"name\":\"Garden\",\"nodes\":[],\"connections\":{},\"settings\":{}}" > /dev/null
 }
+n8n_changes() { n8n_sign_in; page /rest/me/password -X PATCH -H "Content-Type: application/json" -d "{\"currentPassword\":\"$(password)\",\"newPassword\":\"$1\"}" > /dev/null; }
 n8n_has() { n8n_sign_in; page /rest/workflows | jq -e ".data[] | select(.name == \"Garden\")" > /dev/null; }
 
 mealie_sign_in() { token=$(json /api/auth/token -d username=admin -d "password=$(grep -oP "^PASSWORD=\K.*" $S/apps/$app.env)" | jq -er .access_token); }
@@ -327,18 +332,21 @@ mealie_fill() {
 }
 mealie_has() { mealie_sign_in; json /api/recipes/garden-soup | jq -e ".name == \"Garden soup\"" > /dev/null; }
 
-kavita_fill() { post /api/account/register "{\"username\":\"ann\",\"password\":\"Correct horse 1\",\"email\":\"ann@example.com\"}" > /dev/null; }
-kavita_has() { post /api/account/login "{\"username\":\"ann\",\"password\":\"Correct horse 1\"}" | jq -e ".token | length > 0" > /dev/null; }
+kavita_sign_in() { token=; token=$(post /api/account/login "{\"username\":\"admin\",\"password\":\"$(password)\"}" | jq -er .token); }
+kavita_fill() { kavita_sign_in; }
+kavita_changes() { kavita_sign_in; post /api/account/reset-password "{\"userName\":\"admin\",\"oldPassword\":\"$(password)\",\"password\":\"$1\"}" > /dev/null; }
+kavita_has() { kavita_sign_in; }
 
 # uptimekuma_does <JavaScript>: over its socket, the only way in
 uptimekuma_does() {
   d $app exec $app-$app-1 timeout 60 node -e "
 const socket = require(\"socket.io-client\").io(\"ws://localhost:3001\");
 const ask = (...args) => new Promise((done, no) => socket.emit(...args, (answer) => (answer.ok ? done(answer) : no(new Error(JSON.stringify(answer))))));
-const login = () => ask(\"login\", { username: \"ann\", password: \"Correct horse 1\", token: \"\" });
+const login = () => ask(\"login\", { username: \"admin\", password: \"$(password)\", token: \"\" });
 (async () => { $1 })().then(() => process.exit(0), (error) => { console.error(error.message); process.exit(1); });"
 }
-uptimekuma_fill() { uptimekuma_does "await ask(\"setup\", \"ann\", \"Correct horse 1\"); await login(); await ask(\"addTag\", { name: \"Garden\", color: \"#059669\" });"; }
+uptimekuma_changes() { uptimekuma_does "await login(); await ask(\"changePassword\", { currentPassword: \"$(password)\", newPassword: \"$1\", repeatNewPassword: \"$1\" });"; }
+uptimekuma_fill() { uptimekuma_does "await login(); await ask(\"addTag\", { name: \"Garden\", color: \"#059669\" });"; }
 uptimekuma_has() { uptimekuma_does "await login(); if ((await ask(\"getTags\")).tags[0].name !== \"Garden\") throw new Error(\"no tag\");"; }
 
 # It keeps nothing: whether it still turns a page.
@@ -392,7 +400,7 @@ box <<'EOF'
 if has_inputs; then asks install "{\"enabled\":true,\"inputs\":$(${app}_chooses)}"; else set_enabled true; fi
 systemctl is-active -q erf-app-$app || fail "$app does not run"
 if has_account; then
-  [ "$(account name)" = admin ] || fail "another name than who installed it"
+  [[ $(account name) =~ ^admin(@|$) ]] || fail "another name than who installed it"
   account password > /var/lib/check-182-password
 fi
 ${app}_fill || fail "cannot fill $app"

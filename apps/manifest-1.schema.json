@@ -18,6 +18,11 @@
           "pattern": "^([^\n]+)$",
           "type": "string"
         },
+        "name": {
+          "description": "What people sign in with. The start is who installs the app; behind it can only be what makes it an email address, for an app that wants one.",
+          "pattern": "^([$][{]ACCOUNT_NAME[}](@[a-z0-9.-]+)?)$",
+          "type": "string"
+        },
         "part": {
           "description": "The service in compose.yml that `command` runs in.",
           "pattern": "^([a-zA-Z0-9][a-zA-Z0-9._-]*)$",

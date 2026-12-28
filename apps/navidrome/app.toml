@@ -20,6 +20,19 @@ source = "https://github.com/navidrome/navidrome"
 releases = "https://github.com/navidrome/navidrome/releases"
 compose = "https://www.navidrome.org/docs/installation/docker/"
 
+[secrets]
+PASSWORD = "${password:20}"
+
+[account]
+password = "PASSWORD"
+part = "navidrome"
+command = ["sh", "-c", '''
+url=http://127.0.0.1:4533
+wget -qO- $url/app/ | grep -q 'firstTime[^,]*false' && exit
+echo "{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}" |
+  wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/auth/createAdmin
+''']
+
 [folders.music]
 kind = "media"
 name = "Music"

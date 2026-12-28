@@ -59,7 +59,7 @@ export function nameAccount({ secretsFile, account }: Pick<App, "secretsFile" | 
 export function accountIn({ secretsFile, account }: Pick<App, "secretsFile" | "account">): AppAccount | null {
   if (!account) return null;
   const { [ACCOUNT]: name, [account.password]: password, [account.key ?? ""]: key } = linesOf(secretsFile, [ACCOUNT, account.password, account.key ?? ""]);
-  return name && password ? { name: valueOf(name), password: valueOf(password), ...(key && { key: valueOf(key) }) } : null;
+  return name && password ? { name: account.name.replace("${ACCOUNT_NAME}", valueOf(name)), password: valueOf(password), ...(key && { key: valueOf(key) }) } : null;
 }
 
 const askedIn = (request: string) => join(INPUTS, `${request}.json`);

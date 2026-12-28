@@ -24,6 +24,18 @@ compose = "https://docs.n8n.io/hosting/installation/docker/"
 
 [secrets]
 ENCRYPTION_KEY = "${hex:32}"
+PASSWORD = "${password:20}"
+
+[account]
+name = "${ACCOUNT_NAME}@people.invalid"
+password = "PASSWORD"
+part = "n8n"
+command = ["sh", "-c", '''
+url=http://127.0.0.1:5678/rest
+wget -qO- $url/settings | grep -q '"showSetupOnFirstLoad":false' && exit
+echo "{\"email\":\"$ACCOUNT_NAME@people.invalid\",\"firstName\":\"$ACCOUNT_NAME\",\"lastName\":\".\",\"password\":\"$PASSWORD\"}" |
+  wget -qO /dev/null --header 'Content-Type: application/json' --post-file /dev/stdin $url/owner/setup
+''']
 
 [limits]
 memory = "2G"

@@ -15,6 +15,8 @@ services:
       # At home there is no HTTPS, without which browsers don't send a secure one.
       N8N_SECURE_COOKIE: "false"
       N8N_DIAGNOSTICS_ENABLED: "false"
+      # Questions about your work, at the first sign-in.
+      N8N_PERSONALIZATION_ENABLED: "false"
       N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:5678/healthz/readiness"]
