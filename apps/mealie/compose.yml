@@ -1,0 +1,42 @@
+# The maker's: https://docs.mealie.io/documentation/getting-started/installation/sqlite/
+# What is new: https://github.com/mealie-recipes/mealie/releases
+name: mealie
+services:
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:v3.33.0@sha256:43e341f29ce3929e90ba3492e6f72046793bb18833d81138b0b0149903882392
+    restart: unless-stopped
+    ports: ["9925:9000"]
+    volumes: ["./data:/app/data"]
+    # Its first account has a password that everyone knows, and no setting for another one.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cd /app && /opt/mealie/bin/python -c '
+        import os
+        from mealie.core.config import get_app_settings
+        from mealie.core.security import hash_password
+        settings = get_app_settings()
+        # With the usual address its page would show the usual password.
+        settings._DEFAULT_EMAIL = "admin@example.com"
+        settings._DEFAULT_PASSWORD = os.environ["PASSWORD"]
+        from mealie.db.db_setup import session_context
+        from mealie.db.init_db import main
+        from mealie.repos.repository_factory import AllRepositories
+        main()
+        with session_context() as session:
+            users = AllRepositories(session, group_id=None, household_id=None).users
+            admin = users.get_one("admin", "username")
+            admin and users.update_password(admin.id, hash_password(os.environ["PASSWORD"]))
+        ' || exit
+        unset PASSWORD
+        exec /app/run.sh
+    environment:
+      PASSWORD: ${PASSWORD}
+      BASE_URL: ${APP_URL}
+    healthcheck:
+      test: ["CMD", "/app/healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

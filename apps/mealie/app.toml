@@ -1,0 +1,41 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "3.33.0-1"
+name = "Mealie"
+description = "Recipes, meal plans and shopping lists"
+# Its user on the box; never changes.
+uid = 39925
+# It changes to this after the start.
+user = 911
+
+[ports.web]
+port = 9925
+
+[needs]
+memory = "1G"
+disk = "2G"
+
+[links]
+website = "https://mealie.io"
+docs = "https://docs.mealie.io"
+source = "https://github.com/mealie-recipes/mealie"
+releases = "https://github.com/mealie-recipes/mealie/releases"
+compose = "https://docs.mealie.io/documentation/getting-started/installation/sqlite/"
+
+[limits]
+memory = "1G"
+
+[inputs.PASSWORD]
+kind = "secret"
+name = "Password for Mealie"
+description = "You make it up here. Sign in to Mealie with the name admin and this password. To change it, do that here, not in Mealie."
+required = true
+
+[folders.data]
+kind = "data"
+name = "Recipes, pictures and accounts"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "The recipes that you add can be on any website."
