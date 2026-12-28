@@ -5,10 +5,13 @@ import { placeName } from "@/lib/backups"
 import { may, roleName } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatDate, formatWhen, sentence, t } from "@/lib/text"
-import type { BoxInfo, Destination, HistoryLine, HistoryPage } from "../../server/request.ts"
+import type { AccessChange, BoxInfo, Destination, HistoryLine, HistoryPage } from "../../server/request.ts"
 import { Back, Rows, Title } from "./parts.tsx"
 
 const nameOf = ({ to, id, name }: Destination) => (id === "*" && to !== "app" ? t(`history.reach.${to}`) : name)
+
+const accessKey = ({ before, after }: AccessChange) =>
+  after === null ? "history.folder-taken" : before === "change" ? "history.folder-less" : `history.folder-${after}` as const
 
 /** What happened, in a few short sentences: installing an app can also change what it reaches. */
 function sentencesOf(line: HistoryLine, box: string): string[] {
@@ -21,15 +24,20 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
     case "stop":
     case "backup":
     case "network":
+    case "folders":
     case "inputs": {
-      const { what, app, more = [], less = [], inputs = [] } = line
+      const { what, app, more = [], less = [], inputs = [], folders = [] } = line
       return [
-        ...(what === "network" || what === "inputs" ? [] : [t(`history.${what}`, { who, app })]),
+        ...(what === "network" || what === "inputs" || what === "folders" ? [] : [t(`history.${what}`, { who, app })]),
         ...(inputs.length > 0 ? [t("history.inputs", { who, app, what: inputs.join(", ") })] : []),
         ...(more.length > 0 ? [t("history.more", { who, app, what: more.map(nameOf).join(", ") })] : []),
         ...(less.length > 0 ? [t("history.less", { who, app, what: less.map(nameOf).join(", ") })] : []),
+        ...folders.map((change) => t(accessKey(change), { who, app, folder: change.folder })),
       ]
     }
+    case "folder-add":
+    case "folder-remove":
+      return [t(`history.${line.what}`, { who, folder: line.folder })]
     case "restart":
     case "restore":
       return [t(`history.${line.what}`, { who, app: line.app })]

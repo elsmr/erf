@@ -9,6 +9,10 @@ export type AppPatch = {
   backup?: Record<string, boolean>;
   /** Not of an app: see PLACE. null takes it away. */
   place?: PlaceSetting | null;
+  /** Folder of the app's data -> the shared folder that takes its place; null gives it its own again. */
+  folders?: Record<string, Access | null>;
+  /** Not of an app either: see SHARED_FOLDER. null takes it away, with its files. */
+  sharedFolder?: SharedFolderSetting | null;
   /** Names of what someone entered. Not kept in state.json, and the values nowhere but in the app's own secrets: see inputs.ts. */
   inputs?: string[];
 } & NetworkChange;
@@ -33,6 +37,13 @@ export type AppInput = InputSpec & { id: string; isSet: boolean; value?: string 
 export type PlaceSetting = { repository: string } | { disk: string } | { removed: true };
 /** With a name after it: what a request has as its `app` when it is about a backup place. */
 export const PLACE = "backup:";
+
+/** What an app may do in a shared folder. `use`: its id, or a folder inside it: `k3f9/Kids`. */
+export type Access = { use: string; can: "read" | "change" };
+/** `limit`: such as 500G, or 50% of the disk. `kind`: as folders have it in app.toml. */
+export type SharedFolderSetting = { name: string; kind?: "data" | "media"; limit: string };
+/** With an id after it: what a request has as its `app` when it is about a shared folder itself. */
+export const SHARED_FOLDER = "folder:";
 export type AppRequest = Omit<AppPatch, "inputs"> & { app: string; inputs?: InputValues };
 
 export type ApplyStatus = {
@@ -43,6 +54,8 @@ export type ApplyStatus = {
   state: "applying" | "applied" | "reverted" | "failed" | "rejected";
   /** For the user. */
   reason?: string;
+  /** The shared folders that a failed change took away all the same: `reason` doesn't name them, as everyone can read that. */
+  taken?: string[];
   /** For the admin. */
   log?: string;
   /** Missing on rejected requests. */
@@ -60,9 +73,18 @@ export type By = { id: string; name: string } | "root" | "box" | null;
 /**
  * What the history can have in it. Lines stay for a year, so only add to this. The names of apps and people are as they were
  * then. `more` and `less`: what an app can reach since, and no longer; `*` as an id is all of it. `inputs`: only their names.
+ * `folders`: what it could do in shared folders, and can since.
  */
 export type Change =
-  | { what: "install" | "remove" | "start" | "stop" | "network" | "inputs" | "backup"; app: string; more?: Destination[]; less?: Destination[]; inputs?: string[] }
+  | {
+      what: "install" | "remove" | "start" | "stop" | "network" | "inputs" | "backup" | "folders";
+      app: string;
+      more?: Destination[];
+      less?: Destination[];
+      inputs?: string[];
+      folders?: AccessChange[];
+    }
+  | { what: "folder-add" | "folder-remove"; folder: string }
   | { what: "restart"; app: string }
   | { what: "restore"; app: string }
   | { what: "place-add" | "place-change" | "place-remove"; name: string; place: BackupPlace | null }
@@ -73,6 +95,8 @@ export type Change =
   | { what: "person-add"; person: string; role: string }
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
   | { what: "person-change"; person: string; name?: string; role?: string; expiresAt?: number | null };
+/** `folder`: as "Films/Kids". `of`: the app's folder that it takes the place of. null: nothing, so before or after it has its own. */
+export type AccessChange = { folder: string; of: string; before: Access["can"] | null; after: Access["can"] | null };
 /** `time`: Unix seconds, with a fraction. `failure`: missing when it worked. */
 export type HistoryLine = Change & { time: number; by: By; failure?: { reason: string; reverted: boolean } };
 /** `GET /api/history?before=<time>`, newest first: of who asks, or everyone's with `history.all`. */
@@ -127,7 +151,7 @@ export type Busy = {
   canCancel?: boolean;
 };
 /** `reason`: English, for clients that have no words of their own for `code`. */
-export type Failure = { action: Action | "network" | "inputs"; code?: ReasonCode; reason: string; reverted: boolean; time: number };
+export type Failure = { action: Action | "network" | "inputs" | "folders"; code?: ReasonCode; reason: string; reverted: boolean; time: number };
 export type ReasonCode =
   | "app-crashes"
   | "app-doesnt-answer"
@@ -328,6 +352,8 @@ export type AppDetail = {
    * app, and is undone when that doesn't work. An install takes the same as `{ inputs }`.
    */
   inputs?: AppInput[];
+  /** Only with `folders.manage`. */
+  sharing?: AppSharing;
   /** Its maker's, all https. */
   links?: { website?: string; docs?: string };
   dataDir: string;
@@ -343,6 +369,110 @@ export type AppDetail = {
    */
   update?: { available: string | null; isKept: boolean };
 };
+
+// --- shared folders ---
+
+/**
+ * One in `GET /api/folders`, with `folders.manage`. `used`: bytes, null until an app uses it. `failure`: of adding or removing it.
+ * `POST /api/folders/add` with `{ name, kind?, limit? }` answers its `id`. `POST /api/folders/<id>/remove` with
+ * `{ understood: true }` deletes its files too, only when no app uses it; it takes the password again.
+ */
+export type SharedFolder = {
+  id: string;
+  name: string;
+  kind: SharedFolderSetting["kind"] | null;
+  limit: string;
+  used: number | null;
+  /** `folder`: of the app, and `folderName` what that is called. `inside`: when it only has that part of it. */
+  uses: { app: string; folder: string; folderName: string | null; inside: string | null; can: Access["can"] }[];
+  busy: "add" | "remove" | null;
+  failure: string | null;
+};
+/**
+ * `POST /api/apps/<id>/folders` with a Record of only what changes: an Access, or null for its own folder. An install takes
+ * the same as `{ folders }`. Anything but null takes the password again. The app stops for it. Taking away is
+ * never undone: an app that doesn't work without it stays stopped.
+ */
+export type AppSharing = {
+  isChanging: boolean;
+  /** `now`: as chosen, also while that is still being applied; null for its own. The rest: what app.toml says. */
+  folders: { path: string; name: string | null; now: Access | null; share: "useful" | "risky" | null; writes: boolean }[];
+};
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** `path` is `folder`, or in it. */
+const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+
+/** `folders` of an app in state.json, where people can write anything. */
+export const foldersIn = (value: unknown) => (isObject(value) ? value : {});
+/** Not only what can be asked for here: what compose.ts mounts is access. */
+export const accessIn = (value: unknown): Access | null =>
+  isObject(value) && typeof value.use === "string" && isCan(value.can) ? { use: value.use, can: value.can } : null;
+
+type Installed = { enabled: boolean; folders: Record<string, unknown> };
+/** Removing an app ends its access, also when it is installed again right after. */
+export function accessAfter({ enabled, folders }: Installed, { enabled: isNext = enabled, folders: chosen = {} }: Pick<AppPatch, "enabled" | "folders">): Installed {
+  const all = Object.entries({ ...(enabled && folders), ...chosen });
+  return { enabled: isNext, folders: isNext ? Object.fromEntries(all.filter(([, access]) => access !== null)) : {} };
+}
+
+/** What both of them allow. */
+function inBoth(one: Access | null, other: Access | null): Access | null {
+  if (!one || !other || !(isIn(one.use, other.use) || isIn(other.use, one.use))) return null;
+  return { use: isIn(one.use, other.use) ? one.use : other.use, can: one.can === "change" ? other.can : one.can };
+}
+export const foldersInBoth = (one: Record<string, unknown>, other: Record<string, unknown>): Record<string, Access> =>
+  Object.fromEntries(
+    Object.keys(one).flatMap((name) => {
+      const access = inBoth(accessIn(one[name]), Object.hasOwn(other, name) ? accessIn(other[name]) : null);
+      return access ? [[name, access]] : [];
+    }),
+  );
+/** What `had` gives, and `has` doesn't or only in part. */
+export function takenAway(had: Record<string, unknown>, has: Record<string, unknown>): Access[] {
+  const left = foldersInBoth(had, has);
+  return Object.entries(had).flatMap(([name, value]) => {
+    const access = accessIn(value);
+    return access && !(left[name]?.use === access.use && left[name].can === access.can) ? [access] : [];
+  });
+}
+
+/** Why an app can't get this, for the user. `own`: the folders of the app, null when that is not known. */
+export function accessProblem(chosen: Record<string, Access | null>, now: Record<string, unknown>, own: string[] | null, shared: Record<string, unknown>): string | null {
+  const names = Object.keys(accessAfter({ enabled: true, folders: now }, { folders: chosen }).folders);
+  for (const [name, access] of Object.entries(chosen)) {
+    if (!access) continue;
+    if (own && !own.some((folder) => isIn(name, folder))) return `the app has no folder "${name}"`;
+    if (!Object.hasOwn(shared, idIn(access))) return "that shared folder is not there";
+    const other = names.find((one) => one !== name && (isIn(one, name) || isIn(name, one)));
+    if (other) return `"${other}" already uses a shared folder, and one of the two is inside the other`;
+  }
+  return null;
+}
+export const idIn = ({ use }: Access) => use.split("/")[0]!;
+/** As "Films/Kids". */
+export function nameIn(access: Access, shared: Record<string, unknown>) {
+  const { name = idIn(access) } = foldersIn(Object.hasOwn(shared, idIn(access)) ? shared[idIn(access)] : null);
+  return `${name}${access.use.slice(idIn(access).length)}`;
+}
+
+type Shares = { apps: Record<string, { enabled?: boolean; folders?: unknown }>; folders?: Record<string, unknown> };
+/** `old`, a state.json from before, with the shared folders of `now`, and no more access than an app has now. */
+export function foldersAsNow<S extends Shares>(old: S, now: Shares): { state: S; /** Such as "jellyfin: Films". */ leftOut: string[] } {
+  const accessOf = ({ apps }: Shares, app: string) => foldersIn(apps[app]?.enabled ? apps[app].folders : undefined);
+  const all = Object.entries(old.apps).map(([app, { folders: _, ...entry }]) => {
+    const folders = foldersInBoth(accessOf(old, app), accessOf(now, app));
+    const lost = takenAway(accessOf(old, app), folders).map((access) => `${app}: ${nameIn(access, { ...old.folders, ...now.folders })}`);
+    return { app, entry: { ...entry, ...(Object.keys(folders).length > 0 && { folders }) }, lost };
+  });
+  return {
+    state: { ...old, folders: now.folders, apps: Object.fromEntries(all.map(({ app, entry }) => [app, entry])) },
+    leftOut: all.flatMap(({ lost }) => lost),
+  };
+}
+
+export const staysStopped = (taken: string[] | null) =>
+  `It stays stopped, without its access to ${taken ? taken.map((name) => `"${name}"`).join(" and ") : "a shared folder"}`;
 
 // --- what happened ---
 
@@ -598,6 +728,8 @@ export const PERMISSIONS = [
   "apps.network",
   /** To open an app to anyone with the link. Closing it again only takes `apps.network`. */
   "apps.public",
+  /** Shared folders, and which app can use them. */
+  "folders.manage",
   "settings.manage",
   /** The box's own connection and address. */
   "network.manage",
@@ -846,13 +978,15 @@ export type RecoverySheet = { code: string; places: string[] };
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** Changes only how erf treats the app: nothing to start or download. */
-export const isSetting = ({ enabled, running, inputs }: AppPatch) => enabled === undefined && running === undefined && inputs === undefined;
+export const isSetting = ({ enabled, running, inputs, folders }: AppPatch) =>
+  enabled === undefined && running === undefined && inputs === undefined && folders === undefined;
 
 export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...first,
   ...second,
   ...(second.backup && { backup: { ...first.backup, ...second.backup } }),
   ...(second.egress && { egress: { ...first.egress, ...second.egress } }),
+  ...(second.folders && { folders: { ...first.folders, ...second.folders } }),
   ...(second.inputs && { inputs: [...new Set([...(first.inputs ?? []), ...second.inputs])] }),
 });
 
@@ -915,6 +1049,27 @@ const isChoice = (value: unknown): value is Record<string, boolean> =>
   value !== null &&
   !Array.isArray(value) &&
   Object.entries(value).every(([folder, on]) => FOLDER.test(folder) && typeof on === "boolean");
+
+/** As modules/folders.nix can mount it. Root opens each part, in folders that apps write in. */
+const FOLDER_ID = /^[a-z0-9]{4,32}$/;
+const isPlain = (part: string) => /^[^\p{C}/]{1,60}$/u.test(part) && part.trim() === part && part !== "." && part !== "..";
+const isCan = (value: unknown): value is Access["can"] => value === "read" || value === "change";
+function isUse(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const [id, ...inside] = value.split("/");
+  return FOLDER_ID.test(id!) && inside.length <= 10 && inside.every(isPlain);
+}
+const isAccess = (value: unknown) => hasOnly(value, ["use", "can"]) && isUse(value.use) && isCan(value.can);
+const isFolders = (value: unknown): value is Record<string, Access | null> =>
+  isObject(value) &&
+  Object.keys(value).length <= MOST &&
+  Object.entries(value).every(([name, access]) => FOLDER.test(name) && name.split("/").every(isPlain) && (access === null || isAccess(access)));
+const isSharedFolder = (value: unknown): value is SharedFolderSetting =>
+  hasOnly(value, ["name", "kind", "limit"]) &&
+  typeof value.name === "string" &&
+  isPlain(value.name) &&
+  [undefined, "data", "media"].includes(value.kind as SharedFolderSetting["kind"]) &&
+  isText(value.limit, /^([1-9]\d{0,3}[MGT]|[1-9]\d?%|100%)$/);
 
 export const PLACE_NAME = /^[a-z0-9](-?[a-z0-9]){0,30}$/;
 // They end up in a command that root runs, and in a URL.
@@ -985,11 +1140,19 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     if (place !== null && !isPlaceSetting(place)) throw new Error("not a backup place");
     return { app, place };
   }
-  if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
-  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "ingress", "egress"].includes(key))) {
-    throw new Error("expected app plus enabled, running, backup, inputs, ingress and/or egress");
+  if (typeof app === "string" && app.startsWith(SHARED_FOLDER)) {
+    const { sharedFolder } = patch;
+    if (!FOLDER_ID.test(app.slice(SHARED_FOLDER.length)) || keys.length !== 1) throw new Error("not a shared folder");
+    if (sharedFolder !== null && !isSharedFolder(sharedFolder)) {
+      throw new Error("a shared folder needs a name of at most 60 characters without /, and a limit such as 500G or 50%");
+    }
+    return { app, sharedFolder };
   }
-  const { backup, inputs, ingress, egress, ...switches } = patch;
+  if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
+  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "folders", "ingress", "egress"].includes(key))) {
+    throw new Error("expected app plus enabled, running, backup, inputs, folders, ingress and/or egress");
+  }
+  const { backup, inputs, folders, ingress, egress, ...switches } = patch;
   if (!Object.values(switches).every((value) => typeof value === "boolean")) {
     throw new Error("enabled and running must be booleans");
   }
@@ -998,6 +1161,7 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     throw new Error("this box can only open apps to the home network");
   }
   if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
+  if (folders !== undefined && !isFolders(folders)) throw new Error("folders must be folders of the app, each with a shared folder and read or change, or null");
   if (inputs !== undefined && !isInputs(inputs)) throw new Error("inputs must be names with one line of text, of at most 2000 characters");
   return { app, ...patch };
 }

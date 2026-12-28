@@ -24,6 +24,7 @@ import {
   INFLIGHT,
   isStopped,
   jsonFiles,
+  ownFolders,
   readJson,
   readSpooled,
   REQUESTS,
@@ -38,17 +39,25 @@ import {
 } from "./lib.ts";
 import { isClockSet } from "./backup-api.ts";
 import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
-import { claimedBy, reachChanged, record, recordNoted, withBy } from "./changes.ts";
+import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "./changes.ts";
 import { askedBy, enter, enteredIn, forgetAsked, keepAsked, takeBack } from "./inputs.ts";
 import { type App, clear, digestsOf, download, forget, halt, leave, missingImages, pinsOf, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
+  accessAfter,
+  type AccessChange,
+  accessIn,
+  accessProblem,
   ACTIONS,
   type AppNetwork,
   type AppPatch,
+  type AppRequest,
   type ApplyStatus,
   type By,
   type Change as Told,
+  foldersIn,
+  foldersInBoth,
+  idIn,
   inputProblem,
   type InputValues,
   PLACE,
@@ -56,9 +65,14 @@ import {
   isAboutNetwork,
   isSetting,
   mergePatch,
+  nameIn,
   networkAfter,
   parseRequest,
   REQUEST_ID,
+  SHARED_FOLDER,
+  type SharedFolderSetting,
+  staysStopped,
+  takenAway,
   withoutValues,
 } from "./request.ts";
 
@@ -69,7 +83,7 @@ type Conf = {
   apps: Record<string, App>;
 };
 type Entry = AppPatch | undefined;
-type State = { version: number; apps: Record<string, AppPatch>; backup?: { places?: Record<string, PlaceSetting> } };
+type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> } };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string; /** For the history, once it is known how it went. */ line?: Told & { by: By } };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
 type Wanted = { version: string; source: string; /** Who asked for it. */ by?: By };
@@ -119,6 +133,11 @@ const ENTRIES = "/boot/loader/entries";
 const FAILED_START = "/var/lib/erf/failed-start.json";
 const EGRESS = "erf-egress.service";
 const COPIES = join(WORK, "before-update");
+/**
+ * The list of shared folders that an app had when one was taken away, for as long as the system that runs still has it: with
+ * that list modules/folders.nix doesn't let the app start.
+ */
+const TAKEN = "/var/lib/erf/taken";
 /** The names of the apps that have to wait, see erf-app-<id> in modules/realms.nix. */
 const HELD = "/run/erf-held";
 /** With less than this free on the data disk, copies go before their time. */
@@ -182,44 +201,87 @@ function userName(uid: number) {
   }
 }
 
-/** Null when it can't be now, which shows with the app. */
-function readRequest(path: string, id: string): Claimed | null {
+/** Null when it can't be now, which shows with the app. `state`: with what was asked before it. */
+function readRequest(path: string, id: string, state: State): Claimed | null {
   // A hundred websites, or what people enter, can be more than the usual limit.
   const { text, uid } = readSpooled(path, 2 ** 16);
   const request = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
   const { app, inputs = {}, enabled } = request;
   const asked = uid === 0 ? "root" : claimedBy((JSON.parse(text) as { by?: unknown }).by);
-  const line = lineOf(app, withoutValues(request), asked);
-  if (!app.startsWith(PLACE) && (request.inputs || enabled)) {
+  const line = lineOf(app, withoutValues(request), asked, state);
+  const refuse = (reason: string) => {
+    setStatus({ id, app, patch: withoutValues(request), by: userName(uid), state: "failed", reason });
+    if (line) record({ ...line, failure: { reason, reverted: false } });
+    return null;
+  };
+  const cant = folderProblem(request, state);
+  if (cant) return refuse(cant);
+  if (request.folders && isBeingRestored(app)) return refuse("the app is being put back from a backup; try again after that");
+  if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
     const there = enteredIn(specOf(app));
     const problem = inputProblem(specOf(app).inputs, inputs, (name) => !enabled || Object.hasOwn(there, name));
     if (problem) throw new Error(problem);
     if (request.inputs && isBeingRestored(app)) {
-      const reason = "the app is being put back from a backup; enter it again after that";
-      setStatus({ id, app, patch: withoutValues(request), by: userName(uid), state: "failed", reason });
-      if (line) record({ ...line, failure: { reason, reverted: false } });
-      return null;
+      return refuse("the app is being put back from a backup; enter it again after that");
     }
   }
   if (request.inputs) keepAsked(id, inputs);
   return { id, app, patch: withoutValues(request), by: userName(uid), ...(line && { line }) };
 }
 
+type Running = { name: string; enabled: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
 /** As the running system has it. */
-const appsNow = () => readJson<{ apps: Record<string, AppPatch & { name: string; network: AppNetwork; standard: AppNetwork }> }>("/etc/erf/apps.json").apps;
+const boxNow = () => readJson<{ dataDir: string; apps: Record<string, Running> }>("/etc/erf/apps.json");
+const appsNow = () => boxNow().apps;
+/** What an app can do in shared folders now, whatever state.json says. */
+const accessNow = (app: string) => foldersIn(appsNow()[app]?.access);
+const accessOf = (entry: Entry) => foldersIn(entry?.enabled ? entry.folders : undefined);
+
+const folderPath = (id: string) => join(boxNow().dataDir, "folders", id);
+/** The names of the apps that can use a shared folder, or still could a moment ago. */
+const usersOf = (id: string, state: State) =>
+  Object.keys(CONF.apps)
+    .filter((app) => [accessNow(app), accessOf(state.apps[app])].flatMap((folders) => Object.values(folders)).some((value) => accessIn(value) && idIn(accessIn(value)!) === id))
+    .map((app) => appsNow()[app]?.name ?? app);
+
+/** What the dashboard said already, unless something changed since; and it can't be trusted. */
+function folderProblem({ app, enabled, folders, sharedFolder }: AppRequest, state: State): string | null {
+  const shared = foldersIn(state.folders);
+  if (app.startsWith(SHARED_FOLDER)) {
+    const id = app.slice(SHARED_FOLDER.length);
+    // Files that stayed behind are not for who makes a folder with that id.
+    if (sharedFolder) return Object.hasOwn(shared, id) || fs.existsSync(folderPath(id)) ? "that shared folder is there already" : null;
+    if (!Object.hasOwn(shared, id)) return "that shared folder is not there";
+    const users = usersOf(id, state);
+    return users.length > 0 ? `first take it away from ${users.join(", ")}` : null;
+  }
+  if (!folders) return null;
+  if (!(enabled ?? state.apps[app]?.enabled)) return "the app is not installed";
+  return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared);
+}
 
 /** Nothing when nothing changes, and for a backup place: backup.ts asks for that, and knows more about it. */
-function lineOf(app: string, patch: AppPatch, by: By): Claimed["line"] {
+function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["line"] {
   if (app.startsWith(PLACE)) return undefined;
+  const shared = foldersIn(state.folders);
+  if (app.startsWith(SHARED_FOLDER)) {
+    const id = app.slice(SHARED_FOLDER.length);
+    return { what: patch.sharedFolder ? "folder-add" : "folder-remove", folder: patch.sharedFolder?.name ?? nameIn({ use: id, can: "read" }, shared), by };
+  }
   const apps = appsNow();
   const { name, network, standard } = apps[app]!;
   const { enabled, running, inputs, backup } = patch;
   const reach = isAboutNetwork(patch) ? reachChanged(network, networkAfter(network, standard, patch), (id) => apps[id]?.name ?? id) : {};
-  const more = { app: name, by, ...reach, ...(inputs && { inputs: inputs.map((id) => specOf(app).inputs[id]?.name ?? id) }) };
+  // What the box could not take away before is only in the running system.
+  const unfinished = Object.entries(accessNow(app)).filter(([folder]) => patch.folders?.[folder] === null);
+  const before = { enabled: state.apps[app]?.enabled ?? false, folders: { ...Object.fromEntries(unfinished), ...accessOf(state.apps[app]) } };
+  const folders = accessChanged(before.folders, accessAfter(before, patch).folders, shared, (folder) => apps[app]!.folders[folder] ?? folder);
+  const more = { app: name, by, ...reach, ...(folders.length > 0 && { folders }), ...(inputs && { inputs: inputs.map((id) => specOf(app).inputs[id]?.name ?? id) }) };
   if (enabled !== undefined) return { what: enabled ? "install" : "remove", ...more };
   if (running !== undefined) return { what: running ? "start" : "stop", ...more };
   if (inputs) return { what: "inputs", ...more };
   if (backup) return { what: "backup", ...more };
+  if (folders.length > 0) return { what: "folders", ...more };
   return Object.keys(reach).length > 0 ? { what: "network", ...more } : undefined;
 }
 
@@ -321,21 +383,23 @@ async function claimUpdate(): Promise<Job | null> {
 /** Moves everything queued into INFLIGHT, as part of the job that `jobOf` makes; null if there is nothing valid to do. */
 function claim(jobOf = newJob): Job | null {
   const files = jsonFiles(REQUESTS);
-  const requests = files.flatMap((path): Claimed[] => {
+  const requests = files.reduce<Claimed[]>((earlier, path) => {
     const id = basename(path, ".json");
     if (!REQUEST_ID.test(id)) {
       console.log(`ignoring request with invalid id ${JSON.stringify(id)}`);
-      return [];
+      return earlier;
     }
     try {
-      return [readRequest(path, id)].filter((request) => request !== null);
+      const state = earlier.reduce((state, { app, patch }) => withEntry(state, app, entryAfter(entryOf(state, app), patch)), stateAt("HEAD"));
+      const request = readRequest(path, id, state);
+      return request ? [...earlier, request] : earlier;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       console.log(`rejecting request ${id}: ${reason}`);
       setStatus({ id, state: "rejected", reason });
-      return [];
+      return earlier;
     }
-  });
+  }, []);
   const job = jobOf(requests);
   if (requests.length > 0) {
     write(INFLIGHT, job);
@@ -350,13 +414,22 @@ function claim(jobOf = newJob): Job | null {
 
 const stateAt = (commit: string): State => JSON.parse(git("show", `${commit}:state.json`));
 
-/** `app` can also be PLACE and a name: a backup place, which has its own part of the state. */
+/** `app` can also be PLACE and a name, or SHARED_FOLDER and an id: these have their own part of the state. */
 function entryOf(state: State, app: string): Entry {
+  if (app.startsWith(SHARED_FOLDER)) {
+    const sharedFolder = state.folders?.[app.slice(SHARED_FOLDER.length)];
+    return sharedFolder && { sharedFolder };
+  }
   if (!app.startsWith(PLACE)) return state.apps[app];
   const place = state.backup?.places?.[app.slice(PLACE.length)];
   return place && { place };
 }
 function withEntry(state: State, app: string, entry: Entry): State {
+  if (app.startsWith(SHARED_FOLDER)) {
+    const id = app.slice(SHARED_FOLDER.length);
+    const { [id]: _, ...others } = foldersIn(state.folders) as NonNullable<State["folders"]>;
+    return { ...state, folders: entry?.sharedFolder ? { ...others, [id]: entry.sharedFolder } : others };
+  }
   if (!app.startsWith(PLACE)) {
     const { [app]: _, ...others } = state.apps;
     return { ...state, apps: entry ? { ...others, [app]: entry } : others };
@@ -410,6 +483,16 @@ async function getImages(app: string, spec: App) {
 function withoutNulls({ ingress, egress, ...rest }: AppPatch): AppPatch {
   const parts = Object.entries(egress ?? {}).filter(([, part]) => part !== null);
   return { ...rest, ...(ingress && { ingress }), ...(parts.length > 0 && { egress: Object.fromEntries(parts) }) };
+}
+
+const withFolders = ({ folders: _, ...entry }: AppPatch, folders: Record<string, unknown>): AppPatch => ({
+  ...entry,
+  ...(Object.keys(folders).length > 0 && { folders: folders as AppPatch["folders"] }),
+});
+
+function entryAfter(before: Entry, { running: _, inputs: __, ...patch }: AppPatch): NonNullable<Entry> {
+  const { folders } = accessAfter({ enabled: before?.enabled ?? false, folders: accessOf(before) }, patch);
+  return withFolders(withoutNulls(mergePatch(before ?? {}, patch)), folders);
 }
 
 const shouldRun = (app: string, entry: Entry) => (entry?.enabled ?? false) && !isStopped(app);
@@ -513,21 +596,83 @@ async function appFailure(id: string, app: App, entry: Entry, since: number): Pr
   return failure(isCrashing ? "the app keeps crashing" : "the app started but doesn't respond");
 }
 
-type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** What it can reach, or who can open it. */ network: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean; /** Never to be logged, or written anywhere but by inputs.ts. */ inputs?: InputValues; /** Nothing else changes, so there is nothing to build. */ inputsOnly: boolean };
+type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** What it can reach, or who can open it. */ network: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean; /** The shared folders in which it can do less, by name. */ taken: string[]; /** Never to be logged, or written anywhere but by inputs.ts. */ inputs?: InputValues; /** Nothing else changes, so there is nothing to build. */ inputsOnly: boolean };
 
 /** The app gets what someone entered when it starts. One that is being installed starts after the build. */
 async function startAgain(app: string, before: Entry) {
   if (shouldRun(app, before)) await run("systemctl", "restart", "--no-block", serviceOf(specOf(app)));
 }
 
+/**
+ * Ends all of an app: a program with a file open would go on writing in it. And it stays off for as long as the system that
+ * runs would give it back what was taken away, also when that system starts again.
+ */
+async function cutOff(app: string, folders: Record<string, unknown>) {
+  if (!hasMore(app, folders)) return halt(specOf(app));
+  keepOff(app);
+  // Those too: apps that share a folder can hand each other files that they have open.
+  const others = sharingWith(app);
+  const failures = await Promise.all([app, ...others].map((one) => halt(specOf(one)).then(() => null, asFailed)));
+  for (const one of others) if (!fs.existsSync(join(TAKEN, one)) && !isBeingRestored(one)) await setRuntime(one, { enabled: true });
+  const failure = failures.find((failure) => failure !== null);
+  if (failure) throw failure;
+}
+/** The other apps that share a folder with it in the system that runs, or with one that does. */
+function sharingWith(app: string): string[] {
+  const apps = appsNow();
+  const idsOf = (one: string) => Object.values(foldersIn(apps[one]?.access)).flatMap((value) => (accessIn(value) ? [idIn(accessIn(value)!)] : []));
+  const more = (found: string[]): string[] => {
+    const ids = found.flatMap(idsOf);
+    const all = [...found, ...Object.keys(CONF.apps).filter((one) => !found.includes(one) && idsOf(one).some((id) => ids.includes(id)))];
+    return all.length > found.length ? more(all) : all;
+  };
+  return more([app]).slice(1);
+}
+/** Whether the system that runs gives it more than this. */
+const hasMore = (app: string, folders: Record<string, unknown>) => takenAway(accessNow(app), folders).length > 0;
+function keepOff(app: string) {
+  const list = join(specOf(app, runningConf()).compose, "folders");
+  if (!fs.existsSync(list)) return;
+  fs.mkdirSync(TAKEN, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(join(TAKEN, app), fs.readFileSync(list), { flush: true });
+  syncDir(TAKEN);
+}
+
+/** Right after the start, before any app: an older system can still have what was taken away since. */
+function keepTaken() {
+  dropTaken();
+  const using = Object.entries(appsNow()).flatMap(([app, { access }]) => (Object.keys(foldersIn(access)).length > 0 ? [app] : []));
+  if (using.length === 0) return;
+  const { apps } = stateAt("HEAD");
+  for (const app of using) if (hasMore(app, accessOf(apps[app]))) keepOff(app);
+}
+
+/** Once another system runs, that has another list. */
+function dropTaken() {
+  const { apps } = runningConf();
+  for (const app of fs.existsSync(TAKEN) ? fs.readdirSync(TAKEN) : []) {
+    const [taken, list] = [join(TAKEN, app), join(apps[app]?.compose ?? "", "folders")];
+    if (!fs.existsSync(list) || !fs.readFileSync(list).equals(fs.readFileSync(taken))) fs.rmSync(taken);
+  }
+}
+
+/** Its access once the change is undone. */
+const leftOf = ({ before, wanted, taken }: Change) => (taken.length > 0 ? foldersInBoth(accessOf(before), accessOf(wanted)) : accessOf(before));
+
 async function undo(changes: Change[], failures: Map<string, Failed>) {
-  for (const { app, before, message, settingOnly, running, wasStopped, inputs } of changes) {
+  for (const change of changes) {
+    const { app, before, message, settingOnly, running, wasStopped, taken, inputs } = change;
     const failure = failures.get(app);
     if (!failure) continue;
-    commit(app, before, `Revert "${message}"\n\n${failure.message}`);
-    if (running !== undefined && before?.enabled) setStopped(app, wasStopped);
+    // What was taken away stays away, and so the app stays off: it doesn't work like that, or the box couldn't do it.
+    const left = leftOf(change);
+    commit(app, taken.length > 0 ? withFolders(before ?? {}, left) : before, `Revert "${message}"\n\n${failure.message}`);
+    if (taken.length > 0) setStopped(app, true);
+    else if (running !== undefined && before?.enabled) setStopped(app, wasStopped);
     if (inputs) takeBack(app, specOf(app));
-    if (!settingOnly) await setRuntime(app, before);
+    // Also when giving it back failed: until the switch, the system can still have it from before it was taken away.
+    if (taken.length > 0 || hasMore(app, left)) await cutOff(app, left).catch((error: unknown) => console.log(`${app} may still run: ${error}`));
+    else if (!settingOnly) await setRuntime(app, before);
     if (inputs) await startAgain(app, before);
   }
 }
@@ -545,11 +690,16 @@ const failuresOf = async (changes: Change[], check: (change: Change) => Promise<
 /** Resolves to the apps whose change did not survive. */
 async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> {
   if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
-  // Not after the downloads: stopping an app should not wait for another one's.
+  // Not after the downloads: stopping an app, or taking a folder away, should not wait for another one's.
+  for (const { app, wanted, taken } of changes) {
+    if (taken.length > 0) await cutOff(app, accessOf(wanted));
+    // It gets back what was taken away, and its Docker has to start for the download.
+    else fs.rmSync(join(TAKEN, app), { force: true });
+  }
   for (const { app, wanted, settingOnly } of changes) if (!settingOnly && !shouldRun(app, wanted)) await setRuntime(app, wanted);
 
-  const missing = await failuresOf(changes, async ({ app, wanted, settingOnly }) =>
-    shouldRun(app, wanted) && !settingOnly ? getImages(app, specOf(app)) : null,
+  const missing = await failuresOf(changes, async ({ app, wanted, settingOnly, taken }) =>
+    shouldRun(app, wanted) && !settingOnly && taken.length === 0 ? getImages(app, specOf(app)) : null,
   );
   const ready = changes.filter(({ app }) => !missing.has(app));
   // Only an interrupted attempt has anything to undo here.
@@ -558,10 +708,11 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
 
   // From here on: an app that waited for its image may have failed during the download.
   const since = now();
-  for (const { app, wanted, message, settingOnly, inputs } of ready) {
+  for (const { app, wanted, message, settingOnly, taken, inputs } of ready) {
     if (inputs) enter(app, specOf(app), inputs);
     commit(app, wanted, message);
-    if (!settingOnly) await setRuntime(app, wanted);
+    // After the switch, which takes the folder out.
+    if (!settingOnly && taken.length === 0) await setRuntime(app, wanted);
   }
   // One that didn't work before may need what it gets now, and more time than this.
   const working = await Promise.all(ready.map(async ({ app, network }) => network && (await isUp(specOf(app)))));
@@ -570,7 +721,10 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
   // Not sooner: it can need what it may reach from now on to start with what someone entered.
   for (const { app, before, inputs } of ready) if (inputs) await startAgain(app, before);
   const unhealthy = await failuresOf(ready, async (change) =>
-    change.settingOnly && !working[ready.indexOf(change)] ? null : appFailure(change.app, specOf(change.app), change.wanted, since),
+    change.settingOnly && !working[ready.indexOf(change)]
+      ? null
+      : // With another shared folder it can be refused.
+        ((shouldRun(change.app, change.wanted) && refusal(specOf(change.app, runningConf()))) || appFailure(change.app, specOf(change.app), change.wanted, since)),
   );
   if (unhealthy.size > 0) {
     await undo(changes, unhealthy);
@@ -586,6 +740,10 @@ async function rollBack(changes: Change[], job: Job, cause: Failed): Promise<Map
   const failures = new Map(changes.map(({ app }) => [app, cause]));
   await undo(changes, failures)
     .then(() => switchBack(job))
+    .then(async () => {
+      // That system can have it too, from before it was taken away.
+      for (const change of changes) if (change.taken.length > 0 || hasMore(change.app, leftOf(change))) await cutOff(change.app, leftOf(change));
+    })
     .catch((error: unknown) => {
       write(INFLIGHT, { ...job, undoing: { reason: cause.message, log: cause.log, isStuck: true } });
       const reason = `${cause.message}. Undoing it didn't work either: switch the box off and on again`;
@@ -704,6 +862,10 @@ async function goingBack(job: Job | null): Promise<Job | null> {
 
 /** The version of what runs, with what people changed in apps since. If that doesn't work: what runs, and nothing else. */
 async function catchUp({ commit, system, attempt }: Job) {
+  // Nor does what was taken away come back with an older system.
+  const { apps, folders } = stateAt("HEAD");
+  const lostSome = Object.keys(CONF.apps).filter((app) => hasMore(app, accessOf(apps[app])));
+  for (const app of lostSome) await cutOff(app, accessOf(apps[app]));
   const withChanges = async () => {
     if (attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
     await switchTo(await build(), false);
@@ -713,10 +875,21 @@ async function catchUp({ commit, system, attempt }: Job) {
   console.log(`not with what changed in apps since: ${failure.message}\n${failure.log}`);
   // First: when this fails as well, for instance without the data disk, the changes are not why.
   await switchTo(system, false);
+  const then = stateAt(commit);
+  const { folders: _, ...rest } = then;
+  const kept = Object.entries(then.apps).map(([app, entry]) => [app, entry.enabled ? withFolders(entry, foldersInBoth(accessOf(entry), accessOf(apps[app]))) : entry]);
+  // Of the shared folders there are now: one without its line is lost to people, with all files in it.
+  const next = { ...rest, ...(folders && { folders }), apps: Object.fromEntries(kept) };
   // Also the images, or git would have something else than what runs, below a commit that is about more than images.
-  const files = [STATE, ...git("diff", "--no-renames", "--name-only", commit, "HEAD").split("\n").filter(isImages)];
-  git("restore", "-q", "-s", commit, "-SW", "--", ...files);
+  const images = git("diff", "--no-renames", "--name-only", commit, "HEAD").split("\n").filter(isImages);
+  if (images.length > 0) git("restore", "-q", "-s", commit, "-SW", "--", ...images);
+  write(join(REPO, STATE), next);
+  const files = [STATE, ...images];
   if (git("status", "--porcelain", "--", ...files) !== "") git("commit", "-q", "-m", `${CHANGES_DROPPED}\n\n${failure.message}`, "--", ...files);
+  if (isDeepStrictEqual(next, then)) return;
+  // What runs still has it, so those apps would stay off. When this doesn't work they do.
+  const problem = await build().then((made) => switchTo(made, false)).then(() => null, asFailed);
+  if (problem) console.log(`apps from which a folder was taken away stay off: ${problem.message}\n${problem.log}`);
 }
 
 /** Those that `conf` has, without what it refuses and so leaves off: a security update must not wait for them. */
@@ -984,6 +1157,7 @@ async function processUpdate(job: Job, wanted: Update) {
     for (const app of accepted(healthy, conf)) await prune(specOf(app, conf));
     for (const app of healthy) if (Object.hasOwn(conf.apps, app)) tellRefusal(app, specOf(app, conf));
   }
+  dropTaken();
   const isDropped = job.wentBack && git("log", "--format=%s", `${job.commit}..HEAD`).split("\n").includes(CHANGES_DROPPED);
   const more = isDropped ? ". What was changed in apps after that update is undone too: it didn't work with the version from before" : "";
   if (job.wentBack) fs.rmSync(FAILED_START, { force: true });
@@ -1010,10 +1184,29 @@ async function processUpdate(job: Job, wanted: Update) {
   await tryTidyCopies();
 }
 
+/** Null when it is gone. */
+async function deleteFolder(id: string): Promise<Failed | null> {
+  const path = folderPath(id);
+  const users = usersOf(id, stateAt("HEAD"));
+  if (users.length > 0) return new Failed(`its files stay: ${users.join(", ")} can still use it`);
+  // Recursive: an app can make subvolumes in it.
+  const { ok, log } = fs.existsSync(path) ? await run("btrfs", "subvolume", "delete", "--recursive", path) : { ok: true, log: "" };
+  return ok ? null : new Failed(`its files could not be deleted; the person who set up the box can do that, in ${path}`, log);
+}
+
 async function tidy(id: string, app: App, entry: Entry, hasBeenUndone: boolean) {
   if (!entry?.enabled) await (hasBeenUndone ? leave(app, true) : clear(app));
   else if (isStopped(id)) await leave(app, false);
   else if (!hasBeenUndone) await prune(app);
+}
+
+/** What of a line about shared folders did happen, although the change failed: taking away is not undone. */
+function doneOf(line: Told, change: Change): AccessChange[] {
+  if (line.what !== "folders" || change.taken.length === 0 || hasMore(change.app, leftOf(change))) return [];
+  const { folders } = appsNow()[change.app]!;
+  const left = accessChanged({}, leftOf(change), foldersIn(stateAt("HEAD").folders), (folder) => folders[folder] ?? folder);
+  // From a whole folder to one inside it is two changes, and the app keeps the second.
+  return line.folders!.filter((one) => (one.before === null ? left.some((kept) => isDeepStrictEqual(kept, one)) : one.after !== "change"));
 }
 
 async function processJob(claimed: Job) {
@@ -1025,7 +1218,7 @@ async function processJob(claimed: Job) {
   if (job.update) return processUpdate(job, job.update);
 
   // They can be from before a restart into a version without that app.
-  const isKnown = ({ app }: Claimed) => app.startsWith(PLACE) || Object.hasOwn(CONF.apps, app);
+  const isKnown = ({ app }: Claimed) => app.startsWith(PLACE) || app.startsWith(SHARED_FOLDER) || Object.hasOwn(CONF.apps, app);
   for (const { id } of job.requests.filter((request) => !isKnown(request))) setStatus({ id, state: "rejected", reason: "unknown app" });
   const known = job.requests.filter(isKnown);
 
@@ -1033,21 +1226,27 @@ async function processJob(claimed: Job) {
   const changes = unique(known.map(({ app }) => app)).map((app): Change => {
     const requests = known.filter((request) => request.app === app);
     const patch = requests.map((request) => request.patch).reduce(mergePatch);
-    const { running, inputs, ...kept } = patch;
+    const { running, inputs } = patch;
+    const before = entryOf(state, app);
+    // One by one: an app that is removed and installed again must not keep its access.
+    const wanted = requests.reduce((entry, request) => entryAfter(entry, request.patch), before) ?? {};
+    // Also what the running system gives: taking that away may have failed before.
+    const taken = [accessNow(app), accessOf(before)].flatMap((had) => takenAway(had, accessOf(wanted)));
     const what = Object.entries(patch).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
     const by = unique(requests.map((request) => request.by));
     return {
       app,
-      before: entryOf(state, app),
-      wanted: withoutNulls(mergePatch(entryOf(state, app) ?? {}, kept)),
+      before,
+      wanted,
       // Linux takes at most 128 KB for one argument, and undoing this has to fit too.
       message: `${app}: ${what.join(", ").slice(0, 2000)} (by ${by.join(", ")})`,
-      settingOnly: isSetting(patch),
+      settingOnly: isSetting(patch) && taken.length === 0,
       network: isAboutNetwork(patch),
       running,
       wasStopped: job.stopped?.includes(app) ?? false,
+      taken: unique(taken.map((access) => nameIn(access, foldersIn(state.folders)))),
       ...(inputs && { inputs: askedBy(requests.map(({ id }) => id)) }),
-      inputsOnly: isDeepStrictEqual(Object.keys(patch), ["inputs"]),
+      inputsOnly: isDeepStrictEqual(Object.keys(patch), ["inputs"]) && taken.length === 0,
     };
   });
 
@@ -1062,14 +1261,30 @@ async function processJob(claimed: Job) {
       console.log(`tidying up ${app}: ${asFailed(error).message}`);
     });
   }
+  dropTaken();
+  // Last: this can't be undone.
+  const gone = changes.filter(({ app, wanted }) => app.startsWith(SHARED_FOLDER) && !wanted.sharedFolder && !failures.has(app));
+  const left = await failuresOf(gone, ({ app }) => deleteFolder(app.slice(SHARED_FOLDER.length)));
   for (const request of known) {
-    const failure = failures.get(request.app);
+    const failure = failures.get(request.app) ?? left.get(request.app);
     const change = changes.find(({ app }) => app === request.app)!;
     if (failure) {
+      const { taken } = change;
       const isSame = !change.inputs && isDeepStrictEqual(change.wanted, change.before) && change.running !== change.wasStopped;
-      const state = isSame ? "failed" : "reverted";
-      setStatus({ ...request, state, reason: failure.message, log: failure.log });
-      if (request.line) record({ ...request.line, failure: { reason: failure.message, reverted: state === "reverted" } });
+      const state = isSame || taken.length > 0 || left.has(request.app) ? "failed" : "reverted";
+      setStatus({ ...request, state, reason: failure.message, log: failure.log, ...(taken.length > 0 && { taken }) });
+      const { line } = request;
+      if (!line) continue;
+      const reason = taken.length > 0 ? `${failure.message}. ${staysStopped(taken)}` : failure.message;
+      const done = doneOf(line, change);
+      if (line.what !== "folders" || done.length === 0) {
+        record({ ...line, failure: { reason, reverted: state === "reverted" } });
+        continue;
+      }
+      record({ ...line, folders: done });
+      const rest = line.folders!.filter((one) => !done.includes(one));
+      if (rest.length > 0) record({ ...line, folders: rest, failure: { reason, reverted: true } });
+      record({ what: "stop", app: line.app, by: "box" });
     } else {
       setStatus({ ...request, state: "applied" });
       if (request.line) record(request.line);
@@ -1139,9 +1354,12 @@ async function startOrStop(action: string, asked: string) {
   // Before looking what else is going on: whatever that is reads this when it is done.
   setStopped(app, !patch.running);
   console.log(`${app}: running=${patch.running} (by erf)`);
-  const reason = patch.running ? refusal(specOf(app))?.message : undefined;
-  if (!isBeingChanged(app)) {
-    await setRuntime(app, apps[app]);
+  const isChanging = isBeingChanged(app);
+  if (!isChanging) dropTaken();
+  const isCutOff = !isChanging && fs.existsSync(join(TAKEN, app));
+  const reason = patch.running ? (refusal(specOf(app))?.message ?? (isCutOff ? "the box could not finish taking a shared folder away from it; take it away once more" : undefined)) : undefined;
+  if (!isChanging) {
+    await setRuntime(app, { enabled: true });
     try {
       setStatus({ id: `run-${app}`, app, patch, by: "erf", ...(reason ? { state: "failed", reason } : { state: "applied" }) });
     } catch (error) {
@@ -1166,6 +1384,12 @@ const isRestoring = async () => !(await run("flock", "-n", "/run/erf-restore.loc
 
 if (process.argv[3] === "hold") {
   hold();
+  try {
+    keepTaken();
+  } catch (error) {
+    // Apps matter more than this: it only says something once the box started an older system.
+    console.log(`not known whether apps have shared folders that were taken away: ${error}`);
+  }
   process.exit();
 }
 if (process.argv[3] === "start" || process.argv[3] === "stop") {

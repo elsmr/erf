@@ -26,6 +26,14 @@ export const INSTALL_ASKED = `${REQUESTS}/install-newest`;
  */
 export const STOPPED_APPS = "/var/lib/erf/stopped";
 
+/** The folders of an app that a shared one can take the place of, or of a folder in them. Null when compose.yml is refused. */
+export function ownFolders({ compose, dataDir }: { compose: string; dataDir: string }): string[] | null {
+  const file = join(compose, "directories");
+  if (!fs.existsSync(file)) return null;
+  const paths = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => line.slice(line.indexOf(" ") + 1));
+  return paths.map((path) => path.slice(dataDir.length + 1));
+}
+
 /** The API without signing in, for root: the directory is closed to everyone else. */
 export const ADMIN_SOCKET = "/run/erf-dashboard/admin.sock";
 /** Starts `erf-backup answer` for one request about the recovery code. Only the dashboard's user and root may open it. */

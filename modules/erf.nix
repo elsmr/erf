@@ -159,6 +159,7 @@ in
       inherit (config.networking) hostName;
       ${if cfg.oauth.enable then "oauth" else null} = { inherit (cfg.oauth) address; };
       inherit (cfg) dataDir;
+      sharedFolders = cfg.state.folders or { };
       # Lowercase, as browsers send them.
       names = map lib.toLower (
         [
@@ -181,6 +182,8 @@ in
           inputs
           ;
         folders = lib.mapAttrs (_: folder: folder.name) app.folders;
+        hints = lib.mapAttrs (_: folder: { inherit (folder) share writes; }) app.folders;
+        access = app.sharedFolders;
         inherit (app.ports.web) port path;
         links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };
         network = networkInfo (networkOf app);
@@ -245,7 +248,8 @@ in
       };
     };
 
-    # Reading quotas takes CAP_SYS_ADMIN, which the dashboard must not have. Lines of "<uid>,<bytes>".
+    # Reading quotas takes CAP_SYS_ADMIN, which the dashboard must not have. Lines of "<uid>,<bytes>", and
+    # "folders/<id>,<bytes>" for the shared ones: the group of those is made in folders.nix.
     systemd.services.erf-disk-usage = {
       unitConfig.RequiresMountsFor = cfg.dataDir;
       serviceConfig = {
@@ -254,8 +258,21 @@ in
         LogLevelMax = "warning";
       };
       script = ''
-        ${pkgs.btrfs-progs}/bin/btrfs qgroup show --raw ${cfg.dataDir} |
-          ${pkgs.gnused}/bin/sed -nE 's|^1/([0-9]+) +([0-9]+) .*|\1,\2|p' > /run/erf/disk.csv.tmp
+        PATH=${
+          lib.makeBinPath [
+            pkgs.btrfs-progs
+            pkgs.coreutils
+            pkgs.gnused
+          ]
+        }
+        groups=$(btrfs qgroup show --raw ${cfg.dataDir})
+        {
+          sed -nE 's|^1/([0-9]+) +([0-9]+) .*|\1,\2|p' <<< "$groups"
+          for folder in ${cfg.dataDir}/folders/*; do
+            id=$(btrfs inspect-internal rootid "$folder" 2>/dev/null) || continue
+            sed -nE "s|^2/$id +([0-9]+) .*|folders/''${folder##*/},\1|p" <<< "$groups"
+          done
+        } > /run/erf/disk.csv.tmp
         mv /run/erf/disk.csv.tmp /run/erf/disk.csv
       '';
     };

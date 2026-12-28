@@ -26,6 +26,7 @@ let
         pkgs.acl
         pkgs.btrfs-progs
         pkgs.coreutils
+        pkgs.diffutils
         pkgs.findutils
         pkgs.util-linux
       ]
@@ -46,6 +47,8 @@ let
     fi
     [ ! -d $given ] || find $given -xdev -mindepth 1 -type d -empty -delete
     [ "$1" = place ] || exit 0
+    # A system from before it was taken away; see TAKEN in server/apply.ts.
+    ! cmp -s "$3" /var/lib/erf/taken/$app || { echo "$app: a shared folder was taken away" >&2; exit 1; }
 
     # Makes it the box's own, with files in it that stay with who made them (sticky), and that every app with access can
     # change, whatever its umask. In this order: an app that has it already can't undo what comes after the first.

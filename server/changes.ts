@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { isClockSet } from "./backup-api.ts";
 import { answerOver, RUN_SOCKET } from "./lib.ts";
-import type { AppNetwork, By, Change, Destination, HistoryLine, HistoryPage } from "./request.ts";
+import { type AccessChange, accessIn, type AppNetwork, type By, type Change, type Destination, type HistoryLine, type HistoryPage, nameIn } from "./request.ts";
 
 /** A file for each month, as 2026-12.jsonl: what is too old goes without writing the rest again. */
 export const HISTORY = "/var/lib/erf/history";
@@ -95,6 +95,19 @@ export function reachChanged(before: AppNetwork, after: AppNetwork, nameOf: (app
   const more = has.filter((place) => !isIn(had, place));
   const less = had.filter((place) => !isIn(has, place, [place.id, ALL]));
   return { ...(more.length > 0 && { more }), ...(less.length > 0 && { less }) };
+}
+
+/** What an app can do in shared folders. `shared`: the folders, for their names; `nameOf`: of the app's own. */
+export function accessChanged(before: Record<string, unknown>, after: Record<string, unknown>, shared: Record<string, unknown>, nameOf: (folder: string) => string): AccessChange[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((name): AccessChange[] => {
+    const [had, has] = [accessIn(before[name]), accessIn(after[name])];
+    const of = nameOf(name);
+    if (had && has && had.use === has.use) return had.can === has.can ? [] : [{ folder: nameIn(had, shared), of, before: had.can, after: has.can }];
+    return [
+      ...(had ? [{ folder: nameIn(had, shared), of, before: had.can, after: null }] : []),
+      ...(has ? [{ folder: nameIn(has, shared), of, before: null, after: has.can }] : []),
+    ];
+  });
 }
 
 // --- reading it ---

@@ -41,6 +41,7 @@ import {
   type BackupState,
   type BackupTrouble,
   type BackupWarning,
+  foldersAsNow,
   PLACE,
   placeOf,
   type PlaceSetting,
@@ -1173,16 +1174,18 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     const isNew = !known.includes(readConf().places[name]!.repository);
     const stateFile = join(DEPLOY, "state.json");
     type State = {
-      apps: Record<string, { enabled?: boolean; running?: boolean }>;
+      apps: Record<string, { enabled?: boolean; running?: boolean; folders?: unknown }>;
+      folders?: Record<string, unknown>;
       backup?: { places?: Record<string, PlaceSetting> };
     };
-    const old = readJson<State>(stateFile);
+    const current = readJson<State>(join(REPO, "state.json"));
+    const { state: old, leftOut } = isNew ? { state: readJson<State>(stateFile), leftOut: [] } : foldersAsNow(readJson<State>(stateFile), current);
     // This erf can be newer than the backup, and refuses a state.json that wants an app it doesn't have.
     const isGone = (id: string) => !(id in readConf().apps) && !fs.existsSync(join(DEPLOY, "apps", id));
     const gone = Object.keys(old.apps).filter((id) => old.apps[id]!.enabled && isGone(id));
     const state = { ...old, apps: Object.fromEntries(Object.entries(old.apps).map(([id, entry]) => [id, gone.includes(id) ? { ...entry, enabled: false } : entry])) };
     // Someone may have had to enter the way to the backups on this box.
-    const { places } = readJson<State>(join(REPO, "state.json")).backup ?? {};
+    const { places } = current.backup ?? {};
     const choices = { ...state.backup, places: { ...state.backup?.places, ...places } };
     const withData = new Set(
       (await savedAt(name, "data", code)).flatMap((backup) => [...tagged(backup, "app"), ...tagged(backup, `${INCOMPLETE}app`)]),
@@ -1215,6 +1218,8 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     fs.rmSync(dirname(RESTORED_PEOPLE), { recursive: true, force: true });
     if (isNew && fs.existsSync(join(dir, PEOPLE_COPY))) await exec("cp", ["-a", dirname(join(dir, PEOPLE_COPY)), dirname(RESTORED_PEOPLE)]);
     if (gone.length > 0) console.log(`not installed, as this version doesn't have them; what they stored stays in the backups: ${gone.join(", ")}`);
+    if (!isNew) console.log("the shared folders stay as they are now");
+    if (leftOut.length > 0) console.log(`not given back, as these apps have less access now; erf folder give can do that:\n  ${leftOut.join("\n  ")}`);
     console.log(waiting.length > 0 ? `waiting for their data: ${waiting.join(", ")}` : "no app is waiting for its data");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

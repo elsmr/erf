@@ -147,9 +147,17 @@ in
   # When the box went back to an older version by itself, apps can have data of the newer one. They wait until erf-apply has
   # put back what they had before the update.
   systemd.services.erf-hold = {
-    description = "Hold apps whose data is of a newer version";
+    description = "Hold apps whose data is of a newer version, or whose shared folder was taken away";
     wantedBy = [ "multi-user.target" ];
-    before = map (id: "erf-app-${id}.service") (lib.attrNames cfg.apps);
+    # The second starts containers by itself, and mounts shared folders: see keepTaken in server/apply.ts.
+    before = lib.concatLists (
+      lib.mapAttrsToList (id: app: [
+        "erf-app-${id}.service"
+        "user@${toString app.uid}.service"
+      ]) cfg.apps
+    );
+    path = [ pkgs.gitMinimal ];
+    environment.HOME = "/root";
     unitConfig.RequiresMountsFor = [
       cfg.dataDir
       "/boot"

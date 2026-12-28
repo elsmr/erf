@@ -22,7 +22,7 @@ import {
 } from "./backup-api.ts";
 import { historyOf, note } from "./changes.ts";
 import { logOf } from "./journal.ts";
-import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
+import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { helpInfo, helpNow, switchHelp } from "./help.ts";
@@ -63,6 +63,9 @@ import {
 import { answerApps, isForApps } from "./oauth.ts";
 import { provider } from "./oauth-config.ts";
 import {
+  accessAfter,
+  accessIn,
+  accessProblem,
   type Action,
   ACTIONS,
   type AppDetail,
@@ -71,13 +74,16 @@ import {
   type AppNetwork,
   type AppPatch,
   type AppRequest,
+  type AppSharing,
   type ApplyStatus,
   type Blocked,
   type BoxInfo,
   type Busy,
   type By,
   DOMAIN,
+  foldersIn,
   type HistoryLine,
+  idIn,
   inputProblem,
   type InputSpec,
   type InputValues,
@@ -94,7 +100,11 @@ import {
   type Reasons,
   recall,
   remember,
+  SHARED_FOLDER,
+  type SharedFolder,
+  type SharedFolderSetting,
   SOME_PLACES,
+  staysStopped,
   type Updates,
   withoutValues,
 } from "./request.ts";
@@ -114,6 +124,10 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   links?: AppDetail["links"];
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
+  /** What app.toml says about sharing its folders. */
+  hints?: Record<string, { share: "useful" | "risky" | null; writes: boolean }>;
+  /** What it can do in shared folders, as in state.json. */
+  access?: unknown;
   network: AppNetwork;
   /** The same as its app.toml has it. */
   standard: AppNetwork;
@@ -121,7 +135,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   reasons?: Reasons;
 };
 /** `dataDir`: missing in checks on a Mac. */
-type Box = { version: number; hostName: string; names: string[]; dataDir?: string; apps: Record<string, App> };
+type Box = { version: number; hostName: string; names: string[]; dataDir?: string; sharedFolders?: unknown; apps: Record<string, App> };
 
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
 const DISK_USAGE = "/run/erf/disk.csv";
@@ -187,9 +201,9 @@ async function observe(patience: number) {
 
 /** Written every minute by erf-disk-usage: reading quotas takes root. */
 function diskUsage() {
-  if (!fs.existsSync(DISK_USAGE)) return new Map<number, number>();
+  if (!fs.existsSync(DISK_USAGE)) return new Map<string, number>();
   const rows = fs.readFileSync(DISK_USAGE, "utf8").split("\n").map((line) => line.split(","));
-  return new Map(rows.map(([uid, bytes]) => [Number(uid), Number(bytes)]));
+  return new Map(rows.map(([whose, bytes]) => [whose!, Number(bytes)]));
 }
 
 /** Written every hour by erf-folder-sizes. */
@@ -199,7 +213,7 @@ function foldersOf({ uid, folders }: App): AppDetail["folders"] {
     const [, owner, size, path] = line.match(/^(\d+) (\d+) (.+)$/) ?? [];
     return path !== undefined && Number(owner) === uid ? [{ path, name: folders[path] ?? null, size: Number(size) }] : [];
   });
-  const all = diskUsage().get(uid);
+  const all = diskUsage().get(String(uid));
   if (measured.length === 0 || all === undefined) return undefined;
   const rest = measured.reduce((left, { size }) => left - size, all);
   return [...measured, { path: ".", name: null, size: Math.max(0, rest) }];
@@ -295,15 +309,15 @@ function statuses() {
   });
 }
 
-const actionOf = (patch: AppPatch): Action | "inputs" => {
+const actionOf = (patch: AppPatch): Action | "inputs" | "folders" => {
   if (patch.enabled !== undefined) return patch.enabled ? "install" : "remove";
-  if (patch.running === undefined) return "inputs";
+  if (patch.running === undefined) return patch.folders ? "folders" : "inputs";
   return patch.running ? "start" : "stop";
 };
 
 function doing(patch: AppPatch): Busy["action"] {
   const action = actionOf(patch);
-  return action === "inputs" ? "restart" : action;
+  return action === "inputs" || action === "folders" ? "restart" : action;
 }
 
 function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | undefined): AppInfo["busy"] {
@@ -321,11 +335,11 @@ function chosenInUpdate(id: string): AppPatch | undefined {
   return isOff ? ACTIONS.stop : ACTIONS.start;
 }
 
-const failure = (last: ApplyStatus | undefined): AppInfo["failure"] =>
+const failure = (last: ApplyStatus | undefined, mayKnow: boolean): AppInfo["failure"] =>
   last?.state === "reverted" || last?.state === "failed"
     ? {
         action: isSetting(last.patch ?? {}) ? "network" : actionOf(last.patch ?? {}),
-        reason: last.reason ?? "unknown reason",
+        reason: `${last.reason ?? "unknown reason"}${last.taken ? `. ${staysStopped(mayKnow ? last.taken : null)}` : ""}`,
         reverted: last.state === "reverted",
         time: last.time,
       }
@@ -377,6 +391,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   const before = observed.length > 1 ? observed[0] : undefined;
   const { version, hostName, dataDir, apps } = readBox();
   const disk = diskUsage();
+  const mayKnow = mayDo(caller, "folders.manage");
   // In this order: a request moves from the queue to a status, so it is never in neither.
   const queued = new Map(pending(apps).filter(([, patch]) => !isSetting(patch)));
   const all = statuses();
@@ -410,9 +425,9 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       running: app.running,
       healthy: app.enabled && app.running ? healthOf(id, changed(id)) : null,
       ...using(id, app),
-      disk: disk.get(app.uid) ?? null,
+      disk: disk.get(String(app.uid)) ?? null,
       busy: busy(id, queued.get(id) ?? chosenInUpdate(id), last.get(id)),
-      failure: failure(last.get(id)) ?? ((lastNetwork.get(id)?.time ?? 0) >= (last.get(id)?.time ?? 0) ? failure(lastNetwork.get(id)) : null),
+      failure: failure(last.get(id), mayKnow) ?? ((lastNetwork.get(id)?.time ?? 0) >= (last.get(id)?.time ?? 0) ? failure(lastNetwork.get(id), mayKnow) : null),
     },
   ];
   const running = versionNow();
@@ -500,18 +515,41 @@ async function inputsOf(id: string, app: App): Promise<AppInput[]> {
   });
 }
 
+/** What was asked and is not done yet. The queue first: a request moves from there to a status. */
+function changesOf(id: string, apps: Box["apps"]): AppPatch[] {
+  const queued = pending(apps).filter(([one]) => one === id).map(([, patch]) => patch);
+  const applying = statuses().flatMap(({ app, state, patch }) => (app === id && state === "applying" && patch ? [patch] : []));
+  return [...applying, ...queued];
+}
+
+/** As chosen, also while that is still being applied. */
+const accessOf = (id: string, apps: Box["apps"]) =>
+  changesOf(id, apps).reduce(accessAfter, { enabled: apps[id]!.enabled, folders: foldersIn(apps[id]!.access) });
+
+function sharingOf(id: string, app: App, apps: Box["apps"]): AppSharing {
+  const { folders } = accessOf(id, apps);
+  const paths = [...new Set([...(ownFolders(app) ?? []), ...Object.keys(folders)])].toSorted();
+  return {
+    isChanging: changesOf(id, apps).some((patch) => patch.folders !== undefined),
+    folders: paths.map((path) => ({
+      path,
+      name: app.folders[path] ?? null,
+      now: accessIn(folders[path]),
+      ...(app.hints?.[path] ?? { share: null, writes: true }),
+    })),
+  };
+}
+
 async function detailOf(id: string, caller: Caller): Promise<AppDetail | Response> {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
-  // The queue first: a request moves from there to a status.
-  const queued = pending(apps).filter(([one]) => one === id).map(([, patch]) => patch);
-  const applying = statuses().flatMap(({ app: one, state, patch }) => (one === id && state === "applying" && patch ? [patch] : []));
-  const changes = [...applying, ...queued].filter(isAboutNetwork);
+  const changes = changesOf(id, apps).filter(isAboutNetwork);
   const standard = named(app.standard);
   const inputs = await inputsOf(id, app);
   return {
     ...(inputs.length > 0 && { inputs }),
+    ...(mayDo(caller, "folders.manage") && { sharing: sharingOf(id, app, apps) }),
     dataDir: app.dataDir,
     uid: app.uid,
     parts: partsOf(app),
@@ -624,7 +662,101 @@ async function change(id: string, action: Action | "restart", by: By, body: Reco
     return json({}, 202);
   }
   const inputs = action === "install" ? await checkInputs(id, app, body.inputs ?? {}, true, confirm) : {};
-  return changeNetwork(id, body.network, by, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }) });
+  const folders = action === "install" && body.folders !== undefined && { folders: checkFolders(id, body.folders, true, confirm) };
+  return changeNetwork(id, body.network, by, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }), ...folders });
+}
+
+// --- shared folders ---
+
+/** For how long one shows that could not be made, or not be deleted as a whole. */
+const FAILED_FOR = 3600;
+/** The box forgets the name of one that is being removed before its files are gone. */
+const folderNames = new Map<string, string>();
+
+function listFolders(): SharedFolder[] {
+  const { apps, sharedFolders } = readBox();
+  const about = (app = "") => (app.startsWith(SHARED_FOLDER) ? app.slice(SHARED_FOLDER.length) : undefined);
+  const queued = pending(apps).map(([app, patch]) => ({ app, patch, state: "applying" as const, reason: undefined, time: 0 }));
+  const last = new Map([...statuses(), ...queued].flatMap((one) => (about(one.app) ? [[about(one.app)!, one] as const] : [])));
+  const there = foldersIn(sharedFolders);
+  const isShown = (id: string) => {
+    const { state, time } = last.get(id)!;
+    return state === "applying" || (state !== "applied" && time > Date.now() / 1000 - FAILED_FOR);
+  };
+  const disk = diskUsage();
+  const uses = Object.keys(apps).flatMap((app) =>
+    Object.entries(accessOf(app, apps).folders).flatMap(([folder, value]) => {
+      const access = accessIn(value);
+      const inside = access?.use.slice(idIn(access).length + 1) || null;
+      return access ? [{ id: idIn(access), use: { app, folder, folderName: apps[app]!.folders[folder] ?? null, inside, can: access.can } }] : [];
+    }),
+  );
+  return [...Object.keys(there), ...[...last.keys()].filter((id) => !Object.hasOwn(there, id) && isShown(id))].map((id) => {
+    const { state, patch, reason = "unknown reason" } = last.get(id) ?? {};
+    const { name, kind, limit } = foldersIn(there[id] ?? patch?.sharedFolder) as Partial<SharedFolderSetting>;
+    if (name) folderNames.set(id, String(name));
+    return {
+      id,
+      name: folderNames.get(id) ?? id,
+      kind: kind ?? null,
+      limit: String(limit ?? "90%"),
+      used: disk.get(`folders/${id}`) ?? null,
+      uses: uses.filter((one) => one.id === id).map(({ use }) => use),
+      busy: state !== "applying" ? null : patch?.sharedFolder ? "add" : "remove",
+      failure: state === "failed" || state === "reverted" ? reason : null,
+    };
+  });
+}
+
+/** Root checks the same again. Here, so that whoever asked hears it at once. */
+function parsed(app: string, patch: Record<string, unknown>) {
+  try {
+    return parseRequest(JSON.stringify({ app, ...patch }), isKnown);
+  } catch (error) {
+    throw new Refused(400, (error as Error).message);
+  }
+}
+
+function checkFolders(id: string, asked: unknown, isInstall: boolean, confirm = () => {}) {
+  const { apps, sharedFolders } = readBox();
+  const now = accessOf(id, apps);
+  if (!isInstall && !now.enabled) throw new Refused(409, "the app is not installed");
+  const folders = parsed(id, { folders: asked }).folders!;
+  const shared = Object.fromEntries(listFolders().filter(({ id, busy }) => busy === "add" || (busy === null && Object.hasOwn(foldersIn(sharedFolders), id))).map((folder) => [folder.id, folder]));
+  const problem = accessProblem(folders, now.folders, ownFolders(apps[id]!), shared);
+  if (problem) throw new Refused(400, problem);
+  // Also what it seems to have: when the box could not finish taking that away, giving it back is giving.
+  if (Object.values(folders).some((access) => access !== null)) confirm();
+  return folders;
+}
+
+function queued(app: string, patch: Omit<AppRequest, "app">, by: By, answer: unknown = {}) {
+  if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
+  queue(app, patch, by);
+  return json(answer, 202);
+}
+
+function changeAccess(id: string, body: Record<string, unknown>, by: By, confirm: () => void): Response {
+  if (!isKnown(id)) return json({ error: "unknown app" }, 404);
+  const folders = checkFolders(id, body, false, confirm);
+  return Object.keys(folders).length === 0 ? json({ error: "say what to change" }, 400) : queued(id, { folders }, by);
+}
+
+function addFolder({ name, kind, limit = "90%" }: Record<string, unknown>, by: By): Response {
+  const id = randomUUID().slice(0, 8);
+  const { sharedFolder } = parsed(`${SHARED_FOLDER}${id}`, { sharedFolder: { name, kind, limit } });
+  return queued(`${SHARED_FOLDER}${id}`, { sharedFolder }, by, { id });
+}
+
+function removeFolder(id: string, { understood }: Record<string, unknown>, by: By, confirm: () => void): Response {
+  const { apps } = readBox();
+  const folder = listFolders().find((one) => one.id === id && one.busy !== "add");
+  if (!folder || !Object.hasOwn(foldersIn(readBox().sharedFolders), id)) return json({ error: "that shared folder is not there" }, 404);
+  const users = [...new Set(folder.uses.map(({ app }) => apps[app]!.name))];
+  if (users.length > 0) return json({ error: `first take it away from ${users.join(", ")}` }, 409);
+  if (understood !== true) return json({ warning: `All files in ${folder.name} go with it, for good. No backup has them` }, 409);
+  confirm();
+  return queued(`${SHARED_FOLDER}${id}`, { sharedFolder: null }, by);
 }
 
 // --- backups ---
@@ -811,7 +943,7 @@ const ROUTES: Record<string, Route> = {
   "POST apps/:id/install": {
     needs: "apps.install",
     run: ({ id, body, caller, request }) =>
-      isAboutNetwork(body.network ?? {}) && !mayDo(caller, "apps.network")
+      (isAboutNetwork(body.network ?? {}) && !mayDo(caller, "apps.network")) || (body.folders !== undefined && !mayDo(caller, "folders.manage"))
         ? json({ error: "You can’t do that here. Ask an Admin" }, 403)
         : change(id, "install", byOf(caller), body, () => refuseUnconfirmed(caller, request)),
   },
@@ -819,6 +951,11 @@ const ROUTES: Record<string, Route> = {
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
   "POST apps/:id/remove": { needs: "apps.remove", run: ({ id, caller }) => change(id, "remove", byOf(caller)) },
+  "GET folders": { needs: "folders.manage", run: listFolders },
+  "POST folders/add": { needs: "folders.manage", run: ({ body, caller }) => addFolder(body, byOf(caller)) },
+  // The password: not to take away. An app gets to see the cookie, and could give itself every folder with it. Or delete one.
+  "POST apps/:id/folders": { needs: "folders.manage", run: ({ id, body, caller, request }) => changeAccess(id, body, byOf(caller), () => refuseUnconfirmed(caller, request)) },
+  "POST folders/:id/remove": { needs: "folders.manage", run: ({ id, body, caller, request }) => removeFolder(id, body, byOf(caller), () => refuseUnconfirmed(caller, request)) },
   "GET backups": { needs: "status.read", run: ({ caller }) => backups(caller) },
   "GET backups/disks": { needs: "backups.manage", run: listDisks },
   "POST backups": { needs: "backups.manage", run: async () => answered(await backUpNow()) },

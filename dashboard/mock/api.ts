@@ -215,6 +215,7 @@ const [NOOR, MUM, SAM] = [["p1", "Noor"], ["p2", "Mum"], ["p3", "Sam"]].map(([id
 const HISTORY: HistoryLine[] = [
   { time: ago(1), by: NOOR, what: "stop", app: "Jackett" },
   { time: ago(3), by: SAM, what: "network", app: "Forgejo", more: [{ to: "internet", id: "github.com", name: "github.com" }] },
+  { time: ago(4), by: NOOR, what: "folders", app: "Jellyfin", folders: [{ folder: "Films", of: "Media", before: null, after: "read" }] },
   { time: ago(5), by: MUM, what: "restart", app: "Mealie" },
   { time: ago(20), by: NOOR, what: "install", app: "Jellyfin", more: [{ to: "lan", id: "192.168.1.20", name: "TV" }] },
   { time: ago(26), by: NOOR, what: "inputs", app: "Hermes", inputs: ["Password"], failure: { reason: "the app keeps crashing", reverted: true } },

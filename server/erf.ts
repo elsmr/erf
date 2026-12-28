@@ -5,9 +5,11 @@ import { hostname } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { text } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { record } from "./changes.ts";
 import { ADMIN_SOCKET } from "./lib.ts";
-import { type AppDetail, type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session } from "./request.ts";
+import { type Access, type AppDetail, type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session, type SharedFolder } from "./request.ts";
 import { currentVersion, findVersions, install, isNewer, isOld } from "./versions.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
@@ -22,6 +24,11 @@ erf people remove <name>|--all          and sign them out
 erf people sign-out <device>            by its id
 erf inputs <app>                        what an app asks for, and what is set
 erf inputs <app> <NAME>                 asks for it and restarts the app; empty takes it away. Also from a pipe
+erf folder                              the shared folders, and which app can do what in them
+erf folder add <name> [limit]           a new one, with a limit such as 500G or 50%
+erf folder give <app> <its folder> <shared folder>[/<folder inside>] read|change
+erf folder take <app> <its folder>      it stops first; if it doesn't work without, it stays stopped
+erf folder remove <shared folder>       with all files in it, after asking
 erf claim-code [hours]                  a code that makes a new Admin, by default within an hour
 erf update                              the newer versions of erf, and what changes in them
 erf update <version>                    install that one; undone if the box or an app doesn't work with it`;
@@ -152,6 +159,78 @@ async function inputs([app, name, ...rest]: string[]) {
   console.log(`${app} restarts with it. If it doesn't work then, the old one comes back; erf inputs ${app} shows what is set.`);
 }
 
+/** By its name, or its id when there are two of that name. */
+async function findFolder(asked: string) {
+  const all = await call<SharedFolder[]>("folders");
+  const found = all.filter(({ id, name }) => id === asked || name.toLowerCase() === asked.toLowerCase());
+  if (found.length > 1) throw new Error(`There are ${found.length} called ${asked}. Say which: ${found.map(({ id }) => id).join(" or ")}`);
+  if (!found[0]) throw new Error(`There is no shared folder called ${asked}`);
+  return found[0];
+}
+
+/** Resolves to why it did not work, if so. */
+async function untilDone(failure: () => Promise<string | null | undefined>) {
+  for (;;) {
+    const found = await failure();
+    if (found !== undefined) return found;
+    await sleep(1000);
+  }
+}
+async function changeAccess(app: string, folder: string, access: Access | null) {
+  const since = Date.now() / 1000 - 1;
+  await call(`apps/${app}/folders`, { [folder]: access });
+  console.log(`${app} stops for this, and starts again when it is done. That can take a few minutes.`);
+  const failure = await untilDone(async () => {
+    const { busy, failure } = (await call<BoxInfo>("apps")).apps[app]!;
+    return busy ? undefined : failure && failure.time >= since ? failure.reason : null;
+  });
+  if (failure) throw new Error(`${app}: ${failure}`);
+  const { sharing } = await call<AppDetail>(`apps/${app}`);
+  if (!isDeepStrictEqual(sharing?.folders.find(({ path }) => path === folder)?.now ?? null, access)) throw new Error("The box did not do it: journalctl -u erf-apply says why.");
+  console.log("Done.");
+}
+
+const CAN = { read: "can read", change: "can read and change" };
+
+async function listAccess() {
+  const lines = (await call<SharedFolder[]>("folders")).flatMap(({ id, name, limit, used, uses, busy, failure }) => [
+    `${name}  (${id}, ${used === null ? "" : `${Math.ceil(used / 1e6)} MB of `}at most ${limit}${busy ? `, busy: ${busy}` : ""})${failure ? `  ! ${failure}` : ""}`,
+    ...uses.map(({ app, folder, inside, can }) => `  ${app} ${CAN[can]}${inside ? `, only ${inside}` : ""}: as its ${folder}`),
+  ]);
+  console.log(lines.join("\n") || "There are no shared folders. To make one: erf folder add <name>");
+}
+
+async function folder([action, first, second, third, can, ...rest]: string[]) {
+  if (action === undefined) return listAccess();
+  if (!first || rest.length > 0) throw new Error(USAGE);
+  if (action === "add" && third === undefined) {
+    const { id } = await call<{ id: string }>("folders/add", { name: first, limit: second });
+    const failure = await untilDone(async () => {
+      const made = (await call<SharedFolder[]>("folders")).find((one) => one.id === id);
+      return made?.busy ? undefined : made ? made.failure : "it could not be made";
+    });
+    if (failure) throw new Error(failure);
+    console.log(`${first} is there. To let an app use it: erf folder give <app> <its folder> "${first}" read|change`);
+  } else if (action === "give" && second && third && (can === "read" || can === "change")) {
+    const [name = "", ...inside] = third.split("/");
+    await changeAccess(first, second, { use: [(await findFolder(name)).id, ...inside].join("/"), can });
+  } else if (action === "take" && second && third === undefined) await changeAccess(first, second, null);
+  else if (action === "remove" && second === undefined) {
+    const { id, name, uses } = await findFolder(first);
+    if (uses.length === 0) {
+      const typed = await askValue(`All files in ${name} go with it, for good. No backup has them. Type its name to go on: `, false);
+      if (typed.trim() !== name) throw new Error("Nothing was removed.");
+    }
+    await call(`folders/${id}/remove`, { understood: uses.length === 0 });
+    const failure = await untilDone(async () => {
+      const left = (await call<SharedFolder[]>("folders")).find((one) => one.id === id);
+      return left?.busy ? undefined : (left?.failure ?? null);
+    });
+    if (failure) throw new Error(failure);
+    console.log(`${name} is gone, with its files.`);
+  } else throw new Error(USAGE);
+}
+
 async function listVersions() {
   const index = await findVersions();
   const { channels, versions } = index.erf;
@@ -182,6 +261,7 @@ async function main([command, ...args]: string[]) {
   if (command === "people") await people(args);
   else if (command === "claim-code" && args[0] === "--console") await atConsole();
   else if (command === "inputs") await inputs(args);
+  else if (command === "folder") await folder(args);
   else if (command === "update") await update(args);
   // For `erf deploy`, which works on the box from a computer.
   else if (command === "deployed") record({ what: "deploy", by: "root" });
