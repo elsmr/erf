@@ -33,6 +33,8 @@ What someone does with a box, from start to end, on one that `checks/01` just wa
 - `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but before a release, and by hand after a change to backups or shared folders.
 - `198-apart.sh`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.
 
+`150-delete-data.sh` starts from the same box: an app that is removed, with all that it left behind; with two power cuts.
+
 ## On GitHub
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
