@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { accessOf, accessText, type Chosen, type Draft, draftOf, isLess, isUsable, labelOf, nameOf, type OwnFolder, takeText, waitText } from "@/lib/folders"
+import { accessOf, accessText, type Chosen, type Draft, draftOf, insideFor, isLess, isUsable, labelOf, nameOf, type OwnFolder, takeText, waitText } from "@/lib/folders"
 import { FolderIcon } from "@/lib/icons"
 import { go, links } from "@/lib/route"
 import { t } from "@/lib/text"
@@ -90,6 +90,9 @@ export function SaveAccess({ id, box, boxName, folder, next, folders, send, onDo
   )
 }
 
+/** Of the folders inside a shared one: it can have one for every film. */
+const SHOWN = 12
+
 type HowProps = { app: AppInfo; folder: OwnFolder; draft: Draft; set: (draft: Draft) => void; folders: SharedFolder[]; boxName: string }
 
 /** What the app may do in the shared folder that was chosen. */
@@ -130,6 +133,15 @@ export function HowFields({ app, folder, draft, set, folders, boxName }: HowProp
             {t("folder.inside.text", names)}
           </p>
         )}
+        {shared.inside && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {shared.inside.slice(0, SHOWN).map((one) => (
+              <Button key={one} type="button" variant="outline" className="max-w-full" aria-pressed={draft.inside === one} onClick={() => set({ ...draft, inside: one })}>
+                <span className="truncate">{one}</span>
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
       {folder.share === "risky" && <p className="text-destructive">{t("folder.risky", names)}</p>}
       {folder.now === null && app.enabled && <p>{t("folder.aside", names)}</p>}
@@ -167,7 +179,7 @@ export function AppFolderPage({ folder, chosen, choose, ...props }: PageProps) {
                 title={one.name}
                 text={one.uses.length > 0 ? t("folder.usedBy", { apps: usedBy(one) }) : t("folder.nobody")}
                 isChosen={draft.id === one.id}
-                onChoose={() => setDraft({ ...draft, id: one.id, inside: "" })}
+                onChoose={() => setDraft({ ...draft, id: one.id, inside: insideFor(one, labelOf(folder)) })}
               />
             ))}
           </div>

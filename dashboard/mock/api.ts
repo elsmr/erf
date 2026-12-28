@@ -542,6 +542,7 @@ const nowOf = (id: string, access: Scenario["access"]): AppSharing["folders"] =>
 const sharedOf = ({ shared, access }: Scenario): SharedFolder[] =>
   shared.map((one) => ({
     ...one,
+    inside: ["Films", "Kids", "Series"],
     uses: Object.keys(access).flatMap((id) =>
       nowOf(id, access).flatMap(({ path, name, now }) =>
         now && idIn(now) === one.id ? [{ app: id, folder: path, folderName: name, inside: now.use.split("/").slice(1).join("/") || null, can: now.can }] : [],

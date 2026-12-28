@@ -263,6 +263,7 @@ in
           lib.makeBinPath [
             pkgs.btrfs-progs
             pkgs.coreutils
+            pkgs.findutils
             pkgs.gnused
           ]
         }
@@ -275,6 +276,11 @@ in
           done
         } > /run/erf/disk.csv.tmp
         mv /run/erf/disk.csv.tmp /run/erf/disk.csv
+        # "<id>/<folder in it>", ending in a zero byte: apps choose these names, and how many there are.
+        for folder in ${cfg.dataDir}/folders/*; do
+          find "$folder" -mindepth 1 -maxdepth 1 -type d -printf "''${folder##*/}/%f\0" | head -z -n 100
+        done > /run/erf/inside.tmp
+        mv /run/erf/inside.tmp /run/erf/inside
       '';
     };
     systemd.timers.erf-disk-usage = {

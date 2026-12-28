@@ -283,7 +283,7 @@ export const en = {
   "folder.which": "Which folder {app} uses as its {own}.",
   "folder.what": "What can {app} do in {folder}?",
   "folder.inside": "Only a folder inside it",
-  "folder.inside.text": "Such as Kids. {app} then sees nothing else of {folder}.",
+  "folder.inside.text": "{app} sees nothing else of {folder}. Empty: all of it.",
   "folder.inside.wrong": "That can’t be the name of a folder.",
   "folder.risky": "{app} keeps its own records in {own}. If another app changes something in it, {app} can break.",
   "folder.aside": "{app} no longer sees what is in its own folder now. It stays on {box}.",

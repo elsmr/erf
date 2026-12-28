@@ -128,7 +128,7 @@ works checkloader checkshelf checkpicky; [ "$(started checkloader)" = "$before" 
 can checkshelf "grep film /films/heat"; cannot checkshelf "echo x > /films/new"
 folder '.[0].uses | map([.app, .folder, .folderName, .can]) == [["checkloader", "films", "Films to use", "change"], ["checkpicky", "films", "Films to use", "read"], ["checkshelf", "films", "Films to use", "read"]]'
 asks ann apps/checkshelf; jq -e '.sharing | (.isChanging | not) and [.folders[] | [.path, .share, .now.can]] == [["config", null, null], ["films", "useful", "read"]]' /tmp/body >/dev/null || fail "its page has $(jq -c .sharing /tmp/body)"
-systemctl start erf-disk-usage; folder '.[0].used > 0'
+mkdir -p /data/folders/$id/Kids; systemctl start erf-disk-usage; folder '.[0].used > 0'; folder '.[0].inside | index("Kids") != null'
 erf folder | tee /tmp/out; grep -q "checkloader can read and change: as its films" /tmp/out
 refuses 409 ann folders/$id/remove '{"understood":true}'
 ok "two at once: the shelf reads it, and an app is installed with it; she sees who can do what"

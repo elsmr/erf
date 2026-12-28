@@ -70,6 +70,16 @@ export function takeText({ id, folder, folders, box, boxName, isRemoving, isLess
     .join(" ")
 }
 
+/**
+ * What to fill in when someone chooses `shared` for the folder that the app calls `own`: that name, as it is written there
+ * already. Nothing when it is the shared folder's own name, or when another app uses all of that.
+ */
+export function insideFor({ id, name, inside = [], uses }: SharedFolder, own: string): string {
+  const isOwn = (one: string) => one.toLowerCase() === own.toLowerCase()
+  if (isOwn(name) || uses.some((use) => use.inside === null)) return ""
+  return inside.find(isOwn) ?? (accessOf({ id, inside: own, can: "read" }) ? own : "")
+}
+
 export type Draft = { id: string | null; inside: string; can: Access["can"] }
 export const draftOf = ({ now, writes }: OwnFolder): Draft =>
   now ? { id: idIn(now), inside: insideOf(now), can: now.can } : { id: null, inside: "", can: writes ? "change" : "read" }

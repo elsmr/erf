@@ -391,6 +391,8 @@ export type SharedFolder = {
   used: number | null;
   /** `folder`: of the app, and `folderName` what that is called. `inside`: when it only has that part of it. */
   uses: { app: string; folder: string; folderName: string | null; inside: string | null; can: Access["can"] }[];
+  /** Folders right inside it, those that apps use first; at most a minute old, not always all, and missing for none. */
+  inside?: string[];
   /** Apps that can still use it until that is taken away, which is going on or waits. Missing for none. */
   leaving?: string[];
   busy: "add" | "remove" | null;
@@ -1096,7 +1098,7 @@ const isChoice = (value: unknown): value is Record<string, boolean> =>
 const FOLDER_ID = /^[a-z0-9]{4,32}$/;
 const isPlain = (part: string) => /^[^\p{C}/]{1,60}$/u.test(part) && part.trim() === part && part !== "." && part !== "..";
 const isCan = (value: unknown): value is Access["can"] => value === "read" || value === "change";
-function isUse(value: unknown): value is string {
+export function isUse(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const [id, ...inside] = value.split("/");
   return FOLDER_ID.test(id!) && inside.length <= 10 && inside.every(isPlain);

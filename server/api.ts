@@ -92,6 +92,7 @@ import {
   foldersIn,
   type HistoryLine,
   idIn,
+  isUse,
   inputProblem,
   type InputSpec,
   type InputValues,
@@ -152,6 +153,7 @@ type Box = { version: number; hostName: string; names: string[]; dataDir?: strin
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
 const DISK_USAGE = "/run/erf/disk.csv";
 const FOLDER_SIZES = "/run/erf/folders";
+const FOLDERS_INSIDE = "/run/erf/inside";
 const MAX_QUEUED = 20;
 // Less than this on / and changes start to fail.
 const MIN_FREE = 2 ** 30;
@@ -217,6 +219,9 @@ function diskUsage() {
   const rows = fs.readFileSync(DISK_USAGE, "utf8").split("\n").map((line) => line.split(","));
   return new Map(rows.map(([whose, bytes]) => [whose!, Number(bytes)]));
 }
+
+/** Of all shared folders, as "<id>/<folder in it>". Written with DISK_USAGE. */
+const foldersInside = () => (fs.existsSync(FOLDERS_INSIDE) ? fs.readFileSync(FOLDERS_INSIDE, "utf8").split("\0").filter(isUse) : []);
 
 /** Written every hour by erf-folder-sizes. */
 function foldersOf({ uid, folders, hints }: App): AppDetail["folders"] {
@@ -753,6 +758,7 @@ function listFolders(): SharedFolder[] {
   const uses = usesOf((app) => accessOf(app, apps).folders);
   // The system that runs still gives these, whatever was chosen since.
   const now = usesOf((app) => foldersIn(apps[app]!.access));
+  const onDisk = foldersInside();
   const others = [...new Set([...last.keys(), ...measured])].filter((id) => !Object.hasOwn(there, id) && isShown(id));
   return [...Object.keys(there), ...others].map((id) => {
     const { state, patch, reason = "unknown reason" } = last.get(id) ?? {};
@@ -761,13 +767,17 @@ function listFolders(): SharedFolder[] {
     const appsIn = (all: typeof uses) => all.filter((one) => one.id === id).map(({ use }) => use.app);
     const leaving = [...new Set(appsIn(now))].filter((app) => !appsIn(uses).includes(app));
     const gone = goneOf(id);
+    const mine = uses.filter((one) => one.id === id).map(({ use }) => use);
+    const listed = onDisk.flatMap((use) => (use.startsWith(`${id}/`) ? [use.slice(id.length + 1)] : [])).sort();
+    const inside = [...new Set([...mine.flatMap((use) => use.inside ?? []), ...listed])];
     return {
       id,
       name: folderNames.get(id) ?? id,
       kind: kind ?? null,
       limit: String(limit ?? "90%"),
       used: disk.get(`folders/${id}`) ?? null,
-      uses: uses.filter((one) => one.id === id).map(({ use }) => use),
+      uses: mine,
+      ...(inside.length > 0 && { inside }),
       busy: state !== "applying" ? null : !patch?.sharedFolder ? "remove" : "name" in patch.sharedFolder ? "add" : null,
       failure: state === "failed" || state === "reverted" ? reason : gone ? "its files are still there" : null,
       ...(leaving.length > 0 && { leaving }),
