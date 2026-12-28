@@ -96,6 +96,8 @@ let
         ${lib.optionalString (portsOf "udp" app != [ ])
           "fib daddr type local udp dport { ${lib.concatMapStringsSep ", " toString (portsOf "udp" app)} } accept"
         }
+        # Devices outside, which are in the ranges for home.
+        oifname "erf-remote" goto refuse_${id}
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
         ${lib.optionalString (internet.mode != "none") "ip daddr ${resolver app} meta l4proto { tcp, udp } th dport 53 accept"}
         fib daddr type local goto refuse_${id}

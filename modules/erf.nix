@@ -75,7 +75,7 @@ in
     ./backup.nix
     ./egress.nix
     ./folders.nix
-    ./help.nix
+    ./remote.nix
     ./network.nix
     ./people.nix
     ./realms.nix

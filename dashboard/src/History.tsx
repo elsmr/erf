@@ -51,7 +51,10 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
     case "deploy":
     case "help-on":
       return [t(`history.${line.what}`, { who, box })]
+    case "remote-on":
+      return [t("history.remote-on", { who, box, account: line.account })]
     case "help-off":
+    case "remote-off":
     case "code-show":
     case "code-replace":
       return [t(`history.${line.what}`, { who })]

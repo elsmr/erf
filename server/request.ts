@@ -95,7 +95,8 @@ export type Change =
   | { what: "place-add" | "place-change" | "place-remove"; name: string; place: BackupPlace | null }
   | { what: "update"; version: string }
   /** `code`: the recovery code. */
-  | { what: "restore-box" | "deploy" | "help-on" | "help-off" | "help-ended" | "code-show" | "code-replace" }
+  | { what: "restore-box" | "deploy" | "help-on" | "help-off" | "help-ended" | "remote-off" | "code-show" | "code-replace" }
+  | { what: "remote-on"; account: string }
   | { what: "sign-in" | "claim"; device: string }
   | { what: "person-add"; person: string; role: string }
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
@@ -200,11 +201,6 @@ export type BoxInfo = {
   /** `bootedAt`: Unix seconds. `temperature`: of the processor, in °C; null if the box can't tell. */
   health?: { bootedAt: number; temperature: number | null };
   notices?: Notice[];
-  /**
-   * Help from outside, null while it is off. Unix seconds. `isConnected`: whether the person who set up the box can get in,
-   * as far as the box knows; without internet they can't.
-   */
-  help?: { since: number; until: number; isConnected: boolean } | null;
   full: boolean;
   /** Undoing a change keeps failing; until it works, no other change is made. */
   stuck: boolean;
@@ -214,17 +210,14 @@ export type BoxInfo = {
 };
 
 /**
- * `GET /api/help`. `POST /api/help/start`, with the password typed just before, lets the person who set up the box in from
- * outside over SSH, for a day at most; `POST /api/help/stop` ends it. See modules/help.nix.
+ * `GET /api/remote`: access from outside, through the Tailscale of an Admin. `POST /api/remote/connect`, with the password
+ * typed just before, turns it on, or signs in again; `POST /api/remote/off`. `link`: where someone has to sign the box in,
+ * once there is one. `address`: a name that only the devices there find. `ends`: Unix seconds, null for never.
  */
-export type HelpInfo = {
-  /** Without it, `help-not-prepared`: only the person who set up the box can change that. */
-  isPrepared: boolean;
-  /** Unix seconds: until then it was on too much, `help-used-up`. */
-  again: number | null;
-  /** The names in the SSH keys that open the box. */
-  keys: string[];
-};
+export type RemoteInfo =
+  | { state: "off" }
+  | { state: "waiting"; link: string | null }
+  | { state: "on"; account: string; address: string; isConnected: boolean; ends: number | null; link: string | null };
 
 /** `notes`: what changes, in plain words; `{box}` in them is the box's name. `restart`: the box restarts for it. */
 export type AvailableUpdate = { version: string; kind: "security" | "features" | "fixes"; notes: string[]; restart: boolean };
@@ -271,6 +264,8 @@ export type Notice = {
   | { kind: "backup-late" }
   /** Another device has the name, so the box is at `address` for now. */
   | { kind: "address-taken"; address: string }
+  /** The sign-in of the box to Tailscale ends, or did. */
+  | { kind: "remote-ends" }
   | { kind: "app-down"; app: string }
   | { kind: "update-available"; version: string }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
@@ -288,6 +283,7 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "backup-none": "backups.manage",
   "box-full": "apps.remove",
   "change-failed": "apps.run",
+  "remote-ends": "network.manage",
   "undo-stuck": "settings.manage",
   "update-available": "settings.manage",
   "update-failed": "settings.manage",
@@ -685,8 +681,6 @@ export type ErrorCode =
   | "app-not-running"
   | "code-refused"
   | "device-gone"
-  | "help-not-prepared"
-  | "help-used-up"
   | "last-admin"
   | "name-invalid"
   | "name-taken"
@@ -770,10 +764,8 @@ export const PERMISSIONS = [
   /** Shared folders, and which app can use them. */
   "folders.manage",
   "settings.manage",
-  /** The box's own connection and address. */
+  /** The box's own connection and address, and access from outside. */
   "network.manage",
-  /** To let the person who set up the box in from outside. */
-  "help.manage",
   "backups.manage",
   /** To see or replace the recovery code. */
   "backups.code",

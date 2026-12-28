@@ -1,6 +1,7 @@
 // The dashboard's web server: the built UI, app icons and the API. Runs as `erf`, which can do few things to the box:
-// queue a request for erf-apply, start, stop and try-restart an app, start a backup, and start and stop help from outside. Only people who signed in may use the API (see people.ts), and other
-// websites open in their browsers may not (see `isAllowedHost` and `isFromDashboard`). Root gets in through a socket.
+// queue a request for erf-apply, start, stop and try-restart an app, start a backup, and turn access from outside on and
+// off. Only people who signed in may use the API (see people.ts), and other websites open in their browsers may not (see
+// `isAllowedHost` and `isFromDashboard`). Root gets in through a socket.
 
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -29,7 +30,6 @@ import { logOf } from "./journal.ts";
 import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
-import { helpInfo, helpNow, switchHelp } from "./help.ts";
 import { openLive } from "./live.ts";
 import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
 import { startNetworkLog } from "./network-log.ts";
@@ -65,6 +65,7 @@ import {
   useCode,
   withdrawInvite,
 } from "./people.ts";
+import { askRemote, remoteInfo, remoteNotices } from "./remote.ts";
 import { answerApps, isForApps } from "./oauth.ts";
 import { provider } from "./oauth-config.ts";
 import {
@@ -455,9 +456,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     hostName,
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
-    notices: noticesNow(noticesOf(seen, backups.notices), isSure),
+    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices()]), isSure),
     lastBackup: backups.lastBackup,
-    help: helpNow(),
     ...(caller !== "root" && { me: meOf(caller) }),
     ...(provider() && { canConnect: true }),
     ...(running?.version && {
@@ -860,20 +860,11 @@ async function showCode({ caller, request, keepOpen }: Call, isNew: boolean) {
   return json(shown.sheet);
 }
 
-// --- help from outside ---
+// --- access from outside ---
 
-async function startHelp(caller: Caller) {
-  const { isPrepared, again } = helpInfo();
-  if (!isPrepared) return json({ error: "this box is not prepared for help from outside", code: "help-not-prepared" }, 409);
-  if (again !== null && !helpNow()) return json({ error: "help was on for too long this week", code: "help-used-up" }, 409);
-  await switchHelp("start", byOf(caller));
-  console.log(`${nameOf(caller)} asked for help from outside`);
-  return json({});
-}
-
-async function stopHelp(caller: Caller) {
-  await switchHelp("stop", byOf(caller));
-  console.log(`${nameOf(caller)} stopped help from outside`);
+async function switchRemote(asked: "connect" | "off", caller: Caller) {
+  await askRemote(asked, byOf(caller));
+  console.log(`${nameOf(caller)} asked for access from outside: ${asked}`);
   return json({});
 }
 
@@ -912,9 +903,14 @@ const site = new Map(
     }),
 );
 
+function isRemoteName(hostname: string) {
+  const remote = remoteInfo();
+  return remote.state === "on" && remote.address.toLowerCase() === hostname;
+}
+
 /** Against DNS rebinding: a foreign site can point its own name at this box, but not the box's name or its address. */
 const isAllowedHost = (hostname: string) =>
-  hostname === "localhost" || readBox().names.includes(hostname) || isIP(hostname.replace(/^\[|\]$/g, "")) !== 0;
+  hostname === "localhost" || isRemoteName(hostname) || readBox().names.includes(hostname) || isIP(hostname.replace(/^\[|\]$/g, "")) !== 0;
 
 /** For people who got here by a name we can't trust, like the one their router made up. */
 function otherName() {
@@ -1052,9 +1048,9 @@ const ROUTES: Record<string, Route> = {
   "POST notices/:id/dismiss": { needs: "settings.manage", run: ({ id }) => putAway(id) },
   "POST updates/look": { needs: "settings.manage", run: () => askRoot(LOOK_ASKED) },
   "POST updates/install": { needs: "settings.manage", run: ({ body, caller }) => askInstall(body, byOf(caller)) },
-  "GET help": { needs: "help.manage", run: helpInfo },
-  "POST help/start": { needs: "help.manage", asksPassword: "now", run: ({ caller }) => startHelp(caller) },
-  "POST help/stop": { needs: "help.manage", run: ({ caller }) => stopHelp(caller) },
+  "GET remote": { needs: "network.manage", run: remoteInfo },
+  "POST remote/connect": { needs: "network.manage", asksPassword: "now", run: ({ caller }) => switchRemote("connect", caller) },
+  "POST remote/off": { needs: "network.manage", run: ({ caller }) => switchRemote("off", caller) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
   "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },

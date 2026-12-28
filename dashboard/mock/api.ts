@@ -18,7 +18,6 @@ import {
   type BackupPlace,
   type BoxInfo,
   type By,
-  type HelpInfo,
   inputProblem,
   type InputSpec,
   type InputValues,
@@ -43,6 +42,7 @@ import {
   noticesOf,
   type Permission,
   type PersonInfo,
+  type RemoteInfo,
   type Proof,
   type Reasons,
   permissionsOf,
@@ -60,7 +60,7 @@ import { connections, destinations, live, log, metrics, traffic } from "./histor
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; remote?: RemoteInfo; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -121,7 +121,6 @@ const box: BoxInfo = {
   stuck: false,
   apps,
   updates: upToDate,
-  help: null,
 }
 const newer: Updates = {
   ...upToDate,
@@ -231,6 +230,7 @@ const ASKING: Record<string, Omit<ConsentRequest, "query">> = {
 }
 
 const [NOOR, MUM, SAM] = [["p1", "Noor"], ["p2", "Mum"], ["p3", "Sam"]].map(([id, name]) => ({ id: id!, name: name! })) as [By & object, By & object, By & object]
+const REMOTE: Extract<RemoteInfo, { state: "on" }> = { state: "on", account: "noor@example.com", address: "maple.tail1234.ts.net", isConnected: true, ends: ago(-24 * 180), link: null }
 const HISTORY: HistoryLine[] = [
   { time: ago(1), by: NOOR, what: "stop", app: "Jackett" },
   { time: ago(3), by: SAM, what: "network", app: "Forgejo", more: [{ to: "internet", id: "github.com", name: "github.com" }] },
@@ -240,8 +240,7 @@ const HISTORY: HistoryLine[] = [
   { time: ago(26), by: NOOR, what: "inputs", app: "Hermes", inputs: ["Password"], failure: { reason: "the app keeps crashing", reverted: true } },
   { time: ago(30), by: NOOR, what: "update", version: "0.4.2", failure: { reason: "the box didn't start with this version", reverted: true } },
   { time: ago(50), by: NOOR, what: "network", app: "Skoop", more: [{ to: "app", id: "jackett", name: "Jackett" }], less: [{ to: "internet", id: "*", name: "" }] },
-  { time: ago(70), by: "box", what: "help-ended" },
-  { time: ago(94), by: NOOR, what: "help-on" },
+  { time: ago(94), by: NOOR, what: "remote-on", account: "noor@example.com" },
   { time: ago(100), by: NOOR, what: "code-show" },
   { time: ago(101), by: NOOR, what: "place-add", name: "server", place: { kind: "ssh", host: "u1234.your-storagebox.de", port: 23, user: "u1234", path: "maple" } },
   { time: ago(200), by: NOOR, what: "person-change", person: "Sam", role: "admin", expiresAt: ago(-24 * 5) },
@@ -309,7 +308,7 @@ const attention: Scenario = {
     },
   },
 }
-const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, updates: _updates, help: _help, ...oldBox } = attention.box
+const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, updates: _updates, ...oldBox } = attention.box
 const oldApp = ({ category: _category, needs: _needs, isOwn: _isOwn, canDeleteData: _canDeleteData, busy, ...rest }: AppInfo): AppInfo => ({
   ...rest,
   busy: busy && { action: busy.action, queued: busy.queued },
@@ -395,12 +394,10 @@ const SCENARIOS: Record<string, Scenario> = {
   noupdate: { ...fine, box: { ...box, updates: { ...upToDate, checked: ago(50), problem: "unreachable" } } },
   untrusted: { ...fine, box: { ...box, updates: { ...upToDate, problem: "refused" } } },
   nonumber: { ...fine, box: { ...box, platform: undefined, updates: { ...upToDate, last: null } } },
-  helpon: { ...fine, box: { ...box, help: { since: ago(2), until: ago(-22), isConnected: true } } },
-  memberhelp: { ...fine, box: { ...box, help: { since: ago(2), until: ago(-22), isConnected: true } }, people: asMember(fine.people) },
-  // Never prepared, on for too long already, and no internet.
-  helpnot: fine,
-  helpused: fine,
-  helpoffline: { ...fine, box: { ...box, help: { since: ago(1), until: ago(-23), isConnected: false } } },
+  remotewaiting: { ...fine, remote: { state: "waiting", link: "https://login.tailscale.com/a/1a2b3c" } },
+  remoteon: { ...fine, remote: REMOTE },
+  remoteends: { ...fine, remote: { ...REMOTE, ends: ago(-24 * 9) }, box: { ...box, notices: [{ kind: "remote-ends", id: "remote-ends", level: "warn", since: null, canDismiss: false }] } },
+  remoteoffline: { ...fine, remote: { ...REMOTE, isConnected: false } },
   colour: { ...fine, box: { ...box, look: { name: "Casa Janssens", color: "#f2b705" } } },
   onwifi: {
     ...fine,
@@ -601,11 +598,11 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     connections: "devices.own",
     devices: "devices.own",
     history: "devices.own",
-    help: "help.manage",
     look: "settings.manage",
     network: "network.manage",
     notices: "settings.manage",
     people: "people.manage",
+    remote: "network.manage",
     updates: "settings.manage",
     wifi: "network.manage",
   }
@@ -670,9 +667,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (resource === "network" && id === "devices" && !isOld) return json(SEEN)
     if (resource === "folders" && !isOld) return json(sharedOf(state))
     if (resource === "wifi" && !isOld) return json(state.wifi)
-    if (resource === "help" && !isOld) {
-      return json({ isPrepared: !name.startsWith("helpnot"), again: name.startsWith("helpused") ? ago(-24 * 2) : null, keys: ["elias@macbook"] } satisfies HelpInfo)
-    }
+    if (resource === "remote" && !isOld) return json(state.remote ?? { state: "off" })
     if (resource === "backups" && id === "disks" && !isOld) {
       return json([{ disk: "8f1c-22", label: "Photos", model: "Samsung T7", size: 1000 * GB }] satisfies BackupDisk[])
     }
@@ -787,19 +782,15 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const code = id === "replace" ? "W4VN-2HD8-TQ6K-X0ZB-9MFR-3GEA" : "7K3M-9QTX-0F4B-HW2E-RC8N-5YJD"
     return json({ code, places: ["offsite: sftp://u123456-sub1@u123456.your-storagebox.de:23/backups"] })
   }
-  if (resource === "help") {
-    const setHelp = (help: BoxInfo["help"]) => save({ box: { ...(states.get(name) ?? state).box, help } })
-    if (id === "start") {
-      if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
-      const help = { since: now(), until: now() + 24 * 3600, isConnected: false }
-      setHelp(help)
-      setTimeout(() => (states.get(name) ?? state).box.help && setHelp({ ...help, isConnected: true }), 5000)
-      return json({})
+  if (resource === "remote") {
+    if (id === "connect" && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    save({ remote: id === "off" ? { state: "off" } : { state: "waiting", link: null } })
+    const next = (after: number, remote: RemoteInfo) => setTimeout(() => (states.get(name) ?? state).remote?.state === "waiting" && save({ remote }), after)
+    if (id === "connect") {
+      next(2000, { state: "waiting", link: "https://login.tailscale.com/a/1a2b3c" })
+      next(12_000, REMOTE)
     }
-    if (id === "stop") {
-      setHelp(null)
-      return json({})
-    }
+    return json({})
   }
   const saveShared = (id: string, change: Partial<Shared> | null) =>
     save({ shared: (states.get(name) ?? state).shared.flatMap((one) => (one.id !== id ? [one] : change ? [{ ...one, ...change }] : [])) })
