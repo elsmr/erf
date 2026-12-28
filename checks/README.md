@@ -30,15 +30,15 @@ What someone does with a box, from start to end, on one that `checks/01` just wa
 - `198-first-day.mjs`: claim it, sign in, install an app and use it, stop and start it, restart the box. In a browser, so on GitHub.
 - `198-update.sh`: a good version, one that breaks an app after it changed its data, and one during which the power goes off.
 - `198-backup.sh`: choose a place, back up, get something back, and all of it on a box without its data.
-- `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but by hand and in `all`: after a change to backups or shared folders, and before a release.
+- `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but before a release, and by hand after a change to backups or shared folders.
 - `198-apart.sh`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.
 
 ## On GitHub
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
-more than texts, `08`, `09`, `12`, `24` and `32` before a release,
+more than texts, `08`, `09`, `12`, `24`, `32` and `198-folder-backup` before a release,
 on its own file (`ERF_FILE`), and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`,
-`188`, `198-folder-backup` and `182`, that one for each app in `apps/` but Jackett and Norish: hours of work, so not without a reason. What failed is on the
+`188` and `182`, that one for each app in `apps/` but Jackett and Norish: hours of work, so not without a reason. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
 the older:
 
