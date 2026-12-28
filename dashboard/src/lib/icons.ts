@@ -7,6 +7,7 @@ export {
   CircleUser as AccountIcon,
   Cpu as ProcessorIcon,
   DoorOpen as WhoIcon,
+  Folder as FolderIcon,
   Gauge as OverviewIcon,
   Globe as InternetIcon,
   HardDrive as DiskIcon,

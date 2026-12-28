@@ -2,11 +2,12 @@ import { type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { type AppBackup, folderName, isChoice, placeName, problemsOf, troubleOf, useBackups } from "@/lib/backups"
+import { isUsable, nameOf, useFolders } from "@/lib/folders"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatBytes, formatDate, formatWhen, isOlderThan, type PlainKey, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
-import type { BackupInfo, BackupWarning, BoxInfo } from "../../server/request.ts"
+import type { AppSharing, BackupInfo, BackupWarning, BoxInfo, SharedFolder } from "../../server/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { AppIcon, Back, Rows, Section, Title } from "./parts.tsx"
@@ -164,6 +165,7 @@ function Places({ backups, send }: { backups: BackupInfo; send: Send }) {
 
 export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string; send: Send }) {
   const { backups, load } = useBackups()
+  const { folders: shared = [] } = useFolders(box, may(box, "folders.manage"))
   if (!backups) {
     return (
       <div>
@@ -258,6 +260,7 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
               />
             </Rows>
             <p className="text-xs text-muted-foreground">{t("backup.choose")}</p>
+            {shared.some(isUsable) && <p>{t("backup.sharedFolders", { folders: shared.filter(isUsable).map(({ name }) => name).join(", ") })}</p>}
           </Section>
         )}
         {hasPlace && <Places backups={backups} send={(...args) => send(...args).finally(load)} />}
@@ -276,15 +279,19 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
   )
 }
 
+type AppBackupProps = { id: string; name: string; boxName: string; sharing?: AppSharing; shared?: SharedFolder[]; send: Send }
+
 /** On an app's page: what of it is backed up. */
-export function AppBackupSection({ id, name, boxName, send }: { id: string; name: string; boxName: string; send: Send }) {
+export function AppBackupSection({ id, name, boxName, sharing, shared, send }: AppBackupProps) {
   const { backups, load } = useBackups()
   const [chosen, setChosen] = useState<Record<string, boolean>>({})
   const [leaving, setLeaving] = useState<string>()
   const backup = backups?.apps[id]
   // Without a backup place there is nothing to choose here.
   if (!backups || !backup || Object.keys(backups.places).length === 0) return null
-  const folders = Object.entries(backup.folders)
+  const given = (sharing?.folders ?? []).filter(({ now }) => now !== null)
+  const folders = Object.entries(backup.folders).filter(([path]) => !given.some((one) => one.path === path))
+  const count = folders.length + given.length
 
   const choose = (folder: string, on: boolean) => {
     setChosen((before) => ({ ...before, [folder]: on }))
@@ -297,7 +304,7 @@ export function AppBackupSection({ id, name, boxName, send }: { id: string; name
     <Section title={t("backup.section")}>
       <Rows>
         {folders.map(([path, folder]) => {
-          const label = folderName(path, folder, folders.length)
+          const label = folderName(path, folder, count)
           const isOn = chosen[path] ?? folder.on
           const isUseless = folder.policy === "none" && !folder.on
           return (
@@ -325,6 +332,15 @@ export function AppBackupSection({ id, name, boxName, send }: { id: string; name
             </li>
           )
         })}
+        {given.map((folder) => (
+          <li key={folder.path} className="flex min-h-13 items-center gap-4 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium break-words">{folder.name ?? folder.path}</p>
+              <p className="text-xs text-muted-foreground">{t("backup.shared", { folder: nameOf(folder.now!, shared) })}</p>
+            </div>
+            <span className="text-xs text-destructive">{t("backup.notYet")}</span>
+          </li>
+        ))}
       </Rows>
       <p className={cn("text-xs", backup.warning && !isChoice(backup.warning) ? "text-destructive" : "text-muted-foreground")}>
         {[
@@ -338,7 +354,7 @@ export function AppBackupSection({ id, name, boxName, send }: { id: string; name
         isOpen={leaving !== undefined}
         onClose={() => setLeaving(undefined)}
         title={t("noBackup.title", {
-          folder: leavingFolder && leaving !== undefined ? folderName(leaving, leavingFolder, folders.length) : "",
+          folder: leavingFolder && leaving !== undefined ? folderName(leaving, leavingFolder, count) : "",
           app: name,
         })}
         text={t("noBackup.text", { box: boxName })}

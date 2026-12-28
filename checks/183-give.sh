@@ -57,8 +57,11 @@ git add -A; git diff --cached --quiet || git commit -qm "box: drop own apps"
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
   box <<'EOF'
+btrfs subvolume set-default 5 /data
 for dir in /data/{apps,realms}/check{loader,shelf,picky} /data/folders/*; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
 rm -f /var/lib/erf/stopped/check* /var/lib/erf/history/*
+# Or the list has them until the next time.
+systemctl start erf-disk-usage
 EOF
 }
 on_box test -e /etc/nixos/.git || "$repo/checks/01-skeleton.sh" | tail -n 1
@@ -145,6 +148,7 @@ d checkloader exec -d checkloader-web-1 sh -c 'exec 3>> /films/log; while :; do 
 sleep 1; [ -s $log ] || fail "control: no open file"
 before=$(started checkshelf)
 asks ann apps/checkloader/folders '{"films":null}'
+folder '.[0].leaving == ["checkloader"] and (.[0].uses | all(.app != "checkloader"))'
 while [ "$(asks ann apps; jq '.apps.checkloader.busy == null' /tmp/body)" = false ]; do sleep 0.1; done
 size=$(stat -c %s $log); no_way_in checkloader; sleep 1; [ $(stat -c %s $log) = $size ] || fail "it goes on writing after it was reported as done"
 settled; works checkloader checkshelf; can checkloader "grep mine /films/own-file"; [ "$(access checkloader)" = null ]
@@ -241,8 +245,13 @@ proof=; refuses 409 ann folders/$id/remove '{}'; jq -e '.warning | contains("All
 refuses 403 ann folders/$id/remove '{"understood":true}'
 ! erf folder remove Films <<< "films?" 2>/dev/null || fail "it takes another name"
 [ -s /data/folders/$id/heat ] || fail "the files went before she said so"
+# Linux doesn't delete the one that the disk opens with.
+btrfs subvolume set-default /data/folders/$id
+! erf folder remove Films <<< Films 2>/dev/null || fail "it says that the files are gone"
+folder '.[0] | .name == "Films" and .gone == "files-left"'; refuses 400 ann apps/checkloader/folders "{\"films\":{\"use\":\"$id\",\"can\":\"read\"}}"
+btrfs subvolume set-default 5 /data
 erf folder remove Films <<< Films; [ ! -e /data/folders/$id ] || fail "the files are still there"
-folder '. == []'; tells '.[0].what == "folder-remove" and .[0].folder == "Films" and .[0].by == "root"'
+folder '. == []'; tells '.[0].what == "folder-remove" and .[0].by == "root" and .[0].failure == null and .[1].what == "folder-remove" and .[1].folder == "Films" and .[1].failure != null'
 erf folder add "Our notes" 10%; folder 'map([.name, .limit, .kind]) == [["Our notes", "10%", null]]'
 asks tom history; ! grep -q Films /tmp/body || fail "Tom reads what Ann did"
 ok "nobody deletes it while an app is given it; after her yes it goes, with its files"

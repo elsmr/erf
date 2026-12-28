@@ -251,7 +251,7 @@ function folderProblem({ app, enabled, folders, sharedFolder }: AppRequest, stat
     const id = app.slice(SHARED_FOLDER.length);
     // Files that stayed behind are not for who makes a folder with that id.
     if (sharedFolder) return Object.hasOwn(shared, id) || fs.existsSync(folderPath(id)) ? "that shared folder is there already" : null;
-    if (!Object.hasOwn(shared, id)) return "that shared folder is not there";
+    if (!Object.hasOwn(shared, id) && !fs.existsSync(folderPath(id))) return "that shared folder is not there";
     const users = usersOf(id, state);
     return users.length > 0 ? `first take it away from ${users.join(", ")}` : null;
   }

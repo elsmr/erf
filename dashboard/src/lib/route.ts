@@ -30,6 +30,12 @@ export const links = {
   updates: "#/settings/updates",
   about: "#/settings/about",
   space: "#/settings/space",
+  folders: "#/settings/folders",
+  addFolder: "#/settings/folders/add",
+  folder: (id: string) => `#/settings/folders/${id}`,
+  giveFolder: (id: string) => `#/settings/folders/${id}/give`,
+  /** `path`: as the app has it, with a / in it for one inside another. */
+  appFolder: (id: string, path: string) => `#/apps/${id}/settings/folders/${encodeURIComponent(path)}`,
   appNetwork: (id: string, part: string) => `#/apps/${id}/settings/${part}`,
   appTab: (id: string, tab: string) => (tab === "overview" ? `#/apps/${id}` : `#/apps/${id}/${tab}`),
   app: (id: string) => `#/apps/${id}`,

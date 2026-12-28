@@ -7,13 +7,14 @@ import { may } from "@/lib/people"
 import { settingsFor } from "@/lib/settings"
 import { links, useRoute } from "@/lib/route"
 import { boxNameOf, t } from "@/lib/text"
-import { type BoxInfo, type Look, type MetricsRange, type NetworkChange, NOTICE_NEEDS, noticesOf, type Session } from "../../server/request.ts"
+import { type BoxInfo, type Look, type MetricsRange, NOTICE_NEEDS, noticesOf, type Session } from "../../server/request.ts"
 import { reloadTheme } from "@/lib/look"
-import { type Act, AppPage } from "./AppPage.tsx"
+import { type Act, AppPage, type Before } from "./AppPage.tsx"
 import { Backups } from "./Backups.tsx"
 import { BackupSetup } from "./BackupSetup.tsx"
 import { Connected } from "./Connected.tsx"
 import { Devices } from "./Devices.tsx"
+import { AddFolder, FolderPage, Folders, GiveFolder } from "./Folders.tsx"
 import { Help, HelpBar } from "./Help.tsx"
 import { History } from "./History.tsx"
 import { Home } from "./Home.tsx"
@@ -102,7 +103,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const [box, setBox] = useState<BoxInfo>()
   const [isOffline, setIsOffline] = useState(false)
   const [problem, setProblem] = useState<string>()
-  const [changes, setChanges] = useState<Record<string, NetworkChange>>({})
+  const [changes, setChanges] = useState<Record<string, Before>>({})
   const [palette, setPalette] = useState<PaletteMode | null>(null)
   const [range, setRange] = useState<MetricsRange>("day")
   const route = useRoute()
@@ -194,7 +195,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
 
   const dismiss = (id: string) => void send(`notices/${id}/dismiss`)
 
-  const [first, second = "", third, fourth] = route.split("/").slice(1)
+  const [first, second = "", third, fourth, fifth] = route.split("/").slice(1)
   const app = first === "apps" && box && Object.hasOwn(box.apps, second) ? box.apps[second] : undefined
   const settings = box ? settingsFor(box) : []
   // Anything else, also an address from someone who may do more, is Home.
@@ -237,6 +238,11 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         return <Network box={box} boxName={boxName} send={send} />
       case "updates":
         return box.updates && <Updates updates={box.updates} box={box} boxName={boxName} send={send} />
+      case "folders":
+        if (third === "add") return <AddFolder boxName={boxName} />
+        if (third && fourth === "give") return <GiveFolder key={third} id={third} box={box} boxName={boxName} send={send} />
+        if (third) return <FolderPage key={third} id={third} box={box} boxName={boxName} send={send} />
+        return <Folders box={box} boxName={boxName} />
       case "space":
         return <Space box={box} boxName={boxName} act={act} />
       case "look": {
@@ -268,6 +274,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
           setRange={setRange}
           tab={third}
           part={fourth}
+          folder={fifth && decodeURIComponent(fifth)}
         />
       )
     }

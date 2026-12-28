@@ -385,8 +385,12 @@ export type SharedFolder = {
   used: number | null;
   /** `folder`: of the app, and `folderName` what that is called. `inside`: when it only has that part of it. */
   uses: { app: string; folder: string; folderName: string | null; inside: string | null; can: Access["can"] }[];
+  /** Apps that can still use it until that is taken away, which is going on or waits. Missing for none. */
+  leaving?: string[];
   busy: "add" | "remove" | null;
   failure: string | null;
+  /** No app can use it: it could not be made, or it was deleted but not its files. The second can be removed once more. */
+  gone?: "not-made" | "files-left";
 };
 /**
  * `POST /api/apps/<id>/folders` with a Record of only what changes: an Access, or null for its own folder. An install takes
@@ -1059,7 +1063,7 @@ function isUse(value: unknown): value is string {
   const [id, ...inside] = value.split("/");
   return FOLDER_ID.test(id!) && inside.length <= 10 && inside.every(isPlain);
 }
-const isAccess = (value: unknown) => hasOnly(value, ["use", "can"]) && isUse(value.use) && isCan(value.can);
+export const isAccess = (value: unknown) => hasOnly(value, ["use", "can"]) && isUse(value.use) && isCan(value.can);
 const isFolders = (value: unknown): value is Record<string, Access | null> =>
   isObject(value) &&
   Object.keys(value).length <= MOST &&

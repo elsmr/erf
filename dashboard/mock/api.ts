@@ -2,6 +2,8 @@
 // Another situation: open /?mock=<name of a scenario>; with anything after a dot, as in fine.2, it is a fresh one.
 
 import {
+  type Access,
+  accessProblem,
   type Action,
   ACTIONS,
   type AppConnection,
@@ -10,6 +12,7 @@ import {
   type AppInput,
   type AppNetwork,
   type AppNetworkInfo,
+  type AppSharing,
   type BackupDisk,
   type BackupInfo,
   type BackupPlace,
@@ -26,6 +29,7 @@ import {
   type Exposure,
   type HistoryLine,
   type HistoryPage,
+  idIn,
   type Invite,
   type Look,
   type MetricsRange,
@@ -44,6 +48,9 @@ import {
   permissionsOf,
   type SeenDevice,
   type Session,
+  type SharedFolder,
+  type SharedFolderSetting,
+  takenAway,
   type Updates,
   type ErrorBody,
   type WifiInfo,
@@ -52,7 +59,8 @@ import { themeCss } from "../../server/look.ts"
 import { connections, destinations, live, log, metrics } from "./history.ts"
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Shared = Omit<SharedFolder, "uses">
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const now = () => Math.floor(Date.now() / 1000)
@@ -232,7 +240,12 @@ const HISTORY: HistoryLine[] = [
   { time: ago(24 * 23), by: "root", what: "deploy" },
 ]
 
+const folder = (id: string, name: string, more: Partial<Shared> = {}): Shared => ({ id, name, kind: "media", limit: "90%", used: null, busy: null, failure: null, ...more })
+const FILMS = folder("k3f9", "Films", { used: 96 * GB })
+
 const fine: Scenario = {
+  shared: [FILMS, folder("p7q2", "Family documents", { kind: "data", limit: "50G" })],
+  access: { skoop: { media: { use: "k3f9", can: "change" } } },
   session: { state: "signed-in", hostName: "maple" },
   box,
   devices: [
@@ -318,6 +331,34 @@ const SCENARIOS: Record<string, Scenario> = {
   old: { ...attention, box: { ...oldBox, apps: oldApps }, isOld: true },
   // The same on a box where nothing is installed.
   oldfirst: { ...fine, box: { ...oldBox, apps: Object.fromEntries(Object.entries(oldApps).map(([id, info]) => [id, { ...info, ...available, busy: null, failure: null }])), full: false, stuck: false }, isOld: true },
+  // Nobody made a shared folder yet.
+  nofolders: { ...fine, shared: [], access: {} },
+  // All that can be with one, at once. In this one, an app from which something is taken away doesn't work without.
+  folders: {
+    ...fine,
+    shared: [
+      { ...FILMS, leaving: ["audiobookshelf"] },
+      folder("m5n6", "Music", { used: 31 * GB }),
+      folder("a1b2", "Games", { busy: "add" }),
+      folder("c3d4", "Old photos", { kind: "data", used: 12 * GB, busy: "remove" }),
+      folder("e5f6", "Comics", { gone: "not-made", failure: "something went wrong on the box" }),
+      folder("g7h8", "Holiday videos", { used: 8 * GB, gone: "files-left", failure: "its files could not be deleted; the person who set up the box can do that, in /data/folders/g7h8" }),
+    ],
+    access: {
+      skoop: { media: { use: "k3f9", can: "change" } },
+      audiobookshelf: { audiobooks: { use: "m5n6/Audiobooks", can: "read" }, podcasts: { use: "m5n6/Podcasts", can: "change" } },
+      immich: { library: { use: "k3f9/Home videos", can: "read" } },
+    },
+    box: {
+      ...box,
+      apps: {
+        ...apps,
+        skoop: { ...apps.skoop, running: true, healthy: true },
+        audiobookshelf: { ...apps.audiobookshelf, busy: { action: "restart", queued: true } },
+        mealie: { ...apps.mealie, ...off, failure: { action: "folders", reason: "the app keeps crashing. It stays stopped, without its access to \"Films\"", reverted: false, time: ago(1) } },
+      },
+    },
+  },
   update: { ...fine, box: { ...box, updates: newer } },
   // It is undone the first time, and works the second.
   badupdate: { ...fine, box: { ...box, updates: { ...newer, last: null } } },
@@ -463,6 +504,26 @@ const detail = (id: string): AppDetail => ({
   uid: 32000 + Object.keys(apps).indexOf(id),
   parts: ["server", "database"].map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),
 })
+type OwnFolder = Omit<AppSharing["folders"][number], "now">
+const own = (path: string, name: string | null, share: OwnFolder["share"] = null, writes = true): OwnFolder => ({ path, name, share, writes })
+const OWN_FOLDERS: Record<string, OwnFolder[]> = {
+  audiobookshelf: [own("audiobooks", "Audiobooks", "useful"), own("config", "Accounts, settings and progress", "risky"), own("metadata", "Covers and details of books"), own("podcasts", "Podcasts", "useful")],
+  hermes: [],
+  immich: [own("database", "Albums, people and accounts", "risky"), own("library", "Photos and videos")],
+  jellyfin: [own("config", "Accounts and settings", "risky"), own("media", "Films and series", "useful", false)],
+  skoop: [own("config", null, "risky"), own("media", "Movies and shows", "useful")],
+}
+const ownFolders = (id: string) => OWN_FOLDERS[id] ?? [own("data", null)]
+const nowOf = (id: string, access: Scenario["access"]): AppSharing["folders"] => ownFolders(id).map((one) => ({ ...one, now: access[id]?.[one.path] ?? null }))
+const sharedOf = ({ shared, access }: Scenario): SharedFolder[] =>
+  shared.map((one) => ({
+    ...one,
+    uses: Object.keys(access).flatMap((id) =>
+      nowOf(id, access).flatMap(({ path, name, now }) =>
+        now && idIn(now) === one.id ? [{ app: id, folder: path, folderName: name, inside: now.use.split("/").slice(1).join("/") || null, can: now.can }] : [],
+      ),
+    ),
+  }))
 const input = (kind: InputSpec["kind"], name: string, description: string, more: Partial<InputSpec> = {}): InputSpec => ({
   ...{ kind, name, description, link: null, required: false, options: {}, default: null },
   ...more,
@@ -498,6 +559,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
   if (resource?.startsWith("live") || resource?.startsWith("metrics") || (resource === "apps" && action?.startsWith("metrics"))) return "status.read"
   if (resource === "apps" && action && /^(log|destinations|connections)/.test(action)) return "apps.logs"
   if (resource === "apps" && method === "GET") return "apps.install"
+  if (resource === "folders" || (resource === "apps" && action === "folders")) return "folders.manage"
   if (resource === "apps" && action === "keep-version") return "settings.manage"
   if (resource === "apps") {
     if (action === "network") return "apps.network"
@@ -578,6 +640,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       return json(all.filter((one) => me.permissions.includes("devices.manage") || one.person === me.id) satisfies AppConnection[])
     }
     if (resource === "network" && id === "devices" && !isOld) return json(SEEN)
+    if (resource === "folders" && !isOld) return json(sharedOf(state))
     if (resource === "wifi" && !isOld) return json(state.wifi)
     if (resource === "help" && !isOld) {
       return json({ isPrepared: !name.startsWith("helpnot"), again: name.startsWith("helpused") ? ago(-24 * 2) : null, keys: ["elias@macbook"] } satisfies HelpInfo)
@@ -601,7 +664,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "connections") return json(connections(id, asked))
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -698,6 +761,38 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       setHelp(null)
       return json({})
     }
+  }
+  const saveShared = (id: string, change: Partial<Shared> | null) =>
+    save({ shared: (states.get(name) ?? state).shared.flatMap((one) => (one.id !== id ? [one] : change ? [{ ...one, ...change }] : [])) })
+  if (resource === "folders" && id === "add") {
+    const { name: called, kind = "data" } = body as Partial<SharedFolderSetting>
+    // Call it "wrong" to see it fail.
+    const made = folder(Math.random().toString(36).slice(2, 10).padEnd(8, "x"), String(called), { kind, busy: "add" })
+    save({ shared: [...state.shared, made] })
+    setTimeout(() => saveShared(made.id, { busy: null, ...(called === "wrong" && { gone: "not-made", failure: "something went wrong on the box" }) }), 3000)
+    return json({ id: made.id }, 202)
+  }
+  if (resource === "folders" && id && action === "remove") {
+    const one = sharedOf(state).find((one) => one.id === id)
+    if (!one || one.gone === "not-made") return json({ error: "that shared folder is not there" }, 404)
+    if (one.uses.length > 0) return json({ error: "first take it away from every app" }, 409)
+    if (!body.understood) return json({ warning: "" }, 409)
+    if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    saveShared(id, { busy: "remove", failure: null, gone: undefined })
+    setTimeout(() => saveShared(id, null), 4000)
+    return json({}, 202)
+  }
+  /** Why the box refuses it, or else done. */
+  const share = (id: string, asked: Record<string, Access | null>) => {
+    const had = state.access[id] ?? {}
+    const usable = Object.fromEntries(state.shared.filter(({ gone, busy }) => !gone && busy !== "remove").map((one) => [one.id, one]))
+    const problem = accessProblem(asked, had, ownFolders(id).map(({ path }) => path), usable)
+    if (problem) return json({ error: problem }, 400)
+    if (Object.values(asked).some((access) => access !== null) && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    const has = Object.fromEntries(Object.entries({ ...had, ...asked }).filter((one): one is [string, Access] => one[1] !== null))
+    const { access } = states.get(name) ?? state
+    save({ access: { ...access, [id]: has } })
+    return { had, has }
   }
   const prove = () => {
     const proof: Proof = { proof: crypto.randomUUID(), seconds: 300 }
@@ -878,6 +973,33 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       save({ kept: [...state.kept.filter((other) => other !== id), ...(body.isKept ? [id] : [])] })
       return json({}, 202)
     }
+    if (action === "folders") {
+      const shared = share(id, body as Record<string, Access | null>)
+      if (shared instanceof Response) return shared
+      const { had, has } = shared
+      const taken = takenAway(had, has)
+      const ids = [...new Set(taken.map(idIn))].filter((one) => !Object.values(has).some((access) => idIn(access) === one))
+      const nameOf = (id: string) => state.shared.find((one) => one.id === id)?.name ?? id
+      // A folder inside it called "wrong" doesn't work, and is undone.
+      const isWrong = Object.values(has).some(({ use }) => use.endsWith("/wrong"))
+      const before = state.box.apps[id].running
+      const setDoing = (doing: Scenario["doing"], leaving?: string[]) => {
+        const { shared } = states.get(name) ?? state
+        save({ doing, shared: shared.map((one) => ({ ...one, leaving: ids.includes(one.id) ? leaving : undefined })) })
+      }
+      setDoing({ [id]: "folders" }, [id])
+      saveApp(id, { busy: { action: "restart", queued: true } })
+      setTimeout(() => saveApp(id, { busy: { action: "restart", queued: false } }), 2500)
+      setTimeout(() => {
+        const isStopped = taken.length > 0 && name.startsWith("folders")
+        const failure = { action, reason: "the app keeps crashing", time: now() } as const
+        setDoing({})
+        if (isStopped) return saveApp(id, { ...off, busy: null, failure: { ...failure, reason: `${failure.reason}. It stays stopped, without its access to ${taken.map((access) => `"${nameOf(idIn(access))}"`).join(" and ")}`, reverted: false } })
+        if (isWrong) save({ access: { ...(states.get(name) ?? state).access, [id]: had } })
+        saveApp(id, { running: before, busy: null, failure: isWrong ? { ...failure, reverted: true } : null })
+      }, 6000)
+      return json({}, 202)
+    }
     if (action === "network") {
       applyNetwork(body as NetworkChange)
       return json({}, 202)
@@ -898,6 +1020,11 @@ export function handle(method: string, url: string, referer = "", body: Record<s
         return json({}, 202)
       }
     }
+    if (action === "install" && body.folders) {
+      const shared = share(id, body.folders as Record<string, Access | null>)
+      if (shared instanceof Response) return shared
+    }
+    if (action === "remove") save({ access: { ...(states.get(name) ?? state).access, [id]: {} } })
     if (action === "install" && body.network) applyNetwork(body.network as NetworkChange)
     if (action === "cancel") {
       installs.delete(`${name}/${id}`)

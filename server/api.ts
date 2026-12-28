@@ -668,8 +668,10 @@ async function change(id: string, action: Action | "restart", by: By, body: Reco
 
 // --- shared folders ---
 
-/** For how long one shows that could not be made, or not be deleted as a whole. */
+/** For how long one shows that could not be made. */
 const FAILED_FOR = 3600;
+/** What is on the disk is measured every minute. */
+const MEASURED_IN = 120;
 /** The box forgets the name of one that is being removed before its files are gone. */
 const folderNames = new Map<string, string>();
 
@@ -679,22 +681,40 @@ function listFolders(): SharedFolder[] {
   const queued = pending(apps).map(([app, patch]) => ({ app, patch, state: "applying" as const, reason: undefined, time: 0 }));
   const last = new Map([...statuses(), ...queued].flatMap((one) => (about(one.app) ? [[about(one.app)!, one] as const] : [])));
   const there = foldersIn(sharedFolders);
-  const isShown = (id: string) => {
-    const { state, time } = last.get(id)!;
-    return state === "applying" || (state !== "applied" && time > Date.now() / 1000 - FAILED_FOR);
-  };
   const disk = diskUsage();
-  const uses = Object.keys(apps).flatMap((app) =>
-    Object.entries(accessOf(app, apps).folders).flatMap(([folder, value]) => {
-      const access = accessIn(value);
-      const inside = access?.use.slice(idIn(access).length + 1) || null;
-      return access ? [{ id: idIn(access), use: { app, folder, folderName: apps[app]!.folders[folder] ?? null, inside, can: access.can } }] : [];
-    }),
-  );
-  return [...Object.keys(there), ...[...last.keys()].filter((id) => !Object.hasOwn(there, id) && isShown(id))].map((id) => {
+  const measured = [...disk.keys()].flatMap((whose) => (whose.startsWith("folders/") ? [whose.slice("folders/".length)] : []));
+  const goneOf = (id: string): SharedFolder["gone"] => {
+    if (Object.hasOwn(there, id)) return undefined;
+    const { state, patch } = last.get(id) ?? {};
+    if (state === "applying") return undefined;
+    return patch?.sharedFolder ? "not-made" : "files-left";
+  };
+  const isShown = (id: string) => {
+    const { state, time = 0 } = last.get(id) ?? {};
+    if (state === "applying" || state === "applied") return state === "applying";
+    const ago = Date.now() / 1000 - time;
+    // Someone can have deleted the files by hand since.
+    return goneOf(id) === "not-made" ? ago < FAILED_FOR : measured.includes(id) || ago < MEASURED_IN;
+  };
+  const usesOf = (accessTo: (app: string) => Record<string, unknown>) =>
+    Object.keys(apps).flatMap((app) =>
+      Object.entries(accessTo(app)).flatMap(([folder, value]) => {
+        const access = accessIn(value);
+        const inside = access?.use.slice(idIn(access).length + 1) || null;
+        return access ? [{ id: idIn(access), use: { app, folder, folderName: apps[app]!.folders[folder] ?? null, inside, can: access.can } }] : [];
+      }),
+    );
+  const uses = usesOf((app) => accessOf(app, apps).folders);
+  // The system that runs still gives these, whatever was chosen since.
+  const now = usesOf((app) => foldersIn(apps[app]!.access));
+  const others = [...new Set([...last.keys(), ...measured])].filter((id) => !Object.hasOwn(there, id) && isShown(id));
+  return [...Object.keys(there), ...others].map((id) => {
     const { state, patch, reason = "unknown reason" } = last.get(id) ?? {};
     const { name, kind, limit } = foldersIn(there[id] ?? patch?.sharedFolder) as Partial<SharedFolderSetting>;
     if (name) folderNames.set(id, String(name));
+    const appsIn = (all: typeof uses) => all.filter((one) => one.id === id).map(({ use }) => use.app);
+    const leaving = [...new Set(appsIn(now))].filter((app) => !appsIn(uses).includes(app));
+    const gone = goneOf(id);
     return {
       id,
       name: folderNames.get(id) ?? id,
@@ -703,7 +723,9 @@ function listFolders(): SharedFolder[] {
       used: disk.get(`folders/${id}`) ?? null,
       uses: uses.filter((one) => one.id === id).map(({ use }) => use),
       busy: state !== "applying" ? null : patch?.sharedFolder ? "add" : "remove",
-      failure: state === "failed" || state === "reverted" ? reason : null,
+      failure: state === "failed" || state === "reverted" ? reason : gone ? "its files are still there" : null,
+      ...(leaving.length > 0 && { leaving }),
+      ...(gone && { gone }),
     };
   });
 }
@@ -751,7 +773,7 @@ function addFolder({ name, kind, limit = "90%" }: Record<string, unknown>, by: B
 function removeFolder(id: string, { understood }: Record<string, unknown>, by: By, confirm: () => void): Response {
   const { apps } = readBox();
   const folder = listFolders().find((one) => one.id === id && one.busy !== "add");
-  if (!folder || !Object.hasOwn(foldersIn(readBox().sharedFolders), id)) return json({ error: "that shared folder is not there" }, 404);
+  if (!folder || folder.gone === "not-made") return json({ error: "that shared folder is not there" }, 404);
   const users = [...new Set(folder.uses.map(({ app }) => apps[app]!.name))];
   if (users.length > 0) return json({ error: `first take it away from ${users.join(", ")}` }, 409);
   if (understood !== true) return json({ warning: `All files in ${folder.name} go with it, for good. No backup has them` }, 409);

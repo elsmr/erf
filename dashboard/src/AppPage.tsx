@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { ApiError, get } from "@/lib/api"
 import { appUrl, isHere } from "@/lib/app"
+import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { DiskIcon, LogIcon, MemoryIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon } from "@/lib/icons"
 import { missingIn, toSend } from "@/lib/inputs"
 import { EVERYTHING, useLive } from "@/lib/live"
@@ -13,7 +14,8 @@ import { go, links } from "@/lib/route"
 import { shareOfApp } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
-import type { AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission } from "../../server/request.ts"
+import type { AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "../../server/request.ts"
+import { AppFolderPage, FoldersSection } from "./AppFolders.tsx"
 import { InputsBefore, InputsSection } from "./AppInputs.tsx"
 import { AppLog, Lines } from "./AppLog.tsx"
 import { NetworkPage, NetworkSection } from "./AppNetwork.tsx"
@@ -30,12 +32,16 @@ import { Share } from "./Share.tsx"
 /** Answers whether the box took it. */
 export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => Promise<boolean>
 
+/** What someone chose before installing. */
+export type Before = NetworkChange & { folders?: Chosen }
+
 type ActionsProps = { app: AppInfo; box: BoxInfo; act: (action: Busy["action"]) => void }
 
 function Actions({ app, box, act }: ActionsProps) {
   const isBusy = app.busy !== null
   const button = (action: "install" | "start" | "stop" | "restart", isMain = false) => (
-    <Button variant={isMain ? "default" : "outline"} disabled={isBusy} onClick={() => act(action)}>
+    // A change that waits for something else must not keep anyone from stopping the app.
+    <Button variant={isMain ? "default" : "outline"} disabled={isBusy && !(action === "stop" && app.busy?.queued && app.busy.action === "restart")} onClick={() => act(action)}>
       {t(`do.${action}`)}
     </Button>
   )
@@ -60,7 +66,7 @@ const TABS = [
   { tab: "overview", icon: OverviewIcon, needs: ["status.read"] },
   { tab: "log", icon: LogIcon, needs: ["apps.logs"] },
   { tab: "access", icon: TrafficIcon, needs: ["apps.logs"] },
-  { tab: "settings", icon: SettingsIcon, needs: ["apps.network", "backups.manage", "settings.manage", "apps.remove"] },
+  { tab: "settings", icon: SettingsIcon, needs: ["apps.network", "folders.manage", "backups.manage", "settings.manage", "apps.remove"] },
 ] as const satisfies { tab: string; icon: LucideIcon; needs: readonly Permission[] }[]
 type Tab = (typeof TABS)[number]["tab"]
 
@@ -262,28 +268,30 @@ type Props = {
   act: Act
   send: Send
   dismiss: (id: string) => void
-  /** Chosen before installing, for when it is. */
-  change: NetworkChange
-  setChange: (change: NetworkChange) => void
+  change: Before
+  setChange: (change: Before) => void
   range: MetricsRange
   setRange: (range: MetricsRange) => void
   /** Of its address: a tab, and what in it. */
   tab?: string
   part?: string
+  folder?: string
 }
 
-type SettingsProps = Pick<Props, "id" | "app" | "box" | "boxName" | "act" | "send"> & Loaded & { load: () => Promise<unknown> }
+type SettingsProps = Pick<Props, "id" | "app" | "box" | "boxName" | "act" | "send"> & Loaded & { load: () => Promise<unknown>; folders?: SharedFolder[] }
 
-function AppSettings({ id, app, box, boxName, act, send, detail, status, load }: SettingsProps) {
+function AppSettings({ id, app, box, boxName, act, send, detail, status, load, folders }: SettingsProps) {
   const [isRemoving, setIsRemoving] = useState(false)
   const [isKeeping, setIsKeeping] = useState(false)
   const names = { app: app.name, box: boxName }
+  const given = [...new Set((detail?.sharing?.folders ?? []).flatMap(({ now }) => (now ? [nameOf(now, folders)] : [])))].join(", ")
   const keep = (isKept: boolean) => void send(`apps/${id}/keep-version`, { isKept }, t("cant.keep")).finally(load)
   return (
     <div className="max-w-2xl space-y-10">
       {detail?.inputs && <InputsSection id={id} app={app} inputs={detail.inputs} send={send} load={load} />}
       {detail?.network && <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={{}} box={box} boxName={boxName} />}
-      {may(box, "backups.manage") && <AppBackupSection id={id} name={app.name} boxName={boxName} send={send} />}
+      {detail?.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} boxName={boxName} />}
+      {may(box, "backups.manage") && <AppBackupSection id={id} name={app.name} boxName={boxName} sharing={detail?.sharing} shared={folders} send={send} />}
       {detail?.update && may(box, "settings.manage") && (
         <Section title={t("update.title")}>
           <Rows>
@@ -329,7 +337,12 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load }:
         isOpen={isRemoving}
         onClose={() => setIsRemoving(false)}
         title={t("remove.title", names)}
-        text={app.disk === null ? t("remove.text", names) : t("remove.textSize", { ...names, size: formatBytes(app.disk) })}
+        text={[
+          app.disk === null ? t("remove.text", names) : t("remove.textSize", { ...names, size: formatBytes(app.disk) }),
+          given && `${t("remove.folders", { folders: given })} ${takeText({ id, folder: given, folders: folders ?? [], box, boxName, isRemoving: true })}`,
+        ]
+          .filter(Boolean)
+          .join(" ")}
         yes={t("remove.yes")}
         onYes={() => {
           void act(id, "remove")
@@ -340,13 +353,14 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load }:
   )
 }
 
-export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, change, setChange, range, setRange, tab, part }: Props) {
+export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, change, setChange, range, setRange, tab, part, folder }: Props) {
   const { detail, status, load } = useDetail(id, may(box, "apps.install"), app.busy !== null)
+  const { folders } = useFolders(box, may(box, "folders.manage"))
   // In memory only, as there can be a password in it.
   const [values, setValues] = useState<InputValues>({})
   const [missing, setMissing] = useState<string[]>([])
   const isOnHome = isHere(app)
-  const isChanging = detail?.network?.isChanging ?? false
+  const isChanging = (detail?.network?.isChanging || detail?.sharing?.isChanging) ?? false
   useEffect(() => {
     if (!isChanging) return
     const timer = setInterval(load, 1500)
@@ -358,19 +372,45 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
     const empty = missingIn(detail?.inputs ?? [], values).map((input) => input.id)
     setMissing(empty)
     if (empty[0]) return document.getElementById(empty[0])?.focus()
-    void act(id, "install", { network: change, inputs: toSend(values) }).then((isTaken) => isTaken && setValues({}))
+    const { folders: chosen = {}, ...network } = change
+    void act(id, "install", { network, inputs: toSend(values), ...(Object.keys(chosen).length > 0 && { folders: chosen }) }).then((isTaken) => {
+      if (!isTaken) return
+      setValues({})
+      // Or it would be given again after removing the app, which ends its access.
+      setChange(network)
+    })
   }
   const isOnlyShown = detail?.network && !detail.network.canChange
   if (tab === "settings" && part && isPart(part) && may(box, "apps.network") && !isOnlyShown) {
     if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
     const save = (changed: NetworkChange) => {
       if (isOnHome) return send(`apps/${id}/network`, changed, t("cant.network", names)).finally(load)
-      setChange(mergeChanges(change, changed))
+      setChange({ ...change, ...mergeChanges(change, changed) })
       return Promise.resolve(true)
     }
     return (
       <div className="max-w-2xl">
         <NetworkPage key={part} id={id} app={app} info={detail.network} reasons={detail.reasons} change={isOnHome ? {} : change} box={box} boxName={boxName} part={part} save={save} />
+      </div>
+    )
+  }
+  if (tab === "settings" && part === "folders" && folder && may(box, "folders.manage")) {
+    const own = detail?.sharing?.folders.find(({ path }) => path === folder)
+    if (!own || !folders) return <p role="status">{t(status === "loading" || (own && !folders) ? "loading" : "tech.failed")}</p>
+    const { [folder]: chosen, ...others } = change.folders ?? {}
+    return (
+      <div className="max-w-2xl">
+        <AppFolderPage
+          key={folder}
+          id={id}
+          box={box}
+          boxName={boxName}
+          folder={own}
+          folders={folders}
+          chosen={app.enabled ? undefined : chosen}
+          choose={(access) => setChange({ ...change, folders: access ? { ...others, [folder]: access } : others })}
+          send={(...sent) => send(...sent).finally(load)}
+        />
       </div>
     )
   }
@@ -383,7 +423,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "access":
         return <AppTraffic id={id} box={box} />
       case "settings":
-        return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} />
+        return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} />
       default:
         return <AppOverview id={id} box={box} boxName={boxName} folders={detail?.folders ?? []} range={range} setRange={setRange} />
     }
@@ -438,6 +478,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
               <>
                 {detail.inputs && <InputsBefore app={app} inputs={detail.inputs} values={values} setValues={setValues} missing={missing} />}
                 {detail.network && <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={change} box={box} boxName={boxName} />}
+                {detail.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} chosen={change.folders} boxName={boxName} />}
                 <BeforeInstalling detail={detail} app={app} box={box} boxName={boxName} />
                 <Technical app={app} boxName={boxName} detail={detail} status={status} />
               </>
