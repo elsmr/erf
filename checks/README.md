@@ -23,9 +23,18 @@ With `ERF_LAB=localhost` a Linux machine with KVM and Nix does what lab does.
 Console: `journalctl -u erf-test-<name>` on lab. After a restart of lab, destroy and create them again.
 Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab to let garbage collection have them.
 
+## Stories
+
+What someone does with a box, from start to end, on one that `checks/01` just was on. They leave their apps behind.
+
+- `198-first-day.mjs`: claim it, sign in, install an app and use it, stop and start it, restart the box. In a browser, so on GitHub.
+- `198-update.sh`: a good version, one that breaks an app after it changed its data, and one during which the power goes off.
+- `198-backup.sh`: choose a place, back up, get something back, and all of it on a box without its data.
+- `198-apart.sh`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.
+
 ## On GitHub
 
-`.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: `198-first-day.mjs` for each pull request that changes
+`.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
 more than texts, `08`, `09`, `12`, `24` and `32` before a release,
 on its own file (`ERF_FILE`), and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`,
 `188` and `182`, that one for each app in `apps/` but Jackett and Norish: hours of work, so not without a reason. What failed is on the

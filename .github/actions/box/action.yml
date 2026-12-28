@@ -1,6 +1,11 @@
 name: A box
 description: Starts the test VM `ci` as checks/01 leaves one, from the cache if that has it. The job sets ERF_LAB, ERF_TARGET and ERF_KEY.
 
+inputs:
+  only-image:
+    description: "true: only makes the image if the cache doesn't have it, and starts nothing."
+    default: "false"
+
 runs:
   using: composite
   steps:
@@ -14,6 +19,7 @@ runs:
       id: cache
       with:
         path: /var/lib/erf-base
+        lookup-only: ${{ inputs.only-image }}
         # What checks/01 can't bring up to date, or would take long to. It does the rest in each job. Also in boxes.yml.
         key: box-${{ hashFiles('flake.lock', 'modules/disk.nix', 'modules/machine.nix', 'dev/test-vm.nix', 'dev/test-registry.nix', 'dev/lab-vm.sh', '.github/actions/box/action.yml') }}
     - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
@@ -32,6 +38,8 @@ runs:
         export ERF_TARGET=lab:make
         checks/01-skeleton.sh
         . checks/target.sh
+        # What the stories would each download: tools, and the images of their apps.
+        on_box bash -euo pipefail -c "$realm_lib image busybox; image older; nix build --no-link nixpkgs#{pkgsStatic.busybox,rclone.out,restic^out}"
         # With what it takes to build the dashboard, for a change to that.
         on_box bash -euo pipefail -c '
           nix-store -qR $(nix path-info --derivation /etc/nixos#nixosConfigurations.box.config.system.build.toplevel) |
@@ -54,6 +62,7 @@ runs:
         path: /var/lib/erf-base
         key: ${{ steps.cache.outputs.cache-primary-key }}
     - name: Start it
+      if: inputs.only-image != 'true'
       shell: bash
       run: |
         # The VM has a user of its own. Installing Nix does this too, but that is skipped with an image from the cache.

@@ -138,8 +138,9 @@ image() {
   local digest=/var/lib/erf-check/$1 from copy="docker://localhost:5999/check/$1:1" skopeo
   if [ ! -s $digest ]; then
     case $1 in
-      busybox) from=docker.io/library/busybox:1.37 ;;
-      older) from=docker.io/library/busybox:1.36 ;;
+      # The official ones, but not from Docker Hub: that refuses an address that asks often.
+      busybox) from=public.ecr.aws/docker/library/busybox:1.37 ;;
+      older) from=public.ecr.aws/docker/library/busybox:1.36 ;;
       jackett) from=$(sed -n "s/.*image: \(lscr.io[^:]*\):[^@]*\(@.*\)/\1\2/p" /var/lib/erf-src/apps/jackett/compose.yml) ;;
     esac
     skopeo=$(nix build --no-link --print-out-paths nixpkgs#skopeo.out)/bin/skopeo
@@ -151,4 +152,56 @@ image() {
   fi
   echo "localhost:5999/check/$1@$(cat $digest)"
 }
+'
+
+# For the stories, 198-*.sh, after realm_lib: what someone does in the dashboard, asked as a browser does.
+story_lib='
+set -Eeuo pipefail
+trap "echo \"FAIL: line \$LINENO: \$BASH_COMMAND\"" ERR
+fail() { echo "FAIL: $1"; journalctl -u erf-apply -u "erf-backup*" -n 30 --no-pager -o cat | cut -c1-200; exit 1; }
+since=$SECONDS
+# did <what>: since the last one
+did() { echo "ok: Ann $1 ($((SECONDS - since)) s)"; since=$SECONDS; }
+until_true() { for _ in $(seq 900); do ! "$@" || return 0; sleep 0.2; done; fail "never: $*"; }
+settled() { while [ -e /var/lib/erf/inflight.json ] || [ -e /var/lib/erf/update ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 0.2; done; }
+# ann <path> [JSON]: prints the status code; the answer is in /tmp/body.
+ann() { curl -s -m 30 -o /tmp/body -w "%{http_code}" -b /root/ann -c /root/ann -H "Origin: http://localhost" -H "X-Erf: 1" -H "X-Erf-Proof: ${proof-}" -H "Content-Type: application/json" ${2:+-d "$2"} "localhost/api/$1"; }
+# does <path> [JSON]
+does() { local code; code=$(ann "$@"); [[ $code = 20[02] ]] || fail "$1 returned $code: $(cat /tmp/body)"; }
+# sees <path> <jq condition>
+sees() { [ "$(ann $1)" = 200 ] && [ "$(jq -r "$2" /tmp/body)" = true ]; }
+claims() {
+  erf people remove --all; rm -f /root/ann
+  does codes/use "{\"code\":\"$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")\",\"password\":\"correct horse battery\",\"name\":\"Ann\",\"device\":\"laptop\"}"
+}
+# With her password once more, which some changes ask for.
+confirms() { does password/confirm "{\"password\":\"correct horse battery\"}"; proof=$(jq -r .proof /tmp/body); }
+# acts <app> <action>
+acts() {
+  does apps/$1/$2 "{}"; until_true sees apps ".apps.$1.busy == null"
+  sees apps ".apps.$1.failure == null" || fail "$2 $1: $(jq -c .apps.$1.failure /tmp/body)"
+}
+# write_app <directory> <port> <image> <command> [lines for app.toml]
+write_app() {
+  local id=${1##*/}; mkdir -p $1
+  printf "%s\n" "manifestVersion = 1" "version = \"1.0-1\"" "uid = $((40000 + $2))" "name = \"$id\"" "ports.web.port = $2" "startTimeout = 60" "${5:-}" > $1/app.toml
+  cat > $1/compose.yml <<YML
+name: $id
+services:
+  web:
+    image: $3
+    restart: unless-stopped
+    command: ["sh", "-c", "$4"]
+    ports: ["$2:$2"]
+    volumes: ["./data:/data"]
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "$2"], interval: 2s }
+    stop_grace_period: 1s
+YML
+}
+# With what changed in the settings of the box.
+switch() {
+  git -C /etc/nixos add -A; git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost commit -qm "box: a check"
+  nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "the switch failed"; }
+}
+in_app() { local app=$1; shift; d $app exec $app-web-1 "$@"; }
 '
