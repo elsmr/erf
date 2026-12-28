@@ -29,7 +29,7 @@ let
         ];
         policy = builtins.toJSON {
           inherit id;
-          inherit (app) dataDir;
+          inherit (app) dataDir source;
           hostNetwork = app.hostNetwork != null;
           devices = lib.attrNames app.devices;
           ports = lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") app.ports;
@@ -196,6 +196,11 @@ let
       # -v, which would take volumes along.
       dead=$($docker ps --all --quiet --filter status=dead --filter label=com.docker.compose.project=${id}) || true
       [ -z "$dead" ] || $docker rm --force $dead || true
+      # Docker makes a volume first and then saves which folder it is. Cut off in between it is one without: the app would
+      # start empty, with its data where backups don't look. Nothing has used it by then.
+      for volume in $($docker volume ls --quiet --filter 'name=^${id}_'); do
+        [ "$($docker volume inspect --format '{{.Options}}' "$volume")" != 'map[]' ] || $docker volume rm "$volume"
+      done
       files=(-f ${app.compose}/compose.json)
       ${lib.optionalString (app.devices != { }) ''
         # A box without the device still runs the app.

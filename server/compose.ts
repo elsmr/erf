@@ -7,7 +7,16 @@ import * as fs from "node:fs";
 import { join, normalize } from "node:path";
 import type { Image } from "./realm.ts";
 
-type Policy = { id: string; dataDir: string; hostNetwork: boolean; devices: string[]; /** Such as "53/udp". */ ports: string[] };
+type Policy = {
+  id: string;
+  dataDir: string;
+  /** The folder with its compose.yml, in the store. */
+  source: string;
+  hostNetwork: boolean;
+  devices: string[];
+  /** Such as "53/udp". */
+  ports: string[];
+};
 type Volume = { type: string; source?: string; target: string };
 type Service = Record<string, unknown> & {
   image?: string;
@@ -18,7 +27,7 @@ type Service = Record<string, unknown> & {
   security_opt?: string[];
 };
 type Network = { name?: string; external?: boolean; driver?: string } | null;
-type Compose = { services?: Record<string, Service>; networks?: Record<string, Network> };
+type Compose = { services?: Record<string, Service>; networks?: Record<string, Network>; volumes?: Record<string, Record<string, unknown> | null> };
 
 /** What was thought about; anything else in the format, now or in a later version of it, is refused. */
 const KNOWN = new Set(
@@ -28,7 +37,7 @@ const KNOWN = new Set(
   security_opt shm_size stdin_open stop_grace_period stop_signal tmpfs tty ulimits user userns_mode uts volumes working_dir
   build`.split(/\s+/),
 );
-const KNOWN_TOP = new Set(["name", "services", "networks"]);
+const KNOWN_TOP = new Set(["name", "services", "networks", "volumes"]);
 /** Docker's own default, so asking for these changes nothing. */
 const HARMLESS_CAPS = new Set("AUDIT_WRITE CHOWN DAC_OVERRIDE FOWNER FSETID KILL MKNOD NET_BIND_SERVICE NET_RAW SETFCAP SETGID SETPCAP SETUID SYS_CHROOT".split(" "));
 
@@ -40,13 +49,24 @@ const ENGINE_GID = 65535;
 const isOnBox = ({ network_mode }: Service, { hostNetwork }: Policy) =>
   hostNetwork && /^(host$|service:|container:)/.test(network_mode ?? "");
 
+const within = (path: string, { dataDir }: Policy) => path.startsWith(`${dataDir}/`) && !path.includes("$") && normalize(`${path}/`) === `${path}/`;
+
+/** The folder of a mount, also of a named volume. */
+const folderOf = ({ type, source }: Volume, { dataDir }: Policy) => (type === "volume" ? `${dataDir}/${source}` : source!);
+
+/** Where a file is that the app brings along, if it is one. Links could lead out of there. */
+function shipped(volume: Volume, policy: Policy): string | undefined {
+  if (volume.type !== "bind" || !within(volume.source!, policy)) return undefined;
+  const path = join(policy.source, volume.source!.slice(policy.dataDir.length));
+  return fs.existsSync(path) && fs.realpathSync(path) === path && fs.statSync(path).isFile() ? path : undefined;
+}
+
 /** What a service asks for that no app gets, in words for the box's people. */
 function refusals(service: Service, policy: Policy): string[] {
   // Not `=== true`: an unresolved ${VARIABLE} is refused as well.
   const on = (key: string) => service[key] !== undefined && service[key] !== false;
   const shares = (key: string) => /^host$|\$/.test(String(service[key] ?? ""));
   const devices = (service.devices ?? []).map((device) => (typeof device === "string" ? device.split(":")[0]! : device.source));
-  const within = (source: string) => source.startsWith(`${policy.dataDir}/`) && !source.includes("$") && normalize(`${source}/`) === `${source}/`;
   const group = Number(/^\d+:(\d+)$/.exec(service.user ?? "")?.[1] ?? ENGINE_GID);
   const binds = (service.volumes ?? []).filter(({ type }) => type === "bind").map(({ source }) => source!);
   const list = (key: string) => (service[key] ?? []) as string[];
@@ -77,10 +97,12 @@ function refusals(service: Service, policy: Policy): string[] {
     isOnBox(service, policy) && on("group_add") && "extra groups on the box's own network (group_add)",
     isOnBox(service, policy) && group >= ENGINE_GID && "the box's own network without saying as who; add `user: <uid>:<gid>`, below 65535",
     ...devices.map((device) => !policy.devices.includes(device) && `the device ${device}`),
-    ...(service.volumes ?? []).map(({ type, source, target }) => {
+    ...(service.volumes ?? []).map((volume) => {
+      const { type, source, target } = volume;
       if (type === "tmpfs" || (type === "bind" && DOCKER_SOCKET.includes(source!))) return false;
-      // Named ones would be with the images, which backups leave out and removing the app throws away.
-      return type === "bind" ? !within(source!) && `files outside of its own (${source})` : `a named volume for ${target}; use a directory`;
+      // One without a name would be with the images, which backups leave out and removing the app throws away.
+      if (type !== "bind" && !(type === "volume" && source)) return `a volume without a name, or of another kind, for ${target}; use a directory`;
+      return !within(folderOf(volume, policy), policy) && `files outside of its own (${source})`;
     }),
     !on("build") && !/@sha256:[0-9a-f]{64}$/.test(service.image ?? "") && `an image that can change (${service.image}); add its @sha256`,
   ].filter((reason) => typeof reason === "string");
@@ -88,6 +110,12 @@ function refusals(service: Service, policy: Policy): string[] {
 
 const resolved = ({ devices: _, ...service }: Service, policy: Policy): Service => ({
   ...service,
+  ...(service.volumes && {
+    volumes: service.volumes.map((volume) => {
+      const file = shipped(volume, policy);
+      return file ? { ...volume, source: file, read_only: true } : volume;
+    }),
+  }),
   // The engine must be the last to go when the app runs out of memory.
   oom_score_adj: service.oom_score_adj ?? 500,
   // Below what the app may have in all, or a fork bomb takes the engine down as well.
@@ -101,15 +129,26 @@ const policy: Policy = JSON.parse(policyJson);
 const compose: Compose = JSON.parse(fs.readFileSync(input, "utf8"));
 const services = Object.entries(compose.services ?? {});
 
+// What becomes a folder in the app's data.
+const mounts = services.flatMap(([, { volumes = [], user }]) =>
+  volumes.filter((volume) => volume.type !== "tmpfs" && !shipped(volume, policy)).map((volume) => ({ ...volume, user, folder: folderOf(volume, policy) })),
+);
 // A directory that another part can write in could be a link to elsewhere by the time Docker opens it.
-const sources = services.flatMap(([, { volumes = [] }]) => volumes.filter(({ type }) => type === "bind").map(({ source }) => source!));
-const nested = [...new Set(sources)].filter((source) => sources.some((other) => source.startsWith(`${other}/`)));
+const nested = [...new Set(mounts.map(({ folder }) => folder))].filter((folder) => mounts.some((other) => folder.startsWith(`${other.folder}/`)));
+const twice = Object.keys(compose.volumes ?? {}).filter((name) => mounts.some(({ type, folder }) => type === "bind" && folder === `${policy.dataDir}/${name}`));
 const whole = [
   ...Object.keys(compose).filter((key) => !KNOWN_TOP.has(key) && !key.startsWith("x-")).map((key) => `something erf does not know (${key})`),
   ...Object.entries(compose.networks ?? {})
     .filter(([, network]) => network?.external || !["bridge", undefined].includes(network?.driver) || !network?.name?.startsWith(`${policy.id}_`))
     .map(([name]) => `a network that is not its own (${name})`),
+  ...Object.entries(compose.volumes ?? {})
+    .filter(([, volume]) => Object.entries(volume ?? {}).some(([key, value]) => !["name", "labels"].includes(key) && !(key === "driver" && value === "local")))
+    .map(([name]) => `a volume that is not its own, or of another kind (${name})`),
+  ...mounts
+    .filter(({ type, source }) => type === "volume" && source && !Object.hasOwn(compose.volumes ?? {}, source))
+    .map(({ source }) => `a volume that is not under \`volumes\` (${source})`),
   ...nested.map((source) => `a directory inside another one of its volumes (${source})`),
+  ...twice.map((name) => `the same directory for a volume and for ./${name}; give one of them another name`),
 ].map((reason) => `it wants ${reason}`);
 const refused = whole.concat(services.flatMap(([name, service]) => refusals(service, policy).map((reason) => `its part "${name}" wants ${reason}`)));
 if (refused.length > 0 || services.length === 0) {
@@ -119,8 +158,14 @@ if (refused.length > 0 || services.length === 0) {
 
 const devices = services.filter(([, service]) => service.devices).map(([name, { devices }]) => [name, { devices }] as const);
 const ownerOf = (user = "") => (/^\d+(:\d+)?$/.test(user) ? (user.includes(":") ? user : `${user}:${user}`) : "-");
-const directories = services.flatMap(([, { volumes = [], user }]) =>
-  volumes.filter(({ type }) => type === "bind").map(({ source }) => `${ownerOf(user)} ${source}`),
+// Unlike a plain folder, Docker gives an empty volume the owner that it has in the image: many images don't run as root,
+// and could not write in it otherwise. What has data stays as it is, so nobody else may change the owner of a volume.
+const directories = mounts.map(({ type, user, folder }) => `${type === "volume" ? "-" : ownerOf(user)} ${folder}`);
+const volumes = Object.fromEntries(
+  Object.keys(compose.volumes ?? {}).map((name) => [
+    name,
+    { driver: "local", driver_opts: { type: "none", o: "bind", device: `${policy.dataDir}/${name}` } },
+  ]),
 );
 const images = services.map(([, { image, platform }]): Image => ({
   image: image!,
@@ -129,7 +174,7 @@ const images = services.map(([, { image, platform }]): Image => ({
 
 const write = (name: string, text: string) => fs.writeFileSync(join(out, name), text);
 const running = Object.fromEntries(services.map(([name, service]) => [name, resolved(service, policy)]));
-write("compose.json", JSON.stringify({ ...compose, services: running }, null, 2));
+write("compose.json", JSON.stringify({ ...compose, services: running, ...(compose.volumes && { volumes }) }, null, 2));
 if (devices.length > 0) write("devices.json", JSON.stringify({ services: Object.fromEntries(devices) }));
 // "<uid>:<gid> <path>", ids as in the container, "-" to leave it to the image.
 write("directories", [...new Set(directories)].map((line) => `${line}\n`).join(""));

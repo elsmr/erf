@@ -70,7 +70,7 @@ image=busybox@sha256:$(printf '%064d' 0) none='{}'
 # resolve <service as JSON> [policy] [rest of compose.yml]
 resolve() {
   jq -n --argjson service "$1" --argjson rest "${3:-$none}" --arg image $image '{ name: "x", services: { part: ({ image: $image } + $service) } } + $rest' > $out/in.json
-  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", hostNetwork: false, devices: [], ports: ["9000/tcp", "53/udp"] } + $more')" $out 2>&1
+  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", source: "/nonexistent", hostNetwork: false, devices: [], ports: ["9000/tcp", "53/udp"] } + $more')" $out 2>&1
 }
 # refused <words> <service> [policy] [rest]
 refused() {
@@ -94,7 +94,7 @@ refused "port 9000/udp" '{"ports":[{"target":80,"published":"9000","protocol":"u
 refused "port of Docker's choice" '{"ports":[{"target":80}]}'
 # Not thought about, so not allowed.
 for key in post_start provider use_api_socket secrets configs logging runtime sysctls device_cgroup_rules deploy credential_spec something_new; do refused "does not know ($key)" '{"'$key'":[]}'; done
-for key in volumes secrets configs models something_new; do refused "does not know ($key)" "$none" "$none" '{"'$key'":{}}'; done
+for key in secrets configs models something_new; do refused "does not know ($key)" "$none" "$none" '{"'$key'":{}}'; done
 for cap in SYS_ADMIN NET_ADMIN CAP_SYS_PTRACE ALL '${X}'; do refused "(cap_add: $cap)" '{"cap_add":["'$cap'"]}'; done
 for option in seccomp=unconfined systempaths=unconfined apparmor=unconfined no-new-privileges=false; do refused "(security_opt: $option)" '{"security_opt":["'$option'"]}'; done
 refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"external":true,"name":"host"}}}'
@@ -119,7 +119,28 @@ refused "(build)" '{"build":{"context":"."}}'
 refused "(network_mode: host)" '{"network_mode":"host"}'
 refused "(network_mode: host)" '{"network_mode":"${X}"}'
 for path in / /etc /data/apps/jackett /data/apps/xy /data/apps/x/../jackett '/data/apps/x/${X}'; do refused "outside of its own" "$(volume $path)"; done
-refused "a named volume" '{"volumes":[{"type":"volume","source":"db","target":"/db"}]}'
+# named <volume> [its settings]
+named() { echo '{"volumes":{"'$1'":'"${2:-$none}"'}}'; }
+use() { echo '{"volumes":[{"type":"volume","source":"'$1'","target":"/x"}]}'; }
+accepted "$(use db)" "$none" "$(named db '{"name":"x_db","driver":"local"}')"
+[ "$(jq -c .volumes.db $out/compose.json)$(cat $out/directories)" = '{"driver":"local","driver_opts":{"type":"none","o":"bind","device":"/data/apps/x/db"}}- /data/apps/x/db' ] || { echo "FAIL: a named volume is not a folder of the app"; exit 1; }
+accepted "$(use db | jq '.user = "5:5"')" "$none" "$(named db)"
+[ "$(cat $out/directories)" = "- /data/apps/x/db" ] || { echo "FAIL: at each start a volume gets the owner of one of the parts that use it"; exit 1; }
+refused "a volume that is not under \`volumes\` (db)" "$(use db)"
+for name in . .. '${X}'; do refused "outside of its own" "$(use "$name")" "$none" "$(named "$name")"; done
+for other in '{"external":true}' '{"driver":"nfs"}' '{"driver_opts":{"type":"none","o":"bind","device":"/etc"}}'; do refused "not its own, or of another kind (db)" "$(use db)" "$none" "$(named db "$other")"; done
+refused "the same directory for a volume and for ./db" '{"volumes":[{"type":"volume","source":"db","target":"/a"},{"type":"bind","source":"/data/apps/x/db","target":"/b"}]}' "$none" "$(named db)"
+refused "inside another one" '{"volumes":[{"type":"volume","source":"db","target":"/a"},{"type":"bind","source":"/data/apps/x/db/more","target":"/b"}]}' "$none" "$(named db)"
+refused "a volume without a name" '{"volumes":[{"type":"volume","target":"/x"}]}'
+# A file that the app brings along, and links that only look like one.
+mkdir -p $out/app; echo hi > $out/app/init.sh; ln -s /etc/passwd $out/app/link; ln -s /etc $out/app/dir
+brings='{"source":"'$out/app'"}'
+accepted "$(volume /data/apps/x/init.sh)" "$brings"
+[ "$(jq -c '.services.part.volumes[0] | [.source, .read_only]' $out/compose.json)" = "[\"$out/app/init.sh\",true]" ] && [ ! -s $out/directories ] || { echo "FAIL: a file of the app is not mounted from there"; exit 1; }
+for path in link dir/passwd; do
+  accepted "$(volume /data/apps/x/$path)" "$brings"
+  [ "$(jq -r '.services.part.volumes[0].source' $out/compose.json)" = /data/apps/x/$path ] || { echo "FAIL: follows a link: $path"; exit 1; }
+done
 refused "can change" '{"image":"busybox:latest"}'
 
 on_box='{"hostNetwork":true}'
