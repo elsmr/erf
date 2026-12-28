@@ -156,7 +156,6 @@ let
       }
       # Nothing of it may run, also not what its Docker would start again.
       ! cat /etc/${composeLink id}/refused >&2 2>/dev/null || exit 1
-      ${lib.optionalString (hasSecrets app) (makeSecrets id app)}
       group=1/${toString app.uid}
       btrfs qgroup create $group ${cfg.dataDir} 2>/dev/null || true
       for dir in ${app.dataDir} ${app.realmDir}; do
@@ -199,7 +198,8 @@ let
     }
     .${lib.head parts};
 
-  # As root, so not in erf-app-<id>: that has the secrets in its environment, and bash runs what BASH_ENV says.
+  # Right before the app, so that one that gets its first secret in an update has it. As root, and so without the
+  # environment: that has the secrets, and bash runs what BASH_ENV says.
   makeSecrets =
     id: app:
     pkgs.writeShellScript "erf-secrets" ''
@@ -220,7 +220,7 @@ let
       )}
       ${lib.optionalString (app.account != null) ''
         # Whoever asked is in there already (server/apply.ts). In an app with data people have made an account themselves.
-        [[ -e ${app.dataDir} || $existing = *$'\n'ACCOUNT_NAME=* ]] || echo ACCOUNT_NAME=admin >> ${app.secretsFile}
+        [[ -n $(ls -A ${app.dataDir}) || $existing = *$'\n'ACCOUNT_NAME=* ]] || echo ACCOUNT_NAME=admin >> ${app.secretsFile}
       ''}
       sync ${app.secretsFile} ${dirOf app.secretsFile}
       ${lib.optionalString app.signsIn ''
@@ -529,8 +529,11 @@ in
             RemainAfterExit = true;
             User = "erf-${id}";
             Slice = app.slice;
-            ExecStartPre = makeDirectories app;
-            EnvironmentFile = lib.optional (hasSecrets app) app.secretsFile;
+            ExecStartPre =
+              lib.optional (hasSecrets app) "+${pkgs.coreutils}/bin/env -i ${makeSecrets id app}"
+              ++ [ (makeDirectories app) ];
+            # Not there yet for the first of these.
+            EnvironmentFile = lib.optional (hasSecrets app) "-${app.secretsFile}";
             ExecStart = up id app;
             TimeoutStartSec = app.startTimeout + 60;
             Restart = "on-failure";
