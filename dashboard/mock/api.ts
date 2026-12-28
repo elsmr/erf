@@ -232,7 +232,29 @@ const ASKING: Record<string, Omit<ConsentRequest, "query">> = {
 
 const [NOOR, MUM, SAM] = [["p1", "Noor"], ["p2", "Mum"], ["p3", "Sam"]].map(([id, name]) => ({ id: id!, name: name! })) as [By & object, By & object, By & object]
 const REMOTE: Extract<RemoteInfo, { state: "on" }> = { state: "on", account: "noor@example.com", address: "maple.tail1234.ts.net", isConnected: true, ends: ago(-24 * 180), link: null }
+const TUNNEL: Extract<RemoteInfo, { state: "wireguard" }> = {
+  state: "wireguard",
+  address: "maple.internal",
+  port: 51820,
+  lan: "192.168.1.10",
+  host: "203.0.113.7",
+  outside: "203.0.113.7",
+  isShared: false,
+  devices: [
+    { id: "w1", person: "p1", name: "Noor’s phone", isOld: false, seen: ago(0.1) },
+    { id: "w2", person: "p2", name: "Mum’s iPad", isOld: false, seen: null },
+  ],
+}
+/** Looks like one, says nothing. */
+const CODE = Array.from({ length: 53 }, (_, y) =>
+  Array.from({ length: 53 }, (_, x) => {
+    const [cx, cy] = [x < 8 ? 3 : x > 44 ? 49 : NaN, y < 8 ? 3 : y > 44 ? 49 : NaN]
+    const ring = cx === 49 && cy === 49 ? NaN : Math.max(Math.abs(x - cx), Math.abs(y - cy))
+    return (Number.isNaN(ring) ? (x * 7 + y * 13 + x * y) % 5 < 2 : ring < 2 || ring === 3) ? "##" : "  "
+  }).join(""),
+)
 const HISTORY: HistoryLine[] = [
+  { time: ago(0.5), by: NOOR, what: "wireguard-add", device: "Mum’s iPad" },
   { time: ago(1), by: NOOR, what: "stop", app: "Jackett" },
   { time: ago(3), by: SAM, what: "network", app: "Forgejo", more: [{ to: "internet", id: "github.com", name: "github.com" }] },
   { time: ago(4), by: NOOR, what: "folders", app: "Jellyfin", folders: [{ folder: "Films", of: "Media", before: null, after: "read" }] },
@@ -403,6 +425,13 @@ const SCENARIOS: Record<string, Scenario> = {
   remoteon: { ...fine, remote: REMOTE },
   remoteends: { ...fine, remote: { ...REMOTE, ends: ago(-24 * 9) }, box: { ...box, notices: [{ kind: "remote-ends", id: "remote-ends", level: "warn", since: null, canDismiss: false }] } },
   remoteoffline: { ...fine, remote: { ...REMOTE, isConnected: false } },
+  wireguard: { ...fine, remote: TUNNEL },
+  wireguardmoved: {
+    ...fine,
+    remote: { ...TUNNEL, outside: "198.51.100.24", devices: TUNNEL.devices.map((device) => ({ ...device, isOld: device.id === "w2" })) },
+    box: { ...box, notices: [{ kind: "remote-moved", id: "remote-moved", level: "warn", since: null, canDismiss: false }] },
+  },
+  wireguardshared: { ...fine, remote: { ...TUNNEL, isShared: true, devices: [] } },
   colour: { ...fine, box: { ...box, look: { name: "Casa Janssens", color: "#f2b705" } } },
   onwifi: {
     ...fine,
@@ -789,6 +818,28 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     saveBackups({ sheetShown: now() })
     const code = id === "replace" ? "W4VN-2HD8-TQ6K-X0ZB-9MFR-3GEA" : "7K3M-9QTX-0F4B-HW2E-RC8N-5YJD"
     return json({ code, places: ["offsite: sftp://u123456-sub1@u123456.your-storagebox.de:23/backups"] })
+  }
+  if (resource === "remote" && state.remote?.state === "wireguard" && id !== "off") {
+    const tunnel = state.remote
+    if (id === "address") {
+      const { host } = body as { host: string }
+      if (!host.includes(".")) return json({ error: "Give an address like 203.0.113.7, or a name like home.example.com" }, 400)
+      save({ remote: { ...tunnel, host, devices: tunnel.devices.map((device) => ({ ...device, isOld: true })) } })
+      return json({})
+    }
+    if (action === "add") {
+      if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+      const { person, name } = body as { person: string; name: string }
+      save({ remote: { ...tunnel, devices: [...tunnel.devices, { id: `w${now()}`, person, name, isOld: false, seen: null }] } })
+      return json({ config: "[Interface]\n", code: CODE })
+    }
+    save({ remote: { ...tunnel, devices: tunnel.devices.filter((device) => device.id !== action) } })
+    return json({})
+  }
+  if (resource === "remote" && id === "wireguard") {
+    if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    save({ remote: { ...TUNNEL, devices: [] } })
+    return json({})
   }
   if (resource === "remote") {
     if (id === "connect" && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)

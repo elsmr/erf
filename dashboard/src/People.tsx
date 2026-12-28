@@ -110,6 +110,16 @@ type LinkFor = { box: BoxInfo; boxName: string; name: string; isSupport: boolean
 function LinkFor({ box, boxName, name, isSupport, invite }: LinkFor) {
   const remote = useRemote(isSupport)
   if (isSupport && !remote) return <p role="status">{t("loading")}</p>
+  if (remote?.state === "wireguard") {
+    return (
+      <>
+        <InviteLink name={name} address={remote.address} way="WireGuard" invite={invite} />
+        <Button variant="outline" asChild>
+          <a href={links.remote}>{t("remote.devices.add")}</a>
+        </Button>
+      </>
+    )
+  }
   if (remote?.state !== "on") {
     return (
       <>
@@ -127,7 +137,7 @@ function LinkFor({ box, boxName, name, isSupport, invite }: LinkFor) {
   }
   return (
     <>
-      <InviteLink name={name} address={remote.address} isOutside invite={invite} />
+      <InviteLink name={name} address={remote.address} way="Tailscale" invite={invite} />
       <div className="space-y-3 rounded-lg border border-input p-4">
         <div>
           <p className="font-medium">{t("support.share", { name, box: boxName })}</p>

@@ -56,6 +56,7 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
       return [t("history.remote-on", { who, box, account: line.account })]
     case "help-off":
     case "remote-off":
+    case "wireguard-on":
     case "code-show":
     case "code-replace":
       return [t(`history.${line.what}`, { who })]
@@ -63,6 +64,8 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
       return [t("history.help-ended")]
     case "sign-in":
     case "claim":
+    case "wireguard-add":
+    case "wireguard-remove":
       return [t(`history.${line.what}`, { who, device: line.device })]
     case "person-add":
       return [t("history.person-add", { who, person: line.person, role: roleName(line.role) })]

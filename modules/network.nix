@@ -1,8 +1,8 @@
 # Who can reach the box: devices on the home network by <hostName>.local (or <hostName>.internal, where the router makes
 # that from the name dhcpcd tells it), and the admin over SSH. "On the home network"
 # means a private address: a VPN router that hides where its traffic comes from lets its users in as well. And devices that
-# come through Tailscale (remote.nix), to what is let in here. Before that, tailscaled itself answers them on a port of its
-# own: who they are, and within the same account it looks up names.
+# come through Tailscale or WireGuard (remote.nix), to what is let in here. Before that, tailscaled itself answers them on a
+# port of its own: who they are, and within the same account it looks up names.
 {
   config,
   lib,
@@ -12,7 +12,7 @@
 let
   inherit (config.networking) hostName;
 
-  # What Tailscale's devices can open.
+  # What devices outside can open.
   outside =
     map (port: {
       protocol = "tcp";
@@ -32,9 +32,13 @@ let
       ${lib.concatMapStringsSep "\n" (
         { protocol, port, ... }: "-A erf-lan -i erf-remote -p ${protocol} --dport ${toString port} -j RETURN"
       ) outside}
-      # Before the ranges: Tailscale's own are among those for IPv6.
+      -4 -A erf-lan -i erf-remote -d ${config.erf.remote.address} -p udp --dport 53 -j RETURN
+      -4 -A erf-lan -i erf-remote -d ${config.erf.remote.address} -p tcp --dport 53 -j RETURN
+      # Before the ranges: theirs are among those.
       -A erf-lan -i erf-remote -p tcp -j REJECT --reject-with tcp-reset
       -A erf-lan -i erf-remote -j DROP
+      # From anywhere: WireGuard doesn't answer who has no key.
+      -A erf-lan -p udp --dport ${toString config.erf.remote.port} -j RETURN
       ${lib.concatMapStringsSep "\n" (range: "-A erf-lan -s ${range} -j RETURN") ranges}
       -A erf-lan -p tcp -j REJECT --reject-with tcp-reset
       -A erf-lan -j DROP
@@ -73,6 +77,8 @@ in
       }
       for iptables in iptables ip6tables; do
         $iptables -w -C INPUT -j erf-lan 2>/dev/null || $iptables -w -I INPUT -j erf-lan
+        # Not into the home, and not to each other, should something turn on forwarding.
+        $iptables -w -C FORWARD -i erf-remote -j DROP 2>/dev/null || $iptables -w -I FORWARD -i erf-remote -j DROP
       done
     '';
 

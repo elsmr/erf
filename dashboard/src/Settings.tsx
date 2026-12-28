@@ -47,11 +47,11 @@ export function SettingsFrame({ box, current, children }: Props) {
       ))}
     </nav>
   )
-  if (!isWide) return shown === undefined ? list : children(shown)
+  // The same place for the page either way: turning a tablet must not lose what is typed or shown there.
   return (
-    <div className="grid grid-cols-[13rem_minmax(0,1fr)] gap-14">
-      <aside className="print:hidden">{list}</aside>
-      <div className="max-w-2xl">{shown && children(shown)}</div>
+    <div className={isWide ? "grid grid-cols-[13rem_minmax(0,1fr)] gap-14" : undefined}>
+      {(isWide || !shown) && <aside className="print:hidden">{list}</aside>}
+      {shown && <div className={isWide ? "max-w-2xl" : undefined}>{children(shown)}</div>}
     </div>
   )
 }

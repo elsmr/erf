@@ -32,12 +32,12 @@ export function CopyField({ label, value }: { label: string; value: string }) {
 }
 
 /** Only here and now: the box doesn't keep the link itself. */
-export function InviteLink({ name, address, isOutside = false, invite }: { name: string; address: string; isOutside?: boolean; invite: Invite }) {
+export function InviteLink({ name, address, way, invite }: { name: string; address: string; way?: "Tailscale" | "WireGuard"; invite: Invite }) {
   return (
     <div className="space-y-3 rounded-lg border border-input p-4" role="status">
       <div>
         <p className="font-medium">{t("inviteLink.title", { name })}</p>
-        <p className="text-sm text-muted-foreground">{t(isOutside ? "inviteLink.outside" : "inviteLink.text", { name, date: formatDate(invite.until) })}</p>
+        <p className="text-sm text-muted-foreground">{way ? t("inviteLink.outside", { name, date: formatDate(invite.until), way }) : t("inviteLink.text", { name, date: formatDate(invite.until) })}</p>
       </div>
       <CopyField label={t("inviteLink.label")} value={`http://${address}/${links.invite(invite.code)}`} />
       <p className="text-xs text-muted-foreground">{t("inviteLink.once")}</p>

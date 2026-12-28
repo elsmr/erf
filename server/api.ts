@@ -69,7 +69,7 @@ import {
   useCode,
   withdrawInvite,
 } from "./people.ts";
-import { askRemote, remoteInfo, remoteNotices } from "./remote.ts";
+import { addRemoteDevice, askRemote, changeAddress, dropRemoteDevices, remoteInfo, remoteNotices, turnOnWireguard } from "./remote.ts";
 import { answerApps, isForApps, isForServers } from "./oauth.ts";
 import { provider } from "./oauth-config.ts";
 import {
@@ -629,7 +629,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       isChanging: changesOf(id, apps).some(isAboutNetwork),
       hints: [],
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
-      exposures: remoteInfo().state === "on" ? ["lan", "private"] : ["lan"],
+      exposures: ["on", "wireguard"].includes(remoteInfo().state) ? ["lan", "private"] : ["lan"],
       link: null,
       ...(isForApps && { forApps: `http://${hostName}.local:${app.port}` }),
     },
@@ -902,10 +902,19 @@ async function showCode({ caller, request, keepOpen }: Call, isNew: boolean) {
 
 // --- access from outside ---
 
-async function switchRemote(asked: "connect" | "off", caller: Caller) {
-  await askRemote(asked, byOf(caller));
+async function switchRemote(asked: "connect" | "off" | "wireguard", caller: Caller) {
+  await (asked === "wireguard" ? turnOnWireguard(byOf(caller)) : askRemote(asked, byOf(caller)));
   console.log(`${nameOf(caller)} asked for access from outside: ${asked}`);
   return json({});
+}
+
+const dropDevices = () => dropRemoteDevices(listPeople("root")).catch((error: unknown) => console.error("removing devices from outside:", error));
+void dropDevices();
+setInterval(dropDevices, 15_000);
+
+async function changePersonHere(id: string, body: Record<string, unknown> | null, caller: Caller) {
+  await changePerson(id, body, caller);
+  await dropDevices();
 }
 
 // --- http ---
@@ -1091,6 +1100,14 @@ const ROUTES: Record<string, Route> = {
   "POST updates/install": { needs: "settings.manage", run: ({ body, caller }) => askInstall(body, byOf(caller)) },
   "GET remote": { needs: "network.manage", run: remoteInfo },
   "POST remote/connect": { needs: "network.manage", asksPassword: "now", run: ({ caller }) => switchRemote("connect", caller) },
+  "POST remote/wireguard": { needs: "network.manage", asksPassword: "now", run: ({ caller }) => switchRemote("wireguard", caller) },
+  "POST remote/address": { needs: "network.manage", run: ({ body, caller }) => changeAddress(body.host, byOf(caller)) },
+  "POST remote/devices/add": {
+    needs: "network.manage",
+    asksPassword: true,
+    run: ({ body, caller }) => addRemoteDevice(listPeople(caller).find(({ id }) => id === body.person), parseName(body.name), byOf(caller)),
+  },
+  "POST remote/devices/:id/remove": { needs: "network.manage", run: ({ id, caller }) => askRemote("device-remove", byOf(caller), { id }) },
   "POST remote/off": { needs: "network.manage", run: ({ caller }) => switchRemote("off", caller) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
@@ -1099,11 +1116,11 @@ const ROUTES: Record<string, Route> = {
   "POST people/add": { needs: "people.manage", asksPassword: true, run: ({ body, caller }) => addPerson(body, caller) },
   "POST people/:id/invite": { needs: "people.manage", asksPassword: true, run: ({ id, caller }) => invite(id, caller) },
   "POST people/:id/invite/withdraw": { needs: "people.manage", run: ({ id, caller }) => withdrawInvite(id, caller) },
-  "POST people/:id/change": { needs: "people.manage", asksPassword: true, run: ({ id, body, caller }) => changePerson(id, body, caller) },
+  "POST people/:id/change": { needs: "people.manage", asksPassword: true, run: ({ id, body, caller }) => changePersonHere(id, body, caller) },
   "POST people/:id/ssh-key": { needs: "people.manage", asksPassword: "now", run: ({ id, body, caller }) => addSshKey(id, body, caller) },
   "GET ssh-keys": { needs: "people.manage", run: listSshKeys },
   "POST ssh-keys/:id/remove": { needs: "people.manage", asksPassword: true, run: ({ id, caller }) => removeSshKey(id, caller) },
-  "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
+  "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePersonHere(id, null, caller) },
   "GET history": {
     needs: "devices.own",
     isWork: true,

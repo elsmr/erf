@@ -102,6 +102,8 @@ export type Change =
   /** `code`: the recovery code. */
   | { what: "restore-box" | "deploy" | "help-on" | "help-off" | "help-ended" | "remote-off" | "code-show" | "code-replace" }
   | { what: "remote-on"; account: string }
+  | { what: "wireguard-on" }
+  | { what: "wireguard-add" | "wireguard-remove"; device: string }
   | { what: "sign-in" | "claim"; device: string }
   | { what: "person-add"; person: string; role: string }
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
@@ -219,14 +221,27 @@ export type BoxInfo = {
 };
 
 /**
- * `GET /api/remote`: access from outside, through the Tailscale of an Admin. `POST /api/remote/connect`, with the password
- * typed just before, turns it on, or signs in again; `POST /api/remote/off`. `link`: where someone has to sign the box in,
- * once there is one. `address`: a name that only the devices there find. `ends`: Unix seconds, null for never.
+ * `GET /api/remote`: access from outside, through the Tailscale of an Admin or with WireGuard. `POST /api/remote/connect`,
+ * with the password typed just before, turns the first on, or signs in again; `POST /api/remote/wireguard` the second;
+ * `POST /api/remote/off`. `link`: where someone has to sign the box in, once there is one. `address`: a name that only the
+ * devices there find. `ends`: Unix seconds, null for never.
+ *
+ * With WireGuard: `port` (UDP) is to be forwarded to `lan`, the box at home. `host`: where devices look for this home, an
+ * address or a name, "" if it isn't known; `POST /api/remote/address` `{ host }`. `outside`: the home's address right now, or
+ * null; `isShared`: that one is not of this home alone, so nothing can come in.
  */
 export type RemoteInfo =
   | { state: "off" }
   | { state: "waiting"; link: string | null }
-  | { state: "on"; account: string; address: string; isConnected: boolean; ends: number | null; link: string | null };
+  | { state: "on"; account: string; address: string; isConnected: boolean; ends: number | null; link: string | null }
+  | { state: "wireguard"; address: string; port: number; lan: string | null; host: string; outside: string | null; isShared: boolean; devices: RemoteDevice[] };
+/** `person`: their id. `isOld`: it looks for the home at another `host`. `seen`: Unix seconds; null if never since it was turned on. */
+export type RemoteDevice = { id: string; person: string; name: string; isOld: boolean; seen: number | null };
+/**
+ * `POST /api/remote/devices/add` `{ person, name }`: WireGuard's file for it, once, and the same as a QR code: lines with two
+ * characters for each square, `##` for black. `POST /api/remote/devices/<id>/remove`.
+ */
+export type RemoteDeviceAdded = { config: string; code: string[] };
 
 /** `notes`: what changes, in plain words; `{box}` in them is the box's name. `restart`: the box restarts for it. */
 export type AvailableUpdate = { version: string; kind: "security" | "features" | "fixes"; notes: string[]; restart: boolean };
@@ -277,6 +292,8 @@ export type Notice = {
   | { kind: "remote-ends" }
   /** Someone added one, in the last days. `person`: whose it is. */
   | { kind: "ssh-key"; person: string; key: string }
+  /** The home has another address on the internet than the devices with WireGuard know. */
+  | { kind: "remote-moved" }
   | { kind: "app-down"; app: string }
   | { kind: "update-available"; version: string }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
@@ -296,6 +313,7 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "change-failed": "apps.run",
   "remote-ends": "network.manage",
   "ssh-key": "people.manage",
+  "remote-moved": "network.manage",
   "undo-stuck": "settings.manage",
   "update-available": "settings.manage",
   "update-failed": "settings.manage",

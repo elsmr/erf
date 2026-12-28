@@ -24,6 +24,7 @@ let
     udp = [
       53
       5353
+      51820
     ];
   };
   size = types.strMatching "[0-9]+[KMGT%]";

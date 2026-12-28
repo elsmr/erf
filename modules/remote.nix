@@ -1,5 +1,6 @@
-# Access from outside: the box joins the Tailscale of an Admin, see server/remote.ts. What the devices there can open is up
-# to network.nix, whatever that account allows, and apps can't reach them (egress.nix).
+# Access from outside, see server/remote.ts: the box joins the Tailscale of an Admin, or lets devices in with WireGuard. One
+# of the two, so both call their interface erf-remote. What the devices there can open is up to network.nix, whatever a
+# Tailscale account allows, and apps can't reach them (egress.nix).
 {
   config,
   lib,
@@ -9,18 +10,50 @@
 let
   remote = "${lib.getExe pkgs.bun} --no-install ${../server}/remote.ts";
   user = "erf-remote";
+  inherit (config.networking) hostName;
+  cfg = config.erf.remote;
   environment = {
-    ERF_NAME = config.networking.hostName;
-    ERF_SERVER = config.erf.remote.server;
+    ERF_NAME = hostName;
+    ERF_SERVER = cfg.server;
+    ERF_ADDRESS = cfg.address;
+    ERF_PORT = toString cfg.port;
   };
   # Only there while it is on.
   unitConfig.ConditionPathExists = "/var/lib/erf/remote.json";
+  wireguardOn.ConditionPathExists = "/var/lib/erf/wireguard.json";
+
+  names = pkgs.writeText "erf-wireguard-names.conf" ''
+    listen-address=${cfg.address}
+    bind-interfaces
+    no-hosts
+    # Not address=: that says the name doesn't exist to who also asks for IPv6.
+    host-record=${hostName}.internal,${hostName}.local,${cfg.address}
+    # Phones ask it for every name while they are connected. Not for those at home, and which devices there are.
+    domain-needed
+    bogus-priv
+    stop-dns-rebind
+    local=/lan/local/internal/home.arpa/
+  '';
 in
 {
-  options.erf.remote.server = lib.mkOption {
-    type = lib.types.str;
-    default = "https://controlplane.tailscale.com";
-    description = "Where the account is: Tailscale, or your own Headscale.";
+  options.erf.remote = {
+    server = lib.mkOption {
+      type = lib.types.str;
+      default = "https://controlplane.tailscale.com";
+      description = "Where the account is: Tailscale, or your own Headscale.";
+    };
+    address = lib.mkOption {
+      type = lib.types.str;
+      default = "10.213.77.1";
+      readOnly = true;
+      description = "Of the box, for devices that come through WireGuard. Theirs are in the same /24.";
+    };
+    port = lib.mkOption {
+      type = lib.types.port;
+      default = 51820;
+      readOnly = true;
+      description = "Where WireGuard listens, over UDP.";
+    };
   };
 
   config = {
@@ -32,6 +65,13 @@ in
     # Of versions that had "Ask for help": what that was known by in someone's Tailscale.
     systemd.tmpfiles.rules = [ "R /var/lib/erf-help" ];
     networking.dhcpcd.denyInterfaces = [ "erf-remote" ];
+    networking.firewall = {
+      allowedUDPPorts = [ cfg.port ];
+      interfaces.erf-remote = {
+        allowedTCPPorts = [ 53 ];
+        allowedUDPPorts = [ 53 ];
+      };
+    };
 
     # Not a polkit rule: that would also let the dashboard run anything as root, in a transient unit with this name, if the
     # unit's own file is ever missing.
@@ -53,6 +93,7 @@ in
       path = [
         pkgs.tailscale
         pkgs.util-linux
+        pkgs.wireguard-tools
       ];
       inherit environment;
       script = ''
@@ -141,6 +182,69 @@ in
         Group = "erf";
         UMask = "0027";
       };
+    };
+
+    systemd.services.erf-wireguard = {
+      description = "WireGuard";
+      wantedBy = [ "multi-user.target" ];
+      unitConfig = wireguardOn;
+      requires = [ "firewall.service" ];
+      after = [ "firewall.service" ];
+      path = [
+        pkgs.iproute2
+        pkgs.wireguard-tools
+      ];
+      inherit environment;
+      serviceConfig = {
+        ExecStartPre = "${remote} up";
+        ExecStopPost = [
+          "-${lib.getExe' pkgs.iproute2 "ip"} link delete erf-remote"
+          "${lib.getExe' pkgs.coreutils "rm"} -f /run/erf/wireguard"
+        ];
+        Restart = "always";
+        RestartSec = 5;
+        Group = "erf";
+        UMask = "0027";
+      };
+      # The kernel does the rest. For the dashboard, which may not ask it: when each device was last there.
+      script = ''
+        while :; do
+          wg show erf-remote latest-handshakes > /run/erf/wireguard.tmp
+          mv /run/erf/wireguard.tmp /run/erf/wireguard
+          sleep 5
+        done
+      '';
+    };
+
+    # <hostName>.local is only for the network that a device is in.
+    systemd.services.erf-wireguard-names = {
+      description = "Names for devices that come through WireGuard";
+      wantedBy = [ "erf-wireguard.service" ];
+      bindsTo = [ "erf-wireguard.service" ];
+      after = [ "erf-wireguard.service" ];
+      unitConfig = wireguardOn;
+      serviceConfig = {
+        ExecStart = "${lib.getExe pkgs.dnsmasq} --keep-in-foreground --user= --conf-file=${names}";
+        DynamicUser = true;
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_NETLINK"
+          "AF_UNIX"
+        ];
+        SystemCallFilter = "@system-service";
+        MemoryDenyWriteExecute = true;
+        Restart = "always";
+        RestartSec = 5;
+      };
+    };
+
+    # For the code that a phone scans.
+    systemd.services.erf-dashboard = {
+      path = [ pkgs.qrencode ];
+      inherit environment;
     };
   };
 }
