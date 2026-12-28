@@ -74,6 +74,12 @@ let
     default = null;
     description = "Why the app needs this: one line in plain words, for the box's people.";
   };
+  part = mkOption {
+    type = types.nullOr (types.strMatching "[a-zA-Z0-9][a-zA-Z0-9._-]*");
+    default = null;
+    example = "jellyfin";
+    description = "The service in compose.yml that `command` runs in.";
+  };
   link =
     description:
     mkOption {
@@ -311,6 +317,12 @@ let
                   example = [ "/rest/" ];
                   description = "With `door`: paths that stay open, without `header`, for phone apps that sign in with a password of the app. One that ends in a / is all that is under it.";
                 };
+                inherit part;
+                command = mkOption {
+                  type = types.listOf types.str;
+                  default = [ ];
+                  description = "For an app that keeps this in its database: tells it about the box, once every part is healthy and after the command of `account`, with \$SIGN_IN_URL, \$SIGN_IN_ID, \$SIGN_IN_SECRET, \$ACCOUNT_NAME and all of `secrets` in its environment. Runs again until it succeeds once. `part` only reaches the box with one of the first three in its `environment`.";
+                };
               };
             }
           );
@@ -338,12 +350,7 @@ let
                   example = "API_KEY";
                   description = "The key that other apps use it with, if people have to copy that: also a name under `secrets`.";
                 };
-                part = mkOption {
-                  type = types.nullOr (types.strMatching "[a-zA-Z0-9][a-zA-Z0-9._-]*");
-                  default = null;
-                  example = "jellyfin";
-                  description = "The service in compose.yml that `command` runs in.";
-                };
+                inherit part;
                 command = mkOption {
                   type = types.listOf types.str;
                   default = [ ];
@@ -540,6 +547,7 @@ let
           yes-no = default == "true" || default == "false";
         }
         .${kind};
+      runsSomewhere = one: one == null || (one.command == [ ]) == (one.part == null);
       hasOptions = { kind, options, ... }: (options != { }) == (kind == "choice" || kind == "choices");
     in
     {
@@ -554,8 +562,8 @@ let
         account == null || lib.hasPrefix "\${password:" (secrets.${account.password} or "");
       "account.key is not under [secrets]" =
         account == null || account.key == null || secrets ? ${account.key};
-      "account has a command without a part, or a part without a command" =
-        account == null || (account.command == [ ]) == (account.part == null);
+      "account has a command without a part, or a part without a command" = runsSomewhere account;
+      "signIn has a command without a part, or a part without a command" = runsSomewhere signIn;
       "it has no [ports.web], the page that Open uses" = ports ? web;
       "ports.web is not tcp" = ports.web.protocol or "tcp" == "tcp";
       "signIn has neither callbacks nor a door" =

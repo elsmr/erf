@@ -28,8 +28,9 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - Hints for who lets other apps use a folder: `share = "useful"` (films) or `"risky"` (a database), and `writes = false`
      when the app only reads it. People decide.
    - `user` when the app changes who it runs as after the start, as images with `PUID` do: that number.
-   - `[signIn]` when the app takes OpenID Connect from its settings alone and accepts a provider on http. compose.yml turns it on
-     with `${SIGN_IN_ID:+true}`: what is in `environment` with a `SIGN_IN_` variable is left out where it is off.
+   - `[signIn]` when the app takes OpenID Connect and accepts a provider on http. compose.yml turns it on
+     with `${SIGN_IN_ID:+true}`: what is in `environment` with a `SIGN_IN_` variable is left out where it is off. An app that
+     keeps it in its database gets it from a `command` in one of its parts, as in Forgejo.
      For an app without a sign-in, or that takes a name in a header: `door`, with `header` and `open`.
    - `[account]` for any other app with accounts, so that nobody makes one by hand: the box makes the first and shows its name
      and password. With settings if the app can, `${ACCOUNT_NAME}` and the password from `[secrets]` in compose.yml; or with a

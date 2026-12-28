@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One account for the box and its apps: Ann installs Immich and is in it as its admin, Bob as an ordinary user, and out of it
-# when she removes him. With `openwebui` or `mealie` after it: the same of that app, shorter. Immich's server reaches the box for that, and nothing else of it. Needs a box that checks/01 has been on.
+# when she removes him. With another app after it, such as `openwebui`: the same of that one, shorter. Immich's server reaches the box for that, and nothing else of it. Needs a box that checks/01 has been on.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
@@ -43,6 +43,17 @@ mealie_opens() {
   local back token; back=$(goes_by $1 /api/auth/oauth)
   token=$(web $1 "http://$box:$port/api/auth/oauth/callback?${back#*\?}" | jq -r ".access_token // empty")
   web $1 -H "Authorization: Bearer $token" http://$box:$port/api/users/self | jq -r "if .id then (if .admin then \"admin\" else \"user\" end) else empty end"
+}
+forgejo_opens() {
+  local start; start=$(web $1 -o /dev/null -w "%{redirect_url}" http://$box:$port/)
+  web $1 -o /dev/null "$(goes_by $1 "${start#http://$box:$port}")"
+  # Its settings are for who is signed in, its administration only for who manages it.
+  [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/user/settings)" = 200 ] || return 1
+  if [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/admin)" = 200 ]; then echo admin; else echo user; fi
+}
+audiobookshelf_opens() {
+  local back; back=$(web $1 -o /dev/null -w "%{redirect_url}" "$(goes_by $1 "/auth/openid?callback=/login")")
+  web $1 -X POST -H "Authorization: Bearer $(sed -n "s/.*accessToken=\([^&]*\).*/\1/p" <<<"$back")" http://$box:$port/api/authorize | jq -r ".user.type | if . == \"root\" then \"admin\" else . // empty end"
 }
 is_in() { [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/api/users/me)" = 200 ]; }
 EOF

@@ -27,6 +27,19 @@ disk = "1G"
 [secrets]
 SECRET_KEY = "${hex:32}"
 
+[signIn]
+callbacks = ["/user/oauth2/box/callback"]
+part = "server"
+# Whoever is first would manage it, also a Member, so there is an account before that. Nobody gets its password.
+command = ["sh", "-ec", '''
+admin() { su-exec git forgejo admin "$@"; }
+admin user list --admin | grep -qw administrator ||
+  admin user create --admin --username administrator --email nobody@people.invalid --random-password --random-password-length 40 > /dev/null
+admin auth list | grep -qw box ||
+  admin auth add-oauth --name box --provider openidConnect --key "$SIGN_IN_ID" --secret "$SIGN_IN_SECRET" \
+    --auto-discover-url "$SIGN_IN_URL/.well-known/openid-configuration" --scopes profile,email,groups --group-claim-name groups --admin-group admin
+''']
+
 [limits]
 memory = "2G"
 

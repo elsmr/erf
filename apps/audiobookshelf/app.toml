@@ -34,6 +34,38 @@ wget -qO- $url/status | grep -q '"isInit":true' || echo "{\"newRoot\":$account}"
 echo "$account" | post login
 ''']
 
+[signIn]
+callbacks = ["/auth/openid/callback", "/auth/openid/mobile-redirect"]
+part = "audiobookshelf"
+command = ["node", "-e", '''
+const { ACCOUNT_NAME, PASSWORD, SIGN_IN_URL, SIGN_IN_ID, SIGN_IN_SECRET } = process.env;
+const ask = async (url, { token, ...options } = {}) => {
+  const answer = await fetch(url, { ...options, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` } });
+  if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+  return answer.json();
+};
+(async () => {
+  const box = await ask(`${SIGN_IN_URL}/.well-known/openid-configuration`);
+  const { user } = await ask("http://127.0.0.1/login", { method: "POST", body: JSON.stringify({ username: ACCOUNT_NAME, password: PASSWORD }) });
+  const settings = {
+    authActiveAuthMethods: ["local", "openid"],
+    authOpenIDIssuerURL: box.issuer,
+    authOpenIDAuthorizationURL: box.authorization_endpoint,
+    authOpenIDTokenURL: box.token_endpoint,
+    authOpenIDUserInfoURL: box.userinfo_endpoint,
+    authOpenIDJwksURL: box.jwks_uri,
+    authOpenIDClientID: SIGN_IN_ID,
+    authOpenIDClientSecret: SIGN_IN_SECRET,
+    authOpenIDButtonText: "Sign in with the box",
+    authOpenIDAutoLaunch: true,
+    authOpenIDAutoRegister: true,
+    // Who installed it gets the first account, which manages it.
+    authOpenIDMatchExistingBy: "username",
+  };
+  await ask("http://127.0.0.1/api/auth-settings", { method: "PATCH", token: user.accessToken, body: JSON.stringify(settings) });
+})();
+''']
+
 [folders.audiobooks]
 kind = "media"
 name = "Audiobooks"

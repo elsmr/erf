@@ -46,6 +46,8 @@ box 'signIn.callbacks = ["/auth/login", "app.immich:///oauth-callback"]'; expect
 box 'signIn.callbacks = ["javascript:/x"]'; off "is not of type" "no code where people come back to"
 box 'signIn.callbacks = ["https://example.org/"]'; off "is not of type" "nor another site"
 box $'signIn.door = true\nsignIn.header = "Remote-User"\nsignIn.open = ["/rest/"]'; expect ok "the box's sign-in in front of it"
+box $'signIn.callbacks = ["/login"]\nsignIn.part = "web"\nsignIn.command = ["sh", "-c", "tell $SIGN_IN_ID"]'; expect ok "with a command that tells the app about it"
+box $'signIn.callbacks = ["/login"]\nsignIn.command = ["true"]'; off "signIn has a command without a part" "but not one that runs nowhere"
 box 'signIn.header = "Remote-User"'; off "neither callbacks nor a door" "no header without that"
 box $'signIn.door = true\nsignIn.header = "Cookie"'; off "is not of type" "nor just any header"
 box $'signIn.door = true\nsignIn.open = ["/"]'; off "is not of type" "nor all of it open"

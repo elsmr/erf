@@ -255,6 +255,36 @@ let
         '
     '';
 
+  # For erf-up: a command of the app that has to succeed once.
+  once =
+    app: name: failure:
+    { part, command, ... }:
+    ''
+      # In the app's data, so that it is in backups, and goes back together with what the command made.
+      made=${app.dataDir}/.erf-${name}
+      if [ ! -e $made ]; then
+        part=$("''${compose[@]}" ps --quiet ${part})
+        # What it says goes to the box's own log.
+        if ! timeout 120 $docker exec ${
+          lib.concatMapStringsSep " " (name: "--env ${name}") (
+            [ "ACCOUNT_NAME" ]
+            ++ lib.optionals app.signsIn [
+              "SIGN_IN_URL"
+              "SIGN_IN_ID"
+              "SIGN_IN_SECRET"
+            ]
+            ++ lib.attrNames app.secrets
+          )
+        } "$part" ${lib.escapeShellArgs command} 2>&1 | tail -c 200 | tr -cd '[:print:]\n'; then
+          echo ${lib.escapeShellArg failure}
+          # Out of time, the command still runs in there.
+          $docker restart "$part" > /dev/null || true
+          exit 1
+        fi
+        touch $made; sync $made ${app.dataDir}
+      fi
+    '';
+
   up =
     id: app:
     pkgs.writeShellScript "erf-up" ''
@@ -298,23 +328,14 @@ let
       fi
       "''${compose[@]}" up -d \
         --wait --wait-timeout ${toString app.startTimeout} --remove-orphans --no-build --pull never
-      ${lib.optionalString (app.account != null && app.account.part != null) ''
-        # In the app's data, so that it is in backups, and goes back together with the account.
-        made=${app.dataDir}/.erf-account
-        if [ -n "''${ACCOUNT_NAME:-}" ] && [ ! -e $made ]; then
-          part=$("''${compose[@]}" ps --quiet ${app.account.part})
-          # What it says goes to the box's own log.
-          if ! timeout 120 $docker exec ${
-            lib.concatMapStringsSep " " (name: "--env ${name}") ([ "ACCOUNT_NAME" ] ++ lib.attrNames app.secrets)
-          } "$part" ${lib.escapeShellArgs app.account.command} 2>&1 | tail -c 200 | tr -cd '[:print:]\n'; then
-            echo "its first account could not be made"
-            # Out of time, the command still runs in there.
-            $docker restart "$part" > /dev/null || true
-            exit 1
-          fi
-          touch $made; sync $made ${app.dataDir}
+      ${lib.optionalString (app.account.part or null != null) ''
+        if [ -n "''${ACCOUNT_NAME:-}" ]; then
+          ${once app "account" "its first account could not be made" app.account}
         fi
       ''}
+      ${lib.optionalString (app.signsIn && app.signIn.part != null) (
+        once app "sign-in" "people can't sign in to it with the box" app.signIn
+      )}
     '';
 in
 {

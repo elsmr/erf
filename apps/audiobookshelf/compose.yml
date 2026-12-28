@@ -11,6 +11,9 @@ services:
       - ./podcasts:/podcasts
       - ./metadata:/metadata
       - ./config:/config
+    environment:
+      # Only so that it reaches the box; the rest is in its database, see app.toml.
+      SIGN_IN_URL: ${SIGN_IN_URL}
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/healthcheck"]
       interval: 1m

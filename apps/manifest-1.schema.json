@@ -455,6 +455,13 @@
           },
           "type": "array"
         },
+        "command": {
+          "description": "For an app that keeps this in its database: tells it about the box, once every part is healthy and after the command of `account`, with $SIGN_IN_URL, $SIGN_IN_ID, $SIGN_IN_SECRET, $ACCOUNT_NAME and all of `secrets` in its environment. Runs again until it succeeds once. `part` only reaches the box with one of the first three in its `environment`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "door": {
           "description": "At its https address, only who is signed in to the box gets to the app. For one without a sign-in of its own, or that takes a name in `header`. Its port is closed then. Without an https address the app stays as it is.",
           "type": "boolean"
@@ -471,6 +478,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "part": {
+          "description": "The service in compose.yml that `command` runs in.",
+          "pattern": "^([a-zA-Z0-9][a-zA-Z0-9._-]*)$",
+          "type": "string"
         },
         "signOut": {
           "description": "The path where it hears from the box that someone signed out (back-channel logout), if it can.",
