@@ -1,7 +1,7 @@
 // Signing in to apps with the box: what is under /auth, as Better Auth answers it. Only the paths below are open.
 
 import { isFromBox, textOf } from "./codes.ts";
-import { forgetStranger, isStranger, knowCatalog, prepare, registrationOf } from "./connections.ts";
+import { forgetStranger, isInstalled, isStranger, knowCatalog, prepare, registrationOf } from "./connections.ts";
 import { provider } from "./oauth-config.ts";
 import { askBetterAuth, isVisitor } from "./people.ts";
 
@@ -118,6 +118,13 @@ export async function answerApps(request: Request, url: URL, address: string): P
   }
   // Who has a code or token of the box is known to it.
   if (who === "app" && isForm && saidBy(asked, headers).some(isStranger)) return refuse(400, "invalid_client");
+  // Some apps send their secret in the form, which OAuth allows. The box knows all that it installed by the header.
+  if (who === "app" && isForm && asked.has("client_secret") && saidBy(asked, headers).some(isInstalled)) {
+    const [ids, secrets] = ["client_id", "client_secret"].map((name) => asked.getAll(name));
+    if (headers.has("authorization") || asked.has("client_assertion") || ids!.length !== 1 || secrets!.length !== 1) return refuse(400, "invalid_request");
+    headers.set("authorization", `Basic ${Buffer.from([...ids!, ...secrets!].map(encodeURIComponent).join(":")).toString("base64")}`);
+    asked.delete("client_secret");
+  }
   if (path === END_SESSION) forgetStranger(asked);
   const passed = new Request(`${url.origin}${path}${!isForm && asked.size > 0 ? `?${asked}` : ""}`, {
     method,

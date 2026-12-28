@@ -24,6 +24,8 @@ services:
       OIDC_CLIENT_SECRET: ${SIGN_IN_SECRET}
       OIDC_CLIENT_CRYPTO_KEY: ${CRYPTO_KEY}
       OIDC_SCOPES: ${SIGN_IN_ID:+openid profile}
+      # Of the box's proxy, or it would come back without HTTPS.
+      OIDC_X_FORWARDED_HEADERS: ${SIGN_IN_ID:+X-Forwarded-Host X-Forwarded-Proto}
       # In seconds. After 5 minutes of reading, its page would no longer do what people click on.
       OIDC_SESSION_INACTIVITY_TIMEOUT: ${SIGN_IN_ID:+86400}
       OIDC_SESSION_MAX_DURATION: ${SIGN_IN_ID:+86400}

@@ -63,7 +63,7 @@ freshrss_opens() {
 # by_better_auth <person> <what the app calls the box>: who they are in an app that is made with it, as the box is
 by_better_auth() {
   local start; start=$(web $1 -H "Origin: http://$box:$port" -H "Content-Type: application/json" -d "{\"provider\":\"$2\",\"callbackURL\":\"/\"}" http://$box:$port/api/auth/sign-in/social | jq -r .url)
-  [[ $start = "http://$box/auth/oauth2/authorize?"* ]] || { echo "$app does not send $1 to the box: $start" >&2; return 1; }
+  [[ $start = "http://$at/auth/oauth2/authorize?"* ]] || { echo "$app does not send $1 to the box: $start" >&2; return 1; }
   web $1 -o /dev/null "$(web $1 -o /dev/null -w "%{redirect_url}" "$start")"
   web $1 http://$box:$port/api/auth/get-session
 }
@@ -88,6 +88,19 @@ for who in Bob:user Ann:admin Bob:user; do
   signs_in ${who%:*}; is=$(${app}_opens ${who%:*}); [ "$is" = ${who#*:} ] || fail "${who%:*} is \"$is\" in $app"
 done
 did "manages $app, and Bob only uses it"
+secret=$(sed -n "s/^SIGN_IN_SECRET=//p" /var/lib/erf/secrets/apps/$app.env) verifier=$(printf "a%.0s" $(seq 50)) callback=http://$box:$port$(jq -r ".apps.$app.signIn.callbacks[0]" /etc/erf/apps.json)
+challenge=$(printf %s $verifier | sha256sum | cut -c 1-64 | tr a-f A-F | basenc --base16 -d | basenc --base64url | tr -d =)
+# asks_token <arguments of curl>: prints with what code the box answers the app that says who it is with these
+asks_token() {
+  local back; back=$(web Ann -G -o /dev/null -w "%{redirect_url}" -d client_id=$app -d response_type=code -d scope=openid -d state=s -d code_challenge=$challenge -d code_challenge_method=S256 --data-urlencode "redirect_uri=$callback" http://$box/auth/oauth2/authorize)
+  web Ann -o /tmp/token -w "%{http_code}" -d grant_type=authorization_code -d client_id=$app -d "code=$(grep -oP "[?&]code=\K[^&]+" <<<"$back")" -d code_verifier=$verifier --data-urlencode "redirect_uri=$callback" "$@" http://$box/auth/oauth2/token
+}
+[ "$(asks_token -u "$app:$secret")" = 200 ] || fail "the secret in the header: $(jq -c "{ error, error_description }" /tmp/token)"
+[ "$(asks_token -d client_secret=$secret)" = 200 ] || fail "the secret in the form: $(jq -c "{ error, error_description }" /tmp/token)"
+for wrong in "-d client_secret=wrong" "-d client_secret=" "-d client_secret=$secret -d client_secret=wrong" "-u $app:$secret -d client_secret=$secret" "-u $app:wrong -d client_secret=$secret" "-u nobody:wrong -d client_secret=$secret" ""; do
+  [[ $(asks_token $wrong) = 40[01] ]] && [ "$(jq -r ".access_token // empty" /tmp/token)" = "" ] || fail "takes ${wrong//$secret/<secret>}"
+done
+did "has an app that the box knows by its secret, in the header or the form, not both"
 cd /etc/nixos; cp host.nix host-before.nix; at=other.local
 echo "{ imports = [ ./host-before.nix ]; erf.oauth.address = \"http://$at\"; erf.extraNames = [ \"$at\" ]; }" > host.nix; switch
 until_true sees apps ".apps.$app.healthy"
