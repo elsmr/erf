@@ -65,6 +65,6 @@ names = [
   "coverartarchive.org",
   "archive.org",
   "theaudiodb.com",
-  "repo.jellyfin.org",
+  "jellyfin.org",
 ]
 reason = "Posters and descriptions of your films, series and music, and plugins."
