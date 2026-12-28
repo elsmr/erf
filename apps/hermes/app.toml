@@ -18,6 +18,10 @@ source = "https://github.com/NousResearch/hermes-agent"
 releases = "https://github.com/NousResearch/hermes-agent/releases"
 compose = "https://github.com/NousResearch/hermes-agent/blob/main/docker-compose.yml"
 
+[needs]
+memory = "2G"
+disk = "7G"
+
 [inputs.PASSWORD]
 kind = "secret"
 name = "Password for Hermes"

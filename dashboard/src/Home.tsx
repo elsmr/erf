@@ -1,7 +1,7 @@
 import { ChevronRight, Ellipsis, Plus } from "lucide-react"
 import { ViewTransition } from "react"
 import { Button } from "@/components/ui/button"
-import { appUrl, isHere } from "@/lib/app"
+import { appUrl, isHere, needsOf } from "@/lib/app"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatWhen, t } from "@/lib/text"
@@ -49,6 +49,7 @@ function FirstApps({ apps }: { apps: [string, AppInfo][] }) {
             <span className="min-w-0 flex-1">
               <span className="block font-medium break-words underline-offset-3 group-hover:underline">{app.name}</span>
               <span className="block text-xs text-muted-foreground">{app.description}</span>
+              <span className="block text-xs text-muted-foreground">{needsOf(app)}</span>
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
           </a>

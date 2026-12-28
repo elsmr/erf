@@ -63,6 +63,7 @@ type Shared = Omit<SharedFolder, "uses">
 type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
+const MB = 1024 ** 2
 const now = () => Math.floor(Date.now() / 1000)
 const ago = (hours: number) => now() - hours * 3600
 
@@ -92,16 +93,16 @@ const apps = {
   audiobookshelf: app("Audiobookshelf", "Audiobooks and podcasts", 13378, { disk: 88 * GB }),
   actual: app("Actual", "The household budget", 5006, { memory: 0.09 * GB, disk: 0.04 * GB }),
   skoop: app("Skoop", "Movies and shows", 5700, { ...off, disk: 96 * GB }),
-  jackett: app("Jackett", "Searches torrent sites for Skoop", 9117, { ...available, icon: "apps/jackett/icon.png", category: "media" }),
-  jellyfin: app("Jellyfin", "Your own films and series, on every screen", 8096, { ...available, category: "media" }),
-  navidrome: app("Navidrome", "Your music", 4533, { ...available, disk: 2.1 * GB, category: "media", canDeleteData: true }),
-  vaultwarden: app("Vaultwarden", "Passwords, on every phone and computer", 8222, { ...available, category: "tools" }),
-  nextcloud: app("Nextcloud", "Files, calendars and contacts", 8443, { ...available, category: "documents" }),
-  syncthing: app("Syncthing", "The same folders on all your computers", 8384, { ...available, category: "documents" }),
-  freshrss: app("FreshRSS", "News from sites you follow", 8081, { ...available, category: "tools" }),
-  hermes: app("Hermes", "An AI assistant that remembers and does things for you", 9120, { ...available, category: "tools" }),
-  karakeep: app("Karakeep", "Web pages, notes and pictures that you want to keep", 3400, { ...available, category: "tools" }),
-  grocy: app("Grocy", "What is in the house, and what is almost finished", 9283, { ...available, category: "food" }),
+  jackett: app("Jackett", "Searches torrent sites for Skoop", 9117, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, icon: "apps/jackett/icon.png", category: "media" }),
+  jellyfin: app("Jellyfin", "Your own films and series, on every screen", 8096, { ...available, needs: { memory: 2 * GB, disk: 3 * GB }, category: "media" }),
+  navidrome: app("Navidrome", "Your music", 4533, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, disk: 2.1 * GB, category: "media", canDeleteData: true }),
+  vaultwarden: app("Vaultwarden", "Passwords, on every phone and computer", 8222, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, category: "tools" }),
+  nextcloud: app("Nextcloud", "Files, calendars and contacts", 8443, { ...available, needs: { memory: 2 * GB, disk: 5 * GB }, category: "documents" }),
+  syncthing: app("Syncthing", "The same folders on all your computers", 8384, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, category: "documents" }),
+  freshrss: app("FreshRSS", "News from sites you follow", 8081, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, category: "tools" }),
+  hermes: app("Hermes", "An AI assistant that remembers and does things for you", 9120, { ...available, needs: { memory: 2 * GB, disk: 7 * GB }, category: "tools" }),
+  karakeep: app("Karakeep", "Web pages, notes and pictures that you want to keep", 3400, { ...available, needs: { memory: 2 * GB, disk: 5 * GB }, category: "tools" }),
+  grocy: app("Grocy", "What is in the house, and what is almost finished", 9283, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, category: "food" }),
   photoframe: app("Photo frame", "Shows our photos on the old tablet", 8090, { ...available, isOwn: true, category: "photos" }),
 } satisfies Record<string, AppInfo>
 
@@ -288,7 +289,7 @@ const attention: Scenario = {
     ...box,
     full: true,
     stuck: true,
-    capacity: { disk: 930 * GB, diskFree: 20 * GB, memory: 16 * GB },
+    capacity: { disk: 930 * GB, diskFree: 3 * GB, memory: 16 * GB, memoryFree: 1 * GB },
     apps: {
       ...apps,
       paperless: { ...apps.paperless, healthy: false },
@@ -309,7 +310,7 @@ const attention: Scenario = {
   },
 }
 const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, updates: _updates, help: _help, ...oldBox } = attention.box
-const oldApp = ({ category: _category, isOwn: _isOwn, canDeleteData: _canDeleteData, busy, ...rest }: AppInfo): AppInfo => ({
+const oldApp = ({ category: _category, needs: _needs, isOwn: _isOwn, canDeleteData: _canDeleteData, busy, ...rest }: AppInfo): AppInfo => ({
   ...rest,
   busy: busy && { action: busy.action, queued: busy.queued },
 })
@@ -516,8 +517,6 @@ const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInf
 }
 const detail = (id: string): AppDetail => ({
   version: "1.4.2",
-  // Nextcloud does not fit in the scenario of a full box.
-  download: id === "nextcloud" ? 21 * GB : 0.4 * GB,
   ...(id === "immich" && {
     folders: [
       { path: "library", name: "Photos and videos", kind: "data", size: 212 * GB },

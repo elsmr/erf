@@ -111,11 +111,9 @@ export const en = {
   "cant.inputs": "Couldn’t change what {app} asks for.",
   "cant.cancel": "Couldn’t cancel installing {app}.",
 
-  "installing.text":
-    "You can close this page, it goes on. If it doesn’t work out, {box} undoes it.",
+  "installing.text": "You can close this page.",
   "installing.cancel": "Cancel installing",
-  "installing.first":
-    "Does {app} have accounts? Then open it as soon as it is ready and make the first one. Whoever does that first is in charge of it.",
+  "installing.first": "If {app} has accounts, make the first one as soon as it is ready. That one is in charge.",
 
   "step.download": "Downloading",
   "step.downloading": "Downloading, {done} so far",
@@ -141,16 +139,13 @@ export const en = {
   "input.save": "Save",
   "input.restarts": "{app} restarts when you save. If it doesn’t work then, what you had before comes back.",
   "input.later": "{app} uses this when you start it.",
-  "before.title": "Good to know",
-  "before.download": "Downloads {size}",
-  "before.downloadUnknown": "How much it downloads is not known beforehand",
-  "before.downloaded": "Nothing to download",
-  "before.free": "{box} has {size} left.",
-  "before.tooBig": "{box} has only {size} left. Make space first.",
-  "before.kept": "{size} from before is still here",
-  "before.kept.text": "You go on where you left off.",
-  "before.leftOut": "What it asks for and doesn’t get. Some of it may not work",
-  "before.own": "It doesn’t come from the catalog, so nobody looked at it for you. Install it only if you know who made it.",
+  "before.own": "Not from the catalog. Install it only if you know who made it.",
+  "needs.title": "What it needs",
+  "needs.about": "About {what}",
+  "needs.memory": "{size} memory",
+  "needs.disk": "{size} storage",
+  "needs.free": "{box} has {what} free",
+  "needs.short": "That may be too little for {app}.",
 
   "part.exposure": "Who can open it",
   "part.exposure.text": "From where phones and computers can open {app}. Its own sign-in stays as it is.",

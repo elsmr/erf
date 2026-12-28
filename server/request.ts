@@ -130,6 +130,8 @@ export type AppInfo = {
   exposure?: Exposure;
   /** For finding it among many. */
   category?: Category;
+  /** Bytes, about: in ordinary use, without people's own files. Without what its app.toml doesn't say. */
+  needs?: { memory?: number; disk?: number };
   /** Put on the box by its owner, not from the catalog: nobody looked at it for them. */
   isOwn?: boolean;
   enabled: boolean;
@@ -343,12 +345,10 @@ export const recall = (memory: NoticeMemory, notices: Notice[]): Notice[] =>
 
 /**
  * `GET /api/apps/<id>`, with `apps.install`: what only the app's own page shows, for people who want to know how it is put
- * together. server/api.ts does not send `version`, `download` and `update` yet.
+ * together. server/api.ts does not send `version` and `update` yet.
  */
 export type AppDetail = {
   version?: string;
-  /** Bytes to download before it can start; 0 when that is done. */
-  download?: number;
   /** Without it, the box does not limit what this app reaches, so the page promises nothing. */
   network?: AppNetworkInfo;
   reasons?: Reasons;

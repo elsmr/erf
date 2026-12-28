@@ -16,6 +16,10 @@ website = "https://github.com/norish-recipes/norish"
 source = "https://github.com/norish-recipes/norish"
 releases = "https://github.com/norish-recipes/norish/releases"
 
+[needs]
+memory = "2G"
+disk = "6G"
+
 [secrets]
 MASTER_KEY = "${base64:32}"
 POSTGRES_PASSWORD = "${hex:32}"

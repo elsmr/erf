@@ -48,6 +48,7 @@ code=$(erf claim-code | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}")
 curl -sf -o /dev/null -c /tmp/check-10 -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"checks/10\"}" localhost/api/codes/use || fail "cannot sign in"
 server=$(systemctl show -p InvocationID --value erf-dashboard)
 [ "$(app jackett .enabled)" = false ] || fail "jackett is installed before the check"
+[ "$(app jackett '.needs == {memory: 524288000, disk: 1073741824}')" = true ] || fail "what jackett needs: $(app jackett .needs)"
 act jackett install
 [ "$(app jackett '.enabled and .running and .healthy and .busy == null and .failure == null')" = true ] || fail "after install: $(app jackett .)"
 head -c 20000000 /dev/urandom > /data/apps/jackett/config/check-10

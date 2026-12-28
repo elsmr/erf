@@ -186,6 +186,7 @@ in
         access = app.sharedFolders;
         inherit (app.ports.web) port path;
         links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };
+        needs = lib.filterAttrs (_: size: size != null) app.needs;
         network = networkInfo (networkOf app);
         standard = networkInfo (networkInFile id);
         reasons = reasonsOf (networkInFile id) app;

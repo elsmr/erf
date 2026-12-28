@@ -16,6 +16,10 @@ source = "https://github.com/karakeep-app/karakeep"
 releases = "https://github.com/karakeep-app/karakeep/releases"
 compose = "https://github.com/karakeep-app/karakeep/blob/main/docker/docker-compose.yml"
 
+[needs]
+memory = "2G"
+disk = "5G"
+
 [secrets]
 NEXTAUTH_SECRET = "${base64:36}"
 MEILI_MASTER_KEY = "${password:32}"

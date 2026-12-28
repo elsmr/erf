@@ -1,10 +1,11 @@
 import { Check, Circle, LoaderCircle } from "lucide-react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { needsOf, sizesOf } from "@/lib/app"
 import { formatBytes, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
-import type { AppDetail, AppInfo, BoxInfo, Busy } from "../../server/request.ts"
-import { Rows, Section } from "./parts.tsx"
+import type { AppInfo, BoxInfo, Busy } from "../../server/request.ts"
+import { Section } from "./parts.tsx"
 
 const STEPS = ["download", "start", "check"] as const
 
@@ -49,15 +50,14 @@ function Progress({ progress }: { progress: NonNullable<Busy["progress"]> }) {
   )
 }
 
-export function Installing({ app, busy, boxName, cancel }: { app: AppInfo; busy: Busy; boxName: string; cancel: () => void }) {
+export function Installing({ app, busy, cancel }: { app: AppInfo; busy: Busy; cancel: () => void }) {
   const [isCancelled, setIsCancelled] = useState(false)
-  const names = { app: app.name, box: boxName }
   return (
     <div className="space-y-5">
       {busy.progress && !busy.queued && <Progress progress={busy.progress} />}
       <div className="space-y-2">
-        <p>{t("installing.text", names)}</p>
-        <p>{t("installing.first", names)}</p>
+        <p>{t("installing.text")}</p>
+        <p>{t("installing.first", { app: app.name })}</p>
       </div>
       {busy.canCancel && (
         <Button
@@ -75,47 +75,24 @@ export function Installing({ app, busy, boxName, cancel }: { app: AppInfo; busy:
   )
 }
 
-type BeforeProps = { detail: AppDetail; app: AppInfo; box: BoxInfo; boxName: string }
-
 /** What to know before saying yes. */
-export function BeforeInstalling({ detail, app, box, boxName }: BeforeProps) {
-  const { network, download } = detail
-  const free = box.capacity?.diskFree
-  const isTooBig = free !== undefined && download !== undefined && download > free
+export function BeforeInstalling({ app, box, boxName }: { app: AppInfo; box: BoxInfo; boxName: string }) {
+  const { needs = {} } = app
+  const { memoryFree, diskFree } = box.capacity ?? {}
+  const free = sizesOf({ memory: memoryFree, disk: diskFree })
+  const isShort = (needs.memory ?? 0) > (memoryFree ?? Infinity) || (needs.disk ?? 0) > (diskFree ?? Infinity)
   return (
-    <Section title={t("before.title")}>
-      <Rows>
-        {(download !== undefined || free !== undefined) && (
-          <Fact
-            title={
-              download === undefined
-                ? t("before.downloadUnknown")
-                : download === 0
-                  ? t("before.downloaded")
-                  : t("before.download", { size: formatBytes(download) })
-            }
-            text={
-              free === undefined
-                ? undefined
-                : t(isTooBig ? "before.tooBig" : "before.free", { box: boxName, size: formatBytes(free) })
-            }
-            isWrong={isTooBig}
-          />
-        )}
-        {app.disk !== null && <Fact title={t("before.kept", { size: formatBytes(app.disk) })} text={t("before.kept.text")} />}
-        {!network && <Fact title={t("exposure.lan")} text={t("exposure.lan.text")} />}
-        {detail.leftOut?.length ? <Fact title={t("before.leftOut")} text={detail.leftOut.join(". ")} /> : null}
-        {app.isOwn && <Fact title={t("add.own")} text={t("before.own")} />}
-      </Rows>
-    </Section>
-  )
-}
-
-function Fact({ title, text, isWrong }: { title: string; text?: string; isWrong?: boolean }) {
-  return (
-    <li className="py-3">
-      <p className="font-medium">{title}</p>
-      {text && <p className={cn("text-xs", isWrong ? "text-destructive" : "text-muted-foreground")}>{text}</p>}
-    </li>
+    <>
+      {app.isOwn && <p>{t("before.own")}</p>}
+      {needsOf(app) && (
+        <Section title={t("needs.title")}>
+          <div>
+            <p>{needsOf(app)}</p>
+            {free && <p className="text-xs text-muted-foreground">{t("needs.free", { box: boxName, what: free })}</p>}
+            {isShort && <p className="text-xs text-destructive">{t("needs.short", { app: app.name })}</p>}
+          </div>
+        </Section>
+      )}
+    </>
   )
 }

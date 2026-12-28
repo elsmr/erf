@@ -16,6 +16,10 @@ source = "https://github.com/FreshRSS/FreshRSS"
 releases = "https://github.com/FreshRSS/FreshRSS/releases"
 compose = "https://github.com/FreshRSS/FreshRSS/blob/edge/Docker/freshrss/docker-compose.yml"
 
+[needs]
+memory = "500M"
+disk = "1G"
+
 [folders.data]
 kind = "data"
 name = "Accounts, feeds and articles"

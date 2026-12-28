@@ -18,6 +18,10 @@ source = "https://github.com/rommapp/romm"
 releases = "https://github.com/rommapp/romm/releases"
 compose = "https://github.com/rommapp/romm/blob/master/examples/docker-compose.example.yml"
 
+[needs]
+memory = "2G"
+disk = "3G"
+
 [secrets]
 AUTH_SECRET_KEY = "${hex:32}"
 DB_PASSWORD = "${hex:32}"

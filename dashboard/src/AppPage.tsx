@@ -458,7 +458,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                   )}
                 </p>
               )}
-              <AppState app={app} />
+              {isOnHome && <AppState app={app} />}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -475,15 +475,14 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
         ) : (
           <div className="max-w-2xl space-y-10">
             {app.busy?.action === "install" && (
-              <Installing app={app} busy={app.busy} boxName={boxName} cancel={() => send(`apps/${id}/cancel`, {}, t("cant.cancel", names))} />
+              <Installing app={app} busy={app.busy} cancel={() => send(`apps/${id}/cancel`, {}, t("cant.cancel", names))} />
             )}
             {detail && app.busy?.action !== "install" && (
               <>
+                <BeforeInstalling app={app} box={box} boxName={boxName} />
                 {detail.inputs && <InputsBefore app={app} inputs={detail.inputs} values={values} setValues={setValues} missing={missing} />}
                 {detail.network && <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={change} box={box} boxName={boxName} />}
                 {detail.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} chosen={change.folders} boxName={boxName} />}
-                <BeforeInstalling detail={detail} app={app} box={box} boxName={boxName} />
-                <Technical app={app} boxName={boxName} detail={detail} status={status} />
               </>
             )}
           </div>

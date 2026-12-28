@@ -16,6 +16,10 @@ source = "https://github.com/audiobookshelf/audiobookshelf"
 releases = "https://github.com/audiobookshelf/audiobookshelf/releases"
 compose = "https://github.com/audiobookshelf/audiobookshelf/blob/master/docker-compose.yml"
 
+[needs]
+memory = "500M"
+disk = "1G"
+
 [folders.audiobooks]
 kind = "media"
 name = "Audiobooks"

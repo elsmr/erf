@@ -18,6 +18,10 @@ source = "https://github.com/immich-app/immich"
 releases = "https://github.com/immich-app/immich/releases"
 compose = "https://github.com/immich-app/immich/blob/main/docker/docker-compose.yml"
 
+[needs]
+memory = "6G"
+disk = "10G"
+
 [secrets]
 DB_PASSWORD = "${hex:32}"
 

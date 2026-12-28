@@ -18,6 +18,10 @@ source = "https://github.com/paperless-ngx/paperless-ngx"
 releases = "https://github.com/paperless-ngx/paperless-ngx/releases"
 compose = "https://github.com/paperless-ngx/paperless-ngx/blob/main/docker/compose/docker-compose.sqlite.yml"
 
+[needs]
+memory = "2G"
+disk = "5G"
+
 [secrets]
 SECRET_KEY = "${hex:32}"
 

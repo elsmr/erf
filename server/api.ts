@@ -127,6 +127,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   folders: Record<string, string | null>;
   /** Missing on a box that has not switched to this version yet. */
   links?: AppDetail["links"];
+  /** Missing then too. As in app.toml: "2G". */
+  needs?: { memory?: string; disk?: string };
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
   /** What app.toml says about sharing its folders. */
@@ -419,12 +421,14 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     return { cpu, memory };
   };
 
+  const bytesOf = (size: string) => parseInt(size) * 1024 ** ("KMGT".indexOf(size.at(-1)!) + 1);
   const info = ([id, app]: [string, App]): [string, AppInfo] => [
     id,
     {
       name: app.name,
       description: app.description,
       icon: app.icon,
+      needs: app.needs && Object.fromEntries(Object.entries(app.needs).map(([what, size]) => [what, bytesOf(size)])),
       isOwn: app.isOwn,
       port: app.port,
       path: app.path,

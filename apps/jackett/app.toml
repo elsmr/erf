@@ -15,6 +15,10 @@ docs = "https://github.com/Jackett/Jackett/wiki"
 source = "https://github.com/Jackett/Jackett"
 releases = "https://github.com/linuxserver/docker-jackett/releases"
 
+[needs]
+memory = "500M"
+disk = "1G"
+
 [egress.internet]
 mode = "open"
 reason = "The torrent sites that you pick."

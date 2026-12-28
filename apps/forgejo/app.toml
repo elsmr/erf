@@ -20,6 +20,10 @@ source = "https://codeberg.org/forgejo/forgejo"
 releases = "https://codeberg.org/forgejo/forgejo/releases"
 compose = "https://forgejo.org/docs/latest/admin/installation/docker/"
 
+[needs]
+memory = "1G"
+disk = "1G"
+
 [secrets]
 SECRET_KEY = "${hex:32}"
 

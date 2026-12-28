@@ -2,7 +2,7 @@ import type { LucideIcon } from "lucide-react"
 import { Search } from "lucide-react"
 import { Dialog } from "radix-ui"
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
-import { isHere } from "@/lib/app"
+import { isHere, needsOf } from "@/lib/app"
 import { OverviewIcon, SettingsIcon, HomeIcon } from "@/lib/icons"
 import { gentle, settle, snappy } from "@/lib/motion"
 import { may } from "@/lib/people"
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 import type { AppInfo, BoxInfo } from "../../server/request.ts"
 import { AppIcon } from "./parts.tsx"
 
-type Item = { key: string; link: string; title: string; text?: string; note?: string; icon: ReactNode; words: string }
+type Item = { key: string; link: string; title: string; text?: string; needs?: string; note?: string; icon: ReactNode; words: string }
 type Group = { title: string; items: Item[] }
 /** `add`: only what can be added, as after "Add app". */
 export type PaletteMode = "all" | "add"
@@ -31,6 +31,7 @@ function groupsFor(box: BoxInfo, mode: PaletteMode, isSearching: boolean): Group
     link: links.app(id),
     title: app.name,
     text: app.disk !== null && !app.enabled ? t("add.kept", { size: formatBytes(app.disk) }) : app.description,
+    needs: isHere(app) ? undefined : needsOf(app),
     note: app.isOwn ? t("add.own") : app.category && !app.enabled ? t(`category.${app.category}`) : undefined,
     icon: <AppIcon src={app.icon} isOff={app.enabled && !app.running} className="size-9 rounded-md p-1" />,
     words: `${app.name} ${app.description} ${app.category ? t(`category.${app.category}`) : ""}`,
@@ -155,6 +156,7 @@ function List({ box, mode, onClose }: Props) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{item.title}</span>
                   {item.text && <span className="block truncate text-xs text-muted-foreground">{item.text}</span>}
+                  {item.needs && <span className="block text-xs text-muted-foreground">{item.needs}</span>}
                 </span>
                 {item.note && <span className="shrink-0 text-xs text-muted-foreground max-sm:hidden">{item.note}</span>}
               </div>
