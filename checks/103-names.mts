@@ -16,7 +16,7 @@ const KEYS: Record<string, { zones: string[]; canChange: boolean }> = {
   "wide-key-for-both-of-them": { zones: ["z1", "z2"], canChange: true },
   "key-that-can-only-look-on": { zones: ["z1"], canChange: false },
 };
-const records = new Map<string, One>([["mail", { id: "mail", type: "A", name: "used.brabo.test", content: "203.0.113.5" }]]);
+const records = new Map<string, One>([["mail", { id: "mail", type: "A", name: "used.brabo.test", content: "203.0.113.5" }], ["box", { id: "box", type: "A", name: "box2.brabo.test", content: "10.9.9.9", comment: "Made by erf 12345678" }]]);
 const keep = () => fs.writeFileSync(file, JSON.stringify([...records.values()]));
 keep();
 

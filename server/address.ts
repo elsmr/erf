@@ -13,21 +13,21 @@ import { OWN_ADDRESS, type AddressAnswer, type AddressInfo, type AddressProblem,
 
 /** Only there while there is an address, or one is being made. With the key, so with the other secrets, and in backups. */
 const SETUP = "/var/lib/erf/secrets/address.json";
-const NOW = "/run/erf/address.json";
+/** How it goes, for the dashboard. Also right after a start, before anything was looked at. */
+const NOW = "/var/lib/erf/address-now.json";
 /** Stays when the address is removed: the same certificate can be had only five times a week. */
 const LEGO = "/var/lib/erf/address";
 /** For the proxy: certificate and key in one file, so that they always belong together. */
 const TLS = "/var/lib/erf/tls/box.pem";
 const API = process.env.CLOUDFLARE_BASE_URL ?? "https://api.cloudflare.com/client/v4";
-/** What the box's own records say about themselves at Cloudflare. */
-const COMMENT = "Made by erf";
 const DAY = 86_400;
 
 /**
- * `ip`: what the records say. `looked`: when all was right last. `isSwitching`: the change of address was asked for. `failure`:
+ * `id`: in the comment of its records, or a box would take those of another one of the same owner for its own. `ip`: what they say. `looked`: when all was right last. `isSwitching`: the change of address was asked for. `failure`:
  * it doesn't go on until someone asks again. `anyRouter`: also when the router doesn't know the name.
  */
 type Setup = {
+  id: string;
   domain: string;
   key: string;
   by: By;
@@ -103,12 +103,14 @@ const recordsAt = async ({ key }: Setup, { id }: Zone, name: string) =>
     (one) => one.name === name && ["A", "AAAA", "CNAME"].includes(one.type),
   );
 
+/** What the box's own records say about themselves at Cloudflare. */
+const commentOf = ({ id }: Setup) => `Made by erf ${id}`;
 const namesOf = ({ domain }: Setup) => [domain, `*.${domain}`];
 
 /** The records there are of the box's names. Throws when someone else uses one. */
 async function ownRecords(setup: Setup, zone: Zone, ip: string) {
   const found = await Promise.all(namesOf(setup).map(async (name) => ({ name, records: await recordsAt(setup, zone, name) })));
-  const taken = found.find(({ records }) => records.some(({ comment, type, content }) => comment !== COMMENT && !(type === "A" && content === ip)));
+  const taken = found.find(({ records }) => records.some(({ comment, type, content }) => comment !== commentOf(setup) && !(type === "A" && content === ip)));
   if (taken) throw new Problem("name-in-use", taken.name);
   return found;
 }
@@ -118,7 +120,7 @@ async function setRecords(setup: Setup, zone: Zone, ip: string) {
     const [record] = records;
     if (record?.content === ip && !record.proxied) continue;
     const path = `/zones/${zone.id}/dns_records`;
-    const wanted = { type: "A", name, content: ip, ttl: 300, proxied: false, comment: COMMENT };
+    const wanted = { type: "A", name, content: ip, ttl: 300, proxied: false, comment: commentOf(setup) };
     await cloudflare(setup.key, "key-cant-change", record ? `${path}/${record.id}` : path, record ? "PUT" : "POST", wanted);
   }
 }
@@ -127,7 +129,7 @@ async function removeRecords(setup: Setup) {
   const zone = await zoneOf(setup);
   for (const name of namesOf(setup)) {
     for (const { id, comment } of await recordsAt(setup, zone, name)) {
-      if (comment === COMMENT) await cloudflare(setup.key, "key-cant-change", `/zones/${zone.id}/dns_records/${id}`, "DELETE");
+      if (comment === commentOf(setup)) await cloudflare(setup.key, "key-cant-change", `/zones/${zone.id}/dns_records/${id}`, "DELETE");
     }
   }
 }
@@ -268,7 +270,11 @@ async function look(setup: Setup): Promise<string[]> {
   if (/^(cfk_|[0-9a-f]{37}$)/.test(key)) throw new Problem("key-global");
   const zone = await zoneOf(setup);
   await ownRecords(setup, zone, await ownIp());
-  const all = await cloudflare<Zone[]>(key, "key-wrong", "/zones?per_page=50").catch(() => []);
+  // Cloudflare has refused this list to keys for one domain: then there are no others.
+  const all = await cloudflare<Zone[]>(key, "key-wrong", "/zones?per_page=50").catch((error: unknown) => {
+    if (asProblem(error).problem !== "key-wrong") throw error;
+    return [];
+  });
   return all.map(({ name }) => name).filter((name) => name !== zone.name);
 }
 
@@ -282,10 +288,12 @@ async function answer({ action, by: said, domain = "", key = "", goOn = false }:
     await exec("systemctl", ["restart", "--no-block", "erf-address.service"]);
     return {};
   };
-  if (action === "off" && setup) return start({ ...setup, by, isLeaving: true }, "remove");
+  // Without a setup it has no key to remove the records with, but the address can go.
+  const there = setup ?? (now === null ? null : { id: "", domain: now, key: "", by });
+  if (action === "off" && there) return start({ ...there, by, failure: undefined, isLeaving: true }, "remove");
   if (action === "again" && setup) return start({ ...setup, by, failure: undefined, ...(goOn && { anyRouter: true as const }) }, "names");
-  if (action !== "on" || (now !== null && now !== domain)) return { problem: "domain-wrong" };
-  const next: Setup = { domain, key, by };
+  if (action !== "on" || (there && there.domain !== domain)) return { problem: "domain-wrong" };
+  const next: Setup = { id: setup?.id ?? randomUUID().slice(0, 8), domain, key, by };
   try {
     const others = await look(next);
     return others.length > 0 && !goOn ? { others } : await start(next, "names");
@@ -297,7 +305,12 @@ async function answer({ action, by: said, domain = "", key = "", goOn = false }:
 
 // --- for the dashboard ---
 
-export const addressInfo = (): AddressInfo => readIfThere<AddressInfo>(NOW) ?? { state: "off" };
+export function addressInfo(): AddressInfo {
+  const domain = addressNow();
+  // With an address but without the rest, as when only state.json was put back, a new key helps.
+  const unknown: AddressInfo = domain ? { state: "on", domain, zone: domain, ip: "", until: null, problem: "key-wrong" } : { state: "off" };
+  return readIfThere<AddressInfo>(NOW) ?? unknown;
+}
 
 /** It is renewed a month before the end. */
 export function addressNotices(): Notice[] {

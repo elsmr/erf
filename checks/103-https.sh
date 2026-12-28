@@ -72,6 +72,7 @@ refuses $domain some-key-nobody-ever-made key-wrong
 refuses $domain key-that-can-only-look-on key-cant-change
 refuses lab.elsewhere.test $key domain-not-there
 refuses used.brabo.test $key name-in-use
+refuses box2.brabo.test $key name-in-use
 is_state off || fail "something began: $(cat /tmp/body)"
 tries $domain wide-key-for-both-of-them; [ "$(jq -c .others /tmp/body)" = "[\"other.test\"]" ] || fail "a wide key: $(cat /tmp/body)"
 is_state off || fail "a wide key is not asked about"
@@ -80,6 +81,10 @@ did "hears what is wrong with a key or a name"
 tries $domain $key; until_true is_state failed
 sees address ".problem == \"router-blocks\"" || fail "the router: $(cat /tmp/body)"
 [ "$(now)" = null ] || fail "the address changed already"
+does address/off "{}"; reaches off; [ ! -e /var/lib/erf/secrets/address.json ] || fail "cancelling leaves the key"
+others="[\"used.brabo.test\",\"box2.brabo.test\"]"
+[ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "cancelling leaves records: $(cat /tmp/https/records.json)"
+tries $domain $key; until_true is_state failed
 # Cut off in the middle, as by a power cut.
 echo "nameserver 127.0.0.2" > /etc/resolv.conf
 does address/again "{}"; until_true sees address ".step == \"certificate\" or .step == \"router\" or .step == \"switch\" or .state == \"on\""
@@ -126,7 +131,7 @@ did "gives it a new key"
 
 does address/off "{}"; reaches off
 [ "$(now)" = null ] && [ ! -e $setup ] && [ ! -e /var/lib/erf/tls/box.pem ] || fail "something is left"
-[ "$(jq -c "map(.name)" /tmp/https/records.json)" = "[\"used.brabo.test\"]" ] || fail "records: $(cat /tmp/https/records.json)"
+[ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "records: $(cat /tmp/https/records.json)"
 until_true eval 'in_app echo env | grep -q "^AT=http://$(hostname).local:3103$"'
 ! systemctl -q is-active caddy || fail "the proxy still runs"
 [ "$(curl -s -o /dev/null -w "%{http_code}" localhost/)" = 200 ] || fail "no dashboard"

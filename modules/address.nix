@@ -85,11 +85,16 @@ in
         restartIfChanged = false;
         # A failed unit would make every `erf deploy` undo itself.
         unitConfig.CollectMode = "inactive-or-failed";
-        path = [ pkgs.iproute2 ];
+        path = [
+          pkgs.iproute2
+          pkgs.util-linux
+        ];
         inherit environment;
         # Not as an argument: there is a key in it, and everyone can see those.
         script = ''
           IFS= read -r -t 10 -n 2000 asked || exit 0
+          # One after the other.
+          exec 9> /run/erf-address-ask.lock; flock 9
           printf %s "$asked" | ${bun} ask
         '';
         serviceConfig = {
