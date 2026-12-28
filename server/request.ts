@@ -333,6 +333,9 @@ export type AppDetail = {
   uid: number;
   /** The containers it consists of. `image` as in compose.yml, with its digest. */
   parts: { name: string; image: string }[];
+  /** What its compose.yml asks for and it doesn't get, and what is written in another way there; missing for most apps. */
+  leftOut?: string[];
+  changed?: string[];
   /**
    * `available`: a newer version than the one it has. `isKept`: it gets no updates, also no security fixes; changed with
    * `POST /api/apps/<id>/keep-version` `{ isKept }`, not built yet.

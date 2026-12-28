@@ -20,7 +20,7 @@ let
       # Only a release has a number.
       version = if builtins.pathExists ../VERSION then lib.fileContents ../VERSION else null;
       inherit platformUnits;
-      apps = lib.mapAttrs (_: app: {
+      apps = lib.mapAttrs (id: app: {
         inherit (app)
           target
           slice
@@ -34,6 +34,8 @@ let
           ;
         inherit (app.ports.web) port path;
         compose = "${app.compose}";
+        # Only erf-apply writes it.
+        pins = if app.isOwn then "/etc/nixos/apps/${id}/images.json" else null;
       }) cfg.apps;
     }
   );

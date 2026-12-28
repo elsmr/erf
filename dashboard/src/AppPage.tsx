@@ -215,6 +215,16 @@ function Technical({ app, detail, status }: { app: AppInfo } & Loaded) {
                   {image}
                 </Fact>
               ))}
+              {(["leftOut", "changed"] as const).map(
+                (kind) =>
+                  detail[kind]?.length ? (
+                    <Fact key={kind} name={t(`tech.${kind}`)}>
+                      {detail[kind].map((line) => (
+                        <p key={line}>{line}</p>
+                      ))}
+                    </Fact>
+                  ) : null,
+              )}
             </>
           )}
         </dl>

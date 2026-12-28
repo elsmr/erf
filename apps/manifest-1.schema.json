@@ -237,6 +237,14 @@
       "description": "What only the box's people know, asked when installing; compose.yml uses it as ${NAME}: choices with a space in between, yes-no as true or false, and empty when there is nothing. A secret one only in `environment`.",
       "type": "object"
     },
+    "leaveOut": {
+      "description": "What compose.yml asks for and the app has to do without, and the dashboard says so: docker.sock, a path, device, right (cap_add) or port (53/udp), a field such as privileged, or networks.<name> and volumes.<name>. A refusal says what to write here.",
+      "items": {
+        "pattern": "^([^\n]+)$",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "limits": {
       "additionalProperties": false,
       "properties": {
@@ -316,6 +324,14 @@
         1
       ]
     },
+    "mounts": {
+      "additionalProperties": {
+        "pattern": "^([A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*)$",
+        "type": "string"
+      },
+      "description": "For a path in compose.yml that is not next to it, such as an example to fill in: the app's own folder that takes its place.",
+      "type": "object"
+    },
     "name": {
       "description": "What people call it.",
       "type": "string"
@@ -363,6 +379,14 @@
         "type": "string"
       },
       "description": "Made once by the box, never asked or shown; compose.yml uses them as ${NAME}. ${password:N}: N letters and digits; ${hex:N} and ${base64:N}: N random bytes, written that way. N is 10 to 999.",
+      "type": "object"
+    },
+    "settings": {
+      "additionalProperties": {
+        "pattern": "^([^\n]*)$",
+        "type": "string"
+      },
+      "description": "Values for ${NAME} in compose.yml, and of the .env that it reads. Everyone with the box's settings can see them: what is secret goes under `secrets` or `inputs`.",
       "type": "object"
     },
     "startTimeout": {

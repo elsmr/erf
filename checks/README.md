@@ -50,4 +50,6 @@ gh workflow run boxes.yml --ref mybranch -f check="182-catalog immich"   # witho
 - `checks/19` changes the box's clock, cuts its power and hands it over; it brings its own Headscale. Not on a Lima box.
   How many days of help there can be is in `19-help-days.ts`, on the Mac.
 - `checks/13` makes its own VM on lab, from the installer, and destroys it. It ignores `ERF_TARGET`.
+- `checks/37-compose.ts` takes Compose files through `server/compose.ts`: no box, a second. With `ERF_SAMPLES` also those of 20 apps
+  as their makers published them, which are not in this repo.
 - `checks/13-box-first.sh` tries pull and deploy between two git repos on the Mac: no box, takes seconds. Run it after every change to them.

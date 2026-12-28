@@ -104,6 +104,7 @@ export function BeforeInstalling({ detail, app, box, boxName }: BeforeProps) {
         )}
         {app.disk !== null && <Fact title={t("before.kept", { size: formatBytes(app.disk) })} text={t("before.kept.text")} />}
         {!network && <Fact title={t("exposure.lan")} text={t("exposure.lan.text")} />}
+        {detail.leftOut?.length ? <Fact title={t("before.leftOut")} text={detail.leftOut.join(". ")} /> : null}
         {app.isOwn && <Fact title={t("add.own")} text={t("before.own")} />}
       </Rows>
     </Section>

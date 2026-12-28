@@ -36,6 +36,9 @@ let
           devices = lib.attrNames app.devices;
           ports = lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") app.ports;
           entered = lib.attrNames (lib.filterAttrs (_: input: input.kind == "secret") app.inputs);
+          later = lib.attrNames (app.secrets // app.inputs);
+          inherit (app) settings leaveOut mounts;
+          inherit (config.time) timeZone;
           ${if app.sharedFolders != { } then "shared" else null} = {
             uses = app.sharedFolders;
             # Only those: a change to another folder is nothing to restart this app for.
@@ -57,11 +60,19 @@ let
         };
       }
       ''
-        export HOME=$TMPDIR
         mkdir $out
-        code=0
-        docker-compose --project-name ${id} --project-directory ${app.dataDir} -f ${app.source}/compose.yml \
-          config --no-interpolate --format json > compose.json 2> log || code=$?
+        # The home is for paths with a ~, which compose.ts knows by it.
+        resolved() {
+          code=0
+          HOME=/~ docker-compose --project-name ${id} --project-directory ${app.dataDir} -f "$1" \
+            config --no-interpolate --format json > compose.json 2> log || code=$?
+        }
+        resolved ${app.source}/compose.yml
+        export HOME=$TMPDIR
+        if [ $code = 1 ] && grep -q 'must be a' log; then
+          bun ${../server/compose.ts} --without-empty ${app.source}/compose.yml > compose.yml
+          resolved compose.yml
+        fi
         if [ $code = 1 ]; then
           echo "${id} can't be installed: its compose.yml is not valid ($(tail -n 1 log))" > $out/refused
         elif [ $code != 0 ]; then

@@ -40,7 +40,7 @@ import { isClockSet } from "./backup-api.ts";
 import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { claimedBy, reachChanged, record, recordNoted, withBy } from "./changes.ts";
 import { askedBy, enter, enteredIn, forgetAsked, keepAsked, takeBack } from "./inputs.ts";
-import { type App, clear, download, forget, halt, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
+import { type App, clear, digestsOf, download, forget, halt, leave, missingImages, pinsOf, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
   ACTIONS,
@@ -379,6 +379,33 @@ function commit(app: string, entry: Entry, message: string) {
   git("commit", "-q", "-m", message, "--", "state.json");
 }
 
+/**
+ * For an own app whose compose.yml only has a tag: which exact image that is now. From the next build on it stays that one,
+ * also after a restore, until someone empties its line in the file. What runs then has the same images, but is not made of
+ * the newest commit: beforeUpdate knows that. A build and a switch here could fail, for a difference that nobody sees.
+ */
+async function writeDown(app: string, spec: App) {
+  const { pins } = spec;
+  // `erf deploy` can't go on from a commit that comes in between.
+  if (!pins || !fs.existsSync(dirname(pins)) || unitState("erf-deploy-undo.timer") === "active") return;
+  const before = pinsOf(spec);
+  const next = { ...before, ...Object.fromEntries(Object.entries(await digestsOf(spec)).filter(([image]) => !before[image])) };
+  if (!isDeepStrictEqual(next, before)) write(pins, next);
+  if (Object.keys(next).length === 0 || git("status", "--porcelain", "--", pins) === "") return;
+  git("add", "--", pins);
+  git("commit", "-q", "-m", `box: the exact images of ${app}`, "--", pins);
+}
+
+/** Not worth stopping a change or an update of the box. The next time it is tried again. */
+const tryWriteDown = (app: string, spec: App) => writeDown(app, spec).catch((error: unknown) => console.log(`the exact images of ${app} are not written down: ${error}`));
+
+/** Resolves to why it did not work. */
+async function getImages(app: string, spec: App) {
+  const failure = await download(spec);
+  if (!failure) await tryWriteDown(app, spec);
+  return failure;
+}
+
 /** Without what goes back to how the catalog has it: state.json does not have that. */
 function withoutNulls({ ingress, egress, ...rest }: AppPatch): AppPatch {
   const parts = Object.entries(egress ?? {}).filter(([, part]) => part !== null);
@@ -522,7 +549,7 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
   for (const { app, wanted, settingOnly } of changes) if (!settingOnly && !shouldRun(app, wanted)) await setRuntime(app, wanted);
 
   const missing = await failuresOf(changes, async ({ app, wanted, settingOnly }) =>
-    shouldRun(app, wanted) && !settingOnly ? download(specOf(app)) : null,
+    shouldRun(app, wanted) && !settingOnly ? getImages(app, specOf(app)) : null,
   );
   const ready = changes.filter(({ app }) => !missing.has(app));
   // Only an interrupted attempt has anything to undo here.
@@ -584,11 +611,13 @@ const isCommitted = ({ commit }: Job, { version }: Wanted) =>
 
 const subjectAt = (commit: string) => git("log", "-1", "--format=%s", commit);
 
+const filesIn = (commit: string) => git("show", "-m", "--first-parent", "--format=", "--name-only", commit).split("\n").filter(Boolean);
+/** See writeDown. */
+const isImages = (file: string) => /^apps\/[a-z0-9]+\/images\.json$/.test(file);
+
 /** An update, one that was undone, or a change to an app. */
-function isOwnCommit(commit: string) {
-  const files = git("show", "-m", "--first-parent", "--format=", "--name-only", commit).split("\n").filter(Boolean);
-  return files.every((file) => file === STATE || (file === LOCK && /^(Revert ")?box: erf /.test(subjectAt(commit))));
-}
+const isOwnCommit = (commit: string) =>
+  filesIn(commit).every((file) => file === STATE || isImages(file) || (file === LOCK && /^(Revert ")?box: erf /.test(subjectAt(commit))));
 
 /**
  * The commit that `system` was made of, and the version that came after it. Null when that is not all that came after it:
@@ -607,12 +636,15 @@ async function beforeUpdate(system: string): Promise<{ commit: string; version: 
   const commits = git("rev-list", "--first-parent", "HEAD").split("\n");
   // One by one: the first commits of a box have no version at all.
   const end = commits.findIndex((commit) => !isOwnCommit(commit) || sources.includes(erfAt(commit)));
-  const commit = commits[end];
-  if (!commit || !sources.includes(erfAt(commit))) return null;
+  if (end < 0 || !sources.includes(erfAt(commits[end]!))) return null;
   const update = commits.slice(0, end).find((after) => subjectAt(after).startsWith(subjectOf("")) && erfAt(after) === latest);
+  if (!update) return null;
+  // What runs can be of before the box wrote down its images. Mostly it is, and a build takes long: so that one first.
+  const others = commits.slice(end);
+  const possible = others.slice(0, others.findIndex((commit) => !filesIn(commit).every(isImages)) + 1).toReversed();
   // Someone can have changed the box itself before the update, and the box went back over that too.
-  if (!update || (await build(commit).catch(asFailed)) !== system) return null;
-  return { commit, version: subjectAt(update).slice(subjectOf("").length) };
+  for (const commit of possible) if ((await build(commit).catch(asFailed)) === system) return { commit, version: subjectAt(update).slice(subjectOf("").length) };
+  return null;
 }
 
 /** Whether the version in git used up its tries and the box started an older system. */
@@ -681,8 +713,10 @@ async function catchUp({ commit, system, attempt }: Job) {
   console.log(`not with what changed in apps since: ${failure.message}\n${failure.log}`);
   // First: when this fails as well, for instance without the data disk, the changes are not why.
   await switchTo(system, false);
-  git("checkout", "-q", commit, "--", STATE);
-  if (git("status", "--porcelain", "--", STATE) !== "") git("commit", "-q", "-m", `${CHANGES_DROPPED}\n\n${failure.message}`, "--", STATE);
+  // Also the images, or git would have something else than what runs, below a commit that is about more than images.
+  const files = [STATE, ...git("diff", "--no-renames", "--name-only", commit, "HEAD").split("\n").filter(isImages)];
+  git("restore", "-q", "-s", commit, "-SW", "--", ...files);
+  if (git("status", "--porcelain", "--", ...files) !== "") git("commit", "-q", "-m", `${CHANGES_DROPPED}\n\n${failure.message}`, "--", ...files);
 }
 
 /** Those that `conf` has, without what it refuses and so leaves off: a security update must not wait for them. */
@@ -827,7 +861,7 @@ async function update(job: Job, wanted: Update) {
   const system = await build();
   const next = readJson<Conf>(join(system, "etc/erf/apply.json"));
   const apps = accepted(healthy, next);
-  await checkAll(apps, (app) => download(specOf(app, next)));
+  await checkAll(apps, (app) => getImages(app, specOf(app, next)));
   await copyData(job, wanted, next);
   const since = now();
   await switchTo(system, true);
@@ -913,7 +947,7 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
   // After a restart CONF is that of the version that is being undone.
   const conf = runningConf();
   // The images can be gone too, see forget in realm.ts.
-  const check = async (app: string, spec: App) => (await download(spec)) ?? appFailure(app, spec, ACTIONS.install, now());
+  const check = async (app: string, spec: App) => (await getImages(app, spec)) ?? appFailure(app, spec, ACTIONS.install, now());
   const failures = await Promise.all(healthy.filter((app) => !isStopped(app)).map((app) => check(app, specOf(app, conf)).catch(asFailed)));
   for (const failure of failures) if (failure) console.log(`after undoing the update: ${failure.message}`);
 }
@@ -1054,11 +1088,15 @@ async function downloadMissing() {
     // One that runs anyway, for instance because a stop was cut off: the dashboard doesn't show that.
     if (apps[app]?.enabled && isStopped(app)) await setRuntime(app, apps[app]);
     // An engine that does not start shows as an app that is down; here it must not stop the other apps.
-    if (!shouldRun(app, apps[app]) || isBeingRestored(app) || tellRefusal(app, spec) || (await missingImages(spec).catch(() => [])).length === 0) continue;
+    if (!shouldRun(app, apps[app]) || isBeingRestored(app) || tellRefusal(app, spec)) continue;
+    if ((await missingImages(spec).catch(() => [])).length === 0) {
+      await tryWriteDown(app, spec);
+      continue;
+    }
     // Not `applying`, which would lock the app's controls for good if the power went out now.
     const status = { id: `download-${app}`, state: "failed", app, patch: ACTIONS.start } as const;
     setStatus({ ...status, reason: "it has to be downloaded again, which is happening now" });
-    const failure = await download(spec).catch(asFailed);
+    const failure = await getImages(app, spec).catch(asFailed);
     // Which ends its download.
     if (isStopped(app)) continue;
     if (failure) setStatus({ ...status, reason: failure.message, log: failure.log });

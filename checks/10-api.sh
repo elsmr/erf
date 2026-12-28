@@ -230,8 +230,8 @@ start=$(now); within 30 "over the socket" up
 echo "ok: the socket takes only an app and start or stop"
 
 # As with a full disk: its result can't be written.
-status=/var/lib/erf/apply/.run-jackett.json.tmp
-mkdir -p $status; start=$(now); code=$(post jackett/stop); rmdir $status
+status=/var/lib/erf/apply/run-jackett.json
+mount --bind $status $status; start=$(now); code=$(post jackett/stop); umount $status
 [ $code = 202 ] || fail "stop without a result returned $code"
 within 20 "stop without a result" stopped
 codes=$(for _ in $(seq 12); do post jackett/start & done; wait)

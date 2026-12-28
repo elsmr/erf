@@ -93,14 +93,16 @@ refused "port 53/tcp" '{"ports":[{"target":53,"published":"53","protocol":"tcp"}
 refused "port 9000/udp" '{"ports":[{"target":80,"published":"9000","protocol":"udp"}]}'
 refused "port of Docker's choice" '{"ports":[{"target":80}]}'
 # Not thought about, so not allowed.
-for key in post_start provider use_api_socket secrets configs logging runtime sysctls device_cgroup_rules deploy credential_spec something_new; do refused "does not know ($key)" '{"'$key'":[]}'; done
+for key in post_start provider use_api_socket secrets configs runtime sysctls device_cgroup_rules credential_spec something_new; do refused "does not know ($key)" '{"'$key'":[]}'; done
 for key in secrets configs models something_new; do refused "does not know ($key)" "$none" "$none" '{"'$key'":{}}'; done
 for cap in SYS_ADMIN NET_ADMIN CAP_SYS_PTRACE ALL '${X}'; do refused "(cap_add: $cap)" '{"cap_add":["'$cap'"]}'; done
 for option in seccomp=unconfined systempaths=unconfined apparmor=unconfined no-new-privileges=false; do refused "(security_opt: $option)" '{"security_opt":["'$option'"]}'; done
 refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"external":true,"name":"host"}}}'
 refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"driver":"macvlan"}}}'
-refused "a network that is not its own" "$none" "$none" '{"networks":{"n":{"name":"host"}}}'
-refused "not fixed (network_mode)" '{"network_mode":"${NET:-host}"}' '{"hostNetwork":true}'
+accepted "$none" "$none" '{"networks":{"n":{"name":"host"}}}'
+[ "$(jq -r .networks.n.name $out/compose.json)" = x_n ] || { echo "FAIL: a network with the name of another"; exit 1; }
+refused "not fixed (network_mode)" '{"network_mode":"${NET}"}' '{"hostNetwork":true}'
+refused "(network_mode: host)" '{"network_mode":"${NET:-host}"}'
 # Other ways to write a path, which would hide that one is inside another.
 for dir in "" . media/ ./media /media media/../db; do refused "outside of its own" "$(volume "/data/apps/x/$dir")"; done
 refused "inside another one" '{"volumes":[{"type":"bind","source":"/data/apps/x/media","target":"/a"},{"type":"bind","source":"/data/apps/x/media/downloads","target":"/b"}]}'
@@ -144,14 +146,16 @@ done
 refused "someone entered (KEY)" '{"command":["x","--key=${KEY}"]}'
 refused "someone entered (KEY)" '{"healthcheck":{"test":"x $$$KEY"}}'
 accepted '{"command":["sh","-c","x < $$KEY"],"environment":{"KEY":"${KEY}","KEYS":"${KEY:-}"},"labels":{"a":"${KEYS}"}}'
-refused "can change" '{"image":"busybox:latest"}'
+for name in "" --all-tags 'busybox:${TAG}'; do refused "an image " '{"image":"'$name'"}'; done
 
 on_box='{"hostNetwork":true}'
 accepted '{"network_mode":"host","user":"0:0"}' "$on_box"
 refused "(cap_add)" '{"network_mode":"host","user":"0:0","cap_add":["NET_ADMIN"]}' "$on_box"
 refused "(group_add)" '{"network_mode":"host","user":"0:0","group_add":["65535"]}' "$on_box"
 # The group of the app's Docker, which the firewall lets through during downloads; see checks/32.
-for service in '"network_mode":"host"' '"network_mode":"host","user":"0"' '"network_mode":"host","user":"0:65535"' '"network_mode":"service:other","user":"1000:65535"'; do
+accepted '{"network_mode":"host"}' "$on_box"
+[ "$(jq -r .services.part.user $out/compose.json)" = 0:0 ] || { echo "FAIL: on the box's network without saying as who"; exit 1; }
+for service in '"network_mode":"host","user":"0"' '"network_mode":"host","user":"0:65535"' '"network_mode":"service:other","user":"1000:65535"'; do
   refused "without saying as who" "{$service}" "$on_box"
 done
 echo "ok: compose.yml"

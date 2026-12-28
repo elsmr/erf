@@ -45,9 +45,17 @@ export function syncDir(path: string) {
 
 /** Whole or not at all, also when the power goes out. */
 export function write(path: string, value: unknown) {
-  const tmp = join(dirname(path), `.${basename(path)}.tmp`);
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { flush: true });
-  fs.renameSync(tmp, path);
+  // Of this process: two can write the same file at once, and the last one counts.
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
+  // In a folder that someone else filled, this can be a link to elsewhere.
+  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { flush: true, flag: "wx" });
+    fs.renameSync(tmp, path);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
   syncDir(dirname(path));
 }
 

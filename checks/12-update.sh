@@ -23,7 +23,10 @@ git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "
 status() { jq -r ".$2 // empty" /var/lib/erf/apply/$1.json 2>/dev/null || true; }
 settled() { while [ -e /var/lib/erf/inflight.json ] || [ -e /var/lib/erf/update ]; do sleep 0.2; done; }
 system() { readlink -f /run/current-system; }
+# What git says.
+built() { nix build --no-link --print-out-paths "git+file:///etc/nixos?rev=$(git rev-parse HEAD)#nixosConfigurations.box.config.system.build.toplevel" 2>/dev/null; }
 answers() { curl -s -m 5 -o /dev/null localhost:9991; }
+own_answers() { curl -s -m 5 -o /dev/null localhost:9993; }
 until_true() { for _ in $(seq 3000); do ! "$@" || return 0; sleep 0.1; done; fail "never: $*"; }
 # make <version> <busybox|older> <nix>: a version with that image for checka, and that added to it.
 make() {
@@ -56,7 +59,7 @@ runs() {
   [ "$(cat /etc/check-version)" = $1 ] || fail "runs $(cat /etc/check-version), not $1"
   grep -Eq "/(v$1/erf|$1).tar.gz" <<<"$(git show HEAD:flake.lock)" || fail "git does not have $1"
   git diff --quiet HEAD || fail "the repo has changes that are not in git"
-  local want; want=$(nix build --no-link --print-out-paths "git+file:///etc/nixos?rev=$(git rev-parse HEAD)#nixosConfigurations.box.config.system.build.toplevel" 2>/dev/null)
+  local want; want=$(built)
   [ "$(system)" = "$want" ] || fail "the running system is not what is in git"
   [ "$(readlink -f /nix/var/nix/profiles/system)" = "$want" ] || fail "the system profile is not what is in git"
   until_true answers
@@ -118,14 +121,15 @@ cleanup() {
 systemctl stop check-github check-restore check-endless 2>/dev/null || true
 rm -rf /run/systemd/system/erf-download.service.d
 settled
-jq 'del(.apps.checka, .apps.checkb, .backup.places.checkmenu, .backup.places.checkwaiting)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+rm -rf /etc/nixos/apps/checkown; git add -A
+jq 'del(.apps.checka, .apps.checkb, .apps.checkown, .backup.places.checkmenu, .backup.places.checkwaiting)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 git commit -qam "box: drop check apps" || true
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
   # Or the first update restarts it for the kernel that an earlier run left.
   on_box bash -c 'cmp -s /run/booted-system/kernel /run/current-system/kernel' || reboot_box
   box <<'EOF'
-for dir in /data/{apps,realms}/check{a,b} /data/.backup/replaced/check{a,b}-* /data/.backup/before-update/*/*; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
+for dir in /data/{apps,realms}/check{a,b,own} /data/.backup/replaced/check{a,b}-* /data/.backup/before-update/*/*; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done
 rm -rf $made /data/.backup/before-update /tmp/erf-* /var/lib/erf/seen-serial /nix/var/nix/profiles/system-profiles
 nix-env -p /nix/var/nix/profiles/system --delete-generations +3
 /run/current-system/bin/switch-to-configuration boot >/dev/null 2>&1
@@ -822,8 +826,20 @@ make kernelnostart older 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_l
 make nodashstart older 'boot.kernelParams = [ "check.nodashboard" ]; systemd.services.erf-dashboard.unitConfig.ConditionKernelCommandLine = "!check.nodashboard";
   systemd.services.erf-started.environment.LIMIT = lib.mkForce "20";'; pack nodashstart
 [ "$(cat /etc/check-version)" = one ] || { go one; ended applied; }
-runs one; system > /root/check-before
-go nostart; ended applied; runs nostart
+runs one
+# Someone's own app without an exact image: the box writes that down after the switch, so git is ahead of what runs.
+cd /etc/nixos; mkdir -p apps/checkown; image busybox > /dev/null
+printf '%s\n' 'manifestVersion = 1' 'version = "1.0-1"' 'uid = 50001' 'name = "checkown"' 'ports.web.port = 9993' > apps/checkown/app.toml
+printf '%s\n' 'services:' '  web:' '    image: localhost:5999/check/busybox:1' '    command: [httpd, -f, -p, "9993", -h, /etc]' '    ports: ["9993:9993"]' '    volumes: ["./data:/data"]' > apps/checkown/compose.yml
+jq '.apps.checkown.enabled = true' state.json > /tmp/state.json; cp /tmp/state.json state.json
+git add -A; git commit -qm "box: an own app"
+nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || true
+systemctl start erf-apply; until_true own_answers
+[ "$(git log -1 --format=%s)" = "box: the exact images of checkown" ] || fail "did not write down the image: $(git log -3 --format=%s)"
+[ "$(system)" != "$(built)" ] || fail "git is not ahead of what runs, so this proves nothing"
+d checkown exec checkown-web-1 sh -c "echo before > /data/x"; system > /root/check-before
+go nostart; ended applied; runs nostart; until_true own_answers
+d checkown exec checkown-web-1 sh -c "echo after > /data/x"
 change_apps 1; jq -r .backup.places.checkmenu.disk /etc/nixos/state.json > /root/check-change
 system > /root/check-bad; sync
 EOF
@@ -833,6 +849,7 @@ went_back "the box didn't start with this version"
 counted $(cat /root/check-bad) 0-3
 [ "$(jq -r .backup.places.checkmenu.disk /etc/nixos/state.json)" = "$(cat /root/check-change)" ] || fail "lost what changed after the update"
 [ "$(git log -1 --format=%s%b)" = "Revert \"box: erf nostart\"the box didn't start with this version" ] || fail "the commit says $(git log -1 --format=%B)"
+until_true own_answers; [ "$(cat /data/apps/checkown/data/x)" = before ] || fail "the own app has the data of the version that can't start"
 ok "a version that can't start: after three tries the box runs the one from before, with what changed in apps since"
 system > /root/check-before
 go nostart; ended applied; runs nostart; counted $(system) 3

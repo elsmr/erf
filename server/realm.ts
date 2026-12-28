@@ -23,6 +23,8 @@ export type App = {
   secretsFile: string;
   /** Output of compose.ts. */
   compose: string;
+  /** Only for an own app: the file in the box's repo that says which exact image each tag was. */
+  pins?: string | null;
 };
 /** One in images.json, which compose.ts makes. */
 export type Image = {
@@ -65,11 +67,43 @@ export function refusal({ compose }: App) {
   return fs.existsSync(reason) ? new Failed(fs.readFileSync(reason, "utf8").trim()) : null;
 }
 
+const imagesOf = (app: App) => readJson<Image[]>(join(app.compose, "images.json"));
+const isFixed = ({ image }: Image) => image.includes("@");
+
+/**
+ * What `pins` says now. Not always what the app was built with. Empty for a tag: someone wants the newest of it. The file
+ * can come with the app: nothing else that it says, or leads to, may get into the box's repo.
+ */
+export function pinsOf({ pins }: App): Record<string, string> {
+  try {
+    if (!pins || !fs.lstatSync(pins).isFile()) return {};
+    return Object.fromEntries(Object.entries(readJson<Record<string, string>>(pins)).filter(([, pin]) => /^(sha256:[0-9a-f]{64})?$/.test(pin)));
+  } catch {
+    return {};
+  }
+}
+
 export async function missingImages(app: App): Promise<Image[]> {
   await startEngine(app);
-  const images = readJson<Image[]>(join(app.compose, "images.json"));
-  const present = await Promise.all(images.map(async ({ image }) => (await docker(app, ["image", "inspect", "-f", "{{.Id}}", image])).ok));
+  const images = imagesOf(app);
+  const pins = pinsOf(app);
+  const present = await Promise.all(
+    images.map(async (one) => pins[one.image] !== "" && (await docker(app, ["image", "inspect", "-f", "{{.Id}}", one.image])).ok),
+  );
   return images.filter((_, index) => !present[index]);
+}
+
+/** Which exact ones it has of the images that can change. */
+export async function digestsOf(app: App): Promise<Record<string, string>> {
+  const found = await Promise.all(
+    imagesOf(app)
+      .filter((one) => !isFixed(one))
+      .map(async ({ image }) => {
+        const { log } = await docker(app, ["image", "inspect", "-f", "{{index .RepoDigests 0}}", image]);
+        return [image, /@(sha256:[0-9a-f]{64})$/.exec(log)?.[1]] as const;
+      }),
+  );
+  return Object.fromEntries(found.flatMap(([image, digest]) => (digest ? [[image, digest]] : [])));
 }
 
 function signIn({ registry, username, passwordFile }: NonNullable<App["login"]>) {
@@ -79,6 +113,13 @@ function signIn({ registry, username, passwordFile }: NonNullable<App["login"]>)
   const server = registry === "docker.io" ? "https://index.docker.io/v1/" : registry;
   const auth = Buffer.from(`${username}:${fs.readFileSync(passwordFile, "utf8").trim()}`).toString("base64");
   return { auths: { [server]: { auth } } };
+}
+
+/** A maker can clean up old images. */
+const isGone = (log: string) => /manifest unknown|not found/i.test(log);
+function imageGone({ pins }: App, tag: string, log: string) {
+  const line = tag.length > 120 ? `${tag.slice(0, 120)}…` : tag;
+  return new Failed(`the version of it that this box had is not on the internet any more. For the newest one, empty the line "${line}" in ${pins!.replace("/etc/nixos/", "")} and deploy that`, log);
 }
 
 const isBusy = (log: string) => /too ?many ?requests|retry-after:/i.test(log);
@@ -116,9 +157,15 @@ export async function download(app: App): Promise<Failed | null> {
     fs.chownSync(join(config, "config.json"), 0, app.uid);
     fs.chownSync(config, 0, app.uid);
     await run("nft", "add", ...online, `{ ${app.engineGid} timeout ${missing.length * DOWNLOAD_TIMEOUT}s }`);
-    for (const image of missing) {
-      const { ok, log } = await pull(app, image, config);
-      if (!ok) return downloadFailed(app, log);
+    const pins = pinsOf(app);
+    for (const { image, platform } of missing) {
+      const tag = image.split("@")[0]!;
+      const pin = pins[tag];
+      const exact = pin && !isFixed({ image }) ? `${image}@${pin}` : image;
+      const { ok, log } = await pull(app, { image: exact, platform }, config);
+      if (!ok) return pin && exact.endsWith(`@${pin}`) && isGone(log) ? imageGone(app, tag, log) : downloadFailed(app, log);
+      // So that it goes on with this one while a newer one is downloaded.
+      if (pin) await docker(app, ["tag", exact, tag]);
     }
     return null;
   } finally {

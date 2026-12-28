@@ -165,6 +165,28 @@ let
           };
           description = "Made once by the box, never asked or shown; compose.yml uses them as \${NAME}. \${password:N}: N letters and digits; \${hex:N} and \${base64:N}: N random bytes, written that way. N is 10 to 999.";
         };
+        settings = mkOption {
+          type = named secretNames (types.strMatching "[^\n]*");
+          default = { };
+          example = {
+            IMMICH_VERSION = "v4";
+          };
+          description = "Values for \${NAME} in compose.yml, and of the .env that it reads. Everyone with the box's settings can see them: what is secret goes under `secrets` or `inputs`.";
+        };
+        mounts = mkOption {
+          type = types.attrsOf (types.strMatching "[A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*");
+          default = { };
+          example = {
+            "/path/to/media" = "media";
+          };
+          description = "For a path in compose.yml that is not next to it, such as an example to fill in: the app's own folder that takes its place.";
+        };
+        leaveOut = mkOption {
+          type = types.listOf line;
+          default = [ ];
+          example = [ "docker.sock" ];
+          description = "What compose.yml asks for and the app has to do without, and the dashboard says so: docker.sock, a path, device, right (cap_add) or port (53/udp), a field such as privileged, or networks.<name> and volumes.<name>. A refusal says what to write here.";
+        };
         inputs = mkOption {
           type = named inputNames (
             types.submodule {
@@ -384,6 +406,7 @@ let
       ports,
       secrets,
       inputs,
+      settings,
       ...
     }:
     let
@@ -407,6 +430,8 @@ let
     in
     {
       "it has an input with the name of a secret" = lib.intersectAttrs secrets inputs == { };
+      "it has a setting with the name of a secret or an input" =
+        lib.intersectAttrs settings (secrets // inputs) == { };
       "an input has a default that it can't have" = lib.all isRightDefault (lib.attrValues inputs);
       "an input to choose has no options, or another one has them" = lib.all hasOptions (
         lib.attrValues inputs

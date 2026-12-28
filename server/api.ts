@@ -470,6 +470,9 @@ const partsOf = ({ compose }: App) =>
     ([name, { image }]) => ({ name, image }),
   );
 
+/** What compose.ts did to the file of its maker. */
+const notesOf = ({ compose }: App) => readIfThere<{ leftOut: string[]; changed: string[] }>(join(compose, "notes.json"));
+
 /** Without what is no website or device, which nobody could allow. */
 const blockedOf = (id: string): Blocked[] =>
   networkLog.destinations(id).flatMap(({ to, id: place, name, times, last, isAllowed }) =>
@@ -509,6 +512,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
     dataDir: app.dataDir,
     uid: app.uid,
     parts: partsOf(app),
+    ...notesOf(app),
     folders: foldersOf(app),
     links: app.links,
     network: {

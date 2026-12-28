@@ -47,6 +47,19 @@ name = "Photos and videos"
 The first line lets an editor help with the fields (VS Code: the extension Even Better TOML). Folders that are not in there count
 as `data`. With the id of an app from the catalog it takes the place of that one.
 
+`compose.yml` can be the maker's own file as it is. What is only another way to write something, the box rewrites. For the rest
+there is `app.toml`:
+
+- `settings.NAME = "value"` for a `${NAME}` in it, and for the `.env` that it reads. Passwords go under `secrets`, never here.
+- `mounts."/path/to/media" = "media"` for an example path: the app's own folder that takes its place.
+- `leaveOut = ["docker.sock"]` for what no app gets. Without this the app is refused, and the message says what to write.
+
+The app's page says what is left out and what is different, under Technical details. A file or folder next to `compose.yml` can
+be mounted, and the app can only read it.
+
+An image without a digest stays the one that was downloaded first: the box writes it down in `images.json` in the app's folder.
+To get the newest one of the same tag, empty its line there (`"postgres:18": ""`) and deploy.
+
 ## Backups
 
 In the box's `host.nix`, one directory or bucket per box:

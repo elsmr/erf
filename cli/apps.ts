@@ -33,6 +33,9 @@ type Manifest = {
   inputs?: Record<string, { kind: string }>;
   devices?: Record<string, object>;
   hostNetwork?: object;
+  settings?: Record<string, string>;
+  leaveOut?: string[];
+  mounts?: Record<string, string>;
 };
 /** A folder in the catalog, as git has it: a box downloads the same bytes. */
 export type Folder = { id: string; files: { name: string; mode: string; hash: string }[] };
@@ -68,8 +71,23 @@ function misplaced({ id, files }: Folder): string[] {
   ].filter((reason) => typeof reason === "string");
 }
 
+/** What server/compose.ts goes by, as in modules/realms.nix. */
+export const policyOf = (id: string, source: string, { ports = {}, devices = {}, secrets = {}, inputs = {}, hostNetwork, settings = {}, leaveOut = [], mounts = {} }: Partial<Manifest>) => ({
+  id,
+  dataDir: `/data/apps/${id}`,
+  source,
+  hostNetwork: hostNetwork !== undefined,
+  devices: Object.keys(devices),
+  ports: Object.values(ports).map(({ port, protocol = "tcp" }) => `${port}/${protocol}`),
+  entered: Object.keys(inputs).filter((name) => inputs[name]!.kind === "secret"),
+  later: [...Object.keys(secrets), ...Object.keys(inputs)],
+  settings,
+  leaveOut,
+  mounts,
+});
+
 /** The images that a box would run, or why it wouldn't: the same two steps as `resolve` in modules/realms.nix. */
-function imagesOf(id: string, files: Map<string, Buffer>, { ports = {}, devices = {}, inputs = {}, hostNetwork }: Manifest): string[] {
+function imagesOf(id: string, files: Map<string, Buffer>, manifest: Manifest): string[] {
   const dir = fs.mkdtempSync(join(tmpdir(), "erf-app-"));
   // Nothing of ours in the environment, and no include from the internet: a build on a box has neither.
   const env = { PATH: process.env.PATH, HOME: dir, COMPOSE_EXPERIMENTAL_GIT_REMOTE: "0", COMPOSE_EXPERIMENTAL_OCI_REMOTE: "0" };
@@ -81,21 +99,15 @@ function imagesOf(id: string, files: Map<string, Buffer>, { ports = {}, devices 
   };
   try {
     for (const [name, bytes] of files) fs.writeFileSync(join(dir, name), bytes);
-    const dataDir = `/data/apps/${id}`;
-    const resolved = step("docker-compose", "--project-name", id, "--project-directory", dataDir, "-f", join(dir, "compose.yml"), "config", "--no-interpolate", "--format", "json");
+    const resolved = step("docker-compose", "--project-name", id, "--project-directory", `/data/apps/${id}`, "-f", join(dir, "compose.yml"), "config", "--no-interpolate", "--format", "json");
     fs.writeFileSync(join(dir, "resolved.json"), resolved);
-    const policy = {
-      id,
-      dataDir,
-      source: dir,
-      hostNetwork: hostNetwork !== undefined,
-      devices: Object.keys(devices),
-      ports: Object.values(ports).map(({ port, protocol = "tcp" }) => `${port}/${protocol}`),
-      entered: Object.keys(inputs).filter((name) => inputs[name]!.kind === "secret"),
-    };
+    const policy = policyOf(id, dir, manifest);
     fs.mkdirSync(join(dir, "out"));
     step(process.execPath, join(import.meta.dirname, "../server/compose.ts"), join(dir, "resolved.json"), JSON.stringify(policy), join(dir, "out"));
     const images = JSON.parse(fs.readFileSync(join(dir, "out", "images.json"), "utf8")) as { image: string }[];
+    // A box writes down for an own app which one it was. In the catalog every box has the same.
+    const loose = images.find(({ image }) => !image.includes("@"));
+    if (loose) throw new Refused(`erf: ${id} can't be installed: it has an image that can change (${loose.image}); add its @sha256`);
     return [...new Set(images.map(({ image }) => image))].sort();
   } finally {
     fs.rmSync(dir, { recursive: true });

@@ -141,6 +141,7 @@ export const en = {
   "before.tooBig": "{box} has only {size} left. Make space first.",
   "before.kept": "{size} from before is still here",
   "before.kept.text": "You go on where you left off.",
+  "before.leftOut": "What it asks for and doesn’t get. Some of it may not work",
   "before.own": "It doesn’t come from the catalog, so nobody looked at it for you. Install it only if you know who made it.",
 
   "part.exposure": "Who can open it",
@@ -291,6 +292,8 @@ export const en = {
   "tech.version": "Version",
   "tech.data": "Data",
   "tech.user": "User",
+  "tech.leftOut": "Left out",
+  "tech.changed": "Different from its file",
   "tech.failed": "Couldn’t load the rest. Close and open this to try again.",
 
   "remove.title": "Remove {app}?",
