@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react"
 import type { BoxInfo, Permission } from "../../../server/request.ts"
-import { AboutIcon, AccountIcon, BackupsIcon, ConnectedIcon, DevicesIcon, DiskIcon, FolderIcon, HistoryIcon, LookIcon, ModeIcon, NetworkIcon, PeopleIcon, RemoteIcon, UpdatesIcon } from "./icons.ts"
+import { AboutIcon, AccountIcon, AddressIcon, BackupsIcon, ConnectedIcon, DevicesIcon, DiskIcon, FolderIcon, HistoryIcon, LookIcon, ModeIcon, NetworkIcon, PeopleIcon, RemoteIcon, UpdatesIcon } from "./icons.ts"
 import { may } from "./people.ts"
 import { links } from "./route.ts"
 import { t } from "./text.ts"
@@ -22,6 +22,7 @@ export function settingsFor(box: BoxInfo): Page[] {
     ...page("history", "safe", links.history, t("history.title"), HistoryIcon, "devices.own"),
     ...page("backups", "safe", links.backups, t("backup.title"), BackupsIcon, "backups.manage"),
     ...page("network", "box", links.network, t("network.title"), NetworkIcon, "network.manage"),
+    ...page("address", "box", links.https, t("https.title"), AddressIcon, "network.manage"),
     ...page("remote", "box", links.remote, t("remote.title"), RemoteIcon, "network.manage"),
     ...page("folders", "box", links.folders, t("folders.title"), FolderIcon, "folders.manage"),
     ...page("space", "box", links.space, t("space.title"), DiskIcon, "apps.remove"),

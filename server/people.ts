@@ -264,15 +264,20 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
 
 // --- who is asking ---
 
-/** All of them: an app on another port can set one with the same name. */
-const cookiesOf = (request: Request, wanted: string) =>
-  (request.headers.get("cookie") ?? "").split(";").flatMap((pair) => {
+/** With this in front only the dashboard's own name can set it, not that of an app. Browsers want it for all paths then. */
+const HOST_ONLY = "__Host-";
+
+/** All of them: over http, an app on another port can set one with the same name. */
+const cookiesOf = (request: Request, wanted: string) => {
+  const known = request.url.startsWith("https:") ? `${HOST_ONLY}${wanted}` : wanted;
+  return (request.headers.get("cookie") ?? "").split(";").flatMap((pair) => {
     const [name, value] = pair.trim().split("=", 2);
-    return name === wanted && value ? [value] : [];
+    return name === known && value ? [value] : [];
   });
+};
 
 const cookieFor = (name: string, value: string, path: string, secure: boolean, { days = COOKIE_DAYS, sameSite = "Strict" } = {}) =>
-  `${name}=${value}; Path=${path}; Max-Age=${days * DAY}; HttpOnly; SameSite=${sameSite}${secure ? "; Secure" : ""}`;
+  `${secure ? HOST_ONLY : ""}${name}=${value}; Path=${secure ? "/" : path}; Max-Age=${days * DAY}; HttpOnly; SameSite=${sameSite}${secure ? "; Secure" : ""}`;
 
 /** Lax, or browsers leave it out when an app sends someone here. */
 const appCookie = (token: string, secure: boolean) => cookieFor(APP_COOKIE, hashOf(token), APP_COOKIE_PATH, secure, { sameSite: "Lax" });

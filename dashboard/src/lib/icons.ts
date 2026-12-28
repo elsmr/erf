@@ -18,6 +18,7 @@ export {
   Network as NetworkIcon,
   Paintbrush as LookIcon,
   Plug as ConnectedIcon,
+  Link as AddressIcon,
   Radio as RemoteIcon,
   RefreshCw as UpdatesIcon,
   ScrollText as LogIcon,

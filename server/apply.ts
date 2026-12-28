@@ -66,6 +66,7 @@ import {
   isSetting,
   mergePatch,
   nameIn,
+  OWN_ADDRESS,
   networkAfter,
   parseRequest,
   REQUEST_ID,
@@ -83,7 +84,7 @@ type Conf = {
   apps: Record<string, App>;
 };
 type Entry = AppPatch | undefined;
-type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> } };
+type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string; /** For the history, once it is known how it went. */ line?: Told & { by: By } };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
 type Wanted = { version: string; source: string; /** Who asked for it. */ by?: By };
@@ -215,7 +216,8 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
   const { text, uid } = readSpooled(path, 2 ** 16);
   const request = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
   const { app, inputs = {}, enabled } = request;
-  const asked = uid === 0 ? "root" : claimedBy((JSON.parse(text) as { by?: unknown }).by);
+  // Of root itself it says so only when someone asked root for it.
+  const asked = claimedBy((JSON.parse(text) as { by?: unknown }).by) ?? (uid === 0 ? "root" : null);
   const line = lineOf(app, withoutValues(request), asked, state);
   const refuse = (reason: string) => {
     setStatus({ id, app, patch: withoutValues(request), by: userName(uid), state: "failed", reason });
@@ -294,6 +296,7 @@ function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequ
 /** Nothing when nothing changes, and for a backup place: backup.ts asks for that, and knows more about it. */
 function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["line"] {
   if (app.startsWith(PLACE)) return undefined;
+  if (app === OWN_ADDRESS) return patch.address ? { what: "address-on", address: patch.address, by } : { what: "address-off", address: state.address ?? "", by };
   const shared = foldersIn(state.folders);
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
@@ -449,8 +452,9 @@ function claim(jobOf = newJob): Job | null {
 
 const stateAt = (commit: string): State => JSON.parse(git("show", `${commit}:state.json`));
 
-/** `app` can also be PLACE and a name, or SHARED_FOLDER and an id: these have their own part of the state. */
+/** `app` can also be PLACE and a name, SHARED_FOLDER and an id, or OWN_ADDRESS: these have their own part of the state. */
 function entryOf(state: State, app: string): Entry {
+  if (app === OWN_ADDRESS) return state.address ? { address: state.address } : undefined;
   if (app.startsWith(SHARED_FOLDER)) {
     const sharedFolder = state.folders?.[app.slice(SHARED_FOLDER.length)];
     return sharedFolder && { sharedFolder };
@@ -460,6 +464,10 @@ function entryOf(state: State, app: string): Entry {
   return place && { place };
 }
 function withEntry(state: State, app: string, entry: Entry): State {
+  if (app === OWN_ADDRESS) {
+    const { address: _, ...others } = state;
+    return entry?.address ? { ...others, address: entry.address } : others;
+  }
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
     const { [id]: _, ...others } = foldersIn(state.folders) as NonNullable<State["folders"]>;
@@ -612,6 +620,12 @@ function hasFailed(app: App, since: number) {
 
 const isUp = async (app: App) => unitState(serviceOf(app)) === "active" && (await answers(app.port, app.path));
 
+/** At the box itself: what the router and others know of the name is not up to this. */
+async function addressFailure(address: string) {
+  const isThere = async () => (await run("curl", "-sSf", "-m", "10", "-o", "/dev/null", "--resolve", `${address}:443:127.0.0.1`, `https://${address}/`)).ok;
+  return (await wait(async () => ((await isThere()) ? null : "no answer"), 60)) ? new Failed("the box doesn't answer at its new address") : null;
+}
+
 async function appFailure(id: string, app: App, entry: Entry, since: number): Promise<Failed | null> {
   const { target, slice } = app;
   const failure = (reason: string) =>
@@ -757,7 +771,9 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
   // Not sooner: it can need what it may reach from now on to start with what someone entered.
   for (const { app, before, inputs } of ready) if (inputs) await startAgain(app, before);
   const unhealthy = await failuresOf(ready, async (change) =>
-    change.settingOnly && !working[ready.indexOf(change)]
+    change.wanted.address
+      ? addressFailure(change.wanted.address)
+      : change.settingOnly && !working[ready.indexOf(change)]
       ? null
       : // With another shared folder it can be refused.
         ((shouldRun(change.app, change.wanted) && refusal(specOf(change.app, runningConf()))) || appFailure(change.app, specOf(change.app), change.wanted, since)),
@@ -1279,7 +1295,7 @@ async function processJob(claimed: Job) {
   if (job.update) return processUpdate(job, job.update);
 
   // They can be from before a restart into a version without that app.
-  const isKnown = ({ app }: Claimed) => app.startsWith(PLACE) || app.startsWith(SHARED_FOLDER) || Object.hasOwn(CONF.apps, app);
+  const isKnown = ({ app }: Claimed) => app === OWN_ADDRESS || app.startsWith(PLACE) || app.startsWith(SHARED_FOLDER) || Object.hasOwn(CONF.apps, app);
   for (const { id } of job.requests.filter((request) => !isKnown(request))) setStatus({ id, state: "rejected", reason: "unknown app" });
   const known = job.requests.filter(isKnown);
 

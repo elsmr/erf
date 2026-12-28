@@ -15,6 +15,8 @@ export type AppPatch = {
   sharedFolder?: SharedFolderSetting | Required<Pick<SharedFolderSetting, "backup">> | null;
   /** Only erf-apply writes it: people sign in with their account of the box. */
   signIn?: true;
+  /** Not of an app: see OWN_ADDRESS. null takes it away. */
+  address?: string | null;
   /** Names of what someone entered. Not kept in state.json, and the values nowhere but in the app's own secrets: see inputs.ts. */
   inputs?: string[];
   /** For good, and only of an app that is not installed, or together with removing it: its files, passwords and settings. */
@@ -41,6 +43,8 @@ export type AppInput = InputSpec & { id: string; isSet: boolean; value?: string 
 export type PlaceSetting = { repository: string } | { disk: string } | { removed: true };
 /** With a name after it: what a request has as its `app` when it is about a backup place. */
 export const PLACE = "backup:";
+/** As the app of a request: the box's own address. Only address.ts asks for that, once it has a certificate. */
+export const OWN_ADDRESS = "address:";
 
 /** As folders have it in app.toml. */
 export type FolderKind = "settings" | "data" | "media" | "cache";
@@ -104,6 +108,7 @@ export type Change =
   | { what: "remote-on"; account: string }
   | { what: "wireguard-on" }
   | { what: "wireguard-add" | "wireguard-remove"; device: string }
+  | { what: "address-on" | "address-off"; address: string }
   | { what: "sign-in" | "claim"; device: string }
   | { what: "person-add"; person: string; role: string }
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
@@ -146,6 +151,8 @@ export type AppInfo = {
   isOwn?: boolean;
   /** People sign in with their account of the box, or will once it is installed. */
   signIn?: true;
+  /** With HTTPS, on a box that has an address for that. */
+  url?: string;
   enabled: boolean;
   running: boolean;
   /**
@@ -243,6 +250,40 @@ export type RemoteDevice = { id: string; person: string; name: string; isOld: bo
  */
 export type RemoteDeviceAdded = { config: string; code: string[] };
 
+/**
+ * `GET /api/address`: the box's own address with HTTPS. `POST /api/address/on` `{ domain, key }`, with the password typed just
+ * before, looks at the key and sets it all up; `goOn: true` also with a key that can change other domains. `again` goes on
+ * after a problem, with `goOn: true` whatever the router says; `off` removes it, or stops setting it up.
+ */
+export type AddressInfo =
+  /** `left`: a domain whose records the box could not remove. */
+  | { state: "off"; left?: string }
+  | { state: "busy"; domain: string; step: AddressStep }
+  | { state: "failed"; domain: string; problem: AddressProblem; about?: string }
+  /** `zone`: what the key can change. `until`: Unix seconds, the end of the certificate. `problem`: with keeping it. */
+  | { state: "on"; domain: string; zone: string; ip: string; until: number | null; problem?: AddressProblem; about?: string };
+/** `GET /api/address`. `restarts`: the apps that have to know their address, by name. */
+export type AddressPage = AddressInfo & { restarts: string[] };
+export type AddressStep = "names" | "certificate" | "router" | "switch" | "remove";
+/** `others`: domains that the key can change as well. Neither: it has begun. */
+export type AddressAnswer = { problem?: AddressProblem; about?: string; others?: string[] };
+/** Some have an `about`: the name or domain, or for `switch` the reason. */
+export type AddressProblem =
+  | "certificate"
+  | "certificate-limit"
+  | "domain-not-active"
+  | "domain-not-there"
+  | "domain-wrong"
+  | "key-cant-change"
+  | "key-global"
+  | "key-wrong"
+  | "name-in-use"
+  | "name-not-found"
+  | "provider-unreachable"
+  | "router-blocks"
+  | "switch"
+  | "unknown";
+
 /** `notes`: what changes, in plain words; `{box}` in them is the box's name. `restart`: the box restarts for it. */
 export type AvailableUpdate = { version: string; kind: "security" | "features" | "fixes"; notes: string[]; restart: boolean };
 /**
@@ -294,6 +335,8 @@ export type Notice = {
   | { kind: "ssh-key"; person: string; key: string }
   /** The home has another address on the internet than the devices with WireGuard know. */
   | { kind: "remote-moved" }
+  /** The certificate ends within two weeks, and renewing it fails. */
+  | { kind: "address-ends" }
   | { kind: "app-down"; app: string }
   | { kind: "update-available"; version: string }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
@@ -304,6 +347,7 @@ export type Notice = {
 
 /** Who can do something about it. Others only hear that an Admin is needed. */
 export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
+  "address-ends": "network.manage",
   "address-taken": "network.manage",
   "app-down": "apps.restart",
   "backup-code-unseen": "backups.code",
@@ -914,7 +958,8 @@ export type AppConnection = {
   canChange: boolean;
 };
 /** `GET /api/session`, the one thing anyone can see. `name`: of Look. */
-export type Session = { hostName: string; name?: string | null } & (
+/** `address`: with HTTPS, if the box has one. */
+export type Session = { hostName: string; name?: string | null; address?: string } & (
   /** `me`: missing for root. */
   | { state: "signed-in"; me?: Me }
   /** `isNew`: nobody is on it yet, so it takes the code that the box shows. */
@@ -1230,6 +1275,11 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     if (!PLACE_NAME.test(app.slice(PLACE.length)) || keys.length !== 1) throw new Error("not a backup place");
     if (place !== null && !isPlaceSetting(place)) throw new Error("not a backup place");
     return { app, place };
+  }
+  if (app === OWN_ADDRESS) {
+    const { address } = patch;
+    if (keys.length !== 1 || !(address === null || (typeof address === "string" && DOMAIN.test(address)))) throw new Error("not an address");
+    return { app, address };
   }
   if (typeof app === "string" && app.startsWith(SHARED_FOLDER)) {
     const { sharedFolder } = patch;

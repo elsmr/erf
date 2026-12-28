@@ -46,7 +46,7 @@ let
             ]
             ++ lib.optional (app.account != null) "ACCOUNT_NAME";
           ${if app.signsIn then "signIn" else null} =
-            "${lib.removePrefix "http://" cfg.oauth.address}=${signInDoor.address}";
+            "${lib.last (lib.splitString "/" cfg.oauth.address)}=${signInDoor.address}";
           inherit (app) settings leaveOut mounts;
           inherit (config.time) timeZone;
           ${if app.sharedFolders != { } then "shared" else null} = {
@@ -541,7 +541,11 @@ in
             DOCKER_HOST = "unix:///run/user/${toString app.uid}/docker.sock";
             # Not from the app's home, where its containers may have put something.
             DOCKER_CONFIG = "/var/empty";
-            APP_URL = "http://${config.networking.hostName}.local:${toString app.ports.web.port}";
+            APP_URL =
+              if cfg.address == null then
+                "http://${config.networking.hostName}.local:${toString app.ports.web.port}"
+              else
+                "https://${id}.${cfg.address}";
           }
           // lib.optionalAttrs app.signsIn {
             SIGN_IN_URL = "${cfg.oauth.address}/auth";

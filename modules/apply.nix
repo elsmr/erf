@@ -84,6 +84,7 @@ in
       pkgs.gitMinimal
       pkgs.btrfs-progs
       pkgs.cosign
+      pkgs.curl
       pkgs.docker-client
       pkgs.nftables
       pkgs.util-linux

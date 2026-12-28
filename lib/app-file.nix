@@ -11,8 +11,10 @@ let
   };
   # Where the servers of apps that people sign in to with the box find it: `port` is on the box's loopback, `address` what
   # their containers think it is, one that is for examples and leads nowhere. See egress.nix and server/oauth.ts.
+  # `httpsPort`: the same with HTTPS, when the box has an address for that; see address.nix.
   signInDoor = {
     port = 65080;
+    httpsPort = 65443;
     address = "192.0.2.1";
   };
   # Where other apps find an app, by its id: in a range for trying out networks, that nobody has. See egress.nix.

@@ -20,6 +20,7 @@ export const links = {
   network: "#/settings/network",
   wifi: (name = "") => `#/settings/network/wifi/${encodeURIComponent(name)}`,
   address: "#/settings/network/address",
+  https: "#/settings/address",
   look: "#/settings/look",
   backups: "#/settings/backups",
   backupSetup: "#/settings/backups/add",

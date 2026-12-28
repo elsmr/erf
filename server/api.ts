@@ -28,7 +28,7 @@ import {
 import { historyOf, note } from "./changes.ts";
 import { logOf } from "./journal.ts";
 import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
-import { isFromBox, Refused } from "./codes.ts";
+import { isFromBox, Refused, textOf } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
 import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
@@ -70,6 +70,7 @@ import {
   withdrawInvite,
 } from "./people.ts";
 import { addRemoteDevice, askRemote, changeAddress, dropRemoteDevices, remoteInfo, remoteNotices, turnOnWireguard } from "./remote.ts";
+import { addressInfo, addressNotices, askAddress } from "./address.ts";
 import { answerApps, isForApps, isForServers } from "./oauth.ts";
 import { provider } from "./oauth-config.ts";
 import {
@@ -103,6 +104,7 @@ import {
   type InputValues,
   isAboutNetwork,
   isSetting,
+  type AddressPage,
   type NetworkChange,
   networkAfter,
   type Notice,
@@ -117,6 +119,7 @@ import {
   SHARED_FOLDER,
   type SharedFolder,
   type SharedFolderSetting,
+  type Session,
   SOME_PLACES,
   staysStopped,
   type Traffic,
@@ -127,7 +130,7 @@ import {
 import type { Found } from "./updates.ts";
 import { currentVersion, isNewer } from "./versions.ts";
 
-type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "enabled" | "running"> & {
+type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "url" | "enabled" | "running"> & {
   target: string;
   slice: string;
   uid: number;
@@ -159,9 +162,11 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   reasons?: Reasons;
 };
 /** `dataDir`: missing in checks on a Mac. */
-type Box = { version: number; hostName: string; names: string[]; dataDir?: string; sharedFolders?: unknown; apps: Record<string, App> };
+type Box = { version: number; hostName: string; names: string[]; /** With HTTPS. */ address?: string | null; dataDir?: string; sharedFolders?: unknown; apps: Record<string, App> };
 
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
+/** Another one restarts this server. */
+const ADDRESS = process.env.ERF_OWN_ADDRESS;
 const DISK_USAGE = "/run/erf/disk.csv";
 const FOLDER_SIZES = "/run/erf/folders";
 const FOLDERS_INSIDE = "/run/erf/inside";
@@ -457,6 +462,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       ...(app.signIn && (app.signsIn || (!app.enabled && !hasData(app))) && { signIn: true as const }),
       port: app.port,
       path: app.path,
+      url: app.url,
       exposure: networkNow(id, apps).ingress.from,
       enabled: app.enabled,
       running: app.running,
@@ -478,7 +484,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     hostName,
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
-    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices()]), isSure),
+    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices()]), isSure),
     lastBackup: backups.lastBackup,
     ...(caller !== "root" && { me: meOf(caller) }),
     ...(provider()?.tools && { canConnect: true }),
@@ -935,6 +941,21 @@ async function changePersonHere(id: string, body: Record<string, unknown> | null
   await dropDevices();
 }
 
+// --- its own address ---
+
+function addressPage(): AddressPage {
+  const knowsIt = (app: App) => app.signsIn || fs.readFileSync(join(app.compose, "compose.json"), "utf8").includes("APP_URL");
+  const running = Object.values(readBox().apps).filter(({ enabled, running, compose }) => enabled && running && fs.existsSync(join(compose, "compose.json")));
+  return { ...addressInfo(), restarts: running.filter(knowsIt).map(({ name }) => name) };
+}
+
+async function switchAddress(action: "on" | "again" | "off", { domain, key, goOn }: Record<string, unknown>, caller: Caller) {
+  const asked = { action, domain: textOf(domain).trim().toLowerCase(), key: textOf(key).trim(), goOn: goOn === true };
+  const answer = await askAddress({ ...asked, by: byOf(caller) });
+  console.log(`${nameOf(caller)} asked for the address ${asked.domain}: ${action}`);
+  return json(answer);
+}
+
 // --- http ---
 
 const json = (body: unknown, status = 200) =>
@@ -949,8 +970,9 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 // Inline styles: menus and dialogs add a <style> that locks scrolling.
+// With its own address, to see whether this browser gets there.
 const PAGE_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'${ADDRESS ? ` https://${ADDRESS}` : ""}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 // Icons come with the apps. Opened on its own, an SVG is a document that could run scripts as the dashboard.
 const ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
@@ -1129,6 +1151,10 @@ const ROUTES: Record<string, Route> = {
   },
   "POST remote/devices/:id/remove": { needs: "network.manage", run: ({ id, caller }) => askRemote("device-remove", byOf(caller), { id }) },
   "POST remote/off": { needs: "network.manage", run: ({ caller }) => switchRemote("off", caller) },
+  "GET address": { needs: "network.manage", run: addressPage },
+  "POST address/on": { needs: "network.manage", asksPassword: "now", run: ({ body, caller }) => switchAddress("on", body, caller) },
+  "POST address/again": { needs: "network.manage", run: ({ body, caller }) => switchAddress("again", body, caller) },
+  "POST address/off": { needs: "network.manage", run: ({ body, caller }) => switchAddress("off", body, caller) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
   "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },
@@ -1191,7 +1217,7 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
   const answer = async () => {
     switch (name) {
       case "GET /api/session":
-        return json(sessionOf(caller, readBox().hostName));
+        return json({ ...sessionOf(caller, readBox().hostName), ...(ADDRESS && { address: ADDRESS }) } satisfies Session);
       case "POST /api/sign-in":
         return signedIn(await signIn(body, place));
       case "POST /api/codes/look":
@@ -1266,10 +1292,14 @@ async function answerTo(
   return result instanceof Response ? result : json(result ?? {});
 }
 
+/** At the box's own address there is only https, so its cookies are never sent where someone can read along. */
+const isOwnAddress = (hostname: string) => ADDRESS !== undefined && (hostname === ADDRESS || hostname.endsWith(`.${ADDRESS}`));
+
 async function handle(request: Request, client: Client): Promise<Response> {
   // Without a log line: anyone could fill the log with them.
   if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);
   const url = new URL(request.url);
+  if (url.protocol === "http:" && isOwnAddress(url.hostname)) return Response.redirect(`https://${url.hostname}${url.pathname}${url.search}`, 308);
   const isApi = url.pathname.startsWith("/api/");
   if (!isAllowedHost(url.hostname)) return isApi ? json({ error: "not allowed" }, 403) : otherName();
   if (isApi) return api(request, url, client);
@@ -1293,6 +1323,24 @@ Bun.serve({
   port: PORT,
   fetch: (request, server) => handle(request, { isAdmin: false, address: server.requestIP(request)?.address ?? "unknown", keepOpen: () => server.timeout(request, 0) }),
 });
+
+/** Of a request that came by HTTPS as far as the proxy. */
+const overHttps = (request: Request) =>
+  new Request(request.url.replace(/^http:/, "https:"), { method: request.method, headers: request.headers, body: request.body, signal: request.signal });
+if (ADDRESS) {
+  // Only the proxy can get there, so what it says about the visitor is true; see modules/address.nix.
+  const path = "/run/erf-https/dashboard.sock";
+  fs.rmSync(path, { force: true });
+  Bun.serve({
+    ...options,
+    unix: path,
+    fetch(request, server) {
+      if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);
+      return handle(overHttps(request), { isAdmin: false, address: request.headers.get("x-forwarded-for") ?? "unknown", keepOpen: () => server.timeout(request, 0) });
+    },
+  });
+  fs.chmodSync(path, 0o666);
+}
 // The only door that the firewall leaves open for apps, see modules/egress.nix.
 const door = provider()?.port;
 if (door) {
@@ -1302,7 +1350,9 @@ if (door) {
     port: door,
     fetch(request) {
       const url = URL.canParse(request.url) ? new URL(request.url) : null;
-      return url && isAllowedHost(url.hostname) && isForServers(url.pathname) ? answerApps(request, url, "127.0.0.1") : json({ error: "not found" }, 404);
+      if (!url || !isAllowedHost(url.hostname) || !isForServers(url.pathname)) return json({ error: "not found" }, 404);
+      const asked = url.hostname === ADDRESS ? overHttps(request) : request;
+      return answerApps(asked, new URL(asked.url), "127.0.0.1");
     },
   });
 }

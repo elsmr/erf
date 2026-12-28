@@ -115,7 +115,9 @@ let
         ${lib.concatMapStringsSep "\n    " (
           protocol: toPorts protocol (reachable protocol app) "fib daddr type local accept"
         ) [ "tcp" "udp" ]}
-        ${lib.optionalString (withSignIn ? ${id}) "ip daddr 127.0.0.1 tcp dport ${toString signInDoor.port} accept"}
+        ${lib.optionalString (withSignIn ? ${id})
+          "ip daddr 127.0.0.1 tcp dport { ${toString signInDoor.port}, ${toString signInDoor.httpsPort} } accept"
+        }
         # Devices outside, which are in the ranges for home.
         oifname "erf-remote" goto refuse_${id}
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
@@ -196,7 +198,7 @@ let
         ${lib.concatStringsSep "\n    " (
           lib.mapAttrsToList (
             _: app:
-            "meta skuid { ${toString app.uid}, ${range app} } ip daddr ${signInDoor.address} tcp dport 80 dnat ip to 127.0.0.1:${toString signInDoor.port}"
+            "meta skuid { ${toString app.uid}, ${range app} } ip daddr ${signInDoor.address} tcp dport { 80, 443 } dnat ip to 127.0.0.1 : tcp dport map { 80 : ${toString signInDoor.port}, 443 : ${toString signInDoor.httpsPort} }"
           ) withSignIn
         )}
         # What an app is called for the others. Whether one may reach it is up to the chain below.
@@ -276,7 +278,14 @@ in
         {
           assertion =
             lib.allUnique (
-              used "tcp" ++ boxPorts.tcp ++ [ cfg.dashboardPort ] ++ config.services.openssh.ports
+              used "tcp"
+              ++ boxPorts.tcp
+              ++ [ cfg.dashboardPort ]
+              ++ config.services.openssh.ports
+              ++ lib.optionals (cfg.address != null) [
+                443
+                signInDoor.httpsPort
+              ]
             )
             && lib.allUnique (used "udp" ++ boxPorts.udp);
           message = "erf: two apps, or an app and the box itself, use the same port";

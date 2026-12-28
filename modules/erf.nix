@@ -71,6 +71,7 @@ let
 in
 {
   imports = [
+    ./address.nix
     ./apps.nix
     ./apply.nix
     ./backup.nix
@@ -108,9 +109,13 @@ in
         nothing yet that they could do with the box'';
       address = lib.mkOption {
         type = lib.types.str;
-        default = "http://${config.networking.hostName}.local";
+        default =
+          if cfg.address == null then
+            "http://${config.networking.hostName}.local"
+          else
+            "https://${cfg.address}";
         defaultText = lib.literalExpression ''"http://''${config.networking.hostName}.local"'';
-        description = "Where apps know the box. They don't recognise people anymore when it changes.";
+        description = "Where apps know the box. Some don't recognise people anymore when it changes.";
       };
     };
     extraNames = lib.mkOption {
@@ -157,7 +162,7 @@ in
         inherit (cfg.oauth) address tools;
         inherit (signInDoor) port;
       };
-      inherit (cfg) dataDir;
+      inherit (cfg) address dataDir;
       sharedFolders = cfg.state.folders or { };
       # Lowercase, as browsers send them.
       names = map lib.toLower (
@@ -167,6 +172,7 @@ in
           # Given by some home networks' DNS; reserved, so nobody on the internet can have it.
           "${config.networking.hostName}.internal"
         ]
+        ++ lib.optional (cfg.address != null) cfg.address
         ++ cfg.extraNames
       );
       apps = lib.mapAttrs (id: app: {
@@ -193,6 +199,7 @@ in
         enabled = app.enable;
         inherit (app) signIn signsIn;
         hasAccount = app.account != null;
+        ${if cfg.address != null then "url" else null} = "https://${id}.${cfg.address}";
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;
       }) cfg.apps;

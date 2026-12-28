@@ -24,6 +24,7 @@ import { Palette, type PaletteMode } from "./Palette.tsx"
 import { Mark, Offline } from "./parts.tsx"
 import { AddPerson, People, PersonPage } from "./People.tsx"
 import { RecoverySheetPage } from "./RecoverySheetPage.tsx"
+import { Address } from "./Address.tsx"
 import { Remote } from "./Remote.tsx"
 import { About, ModePage, SettingsFrame } from "./Settings.tsx"
 import { AccountPage, AppRefused, AskPassword, BackToApp, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
@@ -229,6 +230,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         return <Backups box={box} boxName={boxName} send={send} />
       case "history":
         return <History box={box} boxName={boxName} />
+      case "address":
+        return <Address hostName={box.hostName} boxName={boxName} />
       case "remote":
         return <Remote box={box} boxName={boxName} send={send} />
       case "network":
@@ -351,6 +354,16 @@ export default function App() {
     const timer = setInterval(() => document.hidden || void refresh(), 5000)
     return () => clearInterval(timer)
   }, [refresh, isSignedIn])
+
+  const address = session?.address
+  useEffect(() => {
+    if (!address || location.protocol === "https:") return
+    // Only if this browser gets there: the name can be unknown here, or the certificate over.
+    fetch(`https://${address}/`, { mode: "no-cors" }).then(
+      () => location.replace(`https://${address}/${location.search}${location.hash}`),
+      () => {},
+    )
+  }, [address])
 
   const [first, second = ""] = useRoute().split("/").slice(1)
   if (session && appError !== null) return <AppRefused box={boxNameOf(session)} reason={appError} />
