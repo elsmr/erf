@@ -78,7 +78,7 @@ EOF
 
 # cut_when <condition on the box>
 cut_when() {
-  box <<EOF | cut_power_on_cue
+  { box || true; } <<EOF | cut_power_on_cue
 confirms; does apps/notes/remove '{"deleteData":true}'
 until $1; do sleep 0.02; done; echo cue; sleep 60
 EOF
