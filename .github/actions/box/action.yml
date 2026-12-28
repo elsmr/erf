@@ -14,7 +14,7 @@ runs:
       id: cache
       with:
         path: /var/lib/erf-base
-        # What checks/01 can't bring up to date, or would take long to. It does the rest in each job.
+        # What checks/01 can't bring up to date, or would take long to. It does the rest in each job. Also in boxes.yml.
         key: box-${{ hashFiles('flake.lock', 'modules/disk.nix', 'modules/machine.nix', 'dev/test-vm.nix', 'dev/test-registry.nix', 'dev/lab-vm.sh', '.github/actions/box/action.yml') }}
     - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       if: steps.cache.outputs.cache-hit != 'true'

@@ -7,6 +7,18 @@ on:
   # Never pull_request_target: this runs the code of strangers.
   pull_request:
     paths-ignore: ["**.md", LICENSE]
+  # Only makes the image that pull requests start from, when it has to be another one: they can read what master has in the
+  # cache, not what others have. The same files as in the key in .github/actions/box.
+  push:
+    branches: [master]
+    paths:
+      - flake.lock
+      - modules/disk.nix
+      - modules/machine.nix
+      - dev/test-vm.nix
+      - dev/test-registry.nix
+      - dev/lab-vm.sh
+      - .github/actions/box/action.yml
   workflow_dispatch:
     inputs:
       check:
@@ -54,7 +66,7 @@ jobs:
           esac
           echo "checks=$(printf '%s\n' "${checks[@]}" | jq -Rnc '[inputs]')" | tee -a "$GITHUB_OUTPUT"
         env:
-          CHECK: ${{ inputs.check || '198-first-day' }}
+          CHECK: ${{ inputs.check || (github.event_name == 'push' && '01-skeleton' || '198-first-day') }}
 
   box:
     needs: list

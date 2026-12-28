@@ -33,7 +33,7 @@
   # What lab needs to run it.
   system.build.testVm = pkgs.linkFarm "erf-test-vm" {
     image = config.system.build.diskoImages;
-    qemu = pkgs.qemu_test;
+    qemu = pkgs.qemu_kvm;
     firmware = pkgs.OVMF.fd;
   };
 
