@@ -45,14 +45,9 @@ in
   imports = [
     ./console.nix
     ./mdns.nix
+    ./ssh.nix
     ./wifi.nix
   ];
-
-  options.erf.admin.authorizedKeys = lib.mkOption {
-    type = lib.types.listOf lib.types.str;
-    default = [ ];
-    description = "SSH public keys of the person who set up the box, or of a helper; they log in as `admin`.";
-  };
 
   config = {
     # Its extra connections come from the kernel, not from a program, so what apps can reach (egress.nix) would not count.
@@ -82,31 +77,6 @@ in
     '';
 
     users.mutableUsers = lib.mkDefault false;
-    users.users.admin = {
-      isNormalUser = true;
-      extraGroups = [ "wheel" ];
-      openssh.authorizedKeys.keys = config.erf.admin.authorizedKeys;
-    };
-    # The admin has no password, only a key.
-    security.sudo.wheelNeedsPassword = false;
-
-    services.openssh = {
-      enable = true;
-      # One key, so the one known from the install is the one every client gets to see.
-      hostKeys = [
-        {
-          type = "ed25519";
-          path = "/etc/ssh/ssh_host_ed25519_key";
-        }
-      ];
-      # Only keys from host.nix, so that taking one out there is enough.
-      authorizedKeysInHomedir = false;
-      settings = {
-        PasswordAuthentication = false;
-        KbdInteractiveAuthentication = false;
-        PermitRootLogin = "no";
-      };
-    };
 
     # For the other screens (Alt+F2) and a serial console.
     services.getty = {

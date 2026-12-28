@@ -916,6 +916,7 @@ async function handover(box: string, target: Target, direct: boolean) {
   needGit();
   const dir = reach(box, target);
   const look = onBox(box, target, `! systemctl is-active -q handover || { echo "it is still erasing, and restarts after that" >&2; exit 1; }
+    grep -qF ${quote(must("ssh-keygen", ["-yf", KEY]).split(" ")[1]!)} /etc/ssh/authorized_keys.d/admin || { echo "your SSH key is one that was added in the dashboard, which this erases: put it in host.nix, then erf deploy" >&2; exit 1; }
     cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *; cd /data && du -sh -- folders/*) 2>/dev/null | tr '\\t' ' ' || true`);
   if (!look.ok) stop(`cannot start on ${box} now; run this again in a few minutes`);
   const [stage, ...stored] = look.out.split("\n");
@@ -971,7 +972,7 @@ ${stickerOf(home!, setupCode!)}
 They still have to choose where its backups go: until then there are none. And without a cable, its Wi-Fi.
 
 Still on the box:
-- your SSH key, from host.nix: you can get in, and the new people should know that
+- your SSH key, from host.nix, also if it was removed in the dashboard: you can get in, and the new people should know that
 - its name, which apps it has, and the rest of host.nix. Services you added there keep what they stored, such as a VPN's
   sign-in: take those out first${signIns.map((file) => `\n- ${file}, to download that app: whoever has the box can read it`).join("")}
 Was it in someone's Tailscale? It has left that, but may still be listed there.

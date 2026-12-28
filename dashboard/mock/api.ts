@@ -54,13 +54,14 @@ import {
   type Updates,
   type ErrorBody,
   type WifiInfo,
+  type SshKey,
 } from "../../server/request.ts"
 import { themeCss } from "../../server/look.ts"
 import { connections, destinations, live, log, metrics, traffic } from "./history.ts"
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; remote?: RemoteInfo; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -272,6 +273,10 @@ const fine: Scenario = {
   wifi,
   networks: {},
   kept: [],
+  sshKeys: [
+    { id: "s1", person: null, name: "noor@laptop", added: null },
+    { id: "s2", person: "p3", name: "sam@desk", added: ago(24 * 2) },
+  ],
   exposures: ["lan", "private", "public"],
   people: [
     { id: "p1", name: "Noor", role: "admin", expiresAt: null, isSupport: false, isMe: true, hasPassword: true, invite: null },
@@ -604,6 +609,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     notices: "settings.manage",
     people: "people.manage",
     remote: "network.manage",
+    "ssh-keys": "people.manage",
     updates: "settings.manage",
     wifi: "network.manage",
   }
@@ -657,6 +663,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       return json(listed.filter((device) => me.permissions.includes("devices.manage") || device.person === me.id) satisfies DeviceInfo[])
     }
     if (resource === "people") return json(state.people)
+    if (resource === "ssh-keys") return json(state.sshKeys)
     if (resource?.startsWith("history") && !isOld) {
       const isMine = ({ by }: HistoryLine) => typeof by === "object" && by?.id === me.id
       return json({ lines: HISTORY.filter((line) => me.permissions.includes("history.all") || isMine(line)), hasOlder: false } satisfies HistoryPage)
@@ -912,6 +919,16 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   if (resource === "people" && url.endsWith("/invite/withdraw")) {
     if (!state.people.some((person) => person.id === id && person.invite !== null)) return json({ error: "there is no open invite" }, 404)
     save({ people: state.people.map((person) => (person.id === id ? { ...person, invite: null } : person)) })
+    return json({})
+  }
+  if (resource === "ssh-keys") {
+    save({ sshKeys: state.sshKeys.filter((key) => key.id !== id) })
+    return json({})
+  }
+  if (resource === "people" && id && action === "ssh-key") {
+    const [, name] = /^ssh-\S+ \S+ ?(.*)$/.exec(String(body.key).trim()) ?? []
+    if (name === undefined) return json({ error: "That is not one public SSH key", code: "key-refused" }, 400)
+    save({ sshKeys: [...state.sshKeys, { id: `s${Date.now()}`, person: id, name: name || "SHA256:AbCdEfGhIjKl", added: now() }] })
     return json({})
   }
   if (resource === "people" && id && action === "invite") {

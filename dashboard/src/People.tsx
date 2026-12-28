@@ -7,7 +7,7 @@ import { get, post } from "@/lib/api"
 import { dayOf, endOfDay, isOver, roleName, roleText, standing, today, usePeople } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { formatDate, formatDay, t } from "@/lib/text"
-import { type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, type RemoteInfo, ROLES } from "../../server/request.ts"
+import { type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, type RemoteInfo, ROLES, type SshKey } from "../../server/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { InviteLink } from "./InviteLink.tsx"
@@ -139,8 +139,92 @@ function LinkFor({ box, boxName, name, isSupport, invite }: LinkFor) {
   )
 }
 
-export function People({ box, boxName }: { box: BoxInfo; boxName: string }) {
+function useSshKeys(version: unknown) {
+  const [keys, setKeys] = useState<SshKey[]>([])
+  useEffect(() => void get<SshKey[]>("ssh-keys").then(setKeys, () => {}), [version])
+  return keys
+}
+
+type KeysProps = { keys: SshKey[]; person: string | null; boxName: string; send: Send }
+
+function KeyRows({ keys, person, boxName, send }: KeysProps) {
+  const [removing, setRemoving] = useState<SshKey>()
+  return (
+    <>
+      <Rows>
+        {keys
+          .filter((key) => key.person === person)
+          .map((key) => (
+            <li key={key.id} className="flex items-center gap-3 py-3">
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium break-words">{key.name}</span>
+                {key.added !== null && <span className="block text-xs text-muted-foreground">{t("ssh.added", { date: formatDate(key.added) })}</span>}
+              </span>
+              <Button variant="outline" aria-label={t("ssh.remove.label", { key: key.name })} onClick={() => setRemoving(key)}>
+                {t("ssh.remove")}
+              </Button>
+            </li>
+          ))}
+      </Rows>
+      <Confirm
+        isOpen={removing !== undefined}
+        onClose={() => setRemoving(undefined)}
+        title={t("removeKey.title", { key: removing?.name ?? "" })}
+        text={[t("removeKey.text", { box: boxName }), keys.length === 1 && t("ssh.last", { box: boxName })].filter(Boolean).join(" ")}
+        yes={t("ssh.remove")}
+        onYes={() => removing && void send(`ssh-keys/${removing.id}/remove`)}
+      />
+    </>
+  )
+}
+
+function KeysOf({ keys, person, boxName, send }: Omit<KeysProps, "person"> & { person: PersonInfo }) {
+  const [text, setText] = useState<string>()
+  const [isSending, setIsSending] = useState(false)
+  return (
+    <Section title={t("ssh.title")}>
+      {keys.some((key) => key.person === person.id) ? (
+        <KeyRows keys={keys} person={person.id} boxName={boxName} send={send} />
+      ) : (
+        text === undefined && <p className="text-muted-foreground">{t("ssh.none")}</p>
+      )}
+      {text === undefined ? (
+        <Button variant="outline" onClick={() => setText("")}>
+          {t("ssh.add")}
+        </Button>
+      ) : (
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setIsSending(true)
+            void send(`people/${person.id}/ssh-key`, { key: text })
+              .then((isDone) => isDone && setText(undefined))
+              .finally(() => setIsSending(false))
+          }}
+        >
+          <label className="block space-y-1.5">
+            <span className="block text-sm font-medium">{t("ssh.key")}</span>
+            <Input value={text} autoFocus autoComplete="off" spellCheck={false} placeholder="ssh-ed25519 AAAA…" onChange={(e) => setText(e.target.value)} />
+            <span className="block text-xs text-muted-foreground">{t("ssh.add.text", { name: person.name, box: boxName })}</span>
+          </label>
+          <div className="flex gap-2">
+            <Button type="submit" disabled={isSending || !text.trim()}>
+              {t("ssh.add.yes")}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setText(undefined)}>
+              {t("cancel")}
+            </Button>
+          </div>
+        </form>
+      )}
+    </Section>
+  )
+}
+
+export function People({ box, boxName, send }: { box: BoxInfo; boxName: string; send: Send }) {
   const people = usePeople(box)
+  const keys = useSshKeys(box)
   return (
     <div>
       <Back href={links.settings}>{t("settings.title")}</Back>
@@ -159,6 +243,11 @@ export function People({ box, boxName }: { box: BoxInfo; boxName: string }) {
         <Button variant="outline" asChild>
           <a href={links.addPerson}>{t("people.add")}</a>
         </Button>
+        {keys.some(({ person }) => person === null) && (
+          <Section title={t("ssh.installer")}>
+            <KeyRows keys={keys} person={null} boxName={boxName} send={send} />
+          </Section>
+        )}
       </div>
     </div>
   )
@@ -304,6 +393,8 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
   const remote = useRemote(person.isSupport)
   // Also those that hear of it: the keys that someone made there for other programs go on.
   const apps = Object.values(box.apps).filter(({ enabled }) => enabled).map(({ name }) => name).join(", ")
+  const keys = useSshKeys(box)
+  const hasLastKey = keys.length > 0 && keys.every((key) => key.person === person.id)
   // So that apps hear of it too.
   const endsSignIns = person.hasPassword && changed.role !== saved.role
   const isSame = JSON.stringify(sent(changed)) === JSON.stringify(sent(saved))
@@ -345,6 +436,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
             setIsSaved(false)
           }}
         />
+        {hasLastKey && changed.role !== "admin" && <p>{t("ssh.last.person", names)}</p>}
         {endsSignIns && <p>{t(person.isMe ? "person.endsSignIns.me" : "person.endsSignIns", names)}</p>}
         <div className="flex items-center gap-4">
           <Button type="submit" disabled={isSending || isSame || !changed.name.trim()}>
@@ -363,6 +455,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
         <SignInOf person={person} box={box} boxName={boxName} invite={invite} setInvite={setInvite} send={send} />
       )}
       <DevicesOf person={person} box={box} />
+      {person.role === "admin" && <KeysOf keys={keys} person={person} boxName={boxName} send={send} />}
       <Button variant="outline" onClick={() => setIsRemoving(true)}>
         {t("person.remove", names)}
       </Button>
@@ -374,6 +467,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
           t(person.isMe ? "removePerson.me.text" : "removePerson.text", names),
           !person.isMe && apps && t("removePerson.apps", { ...names, apps }),
           person.isSupport && remote?.state === "on" && t("support.stop", names),
+          hasLastKey && t("ssh.last.person", names),
         ]
           .filter(Boolean)
           .join(" ")}

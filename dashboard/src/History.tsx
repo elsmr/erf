@@ -70,6 +70,9 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
     case "person-withdraw":
     case "person-remove":
       return [t(`history.${line.what}`, { who, person: line.person })]
+    case "ssh-add":
+    case "ssh-remove":
+      return [line.person === null ? t("history.ssh-remove.installer", { who, key: line.key }) : t(`history.${line.what}`, { who, key: line.key, person: line.person })]
     case "person-change": {
       const { person, name, role, expiresAt, isSupport } = line
       return [

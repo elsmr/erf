@@ -219,7 +219,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
       case "people":
         if (third === "add") return <AddPerson box={box} boxName={boxName} />
         if (third) return <PersonPage key={third} id={third} box={box} boxName={boxName} send={send} />
-        return <People box={box} boxName={boxName} />
+        return <People box={box} boxName={boxName} send={send} />
       case "devices":
         return <Devices key="all" box={box} boxName={boxName} send={send} />
       case "backups":

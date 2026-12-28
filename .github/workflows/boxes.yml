@@ -69,7 +69,7 @@ jobs:
             release) checks=(198-first-day 198-update 198-backup 198-apart 198-folder-backup 08-apps 09-apply
               "12-update versions list" "12-update cuts data" "12-update restart" "12-update menu" "12-update starts"
               24-backups "32-realms isolation tricks names limits updates" "32-realms cuts") ;;
-            all) checks=(08-apps 09-apply 10-api 107-history 12-update 13-install 14-wifi 16-sign-in 19-remote 24-backups 32-realms 34-metrics 35-own-apps 148-reach 183-give 183-shared 188-inputs 198-folder-backup "${catalog[@]}") ;;
+            all) checks=(08-apps 09-apply 10-api 107-history 12-update 13-install 14-wifi 16-sign-in 19-remote 208-ssh-keys 24-backups 32-realms 34-metrics 35-own-apps 148-reach 183-give 183-shared 188-inputs 198-folder-backup "${catalog[@]}") ;;
             182-catalog) checks=("${catalog[@]}") ;;
             *) checks=("$CHECK") ;;
           esac

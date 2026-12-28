@@ -30,6 +30,8 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
       }
     case "remote-ends":
       return { title: t("notice.remote"), text: t("notice.remote.text", names) }
+    case "ssh-key":
+      return { title: t("notice.sshKey", { person: notice.person, key: notice.key }), text: t("notice.sshKey.text", names) }
     case "update-available":
       return { title: t("notice.update", names), text: t("notice.update.text", { version: notice.version }) }
     case "updating":
@@ -62,6 +64,8 @@ function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } 
       return { link: links.address, label: t("notice.address.look") }
     case "remote-ends":
       return { link: links.remote, label: t("remote.again") }
+    case "ssh-key":
+      return { link: links.people, label: t("notice.sshKey.look") }
     case "backup-none":
     case "backup-late":
       return { link: links.backups, label: t("notice.backup.look") }

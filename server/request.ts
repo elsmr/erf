@@ -105,6 +105,8 @@ export type Change =
   | { what: "sign-in" | "claim"; device: string }
   | { what: "person-add"; person: string; role: string }
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
+  /** `person`: whose it is; null for the installer's. */
+  | { what: "ssh-add" | "ssh-remove"; key: string; person: string | null }
   | { what: "person-change"; person: string; name?: string; role?: string; expiresAt?: number | null; isSupport?: boolean };
 /** `folder`: as "Films/Kids". `of`: the app's folder that it takes the place of. null: nothing, so before or after it has its own. */
 export type AccessChange = { folder: string; of: string; before: Access["can"] | null; after: Access["can"] | null };
@@ -273,6 +275,8 @@ export type Notice = {
   | { kind: "address-taken"; address: string }
   /** The sign-in of the box to Tailscale ends, or did. */
   | { kind: "remote-ends" }
+  /** Someone added one, in the last days. `person`: whose it is. */
+  | { kind: "ssh-key"; person: string; key: string }
   | { kind: "app-down"; app: string }
   | { kind: "update-available"; version: string }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
@@ -291,6 +295,7 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "box-full": "apps.remove",
   "change-failed": "apps.run",
   "remote-ends": "network.manage",
+  "ssh-key": "people.manage",
   "undo-stuck": "settings.manage",
   "update-available": "settings.manage",
   "update-failed": "settings.manage",
@@ -692,6 +697,8 @@ export type ErrorCode =
   | "app-not-running"
   | "code-refused"
   | "device-gone"
+  | "key-known"
+  | "key-refused"
   | "last-admin"
   | "name-invalid"
   | "name-taken"
@@ -799,6 +806,13 @@ export const ROLES: Record<string, readonly Permission[]> = {
 export const permissionsOf = ({ role }: { role: string }) => ROLES[role] ?? [];
 
 export type Me = { id: string; name: string; role: string; permissions: readonly Permission[] };
+/**
+ * One in `GET /api/ssh-keys`, for SSH, which can do everything on the box. `person`: their id, null for the installer's. An
+ * Admin adds one for an Admin with `POST /api/people/<id>/ssh-key` `{ key }`, and removes one with
+ * `POST /api/ssh-keys/<id>/remove`.
+ */
+export type SshKey = { id: string; person: string | null; name: string; added: number | null };
+
 /**
  * One in `GET /api/people`. `expiresAt`: the end of their last day, in Unix seconds; from then on none of their devices can
  * do anything. `invite`: until when their unused invite link works. `isSupport`: helps with the box; only a mark.

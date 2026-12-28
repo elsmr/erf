@@ -40,7 +40,7 @@ What someone does with a box, from start to end, on one that `checks/01` just wa
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
 more than texts; those, `198-folder-backup`, `08`, `09`, `12`, `24` and `32` before a release, side by side,
-on its own file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`,
+on its own file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`, `208`,
 `188` and `182`, that one for each app in `apps/` but Jackett and Norish: hours of work, so not without a reason. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
 the older:

@@ -33,6 +33,7 @@ import {
   textOf,
 } from "./codes.ts";
 import { note } from "./changes.ts";
+import { askSsh, keepKeys, parseKey, sshKeys } from "./ssh.ts";
 import { oauthPlugins, provider, REFRESH_DAYS } from "./oauth-config.ts";
 import {
   type By,
@@ -40,6 +41,7 @@ import {
   type Invite,
   type Me,
   MIN_PASSWORD,
+  type Notice,
   type Permission,
   permissionsOf,
   type PersonInfo,
@@ -47,6 +49,7 @@ import {
   PROOF_HEADER,
   ROLES,
   type Session,
+  type SshKey,
 } from "./request.ts";
 
 /** The id is for good: apps will know people by it. `expiresAt`: Unix seconds. `isSupport` and `hasPassword`: 0 or 1. */
@@ -524,6 +527,11 @@ async function endPassed() {
     await endAccess(person.id);
     console.log(`the last day of ${describe(person)} is over: signed out`);
   }
+  // Also what a restart came in between of.
+  for (const id of new Set(sshKeys().flatMap(({ person }) => person ?? []))) {
+    const person = people.find((one) => one.id === id);
+    await keepKeys(id, now - (passed.get(id) ?? now) < FOR_GOOD_AFTER ? keysUntil(person) : 0);
+  }
 }
 // Caught: a full disk is one, and an error in a timer would end the server, which people need to make space.
 setInterval(() => void inTurn(endPassed).catch((error) => console.error("ending access:", error)), CHECK_EVERY);
@@ -911,11 +919,7 @@ export const addPerson = (body: Record<string, unknown>, by: Caller): Promise<In
     return { id, ...addCode(id, INVITE_HOURS) };
   });
 
-/**
- * `body`: null to remove them. All that counts is done before anything else gets a turn; what comes after that only tidies
- * up and tells apps.
- */
-export async function changePerson(id: string, body: Record<string, unknown> | null, by: Caller) {
+function checkChange(id: string, body: Record<string, unknown> | null, by: Caller) {
   const person = personById(id);
   if (!person) throw new Refused(404, "That person was already removed");
   const changed: Person | null = body && { ...person, ...parseDetails({ name: person.name, ...body }, person) };
@@ -926,6 +930,17 @@ export async function changePerson(id: string, body: Record<string, unknown> | n
   if (by !== "root" && allPeople().some(isKeeper) && !after.some(isKeeper)) {
     throw new Refused(409, "Someone else has to be an Admin first, without a last day and with a password", "last-admin");
   }
+  return { person, changed };
+}
+
+/**
+ * `body`: null to remove them. All that counts is done before anything else gets a turn; what comes after that only tidies
+ * up and tells apps.
+ */
+export async function changePerson(id: string, body: Record<string, unknown> | null, by: Caller) {
+  await keepKeys(id, keysUntil(checkChange(id, body, by).changed));
+  // Again: that took a while.
+  const { person, changed } = checkChange(id, body, by);
   const { name, role, expiresAt, isSupport } = changed ?? { ...person, expiresAt: LONG_OVER };
   db.query("update user set name = ?, displayUsername = ?, username = ?, role = ?, endsAt = ?, support = ?, updatedAt = ? where id = ?").run(
     name,
@@ -961,6 +976,7 @@ export const changeOwnName = (caller: Visitor, body: Record<string, unknown>) =>
   changePerson(caller.person.id, { name: parseName(body.name) }, caller);
 
 export async function removeAll() {
+  for (const { person } of sshKeys()) if (person !== null) await keepKeys(person, 0);
   db.query("update user set endsAt = ?").run(LONG_OVER);
   for (const { id } of allPeople()) await endAccess(id);
   // For whoever gets the box next: no keys, and no apps that know it.
@@ -972,6 +988,50 @@ export async function removeAll() {
   forgetTries();
   console.log("removed all people, their devices and codes");
   logFirstCode();
+}
+
+// --- SSH keys ---
+
+const mayHaveKeys = (person: Person | null | undefined): person is Person => !!person && permissionsOf(person).includes("people.manage");
+/** 0: they can't have any. */
+const keysUntil = (person: Person | null | undefined) => (mayHaveKeys(person) ? person.expiresAt : 0);
+
+export const listSshKeys = (): SshKey[] => sshKeys().map(({ id, person, name, added }) => ({ id, person, name, added }));
+
+export const addSshKey = (id: string, body: Record<string, unknown>, by: Caller) =>
+  inTurn(async () => {
+    refuseIfEnded(by, "people.manage");
+    const person = personById(id);
+    if (!mayHaveKeys(person) || !isActive(person)) throw new Refused(409, "Only an Admin can have an SSH key");
+    const key = parseKey(textOf(body.key));
+    if (!key) throw new Refused(400, "That is not one public SSH key", "key-refused");
+    if (sshKeys().some((one) => one.id === key.id)) throw new Refused(409, "That key is already on the box", "key-known");
+    const { name } = person;
+    const isDone = await askSsh({ do: "add", person: { id, name }, until: person.expiresAt, key: `${key.type} ${key.blob} ${key.name}`, by: byOf(by) });
+    if (!isDone) throw new Refused(400, "The box does not take that key. Use another one", "key-refused");
+    console.log(`${nameOf(by)} added the SSH key ${key.name} for ${name}`);
+    // They may have been removed meanwhile.
+    await keepKeys(id, keysUntil(personById(id)));
+  });
+
+export async function removeSshKey(id: string, by: Caller) {
+  const key = sshKeys().find((one) => one.id === id);
+  const person = key?.person ? (personById(key.person)?.name ?? "") : "";
+  if (!key || !(await askSsh({ do: "remove", id, person, by: byOf(by) }))) throw new Refused(404, "That key was already removed");
+  console.log(`${nameOf(by)} removed the SSH key ${key.name}`);
+}
+
+const NEWS_DAYS = 3;
+/** Nobody can put it away: whoever added it could do that before the others saw it. */
+export function sshNotices(): Notice[] {
+  try {
+    return sshKeys()
+      .filter(({ added }) => added !== null && added > seconds() - NEWS_DAYS * DAY)
+      .map(({ id, person, name, added }) => ({ kind: "ssh-key", id: `ssh-${id}`, level: "info", since: added, canDismiss: false, person: personById(person!)?.name ?? "", key: name }));
+  } catch (error) {
+    console.error("reading the SSH keys:", error);
+    return [];
+  }
 }
 
 // --- signed-in devices ---
