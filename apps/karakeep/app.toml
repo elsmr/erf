@@ -25,10 +25,11 @@ callbacks = ["/api/auth/callback/custom"]
 part = "web"
 # Whoever is first would manage it, also a Member. So this is who installs it, whom it knows by the address when they come.
 command = ["node", "-e", '''
-const { ACCOUNT_NAME: name, ACCOUNT_EMAIL: email } = process.env;
+// Nobody, when that was not in the dashboard.
+const { ACCOUNT_NAME: name = "Nobody", ACCOUNT_EMAIL: email = "nobody@people.invalid" } = process.env;
 const db = new (require("node:sqlite").DatabaseSync)("/data/db.db", { timeout: 10000 });
 const add = "insert into user (id, name, email, emailVerified, role, createdAt, updatedAt) values (?, ?, ?, 1, 'admin', ?, ?) on conflict do nothing";
-if (email) db.prepare(add).run(require("node:crypto").randomUUID(), name, email, Date.now(), Date.now());
+db.prepare(add).run(require("node:crypto").randomUUID(), name, email, Date.now(), Date.now());
 ''']
 
 [secrets]

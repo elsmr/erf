@@ -93,7 +93,8 @@ challenge=$(printf %s $verifier | sha256sum | cut -c 1-64 | tr a-f A-F | basenc 
 # asks_token <arguments of curl>: prints with what code the box answers the app that says who it is with these
 asks_token() {
   local back; back=$(web Ann -G -o /dev/null -w "%{redirect_url}" -d client_id=$app -d response_type=code -d scope=openid -d state=s -d code_challenge=$challenge -d code_challenge_method=S256 --data-urlencode "redirect_uri=$callback" http://$box/auth/oauth2/authorize)
-  web Ann -o /tmp/token -w "%{http_code}" -d grant_type=authorization_code -d client_id=$app -d "code=$(grep -oP "[?&]code=\K[^&]+" <<<"$back")" -d code_verifier=$verifier --data-urlencode "redirect_uri=$callback" "$@" http://$box/auth/oauth2/token
+  # Without her cookies, as from the app's server.
+  ip netns exec check-home curl -s -m 30 --resolve "$box:80:$me" -o /tmp/token -w "%{http_code}" -d grant_type=authorization_code -d client_id=$app -d "code=$(grep -oP "[?&]code=\K[^&]+" <<<"$back")" -d code_verifier=$verifier --data-urlencode "redirect_uri=$callback" "$@" http://$box/auth/oauth2/token
 }
 [ "$(asks_token -u "$app:$secret")" = 200 ] || fail "the secret in the header: $(jq -c "{ error, error_description }" /tmp/token)"
 [ "$(asks_token -d client_secret=$secret)" = 200 ] || fail "the secret in the form: $(jq -c "{ error, error_description }" /tmp/token)"

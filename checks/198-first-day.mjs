@@ -41,14 +41,15 @@ const inside = (page) => button(page, "Menu of Ann").waitFor();
 const answers = (page, url) => page.goto(url, { timeout: 5000 }).then((response) => response.ok(), () => false);
 
 const ann = await open();
+const seesNews = (page) => page.getByRole("link", { name: "Subscription management" }).first().waitFor();
 // On a computer that was never there, so that only the account can let her in.
 const readsNews = async () => {
   const page = await open();
   await page.goto(NEWS);
   await field(page, "Username").fill("ann");
   await field(page, "Password").fill(PASSWORD);
-  await button(page, "Login").click();
-  await page.getByRole("link", { name: "Subscription management" }).first().waitFor();
+  await button(page, "Sign in").click();
+  await seesNews(page);
 };
 
 const story = {
@@ -81,13 +82,7 @@ const story = {
   },
   "uses it": async () => {
     await ann.getByRole("link", { name: "Open", exact: true }).click();
-    await button(ann, "Submit").click();
-    await ann.getByRole("link", { name: "Go to the next step" }).click();
-    await button(ann, "Submit").click();
-    await field(ann, "Username of the default user").fill("ann");
-    await ann.getByLabel(/^Password/).fill(PASSWORD);
-    await button(ann, "Submit").click();
-    await ann.getByRole("link", { name: "Complete installation" }).click();
+    await seesNews(ann);
     await readsNews();
   },
   "stops it": async () => {
