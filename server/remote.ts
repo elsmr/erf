@@ -14,6 +14,12 @@ const STATE = "/var/lib/erf/remote";
 const NOW = "/run/erf/remote.json";
 const SOCKET = "/run/erf-remote/socket";
 const DAY = 86_400;
+const EVERY = 2000;
+/**
+ * Milliseconds without a link before asking for one again. Tailscale brings one by itself, and right after someone used it
+ * there is none for a moment: asking then would undo that.
+ */
+const PATIENCE = 30_000;
 
 /** What it knew last, for when it can't connect. `by`: who asked for it last. */
 type Kept = { by: By; account?: string; address?: string; ends?: number | null };
@@ -64,10 +70,14 @@ export function infoOf({ BackendState, AuthURL, Self, User, CurrentTailnet }: St
   };
 }
 
-async function look(before: string): Promise<string> {
+async function look(before: string, asked: { at: number }): Promise<string> {
   const answer = await fetch("http://local-tailscaled.sock/localapi/v0/status", { unix: SOCKET, signal: AbortSignal.timeout(5000) });
   const status = (await answer.json()) as Status;
-  if (status.BackendState === "NeedsLogin" && !status.AuthURL) await signIn();
+  if (status.BackendState !== "NeedsLogin" || status.AuthURL) asked.at = performance.now();
+  else if (performance.now() - asked.at > PATIENCE) {
+    await signIn();
+    asked.at = performance.now();
+  }
   // Only now: someone may have asked to sign in again in the meantime.
   const kept = readIfThere<Kept>(ON);
   if (!kept) return before;
@@ -80,8 +90,9 @@ async function look(before: string): Promise<string> {
 }
 
 async function watch() {
-  for (let last = ""; ; await sleep(2000)) {
-    last = await look(last).catch((error: unknown) => {
+  const asked = { at: performance.now() };
+  for (let last = ""; ; await sleep(EVERY)) {
+    last = await look(last, asked).catch((error: unknown) => {
       console.error("asking tailscaled:", error);
       return last;
     });
@@ -103,6 +114,7 @@ async function answer(line: string) {
     forget();
     write(ON, { by } satisfies Kept);
     await run("systemctl", ["start", "erf-remote.service"]);
+    await signIn();
   } else if (asked === "off") {
     await run("systemctl", ["stop", "erf-remote-watch.service"]);
     // First, or it would start again after a power cut.
