@@ -200,6 +200,8 @@ in
       wantedBy = [ "multi-user.target" ];
       # The only control people have over the box: never give up on it.
       startLimitIntervalSec = 0;
+      # Or a switch starts it again only when all apps are done.
+      stopIfChanged = false;
       serviceConfig = {
         User = "erf";
         Group = "erf";

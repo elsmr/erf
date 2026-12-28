@@ -28,7 +28,7 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 What someone does with a box, from start to end, on one that `checks/01` just was on. They leave their apps behind.
 
 - `198-first-day.mjs`: the first visit, sign in, install an app and use it, stop and start it, restart the box. In a browser, so on GitHub.
-- `198-update.sh`: a good version, one that breaks an app after it changed its data, and one during which the power goes off.
+- `198-update.sh`: a good version, one with only another dashboard, during which the app runs on, one that breaks an app after it changed its data, and one during which the power goes off.
 - `198-backup.sh`: choose a place, back up, get something back, and all of it on a box without its data.
 - `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but before a release, and by hand after a change to backups or shared folders.
 - `198-apart.sh`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.

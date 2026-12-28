@@ -136,6 +136,9 @@ let
     }
   );
 
+  # The same path in each version: compose.ts can be another one that makes the same, and Docker runs on then.
+  composeLink = id: "erf/compose/${id}";
+
   # As root, before the app's user manager starts, so while nothing of the app runs.
   prepareRealm =
     id: app:
@@ -148,7 +151,7 @@ let
         ]
       }
       # Nothing of it may run, also not what its Docker would start again.
-      ! cat ${app.compose}/refused >&2 2>/dev/null || exit 1
+      ! cat /etc/${composeLink id}/refused >&2 2>/dev/null || exit 1
       group=1/${toString app.uid}
       btrfs qgroup create $group ${cfg.dataDir} 2>/dev/null || true
       for dir in ${app.dataDir} ${app.realmDir}; do
@@ -167,7 +170,7 @@ let
         # With its own journal (LogNamespace) this unit has mounts of its own as well, also here. `clear` for when it was
         # started in the middle of the switch that took its folders away.
         "\n${pkgs.util-linux}/bin/nsenter --mount=/proc/1/ns/mnt ${cfg.folderTools.place} "
-        + (if app.sharedFolders == { } then "clear ${id}" else "place ${id} ${app.compose}/folders")
+        + (if app.sharedFolders == { } then "clear ${id}" else "place ${id} /etc/${composeLink id}/folders")
       }
     '';
 
@@ -361,21 +364,27 @@ in
     services.logind.settings.Login.UserStopDelaySec = 0;
     # What apps write is apart from the box's own log, so that the dashboard can read the one without the other. `docker logs`
     # doesn't look there: journalctl --namespace=erf-apps CONTAINER_NAME=jackett-jackett-1
-    environment.etc."systemd/journald@erf-apps.conf".text = ''
-      [Journal]
-      Storage=persistent
-      SystemMaxUse=1G
-      SplitMode=none
-    '';
+    environment.etc = {
+      "systemd/journald@erf-apps.conf".text = ''
+        [Journal]
+        Storage=persistent
+        SystemMaxUse=1G
+        SplitMode=none
+      '';
+    }
+    // lib.mapAttrs' (id: app: lib.nameValuePair (composeLink id) { source = app.compose; }) apps;
     systemd.tmpfiles.rules = [
       "d /var/log/journal/%m.erf-apps 2755 root systemd-journal -"
       "A+ /var/log/journal/%m.erf-apps - - - - u:erf:r-x,d:u:erf:r-x"
     ];
 
     # Of apps that this switch removed: their targets are stopped by now, which does not wait for the rest. This does.
+    # And of those that this version refuses.
     system.activationScripts.erf-removed-apps = lib.concatMapStrings (app: ''
-      [ "''${NIXOS_ACTION:-dry-activate}" = dry-activate ] || ${pkgs.systemd}/bin/systemctl stop user@${toString app.uid}.service
-    '') (lib.attrValues (lib.filterAttrs (_: app: !app.enable) apps));
+      [ "''${NIXOS_ACTION:-dry-activate}" = dry-activate ] ${
+        lib.optionalString app.enable "|| [ ! -e ${app.compose}/refused ] "
+      }|| ${pkgs.systemd}/bin/systemctl stop user@${toString app.uid}.service
+    '') (lib.attrValues apps);
 
     # Docker makes container cgroups through the user manager; in a system unit its per-container limits don't work.
     systemd.user.services.erf-engine = {
