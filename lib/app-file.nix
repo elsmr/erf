@@ -360,7 +360,7 @@ let
             }
           );
           default = null;
-          description = "For when it is open to everyone on the internet. compose.yml gets \${PUBLIC_URL}, the address for that, empty when it is not.";
+          description = "For when it is open to everyone on the internet. compose.yml gets \${PUBLIC_URL}, its address for that; while it is not open, the same as \${APP_URL}.";
         };
         account = mkOption {
           type = types.nullOr (
