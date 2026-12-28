@@ -1,4 +1,14 @@
-import type { AppNetwork, AppNetworkInfo, BoxInfo, Egress, Exposure, NetworkChange, NetworkHint } from "../../../server/request.ts"
+import {
+  ADDRESS,
+  type AppNetwork,
+  type AppNetworkInfo,
+  type BoxInfo,
+  type Egress,
+  type Exposure,
+  type NetworkChange,
+  networkAfter,
+  type NetworkHint,
+} from "../../../server/request.ts"
 import { t } from "./text.ts"
 
 /** What it can reach, line by line. */
@@ -24,15 +34,7 @@ export const mergeChanges = (first: NetworkChange, second: NetworkChange): Netwo
 })
 
 /** With what someone chose before installing. */
-export function withChange({ now, standard }: AppNetworkInfo, { ingress, egress = {} }: NetworkChange): Parts {
-  const pick = <T,>(chosen: T | null | undefined, before: T, catalog: T) => (chosen === null ? catalog : (chosen ?? before))
-  return {
-    internet: pick(egress.internet, now.egress.internet, standard.egress.internet),
-    lan: pick(egress.lan, now.egress.lan, standard.egress.lan),
-    apps: pick(egress.apps, now.egress.apps, standard.egress.apps),
-    exposure: pick(ingress, now.ingress, standard.ingress).from,
-  }
-}
+export const withChange = ({ now, standard }: AppNetworkInfo, change: NetworkChange): Parts => partsOf(networkAfter(now, standard, change))
 
 /** Whether the app gets what a line of the catalog is about. */
 export function isGiven(hint: NetworkHint, { internet, lan, apps }: Egress, box: BoxInfo) {
@@ -73,4 +75,4 @@ export const cleanName = (text: string) =>
     .replace(/[/:?#].*$/, "")
     .replace(/^\*?\./, "")
 
-export const isIp = (text: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split(".").every((part) => Number(part) < 256)
+export const isIp = (text: string) => ADDRESS.test(text)

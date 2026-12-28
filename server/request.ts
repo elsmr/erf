@@ -9,7 +9,7 @@ export type AppPatch = {
   backup?: Record<string, boolean>;
   /** Not of an app: see PLACE. null takes it away. */
   place?: PlaceSetting | null;
-};
+} & NetworkChange;
 /** As in erf.backup.places.<name>, without its sign-in. `removed`: not to be used though host.nix has it. */
 export type PlaceSetting = { repository: string } | { disk: string } | { removed: true };
 /** With a name after it: what a request has as its `app` when it is about a backup place. */
@@ -85,7 +85,7 @@ export type Busy = {
   canCancel?: boolean;
 };
 /** `reason`: English, for clients that have no words of their own for `code`. */
-export type Failure = { action: Action; code?: ReasonCode; reason: string; reverted: boolean; time: number };
+export type Failure = { action: Action | "network"; code?: ReasonCode; reason: string; reverted: boolean; time: number };
 export type ReasonCode =
   | "app-crashes"
   | "app-doesnt-answer"
@@ -412,7 +412,7 @@ export type AppNetworkInfo = {
   now: AppNetwork;
   /** As the app came. */
   standard: AppNetwork;
-  /** Missing as long as `POST /api/apps/<id>/network` is not built: then the page only shows it. */
+  /** Missing for who may not, and from versions that can't: then the page only shows it. */
   canChange?: true;
   isChanging: boolean;
   hints: NetworkHint[];
@@ -423,8 +423,23 @@ export type AppNetworkInfo = {
   /** Where it answers from outside, null when it does not. */
   link: string | null;
 };
+/** What an app gets after a change, as far as is known before it is made. */
+export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, egress = {} }: NetworkChange): AppNetwork {
+  const pick = <T>(chosen: T | null | undefined, before: T, catalog: T) => (chosen === null ? catalog : (chosen ?? before));
+  return {
+    ingress: pick(ingress, now.ingress, standard.ingress),
+    egress: {
+      internet: pick(egress.internet, now.egress.internet, standard.egress.internet),
+      lan: pick(egress.lan, now.egress.lan, standard.egress.lan),
+      apps: pick(egress.apps, now.egress.apps, standard.egress.apps),
+    },
+  };
+}
 /** A name for `egress.internet.names`, in small letters. */
 export const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/** Without zeros in front: some programs read those as octal, so as another address. */
+export const ADDRESS = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(?=\d)|$)){4}$/;
 
 /** Every answer that is not 2xx. `seconds`: how long to wait, with `wait`. `error`: English, for clients that have no words of their own for `code`. */
 export type ErrorBody = { error: string; code?: ErrorCode | BackupErrorCode | BackupTrouble; seconds?: number };
@@ -764,14 +779,37 @@ export type RecoverySheet = { code: string; places: string[] };
 
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
-/** Changes only how erf treats the app: nothing to start, download or check. */
+/** Changes only how erf treats the app: nothing to start or download. */
 export const isSetting = ({ enabled, running }: AppPatch) => enabled === undefined && running === undefined;
 
 export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...first,
   ...second,
   ...(second.backup && { backup: { ...first.backup, ...second.backup } }),
+  ...(second.egress && { egress: { ...first.egress, ...second.egress } }),
 });
+
+export const isAboutNetwork = ({ ingress, egress }: NetworkChange) => ingress !== undefined || egress !== undefined;
+
+// They end up in firewall rules and in the settings of a DNS server, both of which root reads.
+const MOST = 100;
+const APP_ID = /^[a-z0-9]{1,64}$/;
+const DEVICE_NAME = /^\P{C}{0,64}$/u;
+const hasOnly = (value: unknown, keys: string[]): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).every((key) => keys.includes(key));
+const isText = (value: unknown, form: RegExp) => typeof value === "string" && form.test(value);
+const isListOf = (value: unknown, isRight: (one: unknown) => boolean) => Array.isArray(value) && value.length <= MOST && value.every(isRight);
+const isDevice = (value: unknown) => hasOnly(value, ["id", "name"]) && isText(value.id, ADDRESS) && isText(value.name, DEVICE_NAME);
+const isPartOf: Record<keyof Egress, (value: unknown) => boolean> = {
+  internet: (value) =>
+    hasOnly(value, ["mode", "names"]) && isText(value.mode, /^(none|listed|open)$/) && isListOf(value.names, (name) => isText(name, DOMAIN)),
+  lan: (value) => hasOnly(value, ["mode", "devices"]) && isText(value.mode, /^(none|listed|all)$/) && isListOf(value.devices, isDevice),
+  // Also one that is gone, which opens nothing.
+  apps: (value) => isListOf(value, (app) => isText(app, APP_ID)),
+};
+const isEgress = (value: unknown) =>
+  hasOnly(value, Object.keys(isPartOf)) &&
+  Object.entries(value).every(([part, chosen]) => chosen === null || isPartOf[part as keyof Egress](chosen));
 
 // Only one from the catalog has any effect; this keeps odd things out of state.json.
 const FOLDER = /^[A-Za-z0-9._ /-]{1,200}$/;
@@ -850,13 +888,17 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     return { app, place };
   }
   if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
-  if (keys.length === 0 || !keys.every((key) => key === "enabled" || key === "running" || key === "backup")) {
-    throw new Error("expected app plus enabled, running and/or backup");
+  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "ingress", "egress"].includes(key))) {
+    throw new Error("expected app plus enabled, running, backup, ingress and/or egress");
   }
-  const { backup, ...switches } = patch;
+  const { backup, ingress, egress, ...switches } = patch;
   if (!Object.values(switches).every((value) => typeof value === "boolean")) {
     throw new Error("enabled and running must be booleans");
   }
   if (backup !== undefined && !isChoice(backup)) throw new Error("backup must be folders with booleans");
+  if (ingress !== undefined && ingress !== null && !(hasOnly(ingress, ["from"]) && ingress.from === "lan")) {
+    throw new Error("this box can only open apps to the home network");
+  }
+  if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
   return { app, ...patch };
 }

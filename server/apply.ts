@@ -46,6 +46,7 @@ import {
   type ApplyStatus,
   PLACE,
   type PlaceSetting,
+  isAboutNetwork,
   isSetting,
   mergePatch,
   parseRequest,
@@ -173,7 +174,8 @@ function userName(uid: number) {
 }
 
 function readRequest(path: string): Omit<Claimed, "id"> {
-  const { text, uid } = readSpooled(path);
+  // A hundred websites are more than the usual limit.
+  const { text, uid } = readSpooled(path, 2 ** 16);
   const { app, ...patch } = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
   return { app, patch, by: userName(uid) };
 }
@@ -334,6 +336,12 @@ function commit(app: string, entry: Entry, message: string) {
   git("commit", "-q", "-m", message, "--", "state.json");
 }
 
+/** Without what goes back to how the catalog has it: state.json does not have that. */
+function withoutNulls({ ingress, egress, ...rest }: AppPatch): AppPatch {
+  const parts = Object.entries(egress ?? {}).filter(([, part]) => part !== null);
+  return { ...rest, ...(ingress && { ingress }), ...(parts.length > 0 && { egress: Object.fromEntries(parts) }) };
+}
+
 const shouldRun = (app: string, entry: Entry) => (entry?.enabled ?? false) && !isStopped(app);
 
 /** Makes start and stop take effect now instead of after the build; units of a new app don't exist yet. */
@@ -435,7 +443,7 @@ async function appFailure(id: string, app: App, entry: Entry, since: number): Pr
   return failure(isCrashing ? "the app keeps crashing" : "the app started but doesn't respond");
 }
 
-type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean };
+type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** What it can reach, or who can open it. */ network: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean };
 
 async function undo(changes: Change[], failures: Map<string, Failed>) {
   for (const { app, before, message, settingOnly, running, wasStopped } of changes) {
@@ -477,13 +485,17 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
     commit(app, wanted, message);
     if (!settingOnly) await setRuntime(app, wanted);
   }
+  // One that didn't work before may need what it gets now, and more time than this.
+  const working = await Promise.all(ready.map(async ({ app, network }) => network && (await isUp(specOf(app)))));
   await switchTo(await build(), !job.hasStarted);
-  const unhealthy = await failuresOf(ready, async ({ app, wanted, settingOnly }) =>
-    settingOnly ? null : appFailure(app, specOf(app), wanted, since),
+  const unhealthy = await failuresOf(ready, async (change) =>
+    change.settingOnly && !working[ready.indexOf(change)] ? null : appFailure(change.app, specOf(change.app), change.wanted, since),
   );
   if (unhealthy.size > 0) {
     await undo(changes, unhealthy);
     await switchTo(await build(), !job.hasStarted);
+    // What exited because of the change does not always come back by itself.
+    for (const { app, settingOnly } of ready) if (settingOnly && unhealthy.has(app)) await run("systemctl", "restart", "--no-block", serviceOf(specOf(app)));
   }
   return new Map([...missing, ...unhealthy]);
 }
@@ -938,9 +950,11 @@ async function processJob(claimed: Job) {
     return {
       app,
       before: entryOf(state, app),
-      wanted: mergePatch(entryOf(state, app) ?? {}, kept),
-      message: `${app}: ${what.join(", ")} (by ${by.join(", ")})`,
+      wanted: withoutNulls(mergePatch(entryOf(state, app) ?? {}, kept)),
+      // Linux takes at most 128 KB for one argument, and undoing this has to fit too.
+      message: `${app}: ${what.join(", ").slice(0, 2000)} (by ${by.join(", ")})`,
       settingOnly: isSetting(patch),
+      network: isAboutNetwork(patch),
       running,
       wasStopped: job.stopped?.includes(app) ?? false,
     };

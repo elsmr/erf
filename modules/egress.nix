@@ -101,13 +101,18 @@ let
         fib daddr type local goto refuse_${id}
         # Link-local addresses of the box itself.
         oifname "lo" goto refuse_${id}
+        # The router looks up names for anyone, which is a way out to the internet.
+        ${lib.optionalString (internet.mode == "none")
+          "ip daddr @dns meta l4proto { tcp, udp } th dport 53 goto refuse_${id}"
+        }
         ${lib.optionalString (lan.mode == "all") ''
           ip daddr @home accept
           ip daddr 224.0.0.0/4 accept
           ip6 daddr { fe80::/10, fc00::/7, ff00::/8 } accept
         ''}
+        # Only at home: people type these, and an address elsewhere would open the internet.
         ${lib.optionalString (lan.mode == "listed" && lan.devices != [ ])
-          "ip daddr { ${lib.concatMapStringsSep ", " (device: device.id) lan.devices} } accept"
+          "ip daddr @home ip daddr { ${lib.concatMapStringsSep ", " (device: device.id) lan.devices} } accept"
         }
         ${lib.optionalString (internet.mode == "listed") "ip daddr @${setOf id app} jump internet"}
         ${lib.optionalString (internet.mode == "open") "jump internet"}

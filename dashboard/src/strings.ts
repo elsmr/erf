@@ -315,10 +315,12 @@ export const en = {
   "notice.updateFailed": "An update of {box} was not installed",
   "notice.updateFailed.look": "See why",
   "notice.install": "{app} was not installed",
+  "notice.network": "What {app} can reach was not changed",
   "notice.remove": "{app} was not removed",
   "notice.start": "{app} didn’t start",
   "notice.stop": "{app} didn’t stop",
   "notice.reverted": "It was undone; everything is as it was.",
+  "notice.reverted.network": "It was undone; {app} can reach what it could before. If you want this anyway, stop {app} first, and start it when the change is made.",
 
   "reason.app-crashes": "It keeps crashing.",
   "reason.app-doesnt-answer": "It runs, but it doesn’t answer.",

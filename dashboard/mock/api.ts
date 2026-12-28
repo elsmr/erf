@@ -24,6 +24,7 @@ import {
   type MetricsRange,
   type Me,
   type NetworkChange,
+  networkAfter,
   type NetworkHint,
   type NewPerson,
   type Notice,
@@ -780,17 +781,9 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   if (resource === "connections" && action === "remove") save({ connections: state.connections.filter((one) => one.id !== id) })
   if (resource === "devices" && action === "remove") save({ devices: state.devices.filter((device) => device.id !== id) })
   if (resource === "apps" && id && action && state.box.apps[id]) {
-    const applyNetwork = ({ ingress, egress = {} }: NetworkChange) => {
+    const applyNetwork = (change: NetworkChange) => {
       const { now: before, standard } = networkOf(id, state)
-      const pick = <T,>(chosen: T | null | undefined, now: T, catalog: T) => (chosen === null ? catalog : (chosen ?? now))
-      const chosen: AppNetwork = {
-        ingress: pick(ingress, before.ingress, standard.ingress),
-        egress: {
-          internet: pick(egress.internet, before.egress.internet, standard.egress.internet),
-          lan: pick(egress.lan, before.egress.lan, standard.egress.lan),
-          apps: pick(egress.apps, before.egress.apps, standard.egress.apps),
-        },
-      }
+      const chosen = networkAfter(before, standard, change)
       const set = (now: AppNetwork, isChanging: boolean) => save({ networks: { ...(states.get(name) ?? state).networks, [id]: { now, isChanging } } })
       set(chosen, true)
       saveApp(id, { exposure: chosen.ingress.from })

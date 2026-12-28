@@ -71,7 +71,10 @@ import {
   type Blocked,
   type BoxInfo,
   DOMAIN,
+  isAboutNetwork,
   isSetting,
+  type NetworkChange,
+  networkAfter,
   type Notice,
   type NoticeMemory,
   noticesOf,
@@ -299,7 +302,7 @@ function chosenInUpdate(id: string): AppPatch | undefined {
 const failure = (last: ApplyStatus | undefined): AppInfo["failure"] =>
   last?.state === "reverted" || last?.state === "failed"
     ? {
-        action: actionOf(last.patch ?? {}),
+        action: isSetting(last.patch ?? {}) ? "network" : actionOf(last.patch ?? {}),
         reason: last.reason ?? "unknown reason",
         reverted: last.state === "reverted",
         time: last.time,
@@ -356,6 +359,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   const queued = new Map(pending(apps).filter(([, patch]) => !isSetting(patch)));
   const all = statuses();
   const last = new Map(all.filter(({ patch }) => !isSetting(patch ?? {})).map((status) => [status.app, status]));
+  // Beside that: one of these doesn't make the app busy, and that it worked says nothing about the app.
+  const lastNetwork = new Map(all.filter(({ patch }) => isSetting(patch ?? {}) && isAboutNetwork(patch ?? {})).map((status) => [status.app, status]));
   const changed = (id: string) => {
     const change = all.findLast(({ app, patch, version }) => version !== undefined || (app === id && !isSetting(patch ?? {})));
     return (change && fs.statSync(join(STATUS, `${change.id}.json`), { throwIfNoEntry: false })?.mtimeMs) ?? 0;
@@ -385,7 +390,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       ...using(id, app),
       disk: disk.get(app.uid) ?? null,
       busy: busy(id, queued.get(id) ?? chosenInUpdate(id), last.get(id)),
-      failure: failure(last.get(id)),
+      failure: failure(last.get(id)) ?? ((lastNetwork.get(id)?.time ?? 0) >= (last.get(id)?.time ?? 0) ? failure(lastNetwork.get(id)) : null),
     },
   ];
   const running = versionNow();
@@ -462,6 +467,11 @@ function detailOf(id: string, caller: Caller): AppDetail | Response {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
+  // The queue first: a request moves from there to a status.
+  const queued = pending(apps).filter(([one]) => one === id).map(([, patch]) => patch);
+  const applying = statuses().flatMap(({ app: one, state, patch }) => (one === id && state === "applying" && patch ? [patch] : []));
+  const changes = [...applying, ...queued].filter(isAboutNetwork);
+  const standard = named(app.standard);
   return {
     dataDir: app.dataDir,
     uid: app.uid,
@@ -469,9 +479,10 @@ function detailOf(id: string, caller: Caller): AppDetail | Response {
     folders: foldersOf(app),
     links: app.links,
     network: {
-      now: named(app.network),
-      standard: named(app.standard),
-      isChanging: false,
+      now: named(changes.reduce((now, patch) => networkAfter(now, standard, patch), app.network)),
+      standard,
+      ...(mayDo(caller, "apps.network") && { canChange: true }),
+      isChanging: changes.length > 0,
       hints: [],
       blocked: mayDo(caller, "apps.logs") ? blockedOf(id) : [],
       exposures: ["lan"],
@@ -505,6 +516,27 @@ function queue(app: string, patch: AppPatch) {
   fs.renameSync(tmp, join(REQUESTS, `${id}.json`));
 }
 
+/** Kept as chosen, also when the catalog says the same now: a later version of that must not open what someone closed. */
+function networkPatch(id: string, chosen: unknown): NetworkChange {
+  const { ingress, egress } = (chosen ?? {}) as Record<string, unknown>;
+  if (ingress === undefined && egress === undefined) return {};
+  try {
+    const { app: _, ...patch } = parseRequest(JSON.stringify({ app: id, ingress, egress }), isKnown);
+    return patch;
+  } catch (error) {
+    throw new Refused(400, (error as Error).message);
+  }
+}
+
+function changeNetwork(id: string, chosen: unknown, more: AppPatch = {}): Response {
+  if (!isKnown(id)) return json({ error: "unknown app" }, 404);
+  const wanted = { ...more, ...networkPatch(id, chosen) };
+  if (Object.keys(wanted).length === 0) return json({ error: "say what to change" }, 400);
+  if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
+  queue(id, wanted);
+  return json({}, 202);
+}
+
 async function change(id: string, action: Action | "restart"): Promise<Response> {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
@@ -519,9 +551,7 @@ async function change(id: string, action: Action | "restart"): Promise<Response>
     await work(id, app, action);
     return json({}, 202);
   }
-  if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
-  queue(id, ACTIONS[action]);
-  return json({}, 202);
+  return changeNetwork(id, undefined, ACTIONS[action]);
 }
 
 // --- backups ---
@@ -704,7 +734,14 @@ const ROUTES: Record<string, Route> = {
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
   "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },
   "POST apps/:id/stop": { needs: "apps.run", run: ({ id }) => change(id, "stop") },
-  "POST apps/:id/install": { needs: "apps.install", run: ({ id }) => change(id, "install") },
+  "POST apps/:id/install": {
+    needs: "apps.install",
+    run: ({ id, body, caller }) =>
+      isAboutNetwork(body.network ?? {}) && !mayDo(caller, "apps.network")
+        ? json({ error: "You can’t do that here. Ask an Admin" }, 403)
+        : changeNetwork(id, body.network, ACTIONS.install),
+  },
+  "POST apps/:id/network": { needs: "apps.network", run: ({ id, body }) => changeNetwork(id, body) },
   "POST apps/:id/remove": { needs: "apps.remove", run: ({ id }) => change(id, "remove") },
   "GET backups": { needs: "status.read", run: ({ caller }) => backups(caller) },
   "GET backups/disks": { needs: "backups.manage", run: listDisks },
