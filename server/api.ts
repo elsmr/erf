@@ -20,8 +20,9 @@ import {
   removePlaceRequest,
   savePlaceRequest,
 } from "./backup-api.ts";
+import { historyOf, note } from "./changes.ts";
 import { logOf } from "./journal.ts";
-import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, readJson, REQUESTS, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
+import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "./lib.ts";
 import { isFromBox, Refused } from "./codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { helpInfo, helpNow, switchHelp } from "./help.ts";
@@ -30,6 +31,7 @@ import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetri
 import { startNetworkLog } from "./network-log.ts";
 import {
   addPerson,
+  byOf,
   type Caller,
   callerOf,
   changeOwnName,
@@ -73,7 +75,9 @@ import {
   type Blocked,
   type BoxInfo,
   type Busy,
+  type By,
   DOMAIN,
+  type HistoryLine,
   inputProblem,
   type InputSpec,
   type InputValues,
@@ -258,9 +262,9 @@ function askRoot(path: string, text = "") {
   fs.renameSync(tmp, path);
   return json({}, 202);
 }
-const askInstall = ({ version }: Record<string, unknown>) =>
+const askInstall = ({ version }: Record<string, unknown>, by: By) =>
   typeof version === "string" && RELEASED.test(version)
-    ? askRoot(INSTALL_ASKED, version)
+    ? askRoot(INSTALL_ASKED, `${version} ${JSON.stringify(by)}`)
     : json({ error: "say which version you saw" }, 400);
 
 /** What is done without erf-apply. */
@@ -480,7 +484,7 @@ const named = ({ ingress, egress }: AppNetwork): AppNetwork => ({
 
 /** What someone entered for an app, which only root can read; of a secret only that it is there. */
 const enteredFor = async (id: string, { inputs = {} }: App): Promise<Record<string, string | true>> =>
-  Object.keys(inputs).length === 0 ? {} : JSON.parse(await answerOver("/run/erf-run.sock", `inputs ${id}`));
+  Object.keys(inputs).length === 0 ? {} : JSON.parse(await answerOver(RUN_SOCKET, `inputs ${id}`));
 
 async function inputsOf(id: string, app: App): Promise<AppInput[]> {
   const entered = await enteredFor(id, app);
@@ -523,13 +527,13 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
 // --- changes ---
 
 /** Done once systemd knows. An app that has to come up shows as busy until it answers, or takes too long. */
-async function work(id: string, app: App, action: "restart" | "start" | "stop") {
+async function work(id: string, app: App, action: "restart" | "start" | "stop", by: By) {
   const mine = { action };
   const isMine = () => working.get(id) === mine;
   const end = () => void (isMine() && working.delete(id));
   working.set(id, mine);
   try {
-    await (action === "restart" ? exec("systemctl", ["--no-ask-password", "try-restart", app.target]) : askOver("/run/erf-run.sock", `${action} ${id}`));
+    await (action === "restart" ? exec("systemctl", ["--no-ask-password", "try-restart", app.target]) : askOver(RUN_SOCKET, `${action} ${id} ${JSON.stringify(by)}`));
   } catch (error) {
     end();
     throw error;
@@ -538,10 +542,10 @@ async function work(id: string, app: App, action: "restart" | "start" | "stop") 
   void wait(async () => (!isMine() || (await ask(id, app)) ? null : "down"), 60).finally(end);
 }
 
-function queue(app: string, patch: Omit<AppRequest, "app">) {
+function queue(app: string, patch: Omit<AppRequest, "app">, by: By) {
   const id = randomUUID();
   const tmp = join(REQUESTS, `.${id}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify({ app, ...patch }), { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify({ app, ...patch, by }), { mode: 0o600 });
   fs.renameSync(tmp, join(REQUESTS, `${id}.json`));
 }
 
@@ -557,12 +561,12 @@ function networkPatch(id: string, chosen: unknown): NetworkChange {
   }
 }
 
-function changeNetwork(id: string, chosen: unknown, more: Omit<AppRequest, "app"> = {}): Response {
+function changeNetwork(id: string, chosen: unknown, by: By, more: Omit<AppRequest, "app"> = {}): Response {
   if (!isKnown(id)) return json({ error: "unknown app" }, 404);
   const wanted = { ...more, ...networkPatch(id, chosen) };
   if (Object.keys(wanted).length === 0) return json({ error: "say what to change" }, 400);
   if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
-  queue(id, wanted);
+  queue(id, wanted, by);
   return json({}, 202);
 }
 
@@ -583,33 +587,36 @@ async function checkInputs(id: string, app: App, asked: unknown, isInstall: bool
   return inputs;
 }
 
-async function changeInputs(id: string, body: Record<string, unknown>): Promise<Response> {
+async function changeInputs(id: string, body: Record<string, unknown>, by: By): Promise<Response> {
   const app = readBox().apps[id];
   if (!isKnown(id) || !app) return json({ error: "unknown app" }, 404);
   if (!app.enabled) return json({ error: "the app is not installed" }, 409);
   const inputs = await checkInputs(id, app, body, false);
   if (Object.keys(inputs).length === 0) return json({ error: "say what to change" }, 400);
   if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
-  queue(id, { inputs });
+  queue(id, { inputs }, by);
   return json({}, 202);
 }
 
-async function change(id: string, action: Action | "restart", body: Record<string, unknown> = {}, confirm?: () => void): Promise<Response> {
+async function change(id: string, action: Action | "restart", by: By, body: Record<string, unknown> = {}, confirm?: () => void): Promise<Response> {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
   if (action === "restart") {
     if (!app.enabled || !app.running) return json({ error: "the app is not running" }, 409);
-    if (!working.has(id)) void work(id, app, action).catch((error: unknown) => console.error(`restarting ${id}:`, error));
+    if (!working.has(id)) {
+      void work(id, app, action, by).catch((error: unknown) => console.error(`restarting ${id}:`, error));
+      note(by, { what: "restart", app: app.name });
+    }
     return json({}, 202);
   }
   if (action === "start" || action === "stop") {
     if (!app.enabled) return json({ error: "the app is not installed" }, 409);
-    await work(id, app, action);
+    await work(id, app, action, by);
     return json({}, 202);
   }
   const inputs = action === "install" ? await checkInputs(id, app, body.inputs ?? {}, true, confirm) : {};
-  return changeNetwork(id, body.network, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }) });
+  return changeNetwork(id, body.network, by, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }) });
 }
 
 // --- backups ---
@@ -622,15 +629,15 @@ function backups(caller: Caller) {
   return backupInfo((app) => changing.has(app), mayDo(caller, "backups.manage"));
 }
 
-const chooseFolder = (id: string, action: "on" | "off", body: Record<string, unknown>): Answer =>
+const chooseFolder = (id: string, action: "on" | "off", body: Record<string, unknown>, by: By): Answer =>
   jsonFiles(REQUESTS).length >= MAX_QUEUED
     ? { status: 503, body: { error: "too many changes are waiting" } }
-    : chooseBackup(id, action, body, queue);
+    : chooseBackup(id, action, body, (app, patch) => queue(app, patch, by));
 
 async function showCode({ caller, request, keepOpen }: Call, isNew: boolean) {
   keepOpen();
   if (isNew) {
-    const replaced = await askForCode("replace");
+    const replaced = await askForCode("replace", byOf(caller));
     if ("refused" in replaced) return json(replaced.refused, 409);
     console.log(`${nameOf(caller)} replaced the recovery code`);
     // Nobody is there to write it down, so it must not count as shown.
@@ -638,7 +645,7 @@ async function showCode({ caller, request, keepOpen }: Call, isNew: boolean) {
   }
   // Replacing takes a while.
   refuseIfEnded(caller, "backups.code");
-  const shown = await askForCode("show");
+  const shown = await askForCode("show", byOf(caller));
   if ("refused" in shown) return json(shown.refused, 409);
   console.log(`${nameOf(caller)} was shown the recovery code`);
   return json(shown.sheet);
@@ -650,13 +657,13 @@ async function startHelp(caller: Caller) {
   const { isPrepared, again } = helpInfo();
   if (!isPrepared) return json({ error: "this box is not prepared for help from outside", code: "help-not-prepared" }, 409);
   if (again !== null && !helpNow()) return json({ error: "help was on for too long this week", code: "help-used-up" }, 409);
-  await switchHelp("start");
+  await switchHelp("start", byOf(caller));
   console.log(`${nameOf(caller)} asked for help from outside`);
   return json({});
 }
 
 async function stopHelp(caller: Caller) {
-  await switchHelp("stop");
+  await switchHelp("stop", byOf(caller));
   console.log(`${nameOf(caller)} stopped help from outside`);
   return json({});
 }
@@ -789,38 +796,38 @@ const ROUTES: Record<string, Route> = {
       return isKnown(id) ? networkLog.connections(id, query.get("before"), request.signal) : json({ error: "unknown app" }, 404);
     },
   },
-  "POST apps/:id/restart": { needs: "apps.restart", run: ({ id }) => change(id, "restart") },
-  "POST apps/:id/start": { needs: "apps.run", run: ({ id }) => change(id, "start") },
-  "POST apps/:id/stop": { needs: "apps.run", run: ({ id }) => change(id, "stop") },
+  "POST apps/:id/restart": { needs: "apps.restart", run: ({ id, caller }) => change(id, "restart", byOf(caller)) },
+  "POST apps/:id/start": { needs: "apps.run", run: ({ id, caller }) => change(id, "start", byOf(caller)) },
+  "POST apps/:id/stop": { needs: "apps.run", run: ({ id, caller }) => change(id, "stop", byOf(caller)) },
   // The password: not for a first install. After removing the app, this can replace what was entered before.
   "POST apps/:id/install": {
     needs: "apps.install",
     run: ({ id, body, caller, request }) =>
       isAboutNetwork(body.network ?? {}) && !mayDo(caller, "apps.network")
         ? json({ error: "You can’t do that here. Ask an Admin" }, 403)
-        : change(id, "install", body, () => refuseUnconfirmed(caller, request)),
+        : change(id, "install", byOf(caller), body, () => refuseUnconfirmed(caller, request)),
   },
-  "POST apps/:id/network": { needs: "apps.network", run: ({ id, body }) => changeNetwork(id, body) },
+  "POST apps/:id/network": { needs: "apps.network", run: ({ id, body, caller }) => changeNetwork(id, body, byOf(caller)) },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
-  "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body }) => changeInputs(id, body) },
-  "POST apps/:id/remove": { needs: "apps.remove", run: ({ id }) => change(id, "remove") },
+  "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
+  "POST apps/:id/remove": { needs: "apps.remove", run: ({ id, caller }) => change(id, "remove", byOf(caller)) },
   "GET backups": { needs: "status.read", run: ({ caller }) => backups(caller) },
   "GET backups/disks": { needs: "backups.manage", run: listDisks },
   "POST backups": { needs: "backups.manage", run: async () => answered(await backUpNow()) },
-  "POST backups/apps/:id/on": { needs: "backups.manage", run: ({ id, body }) => answered(chooseFolder(id, "on", body)) },
-  "POST backups/apps/:id/off": { needs: "backups.manage", run: ({ id, body }) => answered(chooseFolder(id, "off", body)) },
+  "POST backups/apps/:id/on": { needs: "backups.manage", run: ({ id, body, caller }) => answered(chooseFolder(id, "on", body, byOf(caller))) },
+  "POST backups/apps/:id/off": { needs: "backups.manage", run: ({ id, body, caller }) => answered(chooseFolder(id, "off", body, byOf(caller))) },
   // Whoever has the cookie could have every backup sent to a server of their own from then on.
   "POST backups/places/:id/save": {
     needs: "backups.manage",
     asksPassword: true,
-    run: ({ id, body }) => answered(savePlaceRequest(id, body)),
+    run: ({ id, body, caller }) => answered(savePlaceRequest(id, body, byOf(caller))),
   },
-  "POST backups/places/:id/remove": { needs: "backups.manage", run: ({ id, body }) => answered(removePlaceRequest(id, body)) },
+  "POST backups/places/:id/remove": { needs: "backups.manage", run: ({ id, body, caller }) => answered(removePlaceRequest(id, body, byOf(caller))) },
   "POST backup-code/show": { needs: "backups.code", asksPassword: "now", run: (call) => showCode(call, false) },
   "POST backup-code/replace": { needs: "backups.code", asksPassword: "now", run: (call) => showCode(call, true) },
   "POST notices/:id/dismiss": { needs: "settings.manage", run: ({ id }) => putAway(id) },
   "POST updates/look": { needs: "settings.manage", run: () => askRoot(LOOK_ASKED) },
-  "POST updates/install": { needs: "settings.manage", run: ({ body }) => askInstall(body) },
+  "POST updates/install": { needs: "settings.manage", run: ({ body, caller }) => askInstall(body, byOf(caller)) },
   "GET help": { needs: "help.manage", run: helpInfo },
   "POST help/start": { needs: "help.manage", asksPassword: "now", run: ({ caller }) => startHelp(caller) },
   "POST help/stop": { needs: "help.manage", run: ({ caller }) => stopHelp(caller) },
@@ -833,6 +840,15 @@ const ROUTES: Record<string, Route> = {
   "POST people/:id/invite/withdraw": { needs: "people.manage", run: ({ id, caller }) => withdrawInvite(id, caller) },
   "POST people/:id/change": { needs: "people.manage", asksPassword: true, run: ({ id, body, caller }) => changePerson(id, body, caller) },
   "POST people/:id/remove": { needs: "people.manage", run: ({ id, caller }) => changePerson(id, null, caller) },
+  "GET history": {
+    needs: "devices.own",
+    isWork: true,
+    run: ({ caller, query }) => {
+      const me = byOf(caller);
+      const isMine = ({ by }: HistoryLine) => typeof me === "object" && typeof by === "object" && by?.id === me?.id;
+      return historyOf((line) => mayDo(caller, "history.all") || isMine(line), Number(query.get("before")) || undefined);
+    },
+  },
   "GET connections": { needs: "devices.own", run: ({ caller }) => listConnections(caller) },
   "POST connections/:id/remove": { needs: "devices.own", run: ({ id, caller }) => disconnect(id, caller) },
   "GET devices": { needs: "devices.own", run: ({ caller }) => listDevices(caller) },

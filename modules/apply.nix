@@ -52,6 +52,8 @@ in
   systemd.tmpfiles.rules = [
     "d /run/erf/requests 0770 root erf"
     "d /var/lib/erf/apply 0750 root erf"
+    # Who changed what: see server/changes.ts.
+    "d /var/lib/erf/history 0750 root erf"
     "d /var/lib/erf/secrets 0700 root root"
     "d /var/lib/erf/stopped 0755 root root"
     # At boot only. A power cut can damage Nix's cache, and then no change can be built any more; Nix makes a new one.
@@ -122,15 +124,15 @@ in
     };
   };
   systemd.services."erf-run@" = {
-    description = "Start, stop or look at an app for the dashboard";
+    description = "Start, stop or look at an app for the dashboard, or write in the history";
     restartIfChanged = false;
     # A failed unit would make every `erf deploy` undo itself.
     unitConfig.CollectMode = "inactive-or-failed";
     # Which apps there are, apply.ts knows.
     script = ''
-      IFS=' ' read -r -t 10 -n 100 asked app || exit 0
+      IFS=' ' read -r -t 10 -n 2000 asked what || exit 0
       case "$asked" in
-        start | stop | inputs) exec ${lib.getExe pkgs.bun} --no-install ${../server}/apply.ts ${conf} "$asked" "$app" ;;
+        start | stop | inputs | note) exec ${lib.getExe pkgs.bun} --no-install ${../server}/apply.ts ${conf} "$asked" "$what" ;;
       esac
     '';
     serviceConfig = {

@@ -38,13 +38,17 @@ import {
 } from "./lib.ts";
 import { isClockSet } from "./backup-api.ts";
 import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
+import { claimedBy, reachChanged, record, recordNoted, withBy } from "./changes.ts";
 import { askedBy, enter, enteredIn, forgetAsked, keepAsked, takeBack } from "./inputs.ts";
 import { type App, clear, download, forget, halt, leave, missingImages, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
   ACTIONS,
+  type AppNetwork,
   type AppPatch,
   type ApplyStatus,
+  type By,
+  type Change as Told,
   inputProblem,
   type InputValues,
   PLACE,
@@ -52,6 +56,7 @@ import {
   isAboutNetwork,
   isSetting,
   mergePatch,
+  networkAfter,
   parseRequest,
   REQUEST_ID,
   withoutValues,
@@ -65,9 +70,9 @@ type Conf = {
 };
 type Entry = AppPatch | undefined;
 type State = { version: number; apps: Record<string, AppPatch>; backup?: { places?: Record<string, PlaceSetting> } };
-type Claimed = { id: string; app: string; patch: AppPatch; by: string };
+type Claimed = { id: string; app: string; patch: AppPatch; by: string; /** For the history, once it is known how it went. */ line?: Told & { by: By } };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
-type Wanted = { version: string; source: string };
+type Wanted = { version: string; source: string; /** Who asked for it. */ by?: By };
 type Update = Wanted & { id: string; /** The apps that worked before it. */ healthy: string[] };
 type Copy = { app: string; data: string; copy: string; /** When it was made, in Unix seconds. */ time: number; /** Of what the app was then, see idOf. */ madeBy: string };
 /** Of an update that worked, beside its copies: the box can still go back from it by itself. `commit`: the last one before it. */
@@ -183,6 +188,8 @@ function readRequest(path: string, id: string): Claimed | null {
   const { text, uid } = readSpooled(path, 2 ** 16);
   const request = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
   const { app, inputs = {}, enabled } = request;
+  const asked = uid === 0 ? "root" : claimedBy((JSON.parse(text) as { by?: unknown }).by);
+  const line = lineOf(app, withoutValues(request), asked);
   if (!app.startsWith(PLACE) && (request.inputs || enabled)) {
     const there = enteredIn(specOf(app));
     const problem = inputProblem(specOf(app).inputs, inputs, (name) => !enabled || Object.hasOwn(there, name));
@@ -190,11 +197,30 @@ function readRequest(path: string, id: string): Claimed | null {
     if (request.inputs && isBeingRestored(app)) {
       const reason = "the app is being put back from a backup; enter it again after that";
       setStatus({ id, app, patch: withoutValues(request), by: userName(uid), state: "failed", reason });
+      if (line) record({ ...line, failure: { reason, reverted: false } });
       return null;
     }
   }
   if (request.inputs) keepAsked(id, inputs);
-  return { id, app, patch: withoutValues(request), by: userName(uid) };
+  return { id, app, patch: withoutValues(request), by: userName(uid), ...(line && { line }) };
+}
+
+/** As the running system has it. */
+const appsNow = () => readJson<{ apps: Record<string, AppPatch & { name: string; network: AppNetwork; standard: AppNetwork }> }>("/etc/erf/apps.json").apps;
+
+/** Nothing when nothing changes, and for a backup place: backup.ts asks for that, and knows more about it. */
+function lineOf(app: string, patch: AppPatch, by: By): Claimed["line"] {
+  if (app.startsWith(PLACE)) return undefined;
+  const apps = appsNow();
+  const { name, network, standard } = apps[app]!;
+  const { enabled, running, inputs, backup } = patch;
+  const reach = isAboutNetwork(patch) ? reachChanged(network, networkAfter(network, standard, patch), (id) => apps[id]?.name ?? id) : {};
+  const more = { app: name, by, ...reach, ...(inputs && { inputs: inputs.map((id) => specOf(app).inputs[id]?.name ?? id) }) };
+  if (enabled !== undefined) return { what: enabled ? "install" : "remove", ...more };
+  if (running !== undefined) return { what: running ? "start" : "stop", ...more };
+  if (inputs) return { what: "inputs", ...more };
+  if (backup) return { what: "backup", ...more };
+  return Object.keys(reach).length > 0 ? { what: "network", ...more } : undefined;
 }
 
 const setStatus = (status: Omit<ApplyStatus, "time">) =>
@@ -258,11 +284,11 @@ const newJob = (requests: Claimed[]): Job => ({
 /** Null without a hash: Nix would then install whatever is there. */
 function readWanted(): Wanted | null {
   try {
-    const { version, url, narHash } = readJson<Pick<Version, "version" | "url" | "narHash">>(UPDATE);
+    const { version, url, narHash, by = null } = readJson<Pick<Version, "version" | "url" | "narHash"> & { by?: By }>(UPDATE);
     const source = new URL(url);
     source.searchParams.set("narHash", narHash);
     const isNamed = typeof version === "string" && /^[\w.-]+$/.test(version);
-    return isNamed && /^sha256-[\w+/]{43}=$/.test(narHash) ? { version, source: source.href } : null;
+    return isNamed && /^sha256-[\w+/]{43}=$/.test(narHash) ? { version, source: source.href, by } : null;
   } catch {
     return null;
   }
@@ -635,7 +661,7 @@ async function goingBack(job: Job | null): Promise<Job | null> {
     commit: base,
     system,
     hasStarted: true,
-    update: { id: isSame ? update.id : told, version, source: "", healthy: update?.healthy ?? [] },
+    update: { id: isSame ? update.id : told, version, source: "", by: isSame ? update.by : "box", healthy: update?.healthy ?? [] },
     copies: oldestOf([...keptSince(base).flatMap(({ copies }) => copies), ...(job?.copies ?? [])]),
     undoing: { reason, log: "", isStuck: false },
     wentBack: true,
@@ -931,6 +957,7 @@ async function processUpdate(job: Job, wanted: Update) {
   const { copies = [] } = latest();
   const dataFrom = Object.fromEntries(copies.map(({ app, time }) => [app, time]));
   setStatus({ id, version, ...(result ? { ...result, ...(copies.length > 0 && { dataFrom }) } : { state: "applied" }) });
+  record({ what: "update", version, by: wanted.by ?? null, ...(result && { failure: { reason: result.reason, reverted: hasChanged } }) });
   if (failure) for (const { path } of keptSince(job.commit)) fs.rmSync(path);
   else if (copies.length > 0) {
     try {
@@ -1008,8 +1035,10 @@ async function processJob(claimed: Job) {
       const isSame = !change.inputs && isDeepStrictEqual(change.wanted, change.before) && change.running !== change.wasStopped;
       const state = isSame ? "failed" : "reverted";
       setStatus({ ...request, state, reason: failure.message, log: failure.log });
+      if (request.line) record({ ...request.line, failure: { reason: failure.message, reverted: state === "reverted" } });
     } else {
       setStatus({ ...request, state: "applied" });
+      if (request.line) record(request.line);
     }
   }
   fs.rmSync(INFLIGHT);
@@ -1064,15 +1093,16 @@ function isBeingChanged(app: string) {
 }
 
 /** For the dashboard, see erf-run in modules/apply.nix. Beside whatever else is going on, so it builds and downloads nothing. */
-async function startOrStop(action: string, app: string) {
-  const { apps } = readJson<State>("/etc/erf/apps.json");
+async function startOrStop(action: string, asked: string) {
+  const [app, by] = withBy(asked);
+  const apps = appsNow();
   if (!Object.hasOwn(CONF.apps, app) || !apps[app]?.enabled) throw new Error("no such app here");
   const patch = action === "start" ? ACTIONS.start : ACTIONS.stop;
   // Before looking what else is going on: whatever that is reads this when it is done.
   setStopped(app, !patch.running);
   console.log(`${app}: running=${patch.running} (by erf)`);
+  const reason = patch.running ? refusal(specOf(app))?.message : undefined;
   if (!isBeingChanged(app)) {
-    const reason = patch.running ? refusal(specOf(app))?.message : undefined;
     await setRuntime(app, apps[app]);
     try {
       setStatus({ id: `run-${app}`, app, patch, by: "erf", ...(reason ? { state: "failed", reason } : { state: "applied" }) });
@@ -1083,6 +1113,7 @@ async function startOrStop(action: string, app: string) {
     // Its image can be gone.
     if (patch.running) await run("systemctl", "start", "--no-block", "erf-apply.service");
   }
+  record({ what: patch.running ? "start" : "stop", app: apps[app].name, by, ...(reason && { failure: { reason, reverted: false } }) });
   // The socket: what goes to stdout is in the journal.
   fs.writeSync(0, "done");
 }
@@ -1105,6 +1136,10 @@ if (process.argv[3] === "start" || process.argv[3] === "stop") {
 }
 if (process.argv[3] === "inputs") {
   tellInputs(process.argv[4] ?? "");
+  process.exit();
+}
+if (process.argv[3] === "note") {
+  recordNoted(process.argv[4] ?? "");
   process.exit();
 }
 // Left behind by a crash, one lets the Docker of a stopped app start: see startEngine in realm.ts.

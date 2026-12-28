@@ -2,8 +2,9 @@
 // may start, whoever asked for it, and `help.ts end` writes down how long it was on. The dashboard only reads.
 import * as fs from "node:fs";
 import { uptime } from "node:os";
+import { record, withBy } from "./changes.ts";
 import { askOver, readJson, write } from "./lib.ts";
-import type { BoxInfo, HelpInfo } from "./request.ts";
+import type { BoxInfo, By, HelpInfo } from "./request.ts";
 
 const USES = "/var/lib/erf/help.json";
 /** Only there while it is on. */
@@ -63,6 +64,16 @@ function end() {
   const uses = readIfThere<Use[]>(USES) ?? [];
   const seconds = Math.max(SHORTEST, Math.ceil(uptime() - current.started));
   write(USES, uses.with(-1, { ...uses.at(-1)!, seconds }));
+  // Its own clock stops it 10 seconds before the end.
+  if (uptime() - current.started > current.seconds - 15) record({ what: "help-ended", by: "box" });
+}
+
+/** After it was switched on or off for the dashboard. */
+function tell(asked: string) {
+  const [what, by] = withBy(asked);
+  if (what === "stop") record({ what: "help-off", by });
+  // It may not have been allowed to.
+  else if (fs.existsSync(CURRENT)) record({ what: "help-on", by });
 }
 
 // --- for the dashboard ---
@@ -85,14 +96,15 @@ export function helpInfo(): HelpInfo {
 }
 
 /** Also resolves when it may not start yet, as after `mayStartAt`. */
-export async function switchHelp(asked: "start" | "stop") {
-  await askOver("/run/erf-help-ask.sock", asked);
+export async function switchHelp(asked: "start" | "stop", by: By) {
+  await askOver("/run/erf-help-ask.sock", `${asked} ${JSON.stringify(by)}`);
 }
 
 // Not import.meta.main: this is also in the dashboard's one file.
 try {
   if (process.argv[2] === "begin") begin(Number(process.argv[3]));
   if (process.argv[2] === "end") end();
+  if (process.argv[2] === "tell") tell(process.argv[3] ?? "");
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   // For ExecCondition: 1 is "no", 255 is a failure, which whoever asked gets to hear.

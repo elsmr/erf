@@ -1,6 +1,7 @@
 // Looks for a new version, as root: once a day, and when the dashboard asks (erf-updates in modules/apply.nix). Which one is
 // the newest is up to versions.ts. The dashboard can't choose one: it only says which one it showed.
 import * as fs from "node:fs";
+import { withBy } from "./changes.ts";
 import { FOUND, INSTALL_ASKED, LOOK_ASKED, readJson, readSpooled, write } from "./lib.ts";
 import { OldList, Refused } from "./release.ts";
 import type { AvailableUpdate, Updates } from "./request.ts";
@@ -32,11 +33,12 @@ function clear(path: string) {
   else fs.rmSync(path, { force: true });
 }
 
-function shownVersion() {
+/** The version that they saw, and who it was. */
+function asked() {
   try {
-    return readSpooled(INSTALL_ASKED, 64).text;
+    return withBy(readSpooled(INSTALL_ASKED, 1024).text);
   } catch {
-    return null;
+    return [null, null] as const;
   }
 }
 
@@ -51,9 +53,10 @@ async function look() {
     const available = newest(index.erf, currentVersion());
     const isAsked = available !== null && fs.existsSync(INSTALL_ASKED);
     // Nobody should get what they did not read about.
-    const isShown = isAsked && shownVersion() === available.version;
+    const [shown, by] = asked();
+    const isShown = isAsked && shown === available.version;
     write(FOUND, { checked: now(), problem: isAsked && !isShown ? "newer" : null, available } satisfies Found);
-    if (isShown) install(index, available.version);
+    if (isShown) install(index, available.version, by);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     write(FOUND, { ...before(), problem: problemOf(error) } satisfies Found);

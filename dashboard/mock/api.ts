@@ -14,6 +14,7 @@ import {
   type BackupInfo,
   type BackupPlace,
   type BoxInfo,
+  type By,
   type HelpInfo,
   inputProblem,
   type InputSpec,
@@ -23,6 +24,8 @@ import {
   type ConsentRequest,
   type DeviceInfo,
   type Exposure,
+  type HistoryLine,
+  type HistoryPage,
   type Invite,
   type Look,
   type MetricsRange,
@@ -206,6 +209,26 @@ const ASKING: Record<string, Omit<ConsentRequest, "query">> = {
   claude: { app: CLAUDE, goesTo: null, scopes: ["openid", "profile", "offline_access"] },
   tool: { app: TOOL, goesTo: "photos.example.com", scopes: ["openid", "profile", "email", "groups"] },
 }
+
+const [NOOR, MUM, SAM] = [["p1", "Noor"], ["p2", "Mum"], ["p3", "Sam"]].map(([id, name]) => ({ id: id!, name: name! })) as [By & object, By & object, By & object]
+const HISTORY: HistoryLine[] = [
+  { time: ago(1), by: NOOR, what: "stop", app: "Jackett" },
+  { time: ago(3), by: SAM, what: "network", app: "Forgejo", more: [{ to: "internet", id: "github.com", name: "github.com" }] },
+  { time: ago(5), by: MUM, what: "restart", app: "Mealie" },
+  { time: ago(20), by: NOOR, what: "install", app: "Jellyfin", more: [{ to: "lan", id: "192.168.1.20", name: "TV" }] },
+  { time: ago(26), by: NOOR, what: "inputs", app: "Hermes", inputs: ["Password"], failure: { reason: "the app keeps crashing", reverted: true } },
+  { time: ago(30), by: NOOR, what: "update", version: "0.4.2", failure: { reason: "the box didn't start with this version", reverted: true } },
+  { time: ago(50), by: NOOR, what: "network", app: "Skoop", more: [{ to: "app", id: "jackett", name: "Jackett" }], less: [{ to: "internet", id: "*", name: "" }] },
+  { time: ago(70), by: "box", what: "help-ended" },
+  { time: ago(94), by: NOOR, what: "help-on" },
+  { time: ago(100), by: NOOR, what: "code-show" },
+  { time: ago(101), by: NOOR, what: "place-add", name: "server", place: { kind: "ssh", host: "u1234.your-storagebox.de", port: 23, user: "u1234", path: "maple" } },
+  { time: ago(200), by: NOOR, what: "person-change", person: "Sam", role: "admin", expiresAt: ago(-24 * 5) },
+  { time: ago(24 * 20), by: MUM, what: "sign-in", device: "Mum’s phone" },
+  { time: ago(24 * 21), by: NOOR, what: "person-add", person: "Mum", role: "member" },
+  { time: ago(24 * 22), by: { id: "gone", name: "Otto" }, what: "person-remove", person: "Ben" },
+  { time: ago(24 * 23), by: "root", what: "deploy" },
+]
 
 const fine: Scenario = {
   session: { state: "signed-in", hostName: "maple" },
@@ -466,6 +489,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     "backup-code": "backups.code",
     connections: "devices.own",
     devices: "devices.own",
+    history: "devices.own",
     help: "help.manage",
     look: "settings.manage",
     network: "network.manage",
@@ -524,6 +548,10 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       return json(listed.filter((device) => me.permissions.includes("devices.manage") || device.person === me.id) satisfies DeviceInfo[])
     }
     if (resource === "people") return json(state.people)
+    if (resource?.startsWith("history") && !isOld) {
+      const isMine = ({ by }: HistoryLine) => typeof by === "object" && by?.id === me.id
+      return json({ lines: HISTORY.filter((line) => me.permissions.includes("history.all") || isMine(line)), hasOlder: false } satisfies HistoryPage)
+    }
     if (resource === "connections") {
       const all = state.connections.map((one) => ({ ...one, canChange: one.person === me.id || me.permissions.includes("people.manage") }))
       return json(all.filter((one) => me.permissions.includes("devices.manage") || one.person === me.id) satisfies AppConnection[])

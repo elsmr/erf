@@ -117,13 +117,13 @@ let
           case $1 in restore*) exec 8>/run/erf-restore.lock; flock 8 ;; esac ;;
         # For the dashboard, over a socket; see erf-recovery-code below. Nothing else that it sends gets any further.
         answer)
-          read -r -t 10 asked || exit 0
+          IFS=' ' read -r -t 10 asked by || exit 0
           case "$asked" in
             show) ;;
             replace) exec 9>/run/erf-backup.lock; flock -n 9 || asked=busy ;;
             *) exit 0 ;;
           esac
-          run answer "$asked" ;;
+          run answer "$asked" "$by" ;;
       esac
       run "$@"
     '';

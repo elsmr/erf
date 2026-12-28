@@ -10,6 +10,7 @@ export {
   Gauge as OverviewIcon,
   Globe as InternetIcon,
   HardDrive as DiskIcon,
+  History as HistoryIcon,
   House as HomeIcon,
   LifeBuoy as HelpIcon,
   Info as AboutIcon,

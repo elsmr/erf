@@ -55,6 +55,29 @@ export type ApplyStatus = {
   dataFrom?: Record<string, number>;
 };
 
+/** `root`: at the command line. `box`: by itself. null: the dashboard did not say. */
+export type By = { id: string; name: string } | "root" | "box" | null;
+/**
+ * What the history can have in it. Lines stay for a year, so only add to this. The names of apps and people are as they were
+ * then. `more` and `less`: what an app can reach since, and no longer; `*` as an id is all of it. `inputs`: only their names.
+ */
+export type Change =
+  | { what: "install" | "remove" | "start" | "stop" | "network" | "inputs" | "backup"; app: string; more?: Destination[]; less?: Destination[]; inputs?: string[] }
+  | { what: "restart"; app: string }
+  | { what: "restore"; app: string }
+  | { what: "place-add" | "place-change" | "place-remove"; name: string; place: BackupPlace | null }
+  | { what: "update"; version: string }
+  /** `code`: the recovery code. */
+  | { what: "restore-box" | "deploy" | "help-on" | "help-off" | "help-ended" | "code-show" | "code-replace" }
+  | { what: "sign-in" | "claim"; device: string }
+  | { what: "person-add"; person: string; role: string }
+  | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
+  | { what: "person-change"; person: string; name?: string; role?: string; expiresAt?: number | null };
+/** `time`: Unix seconds, with a fraction. `failure`: missing when it worked. */
+export type HistoryLine = Change & { time: number; by: By; failure?: { reason: string; reverted: boolean } };
+/** `GET /api/history?before=<time>`, newest first: of who asks, or everyone's with `history.all`. */
+export type HistoryPage = { lines: HistoryLine[]; hasOlder: boolean };
+
 export const ACTIONS = {
   install: { enabled: true, running: true },
   remove: { enabled: false },
@@ -570,6 +593,8 @@ export const PERMISSIONS = [
   "devices.own",
   /** The same for everyone's; needs `devices.own` too. */
   "devices.manage",
+  /** Who changed what, of everyone; one's own takes `devices.own`. */
+  "history.all",
   /** Includes a new password for anyone. So it is as good as all others; see `permissionsOf`. */
   "people.manage",
 ] as const;
@@ -934,7 +959,8 @@ export const isPlaceSetting = (value: unknown): value is PlaceSetting => {
 export function parseRequest(raw: string, isKnownApp: (app: string) => boolean): AppRequest {
   const body: unknown = JSON.parse(raw);
   if (typeof body !== "object" || body === null || Array.isArray(body)) throw new Error("not an object");
-  const { app, ...patch } = body as Record<string, unknown>;
+  // Who asked for it is for the history: see readRequest in apply.ts.
+  const { app, by: _, ...patch } = body as Record<string, unknown>;
   const keys = Object.keys(patch);
   if (typeof app === "string" && app.startsWith(PLACE)) {
     const { place } = patch;

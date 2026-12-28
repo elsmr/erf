@@ -31,6 +31,7 @@ import {
   WAITING,
   waitingApps,
 } from "./backup-api.ts";
+import { addHistory, claimedBy, HISTORY, record, withBy } from "./changes.ts";
 import { answers, exec, INFLIGHT, isStopped, jsonFiles, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, write } from "./lib.ts";
 import {
   ACTIONS,
@@ -41,6 +42,7 @@ import {
   type BackupTrouble,
   type BackupWarning,
   PLACE,
+  placeOf,
   type PlaceSetting,
   type RecoverySheet,
 } from "./request.ts";
@@ -56,7 +58,7 @@ const PEOPLE = "/var/lib/erf/people/people.sqlite";
 const PEOPLE_COPY = "/var/lib/erf/people-backup/people.sqlite";
 /** Restored, but not in use yet, like RESTORED_CODE. */
 const RESTORED_PEOPLE = "/var/lib/erf/people-restored/people.sqlite";
-const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY, STOPPED_APPS];
+const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY, STOPPED_APPS, HISTORY];
 const KNOWN = `${STATE}/known.json`;
 const KNOWN_HOSTS = `${STATE}/known_hosts`;
 const DEPLOY = "/var/lib/erf/deploy";
@@ -387,7 +389,7 @@ function recoverySheet(): RecoverySheet {
  * To the dashboard, which has no other way to the code. Over the socket that is stdin: what goes to stdout is in the
  * journal. See modules/backup.nix.
  */
-async function answer(request: string | undefined) {
+async function answer(request: string | undefined, said: string | undefined) {
   const answered = async (): Promise<CodeAnswer> => {
     if (request === "busy") return { refused: { error: "a backup is running; try again when it is done", code: "backup-running" } };
     if (!fs.existsSync(CODE)) return { refused: { error: "there is no recovery code yet; the first backup makes it", code: "no-recovery-code" } };
@@ -401,6 +403,7 @@ async function answer(request: string | undefined) {
     const { code, text } = warningOf(error);
     return { refused: { error: text, code } };
   });
+  if (!("refused" in result)) record({ what: request === "show" ? "code-show" : "code-replace", by: withBy(`${request} ${said}`)[1] });
   fs.writeSync(0, JSON.stringify(result));
 }
 
@@ -447,17 +450,26 @@ async function setUp() {
     // It has a sign-in in it, and would start this again.
     fs.rmSync(path, { recursive: true, force: true });
     if (!request) continue;
-    const { name } = request;
+    const { name, setting } = request;
+    const { [name]: before } = readConf().places;
+    const isRemoval = setting !== null && "removed" in setting;
+    const line = {
+      what: isRemoval ? "place-remove" : before ? "place-change" : "place-add",
+      name,
+      place: setting && !isRemoval ? placeOf(setting) : before ? placeOf(before.disk ? { disk: before.disk } : { repository: before.repository }) : null,
+      by: claimedBy(request.by),
+    } as const;
     const report = (state: NonNullable<BackupInfo["setup"]>["state"], fingerprint: string | null, warning: BackupWarning | null = null) =>
       write(SETUP, { name, time: now(), state, fingerprint, warning } satisfies BackupInfo["setup"]);
     report("checking", null);
     try {
-      const isRemoval = request.setting && "removed" in request.setting;
       report("done", isRemoval ? await removePlace(name) : await savePlace(request, (fingerprint) => report("saving", fingerprint)));
+      record(line);
     } catch (error) {
       console.error(`${name}: ${messageOf(error)}`);
       const other = error instanceof Problem && error.code === "other-host" ? FINGERPRINT.exec(error.log)?.[0] : null;
       report("failed", other ?? null, warningOf(error));
+      record({ ...line, failure: { reason: warningOf(error).text, reverted: false } });
     }
   }
 }
@@ -1117,6 +1129,8 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   if (failure) throw new Problem("unknown", `the data is back, but the app does not start: ${failure}`);
 }
 
+const restored = (id: string) => ({ what: "restore", app: readConf().apps[id]?.name ?? id, by: "root" }) as const;
+
 /** Has erf-apply do it, with the download that it may need. Resolves to why that did not work. */
 async function apply(app: string, patch: AppPatch): Promise<string | null> {
   const request = randomUUID();
@@ -1190,6 +1204,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
 
     if (isNew) {
       write(WAITING, waiting);
+      addHistory(join(dir, HISTORY));
       if (fs.existsSync(savedStops)) await exec("cp", ["-a", `${savedStops}/.`, STOPPED_APPS]);
       for (const id of waiting) setStopped(id, true);
       fs.rmSync(join(dir, CODE), { force: true });
@@ -1229,6 +1244,7 @@ async function restorePeople() {
 
 /** Once the restored system runs: from now on this box adds to the backups it came from. */
 async function finishRestore() {
+  record({ what: "restore-box", by: "root" });
   await restorePeople();
   if (fs.existsSync(RESTORED_CODE)) fs.renameSync(RESTORED_CODE, CODE);
   // Not `start`: one that already runs began without the code, and its complaint would stay until the next change.
@@ -1288,7 +1304,13 @@ async function main([command, ...args]: string[]) {
       if (!first) break;
       fs.mkdirSync(WORK, { recursive: true, mode: 0o700 });
       await undoUnfinished();
-      return restoreApp(first, second, third).finally(undoUnfinished);
+      return restoreApp(first, second, third).then(
+        () => record(restored(first)),
+        (error: unknown) => {
+          record({ ...restored(first), failure: { reason: warningOf(error).text, reverted: false } });
+          throw error;
+        },
+      ).finally(undoUnfinished);
     case "restore-config":
       return restoreConfig(first, second, fs.readFileSync(0, "utf8").trim());
     case "finish-restore":
@@ -1296,11 +1318,13 @@ async function main([command, ...args]: string[]) {
     case "status":
       return printStatus();
     case "answer":
-      return answer(first);
+      return answer(first, second);
     case "code":
+      record({ what: "code-show", by: "root" });
       return console.log(sheet());
     case "replace-code":
       await replaceCode();
+      record({ what: "code-replace", by: "root" });
       return console.log(sheet());
   }
   throw new Problem("unknown", USAGE);

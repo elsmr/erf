@@ -16,6 +16,7 @@ export const links = {
   addPerson: "#/settings/people/add",
   person: (id: string) => `#/settings/people/${id}`,
   devices: "#/settings/devices",
+  history: "#/settings/history",
   network: "#/settings/network",
   wifi: (name = "") => `#/settings/network/wifi/${encodeURIComponent(name)}`,
   address: "#/settings/network/address",

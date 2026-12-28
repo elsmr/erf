@@ -182,9 +182,15 @@ in
       description = "Start or stop help from outside";
       restartIfChanged = false;
       script = ''
-        IFS= read -r -t 10 -n 6 asked || exit 0
+        IFS=' ' read -r -t 10 -n 1000 asked by || exit 0
+        # Only who asks, for the history.
+        case "$by" in "" | null | '"root"' | '{'*'}') ;; *) exit 0 ;; esac
         case "$asked" in
-          start | stop) if systemctl "$asked" erf-help.service; then echo done; fi ;;
+          start | stop)
+            if systemctl "$asked" erf-help.service; then
+              ${help} tell "$asked $by" >&2 || true
+              echo done
+            fi ;;
         esac
       '';
       serviceConfig = {

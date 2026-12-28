@@ -15,6 +15,7 @@ import { BackupSetup } from "./BackupSetup.tsx"
 import { Connected } from "./Connected.tsx"
 import { Devices } from "./Devices.tsx"
 import { Help, HelpBar } from "./Help.tsx"
+import { History } from "./History.tsx"
 import { Home } from "./Home.tsx"
 import { LookPage } from "./LookPage.tsx"
 import { AddWifi, ChangeAddress, Network } from "./Network.tsx"
@@ -226,6 +227,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         if (third === "place") return <BackupSetup key={fourth} boxName={boxName} name={fourth} />
         if (third === "sheet" && may(box, "backups.code")) return <RecoverySheetPage boxName={boxName} />
         return <Backups box={box} boxName={boxName} send={send} />
+      case "history":
+        return <History box={box} boxName={boxName} />
       case "help":
         return <Help help={box.help} boxName={boxName} send={send} />
       case "network":

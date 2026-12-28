@@ -801,7 +801,9 @@ async function tryOut(box: string, target: Target, direct: boolean) {
       nix-env -p ${PROFILE} --set "$old"; git -C /etc/nixos reset -q --hard "$head"
       "$old/bin/switch-to-configuration" boot; exit 1
     }
-    sync; systemctl stop erf-deploy-undo.timer; rm -rf deploy deploy-system`,
+    sync; systemctl stop erf-deploy-undo.timer; rm -rf deploy deploy-system
+    # Another version may not know this.
+    erf deployed >/dev/null 2>&1 || true`,
   );
   if (kept.status === 3) return undo(box, target, direct, "an app was changed on the box at the same time, or this took too long; run erf deploy again");
   if (!kept.ok) return undo(box, target, direct, "the new configuration could not be kept");

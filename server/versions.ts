@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { INFLIGHT, jsonFiles, readJson, STATUS, UPDATE, write } from "./lib.ts";
 import { type Index, INDEX_URL, KINDS, offered, OldList, openIndex, type Published, Refused, REPO, type Version } from "./release.ts";
-import type { ApplyStatus, AvailableUpdate } from "./request.ts";
+import type { ApplyStatus, AvailableUpdate, By } from "./request.ts";
 
 /** The highest serial so far, just the number. Without it, whoever can hold back a new list could bring back an old one. */
 const SEEN = "/var/lib/erf/seen-serial";
@@ -105,11 +105,11 @@ export function pick({ versions }: Published, wanted: string, current: string | 
 export const isUpdating = () => fs.existsSync(UPDATE) || (fs.existsSync(INFLIGHT) && readJson<{ update?: object }>(INFLIGHT).update !== undefined);
 
 /** Hands it to erf-apply, which checks the hash. Answers a way to wait for how that went. */
-export function install(index: Index, wanted: string): () => Promise<ApplyStatus | undefined> {
+export function install(index: Index, wanted: string, by: By): () => Promise<ApplyStatus | undefined> {
   if (isUpdating()) throw new Error("this box is being updated right now; try again when that is done");
   const { version, url, narHash } = pick(index.erf, wanted, currentVersion());
   const since = Math.floor(Date.now() / 1000);
-  write(UPDATE, { version, url, narHash });
+  write(UPDATE, { version, url, narHash, by });
   return async () => {
     while (fs.existsSync(UPDATE) || fs.existsSync(INFLIGHT)) await sleep(1000);
     const results = jsonFiles(STATUS).map((path) => readJson<ApplyStatus>(path));

@@ -17,6 +17,7 @@ import {
   type BackupTrouble,
   type BackupWarning,
   type BoxInfo,
+  type By,
   type Notice,
   PLACE_NAME,
   type PlaceSetting,
@@ -39,11 +40,11 @@ export const SETUP_REQUESTS = "/run/erf/backup-setup";
 export const SETUP_LIMIT = 16_384;
 const SIGN_IN_LIMIT = 12_000;
 /** `trustNewHost`: the server got replaced, so it may identify itself differently than before. */
-export type SetupRequest = { name: string; setting: PlaceSetting | null; secret?: string; trustNewHost?: boolean };
+export type SetupRequest = { name: string; setting: PlaceSetting | null; secret?: string; trustNewHost?: boolean; /** What the dashboard says. */ by?: unknown };
 
 /** For root, which can't rely on the checks in `savePlaceRequest`. */
 export function parseSetup(text: string): SetupRequest {
-  const { name, setting, secret, trustNewHost } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
+  const { name, setting, secret, trustNewHost, by } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
   const isValid =
     typeof name === "string" &&
     PLACE_NAME.test(name) &&
@@ -51,7 +52,7 @@ export function parseSetup(text: string): SetupRequest {
     (secret === undefined || typeof secret === "string") &&
     (trustNewHost === undefined || (trustNewHost === true && secret !== undefined));
   if (!isValid) throw new Error("not a request to set up a backup place");
-  return { name, setting, secret, trustNewHost };
+  return { name, setting, secret, trustNewHost, by };
 }
 
 export type Place = {
@@ -317,10 +318,10 @@ export type CodeRequest = "show" | "replace";
 /** From `erf-backup answer`. `sheet`: null after replacing it. */
 export type CodeAnswer = { sheet: RecoverySheet | null } | { refused: { error: string; code: BackupErrorCode | BackupTrouble } };
 
-export async function askForCode(request: CodeRequest): Promise<CodeAnswer> {
+export async function askForCode(request: CodeRequest, by: By): Promise<CodeAnswer> {
   const socket = connect(CODE_SOCKET);
   try {
-    socket.write(`${request}\n`);
+    socket.write(`${request} ${JSON.stringify(by)}\n`);
     const chunks: Buffer[] = [];
     for await (const chunk of socket) chunks.push(chunk as Buffer);
     return JSON.parse(Buffer.concat(chunks).toString()) as CodeAnswer;
@@ -361,7 +362,7 @@ export function chooseBackup(
  * `POST /api/backups/places/<name>/save` with `{ place?, secret?, trustNewHost? }`: adds or changes one, once
  * signing in works. Without `place` only its sign-in changes. How that goes is `setup` in `GET /api/backups`.
  */
-export function savePlaceRequest(name: string, body: Record<string, unknown>): Answer {
+export function savePlaceRequest(name: string, body: Record<string, unknown>, by: By): Answer {
   const { hostName, places } = readConf();
   if (!PLACE_NAME.test(name)) return refuse(400, "a name has only a-z, 0-9 and -", "place-name-invalid");
   const { place, secret, trustNewHost } = body;
@@ -388,6 +389,7 @@ export function savePlaceRequest(name: string, body: Record<string, unknown>): A
       setting,
       ...(secret !== undefined && { secret: `${secret.trim()}\n` }),
       ...(trustNewHost === true && { trustNewHost }),
+      by,
     });
   } catch (error) {
     if (error instanceof PlaceRefused) return refuse(400, error.message, error.code);
@@ -396,7 +398,7 @@ export function savePlaceRequest(name: string, body: Record<string, unknown>): A
 }
 
 /** `POST /api/backups/places/<name>/remove` with `{ understood? }`. The backups there stay. */
-export function removePlaceRequest(name: string, body: Record<string, unknown>): Answer {
+export function removePlaceRequest(name: string, body: Record<string, unknown>, by: By): Answer {
   const { places } = readConf();
   if (!Object.hasOwn(places, name)) return refuse(404, "there is no such backup place", "place-gone");
   if (body.understood !== true) {
@@ -406,7 +408,7 @@ export function removePlaceRequest(name: string, body: Record<string, unknown>):
       : "Nothing new is saved there from then on. What is there now stays there";
     return { status: 409, body: { warning } };
   }
-  return spool({ name, setting: { removed: true } });
+  return spool({ name, setting: { removed: true }, by });
 }
 
 function spool(request: SetupRequest): Answer {

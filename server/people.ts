@@ -31,8 +31,10 @@ import {
   Refused,
   textOf,
 } from "./codes.ts";
+import { note } from "./changes.ts";
 import { oauthPlugins, provider, REFRESH_DAYS, roleInApps } from "./oauth-config.ts";
 import {
+  type By,
   type DeviceInfo,
   type Invite,
   type Me,
@@ -280,6 +282,8 @@ const noCookies = (secure: boolean) => [
 /** For the log. */
 export const nameOf = (caller: Caller) => (caller === "root" ? caller : `${caller.person.name} (device ${caller.device.id})`);
 
+export const byOf = (caller: Caller): By => (caller === "root" ? caller : { id: caller.person.id, name: caller.person.name });
+
 const isForgotten = (device: Device) => seconds() - device.used > COOKIE_DAYS * DAY;
 
 /** Of one that comes with one of these hashes. */
@@ -445,7 +449,9 @@ export async function signIn(body: Record<string, unknown>, place: Place): Promi
       db.query("delete from session where token = ?").run(token);
       throw new Refused(403, "Your access to this box has ended. Ask an Admin", "access-ended");
     }
-    return finish(token, now, deviceName, place);
+    const done = await finish(token, now, deviceName, place);
+    if (!known) note({ id: now.id, name: now.name }, { what: "sign-in", device: deviceName });
+    return done;
   });
 }
 
@@ -746,6 +752,7 @@ export function invite(id: string, by: Caller): Invite {
   const person = personById(id);
   if (!person) throw new Refused(404, "That person was already removed");
   console.log(`${nameOf(by)} made an invite link for ${describe(person)}`);
+  note(byOf(by), { what: "person-invite", person: person.name });
   return addCode(id, INVITE_HOURS);
 }
 
@@ -754,6 +761,7 @@ export function withdrawInvite(id: string, by: Caller) {
   const person = personById(id);
   if (!person || endInvite(id).changes === 0) throw new Refused(404, "There is no invite link to withdraw");
   console.log(`${nameOf(by)} withdrew the invite link of ${describe(person)}`);
+  note(byOf(by), { what: "person-withdraw", person: person.name });
 }
 
 function findCode(typed: unknown) {
@@ -795,6 +803,7 @@ export async function useCode(body: Record<string, unknown>, place: Place): Prom
     // Whoever knew the old one is out as well.
     await endAccess(id);
     console.log(`${name} chose a password with a code`);
+    note({ id, name }, { what: person ? "sign-in" : "claim", device: deviceName });
     return signInWith(id, password, deviceName, place);
   });
 }
@@ -854,6 +863,7 @@ export const addPerson = (body: Record<string, unknown>, by: Caller): Promise<In
     refuseIfTaken(details.name);
     const id = await create(details);
     console.log(`${nameOf(by)} added ${describe(details)}`);
+    note(byOf(by), { what: "person-add", person: details.name, role: details.role });
     return { id, ...addCode(id, INVITE_HOURS) };
   });
 
@@ -883,6 +893,16 @@ export async function changePerson(id: string, body: Record<string, unknown> | n
     id,
   );
   console.log(`${nameOf(by)} ${changed ? "changed" : "removed"} ${describe(person)}${changed ? ` to ${describe(changed)}` : ""}`);
+  if (!changed) note(byOf(by), { what: "person-remove", person: person.name });
+  else if (name !== person.name || role !== person.role || expiresAt !== person.expiresAt) {
+    note(byOf(by), {
+      what: "person-change",
+      person: person.name,
+      ...(name !== person.name && { name }),
+      ...(role !== person.role && { role }),
+      ...(expiresAt !== person.expiresAt && { expiresAt }),
+    });
+  }
   // Also when their time was over until now, and `endPassed` didn't get to it.
   const isOver = !changed || !isActive(changed) || !isActive(person);
   // Apps only hear about another role when people sign in again.

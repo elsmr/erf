@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { text } from "node:stream/consumers";
+import { record } from "./changes.ts";
 import { ADMIN_SOCKET } from "./lib.ts";
 import { type AppDetail, type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session } from "./request.ts";
 import { currentVersion, findVersions, install, isNewer, isOld } from "./versions.ts";
@@ -170,7 +171,7 @@ async function update([version, ...rest]: string[]) {
   if (rest.length > 0) throw new Error(USAGE);
   if (process.getuid!() !== 0) throw new Error("Only root can do this: sudo erf update");
   if (version === undefined) return listVersions();
-  const ended = install(await findVersions(), version);
+  const ended = install(await findVersions(), version, "root");
   console.log(`Installing version ${version}. It goes on when you leave, and when the box restarts for it; journalctl -fu erf-apply shows what it does.`);
   const result = await ended();
   if (result?.state !== "applied") throw new Error(`Version ${version} is not installed: ${result?.reason ?? "see journalctl -u erf-apply"}`);
@@ -182,6 +183,8 @@ async function main([command, ...args]: string[]) {
   else if (command === "claim-code" && args[0] === "--console") await atConsole();
   else if (command === "inputs") await inputs(args);
   else if (command === "update") await update(args);
+  // For `erf deploy`, which works on the box from a computer.
+  else if (command === "deployed") record({ what: "deploy", by: "root" });
   else if (command === "claim-code" && args.length <= 1) await claimCode(Number(args[0] ?? 1));
   else throw new Error(USAGE);
 }
