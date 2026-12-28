@@ -290,6 +290,10 @@ async function answer({ action, by: said, domain = "", key = "", goOn = false }:
   };
   // Without a setup it has no key to remove the records with, but the address can go.
   const there = setup ?? (now === null ? null : { id: "", domain: now, key: "", by });
+  if (action === "end-streams") {
+    await exec("systemctl", ["reload", "caddy.service"]);
+    return {};
+  }
   if (action === "off" && there) return start({ ...there, by, failure: undefined, isLeaving: true }, "remove");
   if (action === "again" && setup) return start({ ...setup, by, failure: undefined, ...(goOn && { anyRouter: true as const }) }, "names");
   if (action !== "on" || (there && there.domain !== domain)) return { problem: "domain-wrong" };
@@ -320,6 +324,14 @@ export function addressNotices(): Notice[] {
 }
 
 export const askAddress = async (asked: Asked): Promise<AddressAnswer> => JSON.parse(await answerOver("/run/erf-address-ask.sock", JSON.stringify(asked)));
+
+/**
+ * The proxy asks who someone is when they open something, and that can stay open for days. Loading its settings again ends all
+ * of it for apps with the box's sign-in in front; whoever may be there is back in a moment.
+ */
+export function endStreams() {
+  if (process.env.ERF_OWN_ADDRESS) askAddress({ action: "end-streams", by: "box" }).catch((error: unknown) => console.error("ending what is open in apps:", error));
+}
 
 // Not import.meta.main: this is also in the dashboard's one file.
 if (process.argv[2] === "keep") await keep();

@@ -32,8 +32,9 @@ let
   ]
   ++ lib.concatLists (
     lib.mapAttrsToList (id: app: [
-      # Or each change to another app would end what people are watching.
-      (site "${id}.${address}" (proxied app "stream_close_delay 24h"))
+      # Or each change to another app would end what people are watching. With the box's sign-in in front it has to: see
+      # endStreams in server/address.ts.
+      (site "${id}.${address}" (proxied app (lib.optionalString (!app.hasDoor) "stream_close_delay 24h")))
       (site "${id}.${address}:${toString outsidePort}" (
         if app.ingress.from == "private" then proxied app "" else onlyAtHome app
       ))

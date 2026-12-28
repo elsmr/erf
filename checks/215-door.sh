@@ -67,8 +67,10 @@ ip -n check-home addr replace 10.66.9.2/24 dev eth0; ip -n check-home link set e
 $(nix build --no-link --print-out-paths nixpkgs#openssl.bin)/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout own.key -out own.pem -days 30 -subj /CN=$domain -addext "subjectAltName=DNS:$domain,DNS:*.$domain" 2>/dev/null
 cat own.pem own.key > /var/lib/erf/tls/box.pem; chgrp caddy /var/lib/erf/tls/box.pem; chmod 640 /var/lib/erf/tls/box.pem
 claims
-confirms; does people/add "{\"name\":\"Ben\"}"
-[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$(jq -r .code /tmp/body)\",\"password\":\"correct horse battery\",\"device\":\"laptop\"}" localhost/api/codes/use)" = 200 ] || fail "Ben"
+for person in Ben Cas; do
+confirms; does people/add "{\"name\":\"$person\",\"role\":\"$([ $person = Ben ] && echo member || echo admin)\"}"
+[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$(jq -r .code /tmp/body)\",\"password\":\"correct horse battery\",\"device\":\"laptop\"}" localhost/api/codes/use)" = 200 ] || fail "$person"
+done
 does apps/$app/install "{}"; settles
 [ $app = stirlingpdf ] || ! is_in http://$me:$port || fail "it is open to all at home"
 home -o /dev/null http://$me:$port/ || fail "its port is closed"
@@ -81,7 +83,15 @@ address ".address = \"$domain\""
 enters Ann; until_true is_in $at -b /tmp/door/Ann
 [ "$(code -b /tmp/door/Ann -H "Sec-Fetch-Site: same-site" $at/)" = 403 ] || fail "the page of another app gets in"
 enters Ben; if [ $app = stirlingpdf ]; then is_in $at -b /tmp/door/Ben; else [ "$(jq -r .code /tmp/door/to)" = app-for-admins ] && ! is_in $at -b /tmp/door/Ben; fi || fail "Ben: $(cat /tmp/door/to)"
-did "is in it with her account of the box, and Ben as he may"
+enters Cas; is_in $at -b /tmp/door/Cas || fail "Cas is not in"
+if [ $app = uptimekuma ]; then
+  stays() { ip netns exec check-home timeout 60 curl -sN --http1.1 --cacert $ca --resolve "$app.$domain:443:$me" -b /tmp/door/$1 -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==" "$at/socket.io/?EIO=4&transport=websocket" > /tmp/door/stream; }
+  stays Cas & open=$!; sleep 5; kill -0 $open && [ -s /tmp/door/stream ] || fail "control: nothing stays open"
+fi
+erf people remove Cas; [ "$(code -b /tmp/door/Cas $at/)" = 401 ] || fail "Cas is still in after he was removed"
+if [ $app = uptimekuma ]; then sleep 5; ! kill -0 $open 2>/dev/null || fail "what Cas had open stays open"; fi
+until_true is_in $at -b /tmp/door/Ann
+did "is in it with her account of the box, Ben as he may, and Cas until he is removed"
 
 address "del(.address)"
 home -o /dev/null http://$me:$port/ || fail "its port stays closed"

@@ -7,7 +7,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 
 read -r -d '' own_lib <<'EOL' || true
-domain=lab.brabo.test ca=/tmp/https/ca.pem me=10.66.9.1 key=right-key-for-brabo-test
+domain=lab.brabo.test ca=/tmp/https/ca.pem me=10.66.9.1 me6=fd66:9::1 key=right-key-for-brabo-test
 now() { jq -r .address /etc/erf/apps.json; }
 # tries <domain> <key> [more JSON]: with the password typed just now.
 tries() { confirms; does address/on "{\"domain\":\"$1\",\"key\":\"$2\"${3:-}}"; }
@@ -28,6 +28,7 @@ dir=/tmp/https; rm -rf $dir /tmp/revoked; mkdir -p $dir
 ip netns add check-home 2>/dev/null || true
 ip link add checkhome type veth peer name eth0 netns check-home 2>/dev/null || true
 ip addr replace $me/24 dev checkhome; ip link set checkhome up
+ip addr replace $me6/64 dev checkhome nodad; ip -n check-home addr replace fd66:9::2/64 dev eth0 nodad
 ip -n check-home addr replace 10.66.9.2/24 dev eth0; ip -n check-home link set eth0 up
 
 bun=$(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun
@@ -133,6 +134,9 @@ at=https://front.$domain; as_page=(-H "Accept: text/html" -H "Sec-Fetch-Mode: na
 for path in / /cgi-bin/env /open /opened/ /open/../cgi-bin/env /open/%2e%2e/cgi-bin/env /open%2f../cgi-bin/env //open/../cgi-bin/env /.erf/door/../../cgi-bin/env; do
   [ "$(code --path-as-is $at$path)" = 401 ] || fail "$path: $(code --path-as-is $at$path)"
 done
+over6() { ip netns exec check-home curl -s -m 20 --cacert $ca --resolve "front.$domain:443:[$me6]" -o /dev/null -w "%{http_code}" "$@" || true; }
+[ "$(over6 $at/)" = 401 ] || fail "over IPv6: $(over6 $at/)"
+[ "$(over6 "http://[$me6]:3104/")" = 000 ] || fail "its port is open over IPv6"
 [ "$(home $at/open/x)" = hi ] || fail "a path that is open asks to sign in"
 to=$(home "${as_page[@]}" -o /dev/null -w "%{redirect_url}" "$at/cgi-bin/env?a=b"); [ "$to" = "https://$domain/?door=front&to=%2Fcgi-bin%2Fenv%3Fa%3Db" ] || fail "leads to $to"
 opens() { home -b /tmp/https/jar -H "Origin: https://$domain" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"to\":\"$1\"}" https://$domain/api/apps/front/open | jq -r .to; }
@@ -145,6 +149,7 @@ done
 home -b /tmp/https/door -b "a=b" $at/cgi-bin/env > /dev/null
 home -b /tmp/https/door -H "Cookie: c=d" $at/cgi-bin/env > /tmp/https/env; grep -qx DOOR=true /tmp/https/env && ! grep -q "erf-door" /tmp/https/env || fail "the app gets: $(cat /tmp/https/env)"
 [ "$(code -b "$(grep -oP "__Host-erf-door\t\K.*" /tmp/https/door | sed "s/^/__Host-erf-door=/")" https://echo.$domain/)" = 200 ] || fail "control: another app"
+[ "$(over6 -b /tmp/https/door $at/)" = 200 ] || fail "control: Ann is not in over IPv6"
 for header in "Sec-Fetch-Site: same-site" "Sec-Fetch-Site: cross-site" "Origin: https://echo.$domain" "Origin: null"; do
   [ "$(code -b /tmp/https/door -H "$header" $at/)" = 403 ] || fail "$header gets in"
 done

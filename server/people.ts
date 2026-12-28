@@ -32,6 +32,7 @@ import {
   Refused,
   textOf,
 } from "./codes.ts";
+import { endStreams } from "./address.ts";
 import { note } from "./changes.ts";
 import { askSsh, keepKeys, parseKey, sshKeys } from "./ssh.ts";
 import { oauthPlugins, provider, REFRESH_DAYS } from "./oauth-config.ts";
@@ -500,6 +501,7 @@ async function endSessions(devices: Pick<Device, "id">[]) {
   } finally {
     // Whatever goes wrong with that.
     db.query("delete from session where id in (select value from json_each(?))").run(ids);
+    endStreams();
   }
 }
 
@@ -723,6 +725,7 @@ export async function askBetterAuth(request: Request, original: Request, isStric
   }
   if (session && !deviceById(found!.device.id)) {
     console.log(`${found!.person.name} (device ${found!.device.id}) signed out from an app`);
+    endStreams();
     for (const cookie of noCookies(secure)) response.headers.append("set-cookie", cookie);
   }
   return response;
