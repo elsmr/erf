@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { ApiError, get } from "@/lib/api"
 import { appUrl, isHere } from "@/lib/app"
+import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { DiskIcon, LogIcon, MemoryIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon } from "@/lib/icons"
 import { missingIn, toSend } from "@/lib/inputs"
@@ -28,7 +29,7 @@ import { BeforeInstalling, Installing } from "./Installing.tsx"
 import { Notices } from "./Notices.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
-import { AppSpace } from "./Space.tsx"
+import { AppSpace, DeleteData, goneText } from "./Space.tsx"
 
 /** Answers whether the box took it. */
 export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => Promise<boolean>
@@ -286,6 +287,8 @@ type SettingsProps = Pick<Props, "id" | "app" | "box" | "boxName" | "act" | "sen
 
 function AppSettings({ id, app, box, boxName, act, send, detail, status, load, folders }: SettingsProps) {
   const [isRemoving, setIsRemoving] = useState(false)
+  const [withData, setWithData] = useState(false)
+  const { backups } = useBackups(isRemoving)
   const [isKeeping, setIsKeeping] = useState(false)
   const names = { app: app.name, box: boxName }
   const given = [...new Set((detail?.sharing?.folders ?? []).flatMap(({ now }) => (now ? [nameOf(now, folders)] : [])))].join(", ")
@@ -324,7 +327,10 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load, f
       )}
       <Technical app={app} boxName={boxName} detail={detail} status={status} />
       {may(box, "apps.remove") && (
-        <Button variant="outline" disabled={app.busy !== null} onClick={() => setIsRemoving(true)}>
+        <Button variant="outline" disabled={app.busy !== null} onClick={() => {
+          setWithData(false)
+          setIsRemoving(true)
+        }}>
           <RemoveIcon />
           {t("app.remove", names)}
         </Button>
@@ -342,17 +348,21 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load, f
         onClose={() => setIsRemoving(false)}
         title={t("remove.title", names)}
         text={[
-          app.disk === null ? t("remove.text", names) : t("remove.textSize", { ...names, size: formatBytes(app.disk) }),
+          withData ? goneText([id, app], boxName, backups) : app.disk === null ? t("remove.text", names) : t("remove.textSize", { ...names, size: formatBytes(app.disk) }),
           given && `${t("remove.folders", { folders: given })} ${takeText({ id, folder: given, folders: folders ?? [], box, boxName, isRemoving: true })}`,
         ]
           .filter(Boolean)
           .join(" ")}
         yes={t("remove.yes")}
         onYes={() => {
-          void act(id, "remove")
-          go(links.home)
+          void act(id, "remove", withData ? { deleteData: true } : {}).then((isTaken) => isTaken && go(links.home))
         }}
-      />
+      >
+        <label className="flex cursor-pointer items-center gap-3 text-sm">
+          <input type="checkbox" className="size-4.5 shrink-0 accent-primary" checked={withData} onChange={(e) => setWithData(e.target.checked)} />
+          {t("remove.data")}
+        </label>
+      </Confirm>
     </div>
   )
 }
@@ -363,6 +373,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
   // In memory only, as there can be a password in it.
   const [values, setValues] = useState<InputValues>({})
   const [missing, setMissing] = useState<string[]>([])
+  const [isDeleting, setIsDeleting] = useState(false)
   const isOnHome = isHere(app)
   const isChanging = (detail?.network?.isChanging || detail?.sharing?.isChanging) ?? false
   useEffect(() => {
@@ -458,7 +469,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                   )}
                 </p>
               )}
-              {isOnHome && <AppState app={app} />}
+              {(isOnHome || app.busy) && <AppState app={app} />}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -485,6 +496,13 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                 {detail.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} chosen={change.folders} boxName={boxName} />}
               </>
             )}
+            {app.canDeleteData && !app.busy && (
+              <Button variant="outline" onClick={() => setIsDeleting(true)}>
+                <RemoveIcon />
+                {t("space.deleteOne", names)}
+              </Button>
+            )}
+            <DeleteData entry={isDeleting ? [id, app] : undefined} boxName={boxName} act={act} onClose={() => setIsDeleting(false)} />
           </div>
         )}
       </div>

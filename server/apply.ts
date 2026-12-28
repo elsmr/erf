@@ -153,6 +153,7 @@ const HOPELESS_RESTARTS = 8;
 const NOT_STARTED = "the box didn't start with this version";
 const CHANGES_DROPPED = "box: changes to apps undone, which the version from before can't have";
 const NO_RULES = "the rules for what apps can reach do not load";
+const RESTORING_APP = "the app is being put back from a backup; try again after that";
 const ATTEMPTS = 2;
 const KEEP_STATUS = 100;
 
@@ -201,8 +202,8 @@ function userName(uid: number) {
   }
 }
 
-/** Null when it can't be now, which shows with the app. `state`: with what was asked before it. */
-function readRequest(path: string, id: string, state: State): Claimed | null {
+/** Null when it can't be now, which shows with the app. `state`: with what was asked before it, in `earlier`. */
+function readRequest(path: string, id: string, state: State, earlier: Claimed[]): Claimed | null {
   // A hundred websites, or what people enter, can be more than the usual limit.
   const { text, uid } = readSpooled(path, 2 ** 16);
   const request = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
@@ -214,9 +215,9 @@ function readRequest(path: string, id: string, state: State): Claimed | null {
     if (line) record({ ...line, failure: { reason, reverted: false } });
     return null;
   };
-  const cant = folderProblem(request, state);
+  const cant = dataProblem(request, state, earlier) ?? folderProblem(request, state);
   if (cant) return refuse(cant);
-  if (request.folders && isBeingRestored(app)) return refuse("the app is being put back from a backup; try again after that");
+  if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
   if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
     const there = enteredIn(specOf(app));
     const problem = inputProblem(specOf(app).inputs, inputs, (name) => !enabled || Object.hasOwn(there, name));
@@ -243,6 +244,17 @@ const usersOf = (id: string, state: State) =>
   Object.keys(CONF.apps)
     .filter((app) => [accessNow(app), accessOf(state.apps[app])].flatMap((folders) => Object.values(folders)).some((value) => accessIn(value) && idIn(accessIn(value)!) === id))
     .map((app) => appsNow()[app]?.name ?? app);
+
+function dataProblem({ app, enabled, deleteData }: AppRequest, state: State, earlier: Claimed[]): string | null {
+  // All that is asked at once becomes one change, which deletes last: also what an install after it would make.
+  if (earlier.some((one) => one.app === app && one.patch.deleteData)) return "its data is being deleted; try again after that";
+  if (!deleteData) return null;
+  if (isBeingRestored(app)) return RESTORING_APP;
+  if (enabled === false) return null;
+  if (state.apps[app]?.enabled) return "first remove the app";
+  const { dataDir, secretsFile } = specOf(app);
+  return [dataDir, secretsFile].some((path) => fs.existsSync(path)) ? null : "the app has no data here";
+}
 
 /** What the dashboard said already, unless something changed since; and it can't be trusted. */
 function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequest, state: State): string | null {
@@ -283,7 +295,8 @@ function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["li
   }
   const apps = appsNow();
   const { name, network, standard } = apps[app]!;
-  const { enabled, running, inputs, backup } = patch;
+  const { enabled, running, inputs, backup, deleteData } = patch;
+  if (deleteData && enabled === undefined) return { what: "delete-data", app: name, by };
   const reach = isAboutNetwork(patch) ? reachChanged(network, networkAfter(network, standard, patch), (id) => apps[id]?.name ?? id) : {};
   // What the box could not take away before is only in the running system.
   const unfinished = Object.entries(accessNow(app)).filter(([folder]) => patch.folders?.[folder] === null);
@@ -404,7 +417,7 @@ function claim(jobOf = newJob): Job | null {
     }
     try {
       const state = earlier.reduce((state, { app, patch }) => withEntry(state, app, entryAfter(entryOf(state, app), patch)), stateAt("HEAD"));
-      const request = readRequest(path, id, state);
+      const request = readRequest(path, id, state, earlier);
       return request ? [...earlier, request] : earlier;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
@@ -445,7 +458,7 @@ function withEntry(state: State, app: string, entry: Entry): State {
   }
   if (!app.startsWith(PLACE)) {
     const { [app]: _, ...others } = state.apps;
-    return { ...state, apps: entry ? { ...others, [app]: entry } : others };
+    return { ...state, apps: entry && Object.keys(entry).length > 0 ? { ...others, [app]: entry } : others };
   }
   const name = app.slice(PLACE.length);
   const { [name]: _, ...others } = state.backup?.places ?? {};
@@ -503,7 +516,8 @@ const withFolders = ({ folders: _, ...entry }: AppPatch, folders: Record<string,
   ...(Object.keys(folders).length > 0 && { folders: folders as AppPatch["folders"] }),
 });
 
-function entryAfter(before: Entry, { running: _, inputs: __, ...patch }: AppPatch): NonNullable<Entry> {
+function entryAfter(before: Entry, { running: _, inputs: __, deleteData, ...patch }: AppPatch): NonNullable<Entry> {
+  if (deleteData) return {};
   const { folders } = accessAfter({ enabled: before?.enabled ?? false, folders: accessOf(before) }, patch);
   return withFolders(withoutNulls(mergePatch(before ?? {}, patch)), folders);
 }
@@ -1197,14 +1211,39 @@ async function processUpdate(job: Job, wanted: Update) {
   await tryTidyCopies();
 }
 
+/** Null when it is gone, also after a power cut. */
+async function deleteSubvolume(path: string): Promise<Failed | null> {
+  // Recursive: an app can make subvolumes in it.
+  const { ok, log } = fs.existsSync(path) ? await run("btrfs", "subvolume", "delete", "--commit-after", "--recursive", path) : { ok: true, log: "" };
+  return ok ? null : new Failed(`its files could not be deleted; the person who set up the box can do that, in ${path}`, log);
+}
+
+/** Null when all of it is gone, but its backups. */
+async function deleteData(app: string): Promise<Failed | null> {
+  const { dataDir, realmDir, secretsFile } = specOf(app);
+  if (isBeingRestored(app)) return new Failed(RESTORING_APP);
+  await halt(specOf(app));
+  const inside = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).map((name) => join(dir, name)) : []);
+  // Or undoing an update would bring it back, without its passwords.
+  const copies = inside(COPIES).map((dir) => join(dir, app));
+  const replaced = inside(join(WORK, "replaced")).filter((path) => basename(path).replace(/-\d+$/, "") === app);
+  for (const path of [dataDir, realmDir, ...copies, ...replaced]) {
+    const failure = await deleteSubvolume(path);
+    if (failure) return failure;
+  }
+  // Last: without them, data that is still there can't be used.
+  if (fs.existsSync(secretsFile)) {
+    fs.rmSync(secretsFile);
+    syncDir(dirname(secretsFile));
+  }
+  return null;
+}
+
 /** Null when it is gone. */
 async function deleteFolder(id: string): Promise<Failed | null> {
-  const path = folderPath(id);
   const users = usersOf(id, stateAt("HEAD"));
   if (users.length > 0) return new Failed(`its files stay: ${users.join(", ")} can still use it`);
-  // Recursive: an app can make subvolumes in it.
-  const { ok, log } = fs.existsSync(path) ? await run("btrfs", "subvolume", "delete", "--recursive", path) : { ok: true, log: "" };
-  return ok ? null : new Failed(`its files could not be deleted; the person who set up the box can do that, in ${path}`, log);
+  return deleteSubvolume(folderPath(id));
 }
 
 async function tidy(id: string, app: App, entry: Entry, hasBeenUndone: boolean) {
@@ -1277,12 +1316,18 @@ async function processJob(claimed: Job) {
   dropTaken();
   // Last: this can't be undone.
   const gone = changes.filter(({ app, wanted }) => app.startsWith(SHARED_FOLDER) && !wanted.sharedFolder && !failures.has(app));
-  const left = await failuresOf(gone, ({ app }) => deleteFolder(app.slice(SHARED_FOLDER.length)));
-  for (const request of known) {
+  const emptied = changes.filter(({ app }) => !failures.has(app) && known.some((request) => request.app === app && request.patch.deleteData));
+  const left = await failuresOf([...gone, ...emptied], ({ app }) => (app.startsWith(SHARED_FOLDER) ? deleteFolder(app.slice(SHARED_FOLDER.length)) : deleteData(app)));
+  for (const claimed of known) {
+    const { patch, line: asked } = claimed;
+    // Removing the app worked, whatever came of its data: that is told by itself.
+    const isRemoved = patch.enabled === false && patch.deleteData && !failures.has(claimed.app);
+    if (isRemoved && asked) record(asked);
+    const request: Claimed = isRemoved ? { ...claimed, patch: { deleteData: true }, ...(asked?.what === "remove" && { line: { what: "delete-data", app: asked.app, by: asked.by } }) } : claimed;
     const failure = failures.get(request.app) ?? left.get(request.app);
     const change = changes.find(({ app }) => app === request.app)!;
     if (failure) {
-      const { taken } = change;
+      const taken = isRemoved ? [] : change.taken;
       const isSame = !change.inputs && isDeepStrictEqual(change.wanted, change.before) && change.running !== change.wasStopped;
       const state = isSame || taken.length > 0 || left.has(request.app) ? "failed" : "reverted";
       setStatus({ ...request, state, reason: failure.message, log: failure.log, ...(taken.length > 0 && { taken }) });

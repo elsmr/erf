@@ -326,8 +326,9 @@ function statuses() {
   });
 }
 
-const actionOf = (patch: AppPatch): Action | "inputs" | "folders" => {
+const actionOf = (patch: AppPatch): Action | "inputs" | "folders" | "delete-data" => {
   if (patch.enabled !== undefined) return patch.enabled ? "install" : "remove";
+  if (patch.deleteData) return "delete-data";
   if (patch.running === undefined) return patch.folders ? "folders" : "inputs";
   return patch.running ? "start" : "stop";
 };
@@ -432,6 +433,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   };
 
   const bytesOf = (size: string) => parseInt(size) * 1024 ** ("KMGT".indexOf(size.at(-1)!) + 1);
+  const hasData = ({ dataDir }: App) => fs.existsSync(dataDir);
   const info = ([id, app]: [string, App]): [string, AppInfo] => [
     id,
     {
@@ -447,7 +449,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       ...(app.enabled && !app.running && waits[id] && { waitsFor: mayKnow ? waits[id] : [] }),
       healthy: app.enabled && app.running ? healthOf(id, changed(id)) : null,
       ...using(id, app),
-      disk: disk.get(String(app.uid)) ?? null,
+      disk: hasData(app) ? (disk.get(String(app.uid)) ?? null) : null,
+      ...(!app.enabled && hasData(app) && mayDo(caller, "apps.remove") && { canDeleteData: true }),
       busy: busy(id, queued.get(id) ?? chosenInUpdate(id), last.get(id)),
       failure: failure(last.get(id), mayKnow) ?? ((lastNetwork.get(id)?.time ?? 0) >= (last.get(id)?.time ?? 0) ? failure(lastNetwork.get(id), mayKnow) : null),
     },
@@ -712,9 +715,24 @@ async function change(id: string, action: Action | "restart", by: By, body: Reco
     await work(id, app, action, by);
     return json({}, 202);
   }
+  if (action === "install" && isDeletingData(id, apps)) return json({ error: DELETING }, 409);
+  const deleteData = action === "remove" && body.deleteData === true && { deleteData: true as const };
+  if (deleteData) confirm?.();
   const inputs = action === "install" ? await checkInputs(id, app, body.inputs ?? {}, true, confirm) : {};
   const folders = action === "install" && body.folders !== undefined && { folders: checkFolders(id, body.folders, true, confirm) };
-  return changeNetwork(id, body.network, by, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }), ...folders });
+  return changeNetwork(id, body.network, by, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }), ...folders, ...deleteData });
+}
+
+const DELETING = "its data is being deleted; try again after that";
+const isDeletingData = (id: string, apps: Box["apps"]) => changesOf(id, apps).some((patch) => patch.deleteData);
+
+function deleteData(id: string, by: By): Response {
+  const { apps } = readBox();
+  if (!isKnown(id)) return json({ error: "unknown app" }, 404);
+  if (isDeletingData(id, apps)) return json({ error: DELETING }, 409);
+  if (accessOf(id, apps).enabled) return json({ error: "first remove the app" }, 409);
+  if (!fs.existsSync(apps[id]!.dataDir)) return json({ error: "the app has no data here" }, 409);
+  return queued(id, { deleteData: true }, by);
 }
 
 // --- shared folders ---
@@ -1033,7 +1051,8 @@ const ROUTES: Record<string, Route> = {
   "POST apps/:id/network": { needs: "apps.network", run: ({ id, body, caller }) => changeNetwork(id, body, byOf(caller)) },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
-  "POST apps/:id/remove": { needs: "apps.remove", run: ({ id, caller }) => change(id, "remove", byOf(caller)) },
+  "POST apps/:id/remove": { needs: "apps.remove", run: ({ id, body, caller, request }) => change(id, "remove", byOf(caller), { deleteData: body.deleteData }, () => refuseUnconfirmed(caller, request)) },
+  "POST apps/:id/delete-data": { needs: "apps.remove", asksPassword: true, run: ({ id, caller }) => deleteData(id, byOf(caller)) },
   "GET folders": { needs: "folders.manage", run: listFolders },
   "POST folders/add": { needs: "folders.manage", run: ({ body, caller }) => addFolder(body, byOf(caller)) },
   // The password: not to take away. An app gets to see the cookie, and could give itself every folder with it. Or delete one.

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,15 +19,18 @@ type Props = {
   yes: string
   no?: string
   onYes: () => void
+  /** To choose with it. */
+  children?: ReactNode
 }
 
 /** Before something that can't be undone, or that people may not expect the result of. */
-export function Confirm({ isOpen, onClose, title, text, yes, no = t("cancel"), onYes }: Props) {
+export function Confirm({ isOpen, onClose, title, text, yes, no = t("cancel"), onYes, children }: Props) {
   return (
     <AlertDialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{text}</AlertDialogDescription>
+        {children}
         <AlertDialogFooter>
           <AlertDialogCancel>{no}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={onYes}>

@@ -15,6 +15,8 @@ export type AppPatch = {
   sharedFolder?: SharedFolderSetting | Required<Pick<SharedFolderSetting, "backup">> | null;
   /** Names of what someone entered. Not kept in state.json, and the values nowhere but in the app's own secrets: see inputs.ts. */
   inputs?: string[];
+  /** For good, and only of an app that is not installed, or together with removing it: its files, passwords and settings. */
+  deleteData?: true;
 } & NetworkChange;
 /**
  * What an app asks for that only its people know, by name: `inputs` in its app.toml. `options`: what the app gets, and what
@@ -92,6 +94,7 @@ export type Change =
   | { what: "folder-add" | "folder-remove"; folder: string }
   | { what: "restart"; app: string }
   | { what: "restore"; app: string }
+  | { what: "delete-data"; app: string }
   | { what: "place-add" | "place-change" | "place-remove"; name: string; place: BackupPlace | null }
   | { what: "update"; version: string }
   /** `code`: the recovery code. */
@@ -149,7 +152,7 @@ export type AppInfo = {
   /** Bytes. Disk stays after a removal, which keeps the data. */
   memory: number | null;
   disk: number | null;
-  /** `POST /api/apps/<id>/delete-data`, not built yet: for good, and only of an app that is not installed. */
+  /** `POST /api/apps/<id>/delete-data`, for good; or `POST /api/apps/<id>/remove` with `{ deleteData: true }`. Both take the password. */
   canDeleteData?: boolean;
   busy: Busy | null;
   /** The last change, if it did not work out. `reverted`: the app is as it was before. */
@@ -164,7 +167,7 @@ export type Busy = {
   canCancel?: boolean;
 };
 /** `reason`: English, for clients that have no words of their own for `code`. */
-export type Failure = { action: Action | "network" | "inputs" | "folders"; code?: ReasonCode; reason: string; reverted: boolean; time: number };
+export type Failure = { action: Action | "network" | "inputs" | "folders" | "delete-data"; code?: ReasonCode; reason: string; reverted: boolean; time: number };
 export type ReasonCode =
   | "app-crashes"
   | "app-doesnt-answer"
@@ -1021,8 +1024,8 @@ export type RecoverySheet = { code: string; places: string[] };
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** Changes only how erf treats the app: nothing to start or download. */
-export const isSetting = ({ enabled, running, inputs, folders }: AppPatch) =>
-  enabled === undefined && running === undefined && inputs === undefined && folders === undefined;
+export const isSetting = ({ enabled, running, inputs, folders, deleteData }: AppPatch) =>
+  enabled === undefined && running === undefined && inputs === undefined && folders === undefined && deleteData === undefined;
 
 export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...first,
@@ -1195,8 +1198,12 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     return { app, sharedFolder };
   }
   if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
-  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "folders", "ingress", "egress"].includes(key))) {
-    throw new Error("expected app plus enabled, running, backup, inputs, folders, ingress and/or egress");
+  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "folders", "ingress", "egress", "deleteData"].includes(key))) {
+    throw new Error("expected app plus enabled, running, backup, inputs, folders, ingress, egress and/or deleteData");
+  }
+  const { deleteData, enabled = false, ...others } = patch;
+  if (deleteData !== undefined && (deleteData !== true || enabled !== false || Object.keys(others).length > 0)) {
+    throw new Error("deleteData must be true, and goes only with removing the app");
   }
   const { backup, inputs, folders, ingress, egress, ...switches } = patch;
   if (!Object.values(switches).every((value) => typeof value === "boolean")) {

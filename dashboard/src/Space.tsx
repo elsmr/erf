@@ -1,12 +1,13 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { useBackups } from "@/lib/backups"
 import { useFolders } from "@/lib/folders"
 import { DiskIcon, MemoryIcon } from "@/lib/icons"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { shareOfBox, shareOfFolders } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
-import type { AppDetail, AppInfo, BoxInfo, SharedFolder } from "../../server/request.ts"
+import type { AppDetail, AppInfo, BackupInfo, BoxInfo, SharedFolder } from "../../server/request.ts"
 import type { Act } from "./AppPage.tsx"
 import { Confirm } from "./Confirm.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
@@ -28,10 +29,29 @@ export function AppSpace({ id, app, detail, folders }: { id: string; app: AppInf
 
 type Entry = [id: string, app: AppInfo]
 
+export const goneText = ([id, app]: Entry, boxName: string, backups?: BackupInfo | null) =>
+  [t("deleteData.text", { box: boxName, size: formatBytes(app.disk ?? 0) }), backups?.apps[id]?.backups.length && t("deleteData.backups")].filter(Boolean).join(" ")
+
+/** What a removed app left behind. Open while there is an `entry`. */
+export function DeleteData({ entry, boxName, act, onClose }: { entry?: Entry; boxName: string; act: Act; onClose: () => void }) {
+  const { backups } = useBackups(entry !== undefined)
+  const names = { app: entry?.[1].name ?? "", size: formatBytes(entry?.[1].disk ?? 0) }
+  return (
+    <Confirm
+      isOpen={entry !== undefined}
+      onClose={onClose}
+      title={t("deleteData.title", names)}
+      text={entry ? goneText(entry, boxName, backups) : ""}
+      no={t("deleteData.no")}
+      yes={t("deleteData.yes", names)}
+      onYes={() => entry && void act(entry[0], "delete-data")}
+    />
+  )
+}
+
 export function Space({ box, boxName, act }: { box: BoxInfo; boxName: string; act: Act }) {
   const [deleting, setDeleting] = useState<Entry>()
   const { folders } = useFolders(box, may(box, "folders.manage"))
-  const names = { app: deleting?.[1].name ?? "", box: boxName, size: formatBytes(deleting?.[1].disk ?? 0) }
   const leftovers = Object.entries(box.apps)
     .filter(([, app]) => !app.enabled && app.disk !== null && app.busy?.action !== "install")
     .toSorted(([, a], [, b]) => (b.disk ?? 0) - (a.disk ?? 0))
@@ -75,15 +95,7 @@ export function Space({ box, boxName, act }: { box: BoxInfo; boxName: string; ac
           </Section>
         )}
       </div>
-      <Confirm
-        isOpen={deleting !== undefined}
-        onClose={() => setDeleting(undefined)}
-        title={t("deleteData.title", names)}
-        text={t("deleteData.text", names)}
-        no={t("deleteData.no")}
-        yes={t("deleteData.yes", names)}
-        onYes={() => deleting && void act(deleting[0], "delete-data")}
-      />
+      <DeleteData entry={deleting} boxName={boxName} act={act} onClose={() => setDeleting(undefined)} />
     </div>
   )
 }

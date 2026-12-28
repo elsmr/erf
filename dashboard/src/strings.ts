@@ -411,6 +411,7 @@ export const en = {
   "remove.text": "Its data stays on {box}.",
   "remove.textSize": "Its data stays on {box} ({size}).",
   "remove.folders": "It can no longer use {folders}.",
+  "remove.data": "Delete its data too",
   "remove.yes": "Remove",
 
   "notice.look": "Look at {app}",
@@ -447,6 +448,7 @@ export const en = {
   "notice.network": "What {app} can reach was not changed",
   "notice.remove": "{app} was not removed",
   "notice.start": "{app} didn’t start",
+  "notice.delete-data": "The data of {app} was not deleted",
   "notice.folders": "{app} doesn’t work with the change to its shared folders",
   "notice.folders.next": "Let it use a shared folder again under Settings, or start it to try once more without.",
   "notice.inputs": "{app} didn’t work with what you entered",
@@ -731,6 +733,7 @@ export const en = {
   "space.deleteOne": "Delete what {app} left behind",
   "deleteData.title": "Delete everything {app} left behind?",
   "deleteData.text": "All its settings, accounts and files on {box} are then gone for good: {size}.",
+  "deleteData.backups": "Its backups stay.",
   "deleteData.no": "Keep it",
   "deleteData.yes": "Delete {size}",
 
@@ -761,6 +764,7 @@ export const en = {
   "history.other": "{who} changed something that this page has no words for",
   "history.install": "{who} installed {app}",
   "history.remove": "{who} removed {app}",
+  "history.delete-data": "{who} deleted the data of {app}",
   "history.start": "{who} started {app}",
   "history.stop": "{who} stopped {app}",
   "history.restart": "{who} restarted {app}",

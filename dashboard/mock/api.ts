@@ -1055,6 +1055,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       const shared = share(id, body.folders as Record<string, Access | null>)
       if (shared instanceof Response) return shared
     }
+    if ((action === "delete-data" || body.deleteData) && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
     if (action === "remove") save({ access: { ...(states.get(name) ?? state).access, [id]: {} } })
     if (action === "install" && body.network) applyNetwork(body.network as NetworkChange)
     if (action === "cancel") {
@@ -1071,7 +1072,8 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const finish = () => {
       const after = { ...(states.get(name) ?? state).box.apps[id]!, ...patch }
       const isOn = after.enabled && after.running
-      const use = isOn ? { healthy: true, cpu: 0.02, memory: 0.3 * GB, disk: after.disk ?? 0.02 * GB } : off
+      const isGone = body.deleteData === true
+      const use = action === "remove" ? { ...off, disk: isGone ? null : after.disk, canDeleteData: !isGone } : isOn ? { healthy: true, cpu: 0.02, memory: 0.3 * GB, disk: after.disk ?? 0.02 * GB } : off
       saveApp(id, { ...after, ...use, running: after.running, busy: null, failure: null })
     }
     if (action !== "install") {
