@@ -21,6 +21,8 @@ export type App = {
   inputs: Record<string, InputSpec>;
   /** Whether people could sign in to it with their account of the box. */
   canSignIn: boolean;
+  /** Names in `secretsFile`. */
+  account: { password: string; key: string | null } | null;
   /** Of root: what the box made for the app, and what people entered. */
   secretsFile: string;
   /** Output of compose.ts. */

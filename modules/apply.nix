@@ -31,6 +31,7 @@ let
           engineGid
           inputs
           secretsFile
+          account
           ;
         inherit (app.ports.web) port path;
         canSignIn = app.signIn.callbacks or [ ] != [ ];
@@ -137,7 +138,7 @@ in
     script = ''
       IFS=' ' read -r -t 10 -n 2000 asked what || exit 0
       case "$asked" in
-        start | stop | inputs | note) exec ${lib.getExe pkgs.bun} --no-install ${../server}/apply.ts ${conf} "$asked" "$what" ;;
+        start | stop | inputs | account | note) exec ${lib.getExe pkgs.bun} --no-install ${../server}/apply.ts ${conf} "$asked" "$what" ;;
       esac
     '';
     serviceConfig = {

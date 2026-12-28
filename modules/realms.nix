@@ -43,7 +43,8 @@ let
               "SIGN_IN_URL"
               "SIGN_IN_ID"
               "SIGN_IN_SECRET"
-            ];
+            ]
+            ++ lib.optional (app.account != null) "ACCOUNT_NAME";
           ${if app.signsIn then "signIn" else null} =
             "${lib.removePrefix "http://" cfg.oauth.address}=${signInDoor.address}";
           inherit (app) settings leaveOut mounts;
@@ -155,6 +156,7 @@ let
       }
       # Nothing of it may run, also not what its Docker would start again.
       ! cat /etc/${composeLink id}/refused >&2 2>/dev/null || exit 1
+      ${lib.optionalString (hasSecrets app) (makeSecrets id app)}
       group=1/${toString app.uid}
       btrfs qgroup create $group ${cfg.dataDir} 2>/dev/null || true
       for dir in ${app.dataDir} ${app.realmDir}; do
@@ -166,7 +168,6 @@ let
         # When it was last used; see clearUnused in server/apply.ts.
         touch $dir
       done
-      ${lib.optionalString (hasSecrets app) (makeSecrets id app)}
       limit=${app.limits.disk}
       case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * ''${limit%\%})) ;; esac
       btrfs qgroup limit $limit $group ${cfg.dataDir}${
@@ -191,8 +192,8 @@ let
       length = lib.last parts;
     in
     {
-      # About one byte in four is a letter or digit.
-      password = "head -c ${toString (1024 + 8 * lib.toInt length)} /dev/urandom | tr -dc A-Za-z0-9 | cut -c 1-${length}";
+      # About one byte in four is a letter or digit. With one of each kind, which some apps insist on.
+      password = "until [[ \${made:-} = *[[:lower:]]* && $made = *[[:upper:]]* && $made = *[[:digit:]]* ]]; do made=$(head -c ${toString (1024 + 8 * lib.toInt length)} /dev/urandom | tr -dc A-Za-z0-9 | cut -c 1-${length}); done; echo $made";
       hex = "head -c ${length} /dev/urandom | basenc --base16 -w0 | tr A-F a-f";
       base64 = "head -c ${length} /dev/urandom | basenc --base64 -w0";
     }
@@ -217,6 +218,10 @@ let
           fi
         '') (app.secrets // lib.optionalAttrs app.signsIn { SIGN_IN_SECRET = "\${hex:32}"; })
       )}
+      ${lib.optionalString (app.account != null) ''
+        # Whoever asked is in there already (server/apply.ts). In an app with data people have made an account themselves.
+        [[ -e ${app.dataDir} || $existing = *$'\n'ACCOUNT_NAME=* ]] || echo ACCOUNT_NAME=admin >> ${app.secretsFile}
+      ''}
       sync ${app.secretsFile} ${dirOf app.secretsFile}
       ${lib.optionalString app.signsIn ''
         # The dashboard only gets to know its hash, as Better Auth keeps it.
@@ -281,8 +286,19 @@ let
         "''${compose[@]}" create --force-recreate --remove-orphans --no-build --pull never
         rm -f ${app.realmDir}/recreate
       fi
-      exec "''${compose[@]}" up -d \
+      "''${compose[@]}" up -d \
         --wait --wait-timeout ${toString app.startTimeout} --remove-orphans --no-build --pull never
+      ${lib.optionalString (app.account != null && app.account.part != null) ''
+        # In the app's data, so that it is in backups, and goes back together with the account.
+        made=${app.dataDir}/.erf-account
+        if [ -n "''${ACCOUNT_NAME:-}" ] && [ ! -e $made ]; then
+          part=$("''${compose[@]}" ps --quiet ${app.account.part})
+          timeout 120 $docker exec ${
+            lib.concatMapStringsSep " " (name: "--env ${name}") ([ "ACCOUNT_NAME" ] ++ lib.attrNames app.secrets)
+          } "$part" ${lib.escapeShellArgs app.account.command} || { echo "its first account could not be made"; exit 1; }
+          touch $made; sync $made ${app.dataDir}
+        fi
+      ''}
     '';
 in
 {

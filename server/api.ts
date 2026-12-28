@@ -78,6 +78,7 @@ import {
   accessProblem,
   type Action,
   ACTIONS,
+  type AppAccount,
   type AppDetail,
   type AppInfo,
   type AppInput,
@@ -144,6 +145,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   /** Missing then too. */
   signIn?: { callbacks: string[]; signOut: string | null } | null;
   signsIn?: boolean;
+  hasAccount?: boolean;
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
   /** What app.toml says about sharing its folders. */
@@ -575,6 +577,19 @@ const networkNow = (id: string, apps: Box["apps"]) => {
 const enteredFor = async (id: string, { inputs = {} }: App): Promise<Record<string, string | true>> =>
   Object.keys(inputs).length === 0 ? {} : JSON.parse(await answerOver(RUN_SOCKET, `inputs ${id}`));
 
+/** The first account that the box made in it, if it did. With the password: only for who gave their own. */
+const accountOf = async (id: string, { enabled, hasAccount }: App): Promise<AppAccount | null> =>
+  enabled && hasAccount ? JSON.parse(await answerOver(RUN_SOCKET, `account ${id}`)) : null;
+
+async function showAccount(id: string, caller: Caller): Promise<Response> {
+  const app = readBox().apps[id];
+  if (!isKnown(id) || !app) return json({ error: "unknown app" }, 404);
+  const account = await accountOf(id, app);
+  if (!account) return json({ error: "the box made no account in this app" }, 404);
+  console.log(`${nameOf(caller)} was shown the first password of ${id}`);
+  return json(account);
+}
+
 async function inputsOf(id: string, app: App): Promise<AppInput[]> {
   const entered = await enteredFor(id, app);
   return Object.entries(app.inputs ?? {}).map(([one, spec]) => {
@@ -612,10 +627,11 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
-  const inputs = await inputsOf(id, app);
+  const [inputs, account] = await Promise.all([inputsOf(id, app), accountOf(id, app)]);
   const isForApps = app.enabled && Object.entries(apps).some(([other, { enabled }]) => enabled && networkNow(other, apps).egress.apps.includes(id));
   return {
     ...(inputs.length > 0 && { inputs }),
+    ...(account && { account: { name: account.name } }),
     ...(mayDo(caller, "folders.manage") && { sharing: sharingOf(id, app, apps) }),
     dataDir: app.dataDir,
     uid: app.uid,
@@ -1074,6 +1090,8 @@ const ROUTES: Record<string, Route> = {
   "POST apps/:id/network": { needs: "apps.network", run: ({ id, body, caller }) => changeNetwork(id, body, byOf(caller)) },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
+  // Whoever has the cookie could sign in to the app with it.
+  "POST apps/:id/account": { needs: "apps.install", asksPassword: true, run: ({ id, caller }) => showAccount(id, caller) },
   "POST apps/:id/remove": { needs: "apps.remove", run: ({ id, body, caller, request }) => change(id, "remove", byOf(caller), { deleteData: body.deleteData }, () => refuseUnconfirmed(caller, request)) },
   "POST apps/:id/delete-data": { needs: "apps.remove", asksPassword: true, run: ({ id, caller }) => deleteData(id, byOf(caller)) },
   "GET folders": { needs: "folders.manage", run: listFolders },

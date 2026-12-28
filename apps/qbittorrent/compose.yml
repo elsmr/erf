@@ -18,17 +18,18 @@ services:
         import base64, hashlib, os, pathlib
         conf = pathlib.Path("/config/qBittorrent/qBittorrent.conf")
         conf.parent.mkdir(parents=True, exist_ok=True)
+        password, name = os.environ.pop("PASSWORD"), os.environ.pop("ACCOUNT_NAME") or "admin"
         lines = (conf if conf.exists() else pathlib.Path("/defaults/qBittorrent.conf")).read_text().splitlines()
-        salt = os.urandom(16)
-        key = hashlib.pbkdf2_hmac("sha512", os.environ.pop("PASSWORD").encode(), salt, 100000)
-        hashed = ":".join(base64.b64encode(part).decode() for part in (salt, key))
-        kept = [line for line in lines if not line.startswith("Password_PBKDF2=")]
-        at = kept.index("[WebUI]") if "[WebUI]" in kept else len(kept)
-        new = kept[:at] + ["[WebUI]", f'Password_PBKDF2="@ByteArray({hashed})"'] + kept[at + 1:]
-        part = conf.with_suffix(".part")
-        with part.open("w") as file:
-            file.write("\n".join(new) + "\n"); file.flush(); os.fsync(file.fileno())
-        part.replace(conf)
+        if not any("Password_PBKDF2=" in line for line in lines):
+            salt = os.urandom(16)
+            key = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, 100000)
+            hashed = ":".join(base64.b64encode(part).decode() for part in (salt, key))
+            at = lines.index("[WebUI]") if "[WebUI]" in lines else len(lines)
+            new = lines[:at] + ["[WebUI]", f"Username={name}", f'Password_PBKDF2="@ByteArray({hashed})"'] + lines[at + 1:]
+            part = conf.with_suffix(".part")
+            with part.open("w") as file:
+                file.write("\n".join(new) + "\n"); file.flush(); os.fsync(file.fileno())
+            part.replace(conf)
         os.execv("/init", ["/init"])
     environment:
       # Root in the realm is the app's own user on the box.
@@ -37,6 +38,7 @@ services:
       WEBUI_PORT: 8085
       TORRENTING_PORT: 6881
       PASSWORD: ${PASSWORD}
+      ACCOUNT_NAME: ${ACCOUNT_NAME}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:8085"]
       interval: 30s

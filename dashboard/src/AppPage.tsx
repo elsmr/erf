@@ -2,7 +2,7 @@ import type { LucideIcon } from "lucide-react"
 import { type ReactNode, useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { ApiError, get } from "@/lib/api"
+import { ApiError, get, post } from "@/lib/api"
 import { appUrl, isHere } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
@@ -15,7 +15,7 @@ import { go, links } from "@/lib/route"
 import { shareOfApp } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
-import type { AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "../../server/request.ts"
+import type { AppAccount, AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "../../server/request.ts"
 import { AppFolderPage, FoldersSection } from "./AppFolders.tsx"
 import { InputsBefore, InputsSection } from "./AppInputs.tsx"
 import { AppLog, Lines } from "./AppLog.tsx"
@@ -142,16 +142,59 @@ function LastDestinations({ id }: { id: string }) {
   )
 }
 
+function Account({ id, name }: { id: string; name: string }) {
+  const [shown, setShown] = useState<AppAccount>()
+  const [failure, setFailure] = useState<string>()
+  const show = () =>
+    post<AppAccount>(`apps/${id}/account`).then(
+      (account) => {
+        setShown(account)
+        setFailure(undefined)
+      },
+      (cause: Error) => setFailure(cause.message),
+    )
+  const field = (label: string, value: string) => (
+    <div className="space-y-1.5">
+      <p className="text-sm">{label}</p>
+      <CopyField label={label} value={value} />
+    </div>
+  )
+  return (
+    <Section title={t("app.account")}>
+      <div className="max-w-md space-y-4">
+        {field(t("app.account.name"), name)}
+        {shown ? (
+          field(t("app.account.password"), shown.password)
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm">{t("app.account.password")}</p>
+            <Button variant="outline" onClick={() => void show()}>
+              {t("app.account.show")}
+            </Button>
+          </div>
+        )}
+        {shown?.key && field(t("app.account.key"), shown.key)}
+        {failure && (
+          <p className="text-sm text-destructive" role="alert">
+            {failure}
+          </p>
+        )}
+      </div>
+    </Section>
+  )
+}
+
 type OverviewProps = {
   id: string
   /** Where other apps find it. */
   address?: string
+  account?: AppDetail["account"]
   box: BoxInfo
   range: MetricsRange
   setRange: (range: MetricsRange) => void
 }
 
-function AppOverview({ id, address, box, range, setRange }: OverviewProps) {
+function AppOverview({ id, address, account, box, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
   const disk = shareOfApp(id, box, "disk")
@@ -159,6 +202,7 @@ function AppOverview({ id, address, box, range, setRange }: OverviewProps) {
   const memory = app?.running ? shareOfApp(id, box, "memory") : null
   return (
     <div className="space-y-8">
+      {account && <Account id={id} name={account.name} />}
       {metrics && (
         <div className="space-y-3">
           <RangeSwitch range={range} setRange={setRange} />
@@ -454,7 +498,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} />
       default:
-        return <AppOverview id={id} address={detail?.network?.forApps} box={box} range={range} setRange={setRange} />
+        return <AppOverview id={id} address={detail?.network?.forApps} account={detail?.account} box={box} range={range} setRange={setRange} />
     }
   }
   return (

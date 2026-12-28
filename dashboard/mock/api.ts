@@ -7,6 +7,7 @@ import {
   type Action,
   ACTIONS,
   type AppConnection,
+  type AppAccount,
   type AppDetail,
   type AppInfo,
   type AppInput,
@@ -625,7 +626,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     if (action === "network") return "apps.network"
     if (action === "restart") return "apps.restart"
     if (action === "start" || action === "stop") return "apps.run"
-    return action === "install" || action === "cancel" || action === "inputs" ? "apps.install" : "apps.remove"
+    return action === "install" || action === "cancel" || action === "inputs" || action === "account" ? "apps.install" : "apps.remove"
   }
   const others: Record<string, Permission> = {
     backups: "backups.manage",
@@ -729,7 +730,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(id === "jellyfin" && { account: { name: "sam" } }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -1068,6 +1069,10 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const from = change.ingress === null ? catalog.ingress.from : change.ingress?.from
     if (from === "public" && current.ingress.from !== "public" && !me.permissions.includes("apps.public")) {
       return json({ error: "You can’t do that here, but an admin can" }, 403)
+    }
+    if (action === "account") {
+      if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+      return json({ name: "sam", password: "mK4tRw8ZpQ2vLx7NbC3d", key: "4f1d8a0c96be4c5b8b0a7a3f5e2d1c90" } satisfies AppAccount)
     }
     if (action === "keep-version") {
       save({ kept: [...state.kept.filter((other) => other !== id), ...(body.isKept ? [id] : [])] })

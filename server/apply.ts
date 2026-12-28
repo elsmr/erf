@@ -40,7 +40,7 @@ import {
 import { isClockSet, waitingList, whyWaiting } from "./backup-api.ts";
 import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "./changes.ts";
-import { askedBy, enter, enteredIn, forgetAsked, keepAsked, takeBack } from "./inputs.ts";
+import { accountIn, askedBy, enter, enteredIn, forgetAsked, keepAsked, nameAccount, takeBack } from "./inputs.ts";
 import { type App, clear, digestsOf, download, forget, halt, leave, missingImages, pinsOf, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
@@ -234,6 +234,7 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
     }
   }
   if (request.inputs) keepAsked(id, inputs);
+  if (enabled && specOf(app).account && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app).secretsFile, asked);
   const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
   return { id, app, patch: { ...withoutValues(request), ...signIn }, by: userName(uid), ...(line && { line }) };
 }
@@ -1450,6 +1451,12 @@ function tellInputs(app: string) {
   fs.writeSync(0, JSON.stringify(enteredIn(specOf(app))));
 }
 
+function tellAccount(app: string) {
+  if (!Object.hasOwn(CONF.apps, app)) throw new Error("no such app here");
+  // As above.
+  fs.writeSync(0, JSON.stringify(accountIn(specOf(app))));
+}
+
 const isRestoring = async () => !(await run("flock", "-n", "/run/erf-restore.lock", "true")).ok;
 
 if (process.argv[3] === "hold") {
@@ -1468,6 +1475,10 @@ if (process.argv[3] === "start" || process.argv[3] === "stop") {
 }
 if (process.argv[3] === "inputs") {
   tellInputs(process.argv[4] ?? "");
+  process.exit();
+}
+if (process.argv[3] === "account") {
+  tellAccount(process.argv[4] ?? "");
   process.exit();
 }
 if (process.argv[3] === "note") {

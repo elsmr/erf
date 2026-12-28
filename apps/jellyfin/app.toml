@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "12.4-1"
+version = "12.4-2"
 name = "Jellyfin"
 description = "Films, series and music, on every screen at home"
 # Its user on the box; never changes.
@@ -21,6 +21,22 @@ docs = "https://jellyfin.org/docs/"
 source = "https://github.com/jellyfin/jellyfin"
 releases = "https://github.com/jellyfin/jellyfin/releases"
 compose = "https://jellyfin.org/docs/general/installation/container"
+
+[secrets]
+PASSWORD = "${password:20}"
+
+[account]
+password = "PASSWORD"
+part = "jellyfin"
+# What its own first pages do. A password that is there already is from a time that this was cut off.
+command = ["sh", "-c", '''
+url=http://localhost:8096
+curl -fsS $url/System/Info/Public | grep -q '"StartupWizardCompleted":true' && exit
+curl -fsS -o /dev/null $url/Startup/User || exit
+code=$(echo "{\"Name\":\"$ACCOUNT_NAME\",\"Password\":\"$PASSWORD\"}" | curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d @- $url/Startup/User)
+[ "$code" = 204 ] || [ "$code" = 403 ] || { echo "Jellyfin says $code"; exit 1; }
+curl -fsS -X POST $url/Startup/Complete
+''']
 
 [limits]
 memory = "4G"

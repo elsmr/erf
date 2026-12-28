@@ -2,6 +2,38 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "properties": {
+    "account": {
+      "additionalProperties": false,
+      "description": "The first account, which the box makes when it installs the app: it shows the name and the password to Admins. compose.yml gets the name as ${ACCOUNT_NAME}; empty where someone made an account before the app had this.",
+      "properties": {
+        "command": {
+          "description": "Makes the account, once every part is healthy, with $ACCOUNT_NAME and all of `secrets` in its environment. Runs again until it succeeds once, so it looks first whether the account is there. Without it, compose.yml is enough to make the account.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "description": "The key that other apps use it with, if people have to copy that: also a name under `secrets`.",
+          "pattern": "^([^\n]+)$",
+          "type": "string"
+        },
+        "part": {
+          "description": "The service in compose.yml that `command` runs in.",
+          "pattern": "^([a-zA-Z0-9][a-zA-Z0-9._-]*)$",
+          "type": "string"
+        },
+        "password": {
+          "description": "Its password: the name of one under `secrets`, made with ${password:N}.",
+          "pattern": "^([^\n]+)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "password"
+      ],
+      "type": "object"
+    },
     "description": {
       "description": "One line under its name.",
       "type": "string"

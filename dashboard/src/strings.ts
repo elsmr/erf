@@ -71,6 +71,11 @@ export const en = {
   "app.open": "Open",
   "app.website": "Website",
   "app.docs": "How to use it",
+  "app.account": "Sign in",
+  "app.account.name": "Name",
+  "app.account.password": "First password",
+  "app.account.key": "Key for other apps",
+  "app.account.show": "Show",
   "app.forApps": "Address for other apps",
 
   "category.all": "All",

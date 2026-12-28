@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { dirname, join } from "node:path";
 import { writeSecret } from "./backup.ts";
 import { readJson, write } from "./lib.ts";
-import type { InputSpec, InputValues } from "./request.ts";
+import type { AppAccount, By, InputSpec, InputValues } from "./request.ts";
 
 /** Of the job that erf-apply is at: `<request>.json` is what someone asked for, `<app>.before.json` the lines from before. */
 const INPUTS = "/var/lib/erf/inputs";
@@ -43,6 +43,18 @@ export const enteredIn = ({ secretsFile, inputs }: Entered): Record<string, stri
       line === null ? [] : [[name, inputs[name]!.kind === "secret" ? true : valueOf(line)]],
     ),
   );
+
+const ACCOUNT = "ACCOUNT_NAME";
+/** Of the first account in an app. All apps take these letters, also where it is part of a command. */
+const accountOf = (by: By) => (by && typeof by === "object" ? by.name : "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z0-9]+/, "") || "admin";
+export const nameAccount = (secretsFile: string, by: By) => setLines(secretsFile, { [ACCOUNT]: `${ACCOUNT}=${accountOf(by)}` });
+
+/** Null when the box didn't make it. */
+export function accountIn({ secretsFile, account }: { secretsFile: string; account: { password: string; key: string | null } | null }): AppAccount | null {
+  if (!account) return null;
+  const { [ACCOUNT]: name, [account.password]: password, [account.key ?? ""]: key } = linesOf(secretsFile, [ACCOUNT, account.password, account.key ?? ""]);
+  return name && password ? { name: valueOf(name), password: valueOf(password), ...(key && { key: valueOf(key) }) } : null;
+}
 
 const askedIn = (request: string) => join(INPUTS, `${request}.json`);
 const beforeOf = (app: string) => join(INPUTS, `${app}.before.json`);

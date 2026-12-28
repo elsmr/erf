@@ -373,6 +373,8 @@ export const recall = (memory: NoticeMemory, notices: Notice[]): Notice[] =>
  * `GET /api/apps/<id>`, with `apps.install`: what only the app's own page shows, for people who want to know how it is put
  * together. server/api.ts does not send `version` and `update` yet.
  */
+/** The first account in an app, as the box made it. `key`: for other apps. */
+export type AppAccount = { name: string; password: string; key?: string };
 export type AppDetail = {
   version?: string;
   /** Without it, the box does not limit what this app reaches, so the page promises nothing. */
@@ -388,6 +390,8 @@ export type AppDetail = {
    * app, and is undone when that doesn't work. An install takes the same as `{ inputs }`.
    */
   inputs?: AppInput[];
+  /** Missing when the box didn't make one. `POST /api/apps/<id>/account` answers all of it, as an AppAccount; it takes the password. */
+  account?: Pick<AppAccount, "name">;
   /** Only with `folders.manage`. */
   sharing?: AppSharing;
   /** Its maker's, all https. */

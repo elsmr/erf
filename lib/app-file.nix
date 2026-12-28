@@ -61,7 +61,7 @@ let
     name:
     builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null
     &&
-      builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|SIGN_IN_.*" name
+      builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|SIGN_IN_.*|ACCOUNT_.*" name
       == null
   );
   # Nor one of the variables of erf-up in modules/realms.nix.
@@ -315,6 +315,38 @@ let
           default = null;
           description = "How people sign in with their account of the box. With `callbacks` by OpenID Connect: compose.yml gets \${SIGN_IN_URL} (the issuer), \${SIGN_IN_ID} and \${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off.";
         };
+        account = mkOption {
+          type = types.nullOr (
+            types.submodule {
+              options = {
+                password = mkOption {
+                  type = line;
+                  example = "PASSWORD";
+                  description = "Its password: the name of one under `secrets`, made with \${password:N}.";
+                };
+                key = mkOption {
+                  type = types.nullOr line;
+                  default = null;
+                  example = "API_KEY";
+                  description = "The key that other apps use it with, if people have to copy that: also a name under `secrets`.";
+                };
+                part = mkOption {
+                  type = types.nullOr (types.strMatching "[a-zA-Z0-9][a-zA-Z0-9._-]*");
+                  default = null;
+                  example = "jellyfin";
+                  description = "The service in compose.yml that `command` runs in.";
+                };
+                command = mkOption {
+                  type = types.listOf types.str;
+                  default = [ ];
+                  description = "Makes the account, once every part is healthy, with \$ACCOUNT_NAME and all of `secrets` in its environment. Runs again until it succeeds once, so it looks first whether the account is there. Without it, compose.yml is enough to make the account.";
+                };
+              };
+            }
+          );
+          default = null;
+          description = "The first account, which the box makes when it installs the app: it shows the name and the password to Admins. compose.yml gets the name as \${ACCOUNT_NAME}; empty where someone made an account before the app had this.";
+        };
         limits = {
           memory = mkOption {
             type = size;
@@ -480,6 +512,7 @@ let
       inputs,
       settings,
       signIn,
+      account,
       ...
     }:
     let
@@ -509,6 +542,12 @@ let
       "an input to choose has no options, or another one has them" = lib.all hasOptions (
         lib.attrValues inputs
       );
+      "account.password is not a password under [secrets]" =
+        account == null || lib.hasPrefix "\${password:" (secrets.${account.password} or "");
+      "account.key is not under [secrets]" =
+        account == null || account.key == null || secrets ? ${account.key};
+      "account has a command without a part, or a part without a command" =
+        account == null || (account.command == [ ]) == (account.part == null);
       "it has no [ports.web], the page that Open uses" = ports ? web;
       "ports.web is not tcp" = ports.web.protocol or "tcp" == "tcp";
       "signIn has neither callbacks nor a door" =

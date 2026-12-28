@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "4.0.20.3014-ls11-1"
+version = "4.0.20.3014-ls11-2"
 name = "Sonarr"
 description = "Finds new episodes of your series"
 # Its user on the box; never changes.
@@ -19,6 +19,23 @@ docs = "https://wiki.servarr.com/sonarr"
 source = "https://github.com/Sonarr/Sonarr"
 releases = "https://github.com/linuxserver/docker-sonarr/releases"
 compose = "https://github.com/linuxserver/docker-sonarr#docker-compose-recommended-click-here-for-more-info"
+
+[secrets]
+PASSWORD = "${password:20}"
+API_KEY = "${hex:16}"
+
+[account]
+password = "PASSWORD"
+key = "API_KEY"
+part = "sonarr"
+command = ["bash", "-c", '''
+set -o pipefail
+url=http://localhost:8989/api/v3/config/host
+ask() { curl -fsS --max-time 30 -H @<(echo "X-Api-Key: $API_KEY") -H "Content-Type: application/json" "$@"; }
+now=$(ask $url) || exit
+[ -z "$(jq -r .username <<< "$now")" ] || exit 0
+jq '.username = env.ACCOUNT_NAME | .password = env.PASSWORD | .passwordConfirmation = env.PASSWORD' <<< "$now" | ask $url/1 -X PUT -d @- > /dev/null
+''']
 
 [folders.series]
 kind = "media"

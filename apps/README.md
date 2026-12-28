@@ -12,7 +12,7 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - Passwords as `${NAME}`, with the name under `[secrets]` in `app.toml` and there what to make: `${password:32}` (letters
      and digits), `${hex:32}` or `${base64:32}` (random bytes). Boxes that have one keep it, whatever it says later. No
      `.env`, no `container_name`.
-   - What only people know, such as a key or a password that they sign in with: also `${NAME}`, with a question under
+   - What only people know, such as a key: also `${NAME}`, with a question under
      `[inputs]`. A new version of an app can't have a new one that is `required` and has no `default`: boxes that have the app
      don't have it. `kind = "secret"` only works in `environment`.
    - A health check for each part that people need, if its image has none.
@@ -31,11 +31,14 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - `[signIn]` when the app takes OpenID Connect from its settings alone and accepts a provider on http. compose.yml turns it on
      with `${SIGN_IN_ID:+true}`: what is in `environment` with a `SIGN_IN_` variable is left out where it is off.
      For an app without a sign-in, or that takes a name in a header: `door`, with `header` and `open`.
+   - `[account]` for any other app with accounts, so that nobody makes one by hand: the box makes the first and shows its name
+     and password. With settings if the app can, `${ACCOUNT_NAME}` and the password from `[secrets]` in compose.yml; or with a
+     `command` in one of its parts, that does what its first page does. Both leave an account that is there as it is.
    - `[needs]`: `memory` and `disk` as people will see them, such as `"2G"`: round, and rather too much than too little.
    - `egress` as small as it can be, with a `reason` that people understand. `devices`, `hostNetwork` and folders take one too.
 3. **`icon.svg`** or `icon.png`, from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) or
    [selfh.st/icons](https://github.com/selfhst/icons).
-4. `<app>_fill` and `<app>_has` in `checks/182-catalog.sh`: what puts something in it, and finds it again.
+4. `<app>_fill` and `<app>_has`, and with `[account]` `<app>_changes`, in `checks/182-catalog.sh`: what puts something in it, and finds it again.
 5. A note in `.changes/`.
 
 ## What to check

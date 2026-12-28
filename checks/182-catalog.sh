@@ -3,6 +3,7 @@
 # is still there after a restart of the box, after restoring a backup, and after restoring it to a box without its data.
 # A new app needs two functions here: <app>_fill and <app>_has. One with [inputs] three more: <app>_chooses and
 # <app>_replaces print what is entered when installing and after it, as JSON, and <app>_replaced looks whether it has that.
+# One with [account]: <app>_changes gives it another password, as someone does in the app, and <app>_has signs in.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 app=${1:?usage: 182-catalog.sh <app>}
@@ -33,6 +34,10 @@ asks() {
   grep -q "\"state\": \"applied\"" $status || { cat $status; fail "$app $1"; }
 }
 set_enabled() { asks $1 "{\"enabled\":$1}"; }
+# Of the account that the box made: name, password or key
+account() { curl -sf $SOCK -d "{}" localhost/api/apps/$app/account | jq -er ".$1"; }
+has_account() { [ "$(jq -r .apps.$app.hasAccount /etc/erf/apps.json)" = true ]; }
+password() { cat /var/lib/check-182-password; }
 has_inputs() { declare -F ${app}_chooses > /dev/null; }
 
 hermes_chooses() { echo "{\"PASSWORD\":\"first horse\"}"; }
@@ -235,21 +240,18 @@ romm_has() {
 
 # What Jellyfin wants to know of every device, before someone signs in on it too.
 jellyfin_as() { scheme=MediaBrowser token="Client=\"check\", Device=\"check\", DeviceId=\"check\", Version=\"1\"${1:+, Token=\"$1\"}"; }
-jellyfin_sign_in() { jellyfin_as; jellyfin_as "$(post /Users/AuthenticateByName "{\"Username\":\"ann\",\"Pw\":\"correct horse\"}" | jq -er .AccessToken)"; }
+jellyfin_sign_in() { jellyfin_as; jellyfin_as "$(post /Users/AuthenticateByName "{\"Username\":\"admin\",\"Pw\":\"$(password)\"}" | jq -er .AccessToken)"; }
 # Not by its name: it takes that from the internet, of a film with one like it.
 jellyfin_film() { json "/Items?recursive=true&includeItemTypes=Movie" | jq -er ".Items[0].Id"; }
 jellyfin_fill() {
-  jellyfin_as
-  post /Startup/Configuration "{\"UICulture\":\"en-US\",\"MetadataCountryCode\":\"US\",\"PreferredMetadataLanguage\":\"en\"}"
-  json /Startup/User > /dev/null
-  post /Startup/User "{\"Name\":\"ann\",\"Password\":\"correct horse\"}"
-  json /Startup/Complete -X POST
+  ! json /Startup/User > /dev/null 2>&1 || { echo "lets anyone set it up"; return 1; }
   jellyfin_sign_in
   d $app exec $app-$app-1 sh -c "mkdir -p \"/films/Garden (2020)\" && /usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=2 \"/films/Garden (2020)/Garden (2020).mp4\"" || return
   d $app exec $app-$app-1 cat "/films/Garden (2020)/Garden (2020).mp4" > /root/check-182-file
   post "/Library/VirtualFolders?name=Films&collectionType=movies&paths=/films&refreshLibrary=true" "{\"LibraryOptions\":{}}"
   until_ 120 jellyfin_film || { json "/Items?recursive=true" | head -c 1000; return 1; }
 }
+jellyfin_changes() { jellyfin_sign_in; post /Users/Password "{\"CurrentPw\":\"$(password)\",\"NewPw\":\"$1\"}"; }
 jellyfin_has() { jellyfin_sign_in; json /Items/$(jellyfin_film)/Download | cmp - /root/check-182-file; }
 
 navidrome_asks() { json "/rest/$1?u=ann&p=correct%20horse&v=1.16.1&c=check&f=json${2:-}"; }
@@ -263,28 +265,36 @@ navidrome_fill() {
 }
 navidrome_has() { navidrome_asks download "&id=$(navidrome_song)" | cmp - /root/check-182-file; }
 
-# arr <path> [curl option]...: of Sonarr, Radarr and Prowlarr, with the key that they make
-arr() { json "$@" -H "Content-Type: application/json" -H "X-Api-Key: $(d $app exec $app-$app-1 cat /config/config.xml | grep -oP "<ApiKey>\K[^<]+")"; }
+# arr <path> [curl option]...: of Sonarr, Radarr and Prowlarr, with the key that the page shows
+arr() { json "$@" -H "Content-Type: application/json" -H "X-Api-Key: $(account key)"; }
+# Its page has the key, for who signed in.
+arr_sign_in() {
+  scheme=None; rm -f /root/check-182-cookies
+  ! page /initialize.json > /dev/null 2>&1 || { echo "open to anyone"; return 1; }
+  page /login -d username=admin -d "password=$(password)" > /dev/null; page /initialize.json | jq -e --arg key "$(account key)" ".apiKey == \$key" > /dev/null
+}
+arr_changes() { arr $1/config/host | jq --arg new "$2" ".password = \$new | .passwordConfirmation = \$new" | arr $1/config/host/1 -X PUT -d @- > /dev/null; }
+sonarr_changes() { arr_changes /api/v3 "$1"; }
+radarr_changes() { arr_changes /api/v3 "$1"; }
+prowlarr_changes() { arr_changes /api/v1 "$1"; }
 sonarr_fill() { arr /api/v3/rootfolder -d "{\"path\":\"/series\"}" > /dev/null; }
-sonarr_has() { arr /api/v3/rootfolder | jq -e ".[0] | (.path | startswith(\"/series\")) and .accessible" > /dev/null; }
+sonarr_has() { arr_sign_in && arr /api/v3/rootfolder | jq -e ".[0] | (.path | startswith(\"/series\")) and .accessible" > /dev/null; }
 radarr_fill() { arr /api/v3/rootfolder -d "{\"path\":\"/films\"}" > /dev/null; }
-radarr_has() { arr /api/v3/rootfolder | jq -e ".[0] | (.path | startswith(\"/films\")) and .accessible" > /dev/null; }
+radarr_has() { arr_sign_in && arr /api/v3/rootfolder | jq -e ".[0] | (.path | startswith(\"/films\")) and .accessible" > /dev/null; }
 prowlarr_fill() { arr /api/v1/tag -d "{\"label\":\"garden\"}" > /dev/null; }
-prowlarr_has() { arr /api/v1/tag | jq -e ".[0].label == \"garden\"" > /dev/null; }
+prowlarr_has() { arr_sign_in && arr /api/v1/tag | jq -e ".[0].label == \"garden\"" > /dev/null; }
 
-qbittorrent_chooses() { echo "{\"PASSWORD\":\"first horse\"}"; }
 qbittorrent_sign_in() {
   # An empty Bearer is a wrong key.
   scheme=None; rm -f /root/check-182-cookies
-  page /api/v2/auth/login -d username=admin --data-urlencode "password=${1:-$(cat /root/check-182-password)}" > /dev/null && page /api/v2/app/version > /dev/null
+  page /api/v2/auth/login -d username=admin --data-urlencode "password=$(password)" > /dev/null && page /api/v2/app/version > /dev/null
 }
 qbittorrent_fill() {
-  echo "first horse" > /root/check-182-password; qbittorrent_sign_in
+  qbittorrent_sign_in
   page /api/v2/torrents/createCategory -d category=garden -d savePath=/downloads/garden > /dev/null
 }
 qbittorrent_has() { qbittorrent_sign_in; page /api/v2/torrents/categories | jq -e .garden > /dev/null; }
-qbittorrent_replaces() { echo "second horse" > /root/check-182-password; echo "{\"PASSWORD\":\"second horse\"}"; }
-qbittorrent_replaced() { ! qbittorrent_sign_in "first horse" 2> /dev/null || { echo "lets in with the old password"; return 1; }; }
+qbittorrent_changes() { qbittorrent_sign_in; page /api/v2/app/setPreferences --data-urlencode "json={\"web_ui_password\":\"$1\"}" > /dev/null; }
 
 # Its first page asks for a Jellyfin to sign in with.
 seerr_key() { d $app exec $app-$app-1 cat /app/config/settings.json | jq -er .main.apiKey; }
@@ -382,9 +392,19 @@ ok "a box with a backup place"
 box <<'EOF'
 if has_inputs; then asks install "{\"enabled\":true,\"inputs\":$(${app}_chooses)}"; else set_enabled true; fi
 systemctl is-active -q erf-app-$app || fail "$app does not run"
+if has_account; then
+  [ "$(account name)" = admin ] || fail "another name than who installed it"
+  account password > /var/lib/check-182-password
+fi
 ${app}_fill || fail "cannot fill $app"
 until_ 120 ${app}_has || fail "$app does not have what was put in it"
 d $app ps --format "{{.Names}} {{.Status}}"
+if has_account; then
+  ${app}_changes "Second-horse-2" || fail "cannot change the password"
+  echo "Second-horse-2" > /var/lib/check-182-password
+  systemctl restart erf-app-$app || fail "$app does not start again"
+  until_ 60 ${app}_has || fail "another password than someone chose"
+fi
 echo "memory: $(($(cat $(slice $app)/memory.peak) / 1048576)) MB at most"
 if has_inputs; then
   new=$(${app}_replaces) || fail "$app does not have what was chosen when installing"

@@ -10,7 +10,17 @@ services:
       - ./config:/config
       - ./films:/films
       - ./downloads:/downloads
+    # Its key is only read from there, and it is closed from the start. One that was there before keeps its own.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        conf=/config/config.xml
+        [ -e $$conf ] || { echo "<Config><AuthenticationMethod>Forms</AuthenticationMethod><ApiKey>$$API_KEY</ApiKey></Config>" > $$conf.part && sync $$conf.part && mv $$conf.part $$conf; } || exit
+        unset API_KEY
+        exec /init
     environment:
+      API_KEY: ${API_KEY}
       # Root in the realm is the app's own user on the box.
       PUID: 0
       PGID: 0

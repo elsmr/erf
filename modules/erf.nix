@@ -192,6 +192,7 @@ in
         reasons = reasonsOf (networkInFile id) app;
         enabled = app.enable;
         inherit (app) signIn signsIn;
+        hasAccount = app.account != null;
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;
       }) cfg.apps;
