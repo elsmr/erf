@@ -158,7 +158,7 @@ ok "an Admin connects it with the password and a link; cancelling leaves nothing
 root '
 systemd-run -q --collect --unit=check-app -E PATH=$PATH $dir/tools/bin/socat TCP6-LISTEN:8097,ipv6only=0,fork,reuseaddr "SYSTEM:echo hello; sleep 2"
 iptables -I nixos-fw -p tcp --dport 8097 -j nixos-fw-accept; ip6tables -I nixos-fw -p tcp --dport 8097 -j nixos-fw-accept
-ip netns exec erf-home curl -s -m 5 --http0.9 http://10.66.0.1:8097 | grep -q hello || fail "control: that port is not open at home"
+ip netns exec erf-home curl -s -m 9 --retry 5 --retry-delay 1 --retry-connrefused --http0.9 http://10.66.0.1:8097 | grep -q hello || fail "control: that port is not open at home"
 for ip in $(box_ip 0) $(box_ip 1); do
   reach $ip 22 || fail "no SSH at $ip"
   for port in 8097 8099 5999 53 5353; do ! reach $ip $port || fail "port $port is open at $ip"; done
