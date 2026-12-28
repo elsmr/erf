@@ -20,7 +20,7 @@ import { InputsBefore, InputsSection } from "./AppInputs.tsx"
 import { AppLog, Lines } from "./AppLog.tsx"
 import { NetworkPage, NetworkSection } from "./AppNetwork.tsx"
 import { AppTraffic, Destinations } from "./AppTraffic.tsx"
-import { AppBackupSection } from "./Backups.tsx"
+import { AppBackupSection, Callout } from "./Backups.tsx"
 import { Charts, RangeSwitch } from "./Chart.tsx"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
@@ -55,10 +55,22 @@ function Actions({ app, box, act }: ActionsProps) {
         </Button>
       )}
       {app.running && may(box, "apps.restart") && button("restart", isDown)}
-      {!app.running && may(box, "apps.run") && button("start", true)}
-      {!app.running && !may(box, "apps.run") && !isBusy && <p>{t("app.askAdmin")}</p>}
+      {!app.running && !app.waitsFor && may(box, "apps.run") && button("start", true)}
+      {!app.running && !app.waitsFor && !may(box, "apps.run") && !isBusy && <p>{t("app.askAdmin")}</p>}
       {app.running && may(box, "apps.run") && button("stop")}
     </>
+  )
+}
+
+function WaitsForFiles({ app, folders, boxName }: { app: AppInfo; folders?: SharedFolder[]; boxName: string }) {
+  const ids = app.waitsFor ?? []
+  const names = ids.map((id) => folders?.find((one) => one.id === id)?.name ?? t("app.waitsFor.unknown")).join(", ") || t("app.waitsFor.unknown")
+  return (
+    <Callout
+      title={t("app.waitsFor.title", { app: app.name, folders: names })}
+      text={`${t("app.waitsFor.text", { app: app.name, box: boxName })}${ids[0] ? "" : ` ${t("app.waitsFor.ask")}`}`}
+      action={ids[0] && <a href={links.folder(ids[0])}>{t("app.waitsFor.look")}</a>}
+    />
   )
 }
 
@@ -463,6 +475,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
             <Actions app={app} box={box} act={(action) => (action === "install" ? install() : void act(id, action))} />
           </div>
         </div>
+        {app.waitsFor && !app.busy && <WaitsForFiles app={app} folders={folders} boxName={boxName} />}
         {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
         {app.enabled ? (
           <>

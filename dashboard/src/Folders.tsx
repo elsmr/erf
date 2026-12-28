@@ -3,12 +3,15 @@ import { type FormEvent, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { get, post } from "@/lib/api"
+import { useBackups } from "@/lib/backups"
 import { accessOf, canText, type Draft, draftOf, isUsable, labelOf, type OwnFolder, spaceOf, takeText, useFolders, waitText } from "@/lib/folders"
 import { FolderIcon, RemoveIcon } from "@/lib/icons"
+import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { formatBytes, sentence, t } from "@/lib/text"
 import type { AppDetail, AppInfo, BoxInfo, SharedFolder, SharedFolderSetting } from "../../server/request.ts"
 import { HowFields, SaveAccess } from "./AppFolders.tsx"
+import { FolderBackupSection, FolderWaits } from "./Backups.tsx"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { AppIcon, AppState, Back, Choice, Rows, Section, Title } from "./parts.tsx"
@@ -45,6 +48,7 @@ const usersIn = ({ uses }: SharedFolder, box: BoxInfo) =>
 
 export function Folders({ box, boxName }: Omit<Props, "send">) {
   const { folders, hasFailed } = useFolders(box)
+  const { backups } = useBackups(may(box, "backups.manage"))
   return (
     <div>
       <Back href={links.settings}>{t("settings.title")}</Back>
@@ -68,7 +72,10 @@ export function Folders({ box, boxName }: Omit<Props, "send">) {
                         {folder.busy ? t(`folder.busy.${folder.busy}`) : t(folder.gone ? `folder.gone.${folder.gone}` : "folder.notDeleted")}
                       </span>
                     ) : (
-                      <span className="block text-xs text-muted-foreground">{usersIn(folder, box)}</span>
+                      <>
+                        {backups?.folders[folder.id]?.waiting && <span className="block text-xs text-destructive">{t("folderWaits.short")}</span>}
+                        <span className="block text-xs text-muted-foreground">{usersIn(folder, box)}</span>
+                      </>
                     )}
                   </span>
                   {folder.used !== null && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatBytes(folder.used)}</span>}
@@ -78,7 +85,6 @@ export function Folders({ box, boxName }: Omit<Props, "send">) {
             ))}
           </Rows>
         )}
-        {folders && folders.length > 0 && <p className="text-xs text-muted-foreground">{t("folders.noBackup", { box: boxName })}</p>}
         <Button variant={folders?.length === 0 ? "default" : "outline"} asChild>
           <a href={links.addFolder}>{t("folders.add")}</a>
         </Button>
@@ -89,7 +95,8 @@ export function Folders({ box, boxName }: Omit<Props, "send">) {
 
 const KINDS = ["data", "media"] as const
 
-export function AddFolder({ boxName }: { boxName: string }) {
+export function AddFolder({ box, boxName }: Omit<Props, "send">) {
+  const { backups } = useBackups(may(box, "backups.manage"))
   const [{ name, kind }, setFolder] = useState<{ name: string; kind: NonNullable<SharedFolderSetting["kind"]> }>({ name: "", kind: "data" })
   const [problem, setProblem] = useState<string>()
   const [isSending, setIsSending] = useState(false)
@@ -123,7 +130,7 @@ export function AddFolder({ boxName }: { boxName: string }) {
             ))}
           </div>
         </fieldset>
-        <p className="rounded-lg bg-warning-soft px-5 py-4">{t("folders.noBackup", { box: boxName })}</p>
+        {backups && Object.keys(backups.places).length === 0 && <p className="rounded-lg bg-warning-soft px-5 py-4">{t("folders.add.noPlace", { box: boxName })}</p>}
         {problem && (
           <p className="text-destructive" role="alert">
             {problem}
@@ -141,6 +148,7 @@ type Use = SharedFolder["uses"][number]
 
 export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
   const { folders, hasFailed, load } = useFolders(box)
+  const { backups, load: loadBackups } = useBackups(may(box, "backups.manage"))
   const [taking, setTaking] = useState<Use>()
   const [isDeleting, setIsDeleting] = useState(false)
   const folder = folders?.find((one) => one.id === id)
@@ -155,6 +163,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
   }
   const { uses, leaving = [], busy, gone, used } = folder
   const names = { folder: folder.name, box: boxName, app: taking ? (box.apps[taking.app]?.name ?? taking.app) : "" }
+  const backup = backups?.folders[id]
   const users = new Set([...uses.map(({ app }) => app), ...leaving])
   const take = ({ app, folder: own }: Use) => {
     void send(`apps/${app}/folders`, { [own]: null }, t("cant.folders", { app: names.app }))
@@ -172,13 +181,10 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
       <div className="space-y-10">
         <div className="space-y-2">
           <Title>{folder.name}</Title>
-          {!gone && (
-            <p className="text-muted-foreground">
-              {spaceOf(folder)}. {t("folder.noBackup")}
-            </p>
-          )}
+          {!gone && !backup?.waiting && <p className="text-muted-foreground">{spaceOf(folder)}</p>}
           <State folder={folder} />
         </div>
+        {backup?.waiting && <FolderWaits id={id} name={folder.name} boxName={boxName} />}
         {isUsable(folder) && (
           <Section id="users" title={t("folder.users")}>
             {users.size === 0 && <p>{t("folder.nobody.text")}</p>}
@@ -202,11 +208,14 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
               </Rows>
             )}
             {users.size > 1 && <p className="text-xs text-muted-foreground">{t("folder.together")}</p>}
-            <Button variant={users.size === 0 ? "default" : "outline"} asChild>
-              <a href={links.giveFolder(id)}>{t("folder.give")}</a>
-            </Button>
+            {!backup?.waiting && (
+              <Button variant={users.size === 0 ? "default" : "outline"} asChild>
+                <a href={links.giveFolder(id)}>{t("folder.give")}</a>
+              </Button>
+            )}
           </Section>
         )}
+        {isUsable(folder) && !busy && backups && <FolderBackupSection id={id} backups={backups} load={loadBackups} boxName={boxName} send={send} />}
         <div className="space-y-3">
           <p>
             <a className="rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.history}>
@@ -240,7 +249,12 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
         isOpen={isDeleting}
         onClose={() => setIsDeleting(false)}
         title={t("deleteFolder.title", names)}
-        text={used === null ? t("deleteFolder.text") : t("deleteFolder.textSize", { size: formatBytes(used) })}
+        text={[
+          used === null ? t("deleteFolder.text") : t("deleteFolder.textSize", { size: formatBytes(used) }),
+          backup && t(backup.backups.length > 0 ? "deleteFolder.backup" : "deleteFolder.noBackup", { box: boxName, command: "sudo erf-backup list folders" }),
+        ]
+          .filter(Boolean)
+          .join(" ")}
         no={t("deleteData.no")}
         yes={t("deleteFolder.yes")}
         onYes={remove}

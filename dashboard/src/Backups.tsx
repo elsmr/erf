@@ -1,18 +1,18 @@
 import { type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { type AppBackup, folderName, isChoice, placeName, problemsOf, troubleOf, useBackups } from "@/lib/backups"
-import { isUsable, nameOf, useFolders } from "@/lib/folders"
+import { type AppBackup, appTroubleOf, type FolderBackup, folderName, isChoice, placeName, problemsOf, troubleOf, useBackups } from "@/lib/backups"
+import { nameOf } from "@/lib/folders"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatBytes, formatDate, formatWhen, isOlderThan, type PlainKey, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
-import type { AppSharing, BackupInfo, BackupWarning, BoxInfo, SharedFolder } from "../../server/request.ts"
+import { type AppSharing, type BackupInfo, type BackupWarning, type BoxInfo, idIn, type SharedFolder } from "../../server/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { AppIcon, Back, Rows, Section, Title } from "./parts.tsx"
 
-function Callout({ title, text, action }: { title: string; text: ReactNode; action: ReactNode }) {
+export function Callout({ title, text, action }: { title: string; text: ReactNode; action: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg bg-warning-soft px-5 py-4">
       <div className="max-w-prose min-w-0 flex-[1_1_16rem]">
@@ -28,12 +28,12 @@ function Callout({ title, text, action }: { title: string; text: ReactNode; acti
   )
 }
 
+/** That there is no new one says nothing about this one while a place fails. */
+const isExplained = (warning: BackupWarning | null, isPlaceFailing: boolean) => isPlaceFailing && (warning?.code === "old" || warning?.code === "never")
+
 type AppRowProps = { name: string; icon?: string; link?: string; backup: AppBackup; isPlaceFailing: boolean }
 
 function AppRow({ name, icon, link, backup, isPlaceFailing }: AppRowProps) {
-  const { warning } = backup
-  // That there is no new one then says nothing about this app.
-  const isExplained = isPlaceFailing && (warning?.code === "old" || warning?.code === "never")
   const folders = Object.entries(backup.folders)
   const left = folders.filter(([, folder]) => !folder.on && folder.policy !== "none")
   const size = folders.reduce((total, [, folder]) => total + (folder.on ? (folder.size ?? 0) : 0), 0)
@@ -51,7 +51,21 @@ function AppRow({ name, icon, link, backup, isPlaceFailing }: AppRowProps) {
       detail={left.length === folders.length ? t("backup.off") : left.length > 0 ? t("backup.without", { folders: names }) : undefined}
       size={size || (backup.backups[0]?.size ?? null)}
       time={backup.backups[0]?.time}
-      warning={warning && !isChoice(warning) && !isExplained ? warning : null}
+      trouble={isExplained(backup.warning, isPlaceFailing) ? null : appTroubleOf(backup)}
+    />
+  )
+}
+
+function FolderRow({ id, backup, isPlaceFailing }: { id: string; backup: FolderBackup; isPlaceFailing: boolean }) {
+  const { name, on, policy, size, backups, warning } = backup
+  return (
+    <Line
+      name={name}
+      link={links.folder(id)}
+      detail={t(on ? "backup.folder.on" : "backup.folder.off")}
+      size={size || (backups[0]?.size ?? null)}
+      time={backups[0]?.time ?? (on || policy === "required" ? undefined : null)}
+      trouble={warning && !isChoice(warning) && !isExplained(warning, isPlaceFailing) ? troubleOf(warning, "folder") : null}
     />
   )
 }
@@ -62,11 +76,12 @@ type LineProps = {
   link?: string
   detail?: string
   size: number | null
-  time?: number
-  warning: BackupWarning | null
+  /** null: there doesn't have to be one. */
+  time?: number | null
+  trouble: PlainKey | null
 }
 
-function Line({ name, icon, link, detail, size, time, warning }: LineProps) {
+function Line({ name, icon, link, detail, size, time, trouble }: LineProps) {
   return (
     <li className="flex min-h-13 items-center gap-3 py-3">
       {icon && <AppIcon src={icon} className="size-8 rounded-md p-1" />}
@@ -78,12 +93,12 @@ function Line({ name, icon, link, detail, size, time, warning }: LineProps) {
         ) : (
           <p className="font-medium">{name}</p>
         )}
-        {warning && <p className="text-xs text-destructive">{t(troubleOf(warning, icon !== undefined))}</p>}
+        {trouble && <p className="text-xs text-destructive">{t(trouble)}</p>}
         {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
       </div>
       <div className="shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-        <p className="first-letter:uppercase">{time ? formatWhen(time) : t("backup.never")}</p>
-        {size !== null && time !== undefined && <p>{formatBytes(size)}</p>}
+        {time !== null && <p className="first-letter:uppercase">{time ? formatWhen(time) : t("backup.never")}</p>}
+        {size !== null && time && <p>{formatBytes(size)}</p>}
       </div>
     </li>
   )
@@ -165,7 +180,6 @@ function Places({ backups, send }: { backups: BackupInfo; send: Send }) {
 
 export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string; send: Send }) {
   const { backups, load } = useBackups()
-  const { folders: shared = [] } = useFolders(box, may(box, "folders.manage"))
   if (!backups) {
     return (
       <div>
@@ -178,13 +192,13 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
     )
   }
 
-  const { running, next, places, config, apps, sheetShown, setup } = backups
+  const { running, next, places, config, apps, folders, sheetShown, setup } = backups
   const canShowCode = backups.canShowCode && may(box, "backups.code")
   const hasPlace = Object.keys(places).length > 0
   const problems = problemsOf(backups)
   const failing = Object.entries(places).filter(([, { warning }]) => warning)
-  // The box itself is copied after every change, so the apps say when there was a backup.
-  const last = Math.max(0, ...Object.values(apps).map(({ backups }) => backups[0]?.time ?? 0))
+  // The box itself is copied after every change, so the others say when there was a backup.
+  const last = Math.max(0, ...[...Object.values(apps), ...Object.values(folders)].map(({ backups }) => backups[0]?.time ?? 0))
   const title = (): PlainKey => {
     if (!hasPlace) return "backup.none"
     if (running) return "backup.running"
@@ -251,16 +265,18 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
               {Object.entries(apps).map(([id, backup]) => (
                 <AppRow key={id} name={box.apps[id]?.name ?? id} icon={box.apps[id]?.icon} link={box.apps[id] && links.app(id)} backup={backup} isPlaceFailing={failing.length > 0} />
               ))}
+              {Object.entries(folders).map(([id, backup]) => (
+                <FolderRow key={id} id={id} backup={backup} isPlaceFailing={failing.length > 0} />
+              ))}
               <Line
                 name={t("backup.config", { box: boxName })}
                 detail={t("backup.config.text")}
                 size={config.backups[0]?.size ?? null}
                 time={config.backups[0]?.time}
-                warning={config.warning}
+                trouble={config.warning && troubleOf(config.warning)}
               />
             </Rows>
             <p className="text-xs text-muted-foreground">{t("backup.choose")}</p>
-            {shared.some(isUsable) && <p>{t("backup.sharedFolders", { folders: shared.filter(isUsable).map(({ name }) => name).join(", ") })}</p>}
           </Section>
         )}
         {hasPlace && <Places backups={backups} send={(...args) => send(...args).finally(load)} />}
@@ -292,6 +308,7 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
   const given = (sharing?.folders ?? []).filter(({ now }) => now !== null)
   const folders = Object.entries(backup.folders).filter(([path]) => !given.some((one) => one.path === path))
   const count = folders.length + given.length
+  const trouble = appTroubleOf(backup)
 
   const choose = (folder: string, on: boolean) => {
     setChosen((before) => ({ ...before, [folder]: on }))
@@ -332,19 +349,27 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
             </li>
           )
         })}
-        {given.map((folder) => (
-          <li key={folder.path} className="flex min-h-13 items-center gap-4 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="font-medium break-words">{folder.name ?? folder.path}</p>
-              <p className="text-xs text-muted-foreground">{t("backup.shared", { folder: nameOf(folder.now!, shared) })}</p>
-            </div>
-            <span className="text-xs text-destructive">{t("backup.notYet")}</span>
-          </li>
-        ))}
+        {given.map((folder) => {
+          const called = { folder: nameOf(folder.now!, shared) }
+          const its = backups.folders[idIn(folder.now!)]
+          return (
+            <li key={folder.path} className="flex min-h-13 items-center gap-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium break-words">{folder.name ?? folder.path}</p>
+                <p className="text-xs text-muted-foreground">{t(!its ? "backup.shared.unknown" : its.on ? "backup.shared" : "backup.shared.off", called)}</p>
+              </div>
+              <Button variant="ghost" className="-mr-3.5" asChild>
+                <a href={links.folder(idIn(folder.now!))} aria-label={t("backup.shared.lookOne", called)}>
+                  {t("backup.shared.look")}
+                </a>
+              </Button>
+            </li>
+          )
+        })}
       </Rows>
-      <p className={cn("text-xs", backup.warning && !isChoice(backup.warning) ? "text-destructive" : "text-muted-foreground")}>
+      <p className={cn("text-xs", trouble ? "text-destructive" : "text-muted-foreground")}>
         {[
-          backup.warning && !isChoice(backup.warning) && t(troubleOf(backup.warning, true)),
+          trouble && t(trouble),
           backup.backups[0] && t("backup.last", { when: formatWhen(backup.backups[0].time) }),
         ]
           .filter(Boolean)
@@ -361,6 +386,100 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
         no={t("noBackup.no")}
         yes={t("noBackup.yes")}
         onYes={() => leaving !== undefined && choose(leaving, false)}
+      />
+    </Section>
+  )
+}
+
+/** At the command line, as putting something back is not on a page. */
+const Command = ({ children }: { children: string }) => <code className="block font-mono text-xs [overflow-wrap:anywhere] select-all">{children}</code>
+const commandOf = (what: string, id: string) => `sudo erf-backup ${what} folder:${id}`
+
+/** On the page of a shared folder whose files are gone. */
+export function FolderWaits({ id, name, boxName }: { id: string; name: string; boxName: string }) {
+  const names = { folder: name, box: boxName }
+  return (
+    <div className="space-y-3 rounded-lg bg-warning-soft px-5 py-4" role="alert">
+      <div>
+        <p className="font-medium break-words">{t("folderWaits.title", names)}</p>
+        <p>{t("folderWaits.text", names)}</p>
+      </div>
+      <p>{t("folderWaits.restore", names)}</p>
+      <Command>{commandOf("restore", id)}</Command>
+      <p>{t("folderWaits.empty")}</p>
+      <Command>{commandOf("start-empty", id)}</Command>
+    </div>
+  )
+}
+
+type FolderBackupProps = { id: string; backups: BackupInfo; load: () => Promise<unknown>; boxName: string; send: Send }
+
+/** On the page of a shared folder. */
+export function FolderBackupSection({ id, backups, load, boxName, send }: FolderBackupProps) {
+  const [chosen, setChosen] = useState<boolean>()
+  const [isLeaving, setIsLeaving] = useState(false)
+  const backup = backups.folders[id]
+  if (!backup) return null
+  const { name, policy, on, busy, warning, waiting } = backup
+  const names = { folder: name, box: boxName }
+  const isMedia = policy !== "required"
+  if (Object.keys(backups.places).length === 0) {
+    return (
+      <Section title={t("backup.section")}>
+        <p>{t(isMedia ? "folderBackup.noPlaceMedia" : "folderBackup.noPlace", names)}</p>
+        <Button variant="outline" asChild>
+          <a href={links.backupSetup}>{t("backup.setUp")}</a>
+        </Button>
+      </Section>
+    )
+  }
+  const choose = (next: boolean) => {
+    setChosen(next)
+    void send(`backups/folders/${id}/${next ? "on" : "off"}`, next ? {} : { understood: true }, t("cant.backupChoice"))
+      .then(load)
+      .finally(() => setChosen(undefined))
+  }
+  const last = backup.backups[0]
+  // That it waits is above it.
+  const trouble = warning && !isChoice(warning) && !waiting ? troubleOf(warning, "folder") : null
+  return (
+    <Section title={t("backup.section")}>
+      <Rows>
+        <li className="flex min-h-13 items-center gap-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">{t("folderBackup.title")}</p>
+            <p className="text-xs text-muted-foreground">{t(on ? "folderBackup.on" : isMedia ? "folderBackup.offMedia" : "folderBackup.off", names)}</p>
+          </div>
+          <Switch
+            aria-label={t("backup.folder", names)}
+            checked={chosen ?? on}
+            disabled={busy || chosen !== undefined}
+            onChange={({ target: { checked } }) => (!checked && !isMedia ? setIsLeaving(true) : choose(checked))}
+          />
+        </li>
+      </Rows>
+      <p className={cn("text-xs", trouble ? "text-destructive" : "text-muted-foreground")}>
+        {[trouble && t(trouble), last ? t("backup.last", { when: formatWhen(last.time) }) : on && !trouble && !waiting && t("folderBackup.first")].filter(Boolean).join(" ")}
+      </p>
+      {last && !waiting && (
+        <details>
+          <summary className="w-fit cursor-pointer rounded-md py-2 text-sm text-muted-foreground hover:text-foreground">{t("folderBackup.restore")}</summary>
+          <div className="space-y-3 pt-2 text-xs">
+            <p>{t("folderBackup.restore.text", names)}</p>
+            <Command>{commandOf("restore", id)}</Command>
+            <p>{t("folderBackup.restore.older")}</p>
+            <Command>{commandOf("list", id)}</Command>
+          </div>
+        </details>
+      )}
+      <Confirm
+        isOpen={isLeaving}
+        onClose={() => setIsLeaving(false)}
+        title={t("folderBackup.stop.title", names)}
+        text={t("noBackup.text", names)}
+        no={t("noBackup.no")}
+        yes={t("noBackup.yes")}
+        onYes={() => choose(false)}
       />
     </Section>
   )

@@ -147,6 +147,12 @@ const backedUp = (size: number, folders: AppBackup["folders"] = everything(size)
   busy: false,
   shared: [],
 })
+type FolderBackup = BackupInfo["folders"][string]
+/** Of a shared folder: films are off, unless someone turned that on. */
+const folderBackup = (name: string, kind: "data" | "media", size: number | null, more: Partial<FolderBackup> = {}): FolderBackup => {
+  const on = more.on ?? kind === "data"
+  return { name, policy: kind === "data" ? "required" : "optional", on, size, backups: on && size ? made(size, 0) : [], warning: null, waiting: false, busy: false, ...more }
+}
 const storageBox = { kind: "ssh", host: "u123456.your-storagebox.de", port: 23, user: "u123456-sub1", path: "backups/maple" } as const
 const backups: BackupInfo = {
   canShowCode: true,
@@ -176,7 +182,7 @@ const backups: BackupInfo = {
       ".": { name: null, policy: "required", on: true, size: 0.01 * GB },
     }),
   },
-  folders: {},
+  folders: { k3f9: folderBackup("Films", "media", 96 * GB), p7q2: folderBackup("Family documents", "data", null) },
 }
 const noBackups: BackupInfo = {
   ...backups,
@@ -186,6 +192,7 @@ const noBackups: BackupInfo = {
   apps: Object.fromEntries(
     Object.entries(backups.apps).map(([id, app]) => [id, { ...app, backups: [], warning: { code: "no-place", text: "" } }]),
   ),
+  folders: { ...backups.folders, p7q2: folderBackup("Family documents", "data", 2.1 * GB, { backups: [], warning: { code: "no-place", text: "" } }) },
 }
 const lateBackups: BackupInfo = {
   ...backups,
@@ -199,6 +206,7 @@ const lateBackups: BackupInfo = {
       { ...app, backups: made(app.backups[0]!.size, 3), warning: { code: "old", text: "last backed up 3 days ago" } },
     ]),
   ),
+  folders: { ...backups.folders, p7q2: folderBackup("Family documents", "data", 2.1 * GB, { backups: made(2.1 * GB, 3), warning: { code: "old", text: "last backed up 3 days ago" } }) },
 }
 
 const near = { known: false, secured: true, refused: false }
@@ -334,12 +342,14 @@ const SCENARIOS: Record<string, Scenario> = {
   // The same on a box where nothing is installed.
   oldfirst: { ...fine, box: { ...oldBox, apps: Object.fromEntries(Object.entries(oldApps).map(([id, info]) => [id, { ...info, ...available, busy: null, failure: null }])), full: false, stuck: false }, isOld: true },
   // Nobody made a shared folder yet.
-  nofolders: { ...fine, shared: [], access: {} },
+  nofolders: { ...fine, shared: [], access: {}, backups: { ...backups, folders: {} } },
   // All that can be with one, at once. In this one, an app from which something is taken away doesn't work without.
   folders: {
     ...fine,
     shared: [
       { ...FILMS, leaving: ["audiobookshelf"] },
+      folder("h2j4", "Letters", { kind: "data" }),
+      folder("q4r6", "Photos", { kind: "data", used: 41 * GB }),
       folder("m5n6", "Music", { used: 31 * GB }),
       folder("a1b2", "Games", { busy: "add" }),
       folder("c3d4", "Old photos", { kind: "data", used: 12 * GB, busy: "remove" }),
@@ -350,6 +360,18 @@ const SCENARIOS: Record<string, Scenario> = {
       skoop: { media: { use: "k3f9", can: "change" } },
       audiobookshelf: { audiobooks: { use: "m5n6/Audiobooks", can: "read" }, podcasts: { use: "m5n6/Podcasts", can: "change" } },
       immich: { library: { use: "k3f9/Home videos", can: "read" } },
+      paperless: { data: { use: "h2j4", can: "change" } },
+      actual: { data: { use: "q4r6", can: "read" } },
+    },
+    backups: {
+      ...backups,
+      apps: { ...backups.apps, paperless: { ...backups.apps.paperless!, warning: { code: "waiting", text: "waits until the files of \"Letters\" are back from the backups" } } },
+      folders: {
+        k3f9: backups.folders.k3f9!,
+        h2j4: folderBackup("Letters", "data", 3 * GB, { backups: made(3 * GB, 1), waiting: true, warning: { code: "waiting", text: "waiting for its files to be restored" } }),
+        q4r6: folderBackup("Photos", "data", 41 * GB, { warning: { code: "app-stuck", text: "Actual Budget did not stand still for it" } }),
+        m5n6: folderBackup("Music", "media", 31 * GB, { on: true }),
+      },
     },
     box: {
       ...box,
@@ -357,6 +379,7 @@ const SCENARIOS: Record<string, Scenario> = {
         ...apps,
         skoop: { ...apps.skoop, running: true, healthy: true },
         audiobookshelf: { ...apps.audiobookshelf, busy: { action: "restart", queued: true } },
+        paperless: { ...apps.paperless, ...off, waitsFor: ["h2j4"] },
         mealie: { ...apps.mealie, ...off, failure: { action: "folders", reason: "the app keeps crashing. It stays stopped, without its access to \"Films\"", reverted: false, time: ago(1) } },
       },
     },
@@ -418,6 +441,7 @@ const SCENARIOS: Record<string, Scenario> = {
   // Seen by someone who may only use the apps; with trouble that takes an admin.
   member: { ...fine, people: asMember(fine.people) },
   membertrouble: { ...attention, people: asMember(attention.people) },
+  memberfolders: { ...fine, box: { ...box, apps: { ...apps, paperless: { ...apps.paperless, ...off, waitsFor: [] } } }, people: asMember(fine.people) },
   memberfirst: { ...fine, box: { ...box, apps: {} }, people: asMember(fine.people) },
 }
 
@@ -708,6 +732,12 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const folders = { ...backup.folders, [folder]: { ...backup.folders[folder]!, on: verb === "on" } }
     saveBackups({ apps: { ...state.backups.apps, [target]: { ...backup, folders } } })
   }
+  if (resource === "backups" && id === "folders" && target && state.backups.folders[target]) {
+    const backup = state.backups.folders[target]
+    if (verb === "off" && backup.policy === "required" && !body.understood) return json({ warning: "" }, 409)
+    const on = verb === "on"
+    saveBackups({ folders: { ...state.backups.folders, [target]: { ...backup, on, warning: on || backup.policy !== "required" ? null : { code: "off", text: "" } } } })
+  }
   if (resource === "backups" && id === "places" && target) {
     const { places, apps } = state.backups
     if (verb === "remove") {
@@ -770,7 +800,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const { name: called, kind = "data" } = body as Partial<SharedFolderSetting>
     // Call it "wrong" to see it fail.
     const made = folder(Math.random().toString(36).slice(2, 10).padEnd(8, "x"), String(called), { kind, busy: "add" })
-    save({ shared: [...state.shared, made] })
+    save({ shared: [...state.shared, made], backups: { ...state.backups, folders: { ...state.backups.folders, [made.id]: folderBackup(made.name, kind, null) } } })
     setTimeout(() => saveShared(made.id, { busy: null, ...(called === "wrong" && { gone: "not-made", failure: "something went wrong on the box" }) }), 3000)
     return json({ id: made.id }, 202)
   }

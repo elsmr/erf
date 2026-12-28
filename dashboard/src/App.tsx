@@ -239,7 +239,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
       case "updates":
         return box.updates && <Updates updates={box.updates} box={box} boxName={boxName} send={send} />
       case "folders":
-        if (third === "add") return <AddFolder boxName={boxName} />
+        if (third === "add") return <AddFolder box={box} boxName={boxName} />
         if (third && fourth === "give") return <GiveFolder key={third} id={third} box={box} boxName={boxName} send={send} />
         if (third) return <FolderPage key={third} id={third} box={box} boxName={boxName} send={send} />
         return <Folders box={box} boxName={boxName} />

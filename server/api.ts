@@ -14,6 +14,7 @@ import {
   backupInfo,
   chooseFolderBackup,
   hasBackups,
+  appsWaiting,
   whyWaiting,
   backupsAtAGlance,
   backUpNow,
@@ -388,7 +389,9 @@ function putAway(id: string) {
 
 async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   // Missing in checks on a Mac.
-  const backups = fs.existsSync("/etc/erf/backup.json") ? await backupsAtAGlance() : { notices: [], lastBackup: null };
+  const hasBackup = fs.existsSync("/etc/erf/backup.json");
+  const backups = hasBackup ? await backupsAtAGlance() : { notices: [], lastBackup: null };
+  const waits = hasBackup ? appsWaiting() : {};
   const observed = await observe(patience);
   const now = observed.at(-1)!;
   const before = observed.length > 1 ? observed[0] : undefined;
@@ -426,6 +429,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       path: app.path,
       enabled: app.enabled,
       running: app.running,
+      ...(app.enabled && !app.running && waits[id] && { waitsFor: mayKnow ? waits[id] : [] }),
       healthy: app.enabled && app.running ? healthOf(id, changed(id)) : null,
       ...using(id, app),
       disk: disk.get(String(app.uid)) ?? null,
@@ -690,7 +694,7 @@ function listFolders(): SharedFolder[] {
     if (Object.hasOwn(there, id)) return undefined;
     const { state, patch } = last.get(id) ?? {};
     if (state === "applying") return undefined;
-    return patch?.sharedFolder ? "not-made" : "files-left";
+    return patch?.sharedFolder && "name" in patch.sharedFolder ? "not-made" : "files-left";
   };
   const isShown = (id: string) => {
     const { state, time = 0 } = last.get(id) ?? {};

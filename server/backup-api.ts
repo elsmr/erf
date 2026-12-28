@@ -125,7 +125,10 @@ export function readReport(job: Job, conf: Conf): Report | null {
 /** In WAITING, before the id of an app that has its own data, and starts once its shared folders have their files. */
 export const STARTS_AFTER = "start:";
 export const waitingList = () => (fs.existsSync(WAITING) ? readJson<string[]>(WAITING) : []);
-/** Restored without their data. Starting one, which is allowed, means it starts empty. Also has `folder:<id>` of shared folders. */
+/**
+ * Restored without their data. Starting one, which is allowed, means it starts empty. Also has `folder:<id>` of shared
+ * folders; modules/folders.nix adds one that is gone from the disk while there are backups of it.
+ */
 export const waitingApps = (conf: Conf): string[] => waitingList().filter((entry) => !conf.apps[entry.replace(STARTS_AFTER, "")]?.shouldRun);
 
 const usesOf = ({ shared }: App) =>
@@ -136,6 +139,9 @@ const usesOf = ({ shared }: App) =>
 export const usersOf = ({ apps }: Conf, id: string) => Object.entries(apps).filter(([, app]) => usesOf(app).some((use) => use.id === id));
 /** Shared folders of the app that wait for their files. Until then it does not start: with an empty one it could forget what it knows. */
 export const awaited = (app: App, waiting = waitingList()) => [...new Set(usesOf(app).map(({ id }) => id))].filter((id) => waiting.includes(`${SHARED_FOLDER}${id}`));
+/** App -> the shared folders that it waits for. */
+export const appsWaiting = (conf = readConf(), waiting = waitingList()): Record<string, string[]> =>
+  Object.fromEntries(Object.entries(conf.apps).flatMap(([id, app]) => (awaited(app, waiting).length > 0 ? [[id, awaited(app, waiting)]] : [])));
 /** For the user. `mayKnow`: what shared folders are called. */
 export function whyWaiting(app: string, mayKnow: boolean, conf = readConf()): string | null {
   const ids = Object.hasOwn(conf.apps, app) ? awaited(conf.apps[app]!) : [];
@@ -143,8 +149,8 @@ export function whyWaiting(app: string, mayKnow: boolean, conf = readConf()): st
   const names = mayKnow ? ids.map((id) => `"${conf.folders[id]?.name ?? id}"`).join(" and ") : "a shared folder";
   return `waits until the files of ${names} are back from the backups`;
 }
-/** For the user, about deleting it. */
-export const hasBackups = (id: string) => backupsOf(readReport("data", readConf()), `${SHARED_FOLDER}${id}`).length > 0;
+/** Of a shared folder, with something in them. */
+export const hasBackups = (id: string) => backupsOf(readReport("data", readConf()), `${SHARED_FOLDER}${id}`).some(({ size }) => size > 0);
 
 const STALE = 48 * 3600;
 const warn = (code: BackupTrouble, text: string): BackupWarning => ({ code, text });
@@ -249,7 +255,7 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
     const isWaiting = waiting.includes(key);
     const { name, policy, on } = folder;
     // Films are not backed up unless someone wants that. And one that no app has used has nothing in it.
-    const isFine = !on ? policy !== "required" : backups.length === 0 && usersOf(conf, id).length === 0;
+    const isFine = !on ? policy !== "required" : backups.length === 0 && usersOf(conf, id).length === 0 && !data?.sizes[key]?.["."];
     const warning = isWaiting
       ? warn("waiting", "waiting for its files to be restored")
       : isFine

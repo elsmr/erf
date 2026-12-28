@@ -1,4 +1,4 @@
 ---
-kind: internal
+kind: features
 ---
-Shared folders are backed up, once, whichever apps use them: documents and photos by themselves, films only when someone turns that on. They come back as a whole, on the same box, after deleting one, and on a new box, where apps that use a folder wait until its files are back. Over the API and with `erf-backup`; not on a page yet.
+Shared folders are in the backups: documents and photos by themselves, films and the like only when you turn that on, on the page of the folder. At the command line of {box}, a whole folder can be put back as it was, also after someone deleted it. If the files of a folder are gone, the apps that use it wait until they are back, instead of starting with an empty one.

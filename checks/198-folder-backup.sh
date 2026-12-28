@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ann has photos and films in shared folders. The photos are saved by themselves; she throws some away, deletes the whole
-# folder and loses the box, and gets them back each time, as they were.
+# folder, loses its disk and then the box, and gets them back each time, as they were. 14 minutes, so not for each pull request.
 # Needs a box that checks/01 has been on. Backups of apps: checks/198-backup.sh and 24.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,6 +21,11 @@ takes() { does apps/$1/folders "{\"data\":null}"; until_true sees apps ".apps.$1
 backs_up() { settled; until_true sees backups ".running | not"; systemctl start erf-backup || fail "no backup"; does backups; }
 # As an app sees it, and as it is on the disk: all owners, rights and names. Not the folder itself, whose date changes.
 state_of() { (cd /data/folders/$1 && find . -mindepth 1 -printf "%p %U:%G %m %y %l\n" | sort && getfacl -Rnp --skip-base . | grep -v "^# file: .$"); }
+# As long as a path can be to be backed up, so longer than it can be once there is /data/.backup/restore before it.
+makes_long_path() {
+  in_app $1 sh -c '"'"'cd /data; mkdir x; echo far > x/f; long=$(printf "%0200d" 0); left=4073
+  while [ $left -gt 201 ]; do mkdir n; mv x n/$long; mv n x; left=$((left - 201)); done; mkdir n; mv x n/$(printf "%0${left}d" 0); mv n deep'"'"'
+}
 has() { [ "$(in_app $1 cat /data/$2 2>/dev/null)" = "$3" ]; }
 restores() { erf-backup restore "$@" > /tmp/out 2>&1 || { cat /tmp/out; fail "does not restore $1"; }; }
 r() { AWS_ACCESS_KEY_ID=key AWS_SECRET_ACCESS_KEY=secret RESTIC_PASSWORD=$(cat $S/recovery-code) $(nix build --no-link --print-out-paths nixpkgs#restic^out)/bin/restic -r s3:http://127.0.0.1:9024/box "$@"; }
@@ -70,10 +75,19 @@ sees backups '.places.away | .checked != null and .warning == null' && [ "$(r sn
 did "chooses otherwise per folder, and hears what is not saved"
 
 d camera restart -t 1 camera-web-1 > /dev/null; until_true has camera cat cat; in_app camera rm -f /data/count
-backs_up; state_of $photos > /root/before; grep -q "524287:524287 1777" /root/before || fail "control: Kids is not the box's own: $(cat /root/before)"
+makes_long_path camera
+backs_up; state_of $photos > /root/before; [ "$(cd /data/folders/$photos; find deep | wc -L)" -ge 4070 ] || fail "control: no long path"
+grep -q "524287:524287 1777" /root/before || fail "control: Kids is not the box's own: $(cat /root/before)"
 in_app camera sh -c "rm -r /data/cat /data/Kids/2026; echo new > /data/new"
 started=$(d player inspect -f '{{.State.StartedAt}}' player-web-1)
-restores folder:Photos
+# Ann stops the camera while the box still looks whether both work.
+{ until [ -e /var/lib/erf/backup/moving.json ] && [ ! -e /run/erf-backup-stopped/camera ]; do sleep 0.05; done
+  ann apps/camera/stop "{}"; until [ -e /var/lib/erf/stopped/camera ]; do sleep 0.05; done; [ ! -e /var/lib/erf/backup/moving.json ] || touch /tmp/in-time; } > /dev/null &
+restores folder:Photos; wait
+[ -e /tmp/in-time ] || fail "control: the restore was done before she stopped the camera"
+for _ in $(seq 100); do [ -n "$(d camera ps -q 2>/dev/null)" ] || break; sleep 0.2; done
+[ -z "$(d camera ps -q 2>/dev/null)" ] || fail "the camera runs, though she stopped it"
+acts camera start
 state_of $photos | diff /root/before - || fail "it is not as it was"
 until_true has camera cat cat; until_true has frame 2026/beach beach; [ "$(in_app camera stat -c %h /data/cat)" = 2 ] || fail "two names of one file became two files"
 [ "$(d player inspect -f '{{.State.StartedAt}}' player-web-1)" = "$started" ] || fail "the player stopped for it"
@@ -108,6 +122,17 @@ until_true has camera newer newer; until_true has frame 2026/beach beach
 serves_place; restores folder:Photos; until_true has camera cat cat; ! has camera newer newer || fail "not restored"
 state_of $photos | diff /root/before - || fail "it is not as it was"
 did "loses power halfway: nothing is lost, and the next time it works"
+
+systemctl stop erf-app-{camera,frame}.target user@499{81,82}
+btrfs subvolume delete /data/folders/$photos > /dev/null
+systemctl start --no-block erf-app-{camera,frame}.target
+for app in camera frame; do until_true sees apps ".apps.$app.waitsFor == [\"$photos\"] and .apps.$app.running == false"; done
+[ ! -e /data/folders/$photos ] || fail "made an empty folder"
+sees backups ".folders[\"$photos\"].waiting" || fail "does not say that it waits: $(jq -c .folders /tmp/body)"
+[ "$(ann apps/camera/start "{}")" = 409 ] || fail "the camera starts without the photos"
+restores folder:Photos; until_true has camera cat cat; until_true has frame 2026/beach beach
+sees apps "[.apps[] | has(\"waitsFor\")] | any | not" || fail "something still waits: $(cat /var/lib/erf/backup/waiting.json)"
+did "loses the folder with its disk: the apps wait for it, and go on once it is back"
 
 confirms; does backup-code/show "{}"; jq -r .code /tmp/body > /root/paper
 films=$(folder_id Films); does backups/folders/$films/off '{"understood":true}'; settled

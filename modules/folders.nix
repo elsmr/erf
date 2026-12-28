@@ -64,6 +64,28 @@ let
       [ -d "$1" ] && [ "$(stat -c %u "$1")" = $box ] || { echo "not a folder: ''${1#$view}" >&2; exit 1; }
     }
 
+    # With an empty one, the app could forget all that it knew was in there. So it waits until someone restores the folder, or
+    # says that it can be empty; see WAITING in server/backup-api.ts.
+    await() {
+      local dir=/var/lib/erf/backup own=
+      if ! jq -e --arg entry "$1" 'index($entry)' $dir/waiting.json >/dev/null 2>&1; then
+        [ ! -e "$folder" ] || return 0
+        # Between the two renames of a restore, which gets undone or goes on by itself.
+        ! jq -e --arg entry "$1" '.app == $entry' $dir/moving.json >/dev/null 2>&1 ||
+          { echo "$app: a shared folder is being restored" >&2; exit 1; }
+        jq -e --arg entry "$1" 'any(.places[].backups[$entry][]?; .size > 0)' $dir/data.json >/dev/null 2>&1 || return 0
+      fi
+      # When it runs, it was meant to: it starts by itself once the files are back.
+      [ -e /var/lib/erf/stopped/$app ] || own=start:$app
+      { cat $dir/waiting.json 2>/dev/null || echo '[]'; } |
+        jq --arg entry "$1" --arg own "$own" '. + [$entry, $own] - [""] | unique' > $dir/.waiting.json.folders
+      sync $dir/.waiting.json.folders
+      mv $dir/.waiting.json.folders $dir/waiting.json
+      touch /var/lib/erf/stopped/$app
+      echo "$app: waits for the files of a shared folder, from the backups" >&2
+      exit 1
+    }
+
     install -d -m 0700 ${cfg.dataDir}/folders
     install -d -m 0711 ${givenDir}
     install -d -m 0750 -g erf-$app $given
@@ -74,9 +96,7 @@ let
     ! mountpoint -q $view || umount --lazy $view
     while IFS=$'\t' read -r use name mode limit idmap; do
       folder=${cfg.dataDir}/folders/''${use%%/*}
-      # With an empty one, the app could forget all that it knew was in there. WAITING in server/backup-api.ts.
-      ! jq -e --arg entry "folder:''${use%%/*}" 'index($entry)' /var/lib/erf/backup/waiting.json >/dev/null 2>&1 ||
-        { echo "$app: the files of a shared folder are not back from the backups yet" >&2; exit 1; }
+      await "folder:''${use%%/*}"
       [ "$(stat -c %i "$folder" 2>/dev/null)" = 256 ] || btrfs subvolume create "$folder"
       case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * 10#''${limit%\%})) ;; esac
       # Of a group, as with apps: an app can make subvolumes in it, which would not count otherwise.

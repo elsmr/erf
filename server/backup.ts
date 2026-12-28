@@ -16,6 +16,7 @@ import {
   type App,
   awaited,
   backupInfo,
+  hasBackups,
   type CodeAnswer,
   type DiskName,
   disks,
@@ -178,8 +179,8 @@ function hostsOf(name: string) {
 const TOO_LONG = -1;
 type Result = { code: number; out: string; log: string };
 
-/** `at`: another place than the one in use under this name. */
-type Options = { cwd?: string; code?: string; timeout?: number; at?: Address };
+/** `at`: another place than the one in use under this name. `tmp`: what restic finds in /tmp. */
+type Options = { cwd?: string; code?: string; timeout?: number; at?: Address; tmp?: string };
 type Address = Pick<Place, "repository" | "kind" | "secretFile" | "chosen"> & { knownHosts?: string };
 
 async function attempt(name: string, args: string[], options: Options = {}): Promise<Result> {
@@ -216,8 +217,11 @@ async function attempt(name: string, args: string[], options: Options = {}): Pro
   const { uploadLimit } = readConf();
   const limit = uploadLimit && kind !== "disk" ? [`--limit-upload=${uploadLimit}`] : [];
   const ours = ["--retry-lock=30m", ...limit, ...(kind === "ssh" ? ["-o", `sftp.args=${ssh()}`] : [])];
+  const [command, ...before] = options.tmp
+    ? ["unshare", "--mount", "/bin/sh", "-c", 'mount --bind "$1" /tmp && shift && exec "$@"', "sh", options.tmp, "restic"]
+    : ["restic"];
   try {
-    const { stdout, stderr } = await exec("restic", [...ours, ...args], {
+    const { stdout, stderr } = await exec(command!, [...before, ...ours, ...args], {
       cwd: options.cwd ?? "/",
       env,
       maxBuffer: 2 ** 28,
@@ -262,6 +266,20 @@ async function restic(name: string, args: string[], options?: Options) {
   const result = await attempt(name, args, options);
   if (result.code !== 0) throw new Problem(...explain(result), result.log);
   return result.out;
+}
+
+/**
+ * Through /tmp, as short as the DATA_NAME that the backup was read through: with the whole name of `next` before it, a path
+ * that an app made long enough does not fit, and then restic fails for all that is in the backup.
+ */
+const restoreTo = (name: string, { id }: Saved, next: string) =>
+  restic(name, ["restore", `${id}:/${DATA_NAME}`, "--target=/tmp", "--sparse", "--quiet"], { tmp: next });
+
+/** What restic says about a backup itself counts holes in files, and a file with two names twice. */
+async function spaceFor(name: string, backup: Saved): Promise<number> {
+  // It takes no id together with a host, which RESTIC_HOST sets.
+  const { out } = await attempt(name, ["stats", "--json", "--mode=raw-data", "--host=", backup.id]);
+  return (out && JSON.parse(out).total_uncompressed_size) || sizeIn(backup);
 }
 
 /**
@@ -742,8 +760,12 @@ async function backUpData() {
     const [key, dir] = [keyOf(id), folderDir(id)];
     if (key === stuck?.id || !fs.existsSync(dir)) continue;
     try {
-      report.sizes(key, { ".": await sizeOf([dir]) });
-      if (reachable.length > 0 && folder.on) await backUpFolder(id, folder, dir, reachable, report);
+      const size = await sizeOf([dir]);
+      report.sizes(key, { ".": size });
+      // An empty one would be the newest, so the one that gets restored.
+      if (size === 0 && folder.on && hasBackups(id)) {
+        report.app(key, { code: "shrunk", text: "there is nothing in it any more: is something missing? Its last backup is kept" });
+      } else if (reachable.length > 0 && folder.on) await backUpFolder(id, folder, dir, reachable, report);
     } catch (error) {
       if (!(error instanceof Problem)) console.error(error);
       report.app(key, warningOf(error));
@@ -780,10 +802,11 @@ async function backUpApp(id: string, app: App, on: string[], names: string[], re
   const paths = on.includes(".") ? ["."] : on.filter((folder) => fs.existsSync(join(app.dataDir, folder)));
   const without = on.includes(".") ? Object.keys(app.folders).filter((folder) => !on.includes(folder)) : [];
   if (paths.length === 0) return;
-  const { path, release } = await snapshot(id, app.dataDir, [app]);
+  const { path, moving, release } = await snapshot(id, app.dataDir, [app]);
   // Its passwords go along: what is in its databases does not open with those of another box.
   const secrets = on.includes(".") && fs.existsSync(app.secretsFile);
   try {
+    if (moving) throw new Problem("app-stuck", `${moving} did not stand still for the backup`);
     for (const folder of paths) checkParents(join(path, DATA_NAME), folder);
     if (await hasSubvolumes(app.dataDir)) {
       report.app(id, { code: "incomplete", text: "some of its folders can't be backed up: the app made them in a special way" });
@@ -805,6 +828,7 @@ async function saveTo(names: string[], key: string, args: string[], path: string
       await report.saw(name, tagOf(key), key);
     } catch (error) {
       report.failed(name, error);
+      if (error instanceof Problem && error.code === "incomplete") report.app(key, { code: "incomplete", text: "some files in it could not be read, so its last backup is not complete" });
     }
   }
 }
@@ -812,8 +836,10 @@ async function saveTo(names: string[], key: string, args: string[], path: string
 async function backUpFolder(id: string, { name, kind, limit }: Folder, dir: string, names: string[], report: ReturnType<typeof reporter>) {
   const key = keyOf(id);
   // Also those that only read: which of them can change it may be different by now.
-  const { path, release } = await snapshot(key, dir, usersOf(readConf(), id).map(([, app]) => app));
+  const { path, moving, release } = await snapshot(key, dir, usersOf(readConf(), id).map(([, app]) => app));
   try {
+    // One of several, perhaps one that only reads, must not keep all files from being saved.
+    if (moving) report.app(key, { code: "app-stuck", text: `${moving} did not stand still for it, so a file that it was changing can be damaged in the last backup` });
     if (await hasSubvolumes(dir)) {
       report.app(key, { code: "incomplete", text: "some folders in it can't be backed up: an app made them in a special way" });
     }
@@ -841,9 +867,9 @@ export const drop = async (path: string) => {
 const hasSubvolumes = async (dir: string) => (await btrfs("subvolume", "list", "-o", dir)).stdout.trim() !== "";
 
 /**
- * What is in `dir` at one moment, while `apps`, which use it, stand still, in a directory that stays as it is until `release`. To a database it looks like
- * after a power cut, which it can deal with. Reading along with a running app is not that: it gave broken databases
- * without any error.
+ * What is in `dir` at one moment, while `apps`, which use it, stand still, in a directory that stays as it is until
+ * `release`. To a database it looks like after a power cut, which it can deal with. Reading along with a running app is not
+ * that: it gave broken databases without any error. `moving`: the apps that did not stand still.
  */
 async function snapshot(id: string, dir: string, apps: App[]) {
   const path = join(WORK, "snapshot", id);
@@ -860,15 +886,14 @@ async function snapshot(id: string, dir: string, apps: App[]) {
   const deadline = setTimeout(() => apps.forEach(thaw), FROZEN_AT_MOST);
   try {
     const stood = await Promise.all(apps.map(freeze));
-    const moving = apps.find((_, index) => !stood[index]);
-    if (moving) throw new Problem("app-stuck", `${moving.name} did not stand still for the backup`);
     await btrfs("subvolume", "snapshot", "-r", dir, join(path, DATA_NAME));
+    console.log(`${id}: stood still for ${Math.round(performance.now() - start)} ms`);
+    const moving = apps.filter((_, index) => !stood[index]).map(({ name }) => name).join(" and ");
+    return { path, moving, release };
   } finally {
     clearTimeout(deadline);
     apps.forEach(thaw);
   }
-  console.log(`${id}: stood still for ${Math.round(performance.now() - start)} ms`);
-  return { path, release };
 }
 
 const inCgroup = ({ slice }: App, file: string) => `/sys/fs/cgroup/user.slice/${slice}/${file}`;
@@ -1119,19 +1144,27 @@ async function find(tag: string, from: string | undefined, wanted: string | unde
   if (names.length === 0) throw new Problem("unknown", from ? `there is no backup place called ${from}` : "there is no backup place");
   const problems: string[] = [];
   const found: { name: string; backup: Saved }[] = [];
+  const partial: { name: string; backup: Saved }[] = [];
   for (const name of names) {
     try {
       await open(name, code);
-      const incomplete = wanted ? await savedAt(name, `${INCOMPLETE}${tag}`, code) : [];
-      const all = [...(await savedAt(name, tag, code)), ...incomplete];
+      const incomplete = await savedAt(name, `${INCOMPLETE}${tag}`, code);
+      const all = [...(await savedAt(name, tag, code)), ...(wanted ? incomplete : [])];
       found.push(...all.filter(({ id }) => !wanted || id.startsWith(wanted)).map((backup) => ({ name, backup })));
+      partial.push(...incomplete.map((backup) => ({ name, backup })));
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
       problems.push(`${name}: ${error.message}`);
     }
   }
-  const newest = found.toSorted((a, b) => byAge(a.backup, b.backup))[0];
-  return newest ?? (() => { throw new Problem("unknown", ["no such backup", ...problems].join("\n")); })();
+  const newestOf = (all: typeof found) => all.toSorted((a, b) => byAge(a.backup, b.backup))[0];
+  const newest = newestOf(found);
+  if (newest) return newest;
+  const other = wanted ? undefined : newestOf(partial);
+  const why = other
+    ? `there are only backups without the files that could not be read. The newest is of ${dateOf(other.backup)}; to restore that one, add: ${other.name} ${other.backup.id.slice(0, 8)}`
+    : "no such backup";
+  throw new Problem("unknown", [why, ...problems].join("\n"));
 }
 
 const dateOf = (backup: Saved) => new Date(backup.time).toLocaleString("sv").slice(0, 16);
@@ -1152,10 +1185,10 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   const dir = join(WORK, "restore", id);
   const next = join(dir, "next");
   fs.mkdirSync(dir, { recursive: true });
-  needSpace(sizeIn(backup), `restore ${app.name} next to what it has now`);
+  needSpace(await spaceFor(name, backup), `restore ${app.name} next to what it has now`);
   // Not counted for the app before it uses it, or its limit would have to fit both; see prepareRealm in realms.nix.
   await btrfs("subvolume", "create", next);
-  await restic(name, ["restore", `${backup.id}:/${DATA_NAME}`, `--target=${next}`, "--quiet"]);
+  await restoreTo(name, backup, next);
   const secrets = backup.tags?.includes("secrets") ? await restic(name, ["dump", backup.id, `/${SECRETS_NAME}`]) : null;
   if (fs.existsSync(app.dataDir)) {
     const { mode, uid, gid } = fs.statSync(app.dataDir);
@@ -1236,20 +1269,22 @@ async function restoreFolder(id: string, from: string | undefined, wanted: strin
   console.log(`"${title}" as it was on ${dateOf(backup)}, from ${name}`);
   if (!Object.hasOwn(readConf().folders, id)) {
     // Someone deleted it. No app has access to it until someone gives it again.
-    const failure = await apply(key, { sharedFolder: { name: title!, ...(kind && { kind: kind as SharedFolderSetting["kind"] }), limit: limit! } });
+    // Films are only in the backups when someone wanted that.
+    const failure = await apply(key, { sharedFolder: { name: title!, ...(kind && { kind: kind as SharedFolderSetting["kind"] }), limit: limit!, ...(kind === "media" && { backup: true }) } });
     if (failure) throw new Problem("unknown", `cannot make "${title}" again: ${failure}`);
   }
 
   const dir = folderDir(id);
   const next = join(WORK, "restore", key, "next");
   fs.mkdirSync(dirname(next), { recursive: true });
-  needSpace(sizeIn(backup), `restore "${title}" next to what is in it now`);
+  needSpace(await spaceFor(name, backup), `restore "${title}" next to what is in it now`);
   await btrfs("subvolume", "create", next);
-  await restic(name, ["restore", `${backup.id}:/${DATA_NAME}`, `--target=${next}`, "--quiet"]);
+  await restoreTo(name, backup, next);
 
   // First: no app gets it from here on, and it isn't deleted. See folderProblem in server/apply.ts.
   hold(key);
   await untilNoChange();
+  if (!Object.hasOwn(readConf().folders, id)) throw new Problem("unknown", `"${title}" was deleted in the meantime; try again`);
   const working: [string, App][] = [];
   for (const [user, app] of appsOf(key)) if (app.shouldRun && (await answers(app.port, app.path))) working.push([user, app]);
   for (const [user, app] of appsOf(key)) await stopApp(user, app);
@@ -1259,6 +1294,7 @@ async function restoreFolder(id: string, from: string | undefined, wanted: strin
   fs.mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
   await btrfs("filesystem", "sync", next);
   const moves = replacing(dir, old, next);
+  const isMissingSome = fs.existsSync(dir) && (await hasSubvolumes(dir));
   for (const [, app] of appsOf(key)) if (await isActive(app.slice)) throw new Problem("busy", `${app.name} was started while "${title}" was being restored`);
   write(JOURNAL, { app: key, moves } satisfies Journal);
   move(moves);
@@ -1266,10 +1302,13 @@ async function restoreFolder(id: string, from: string | undefined, wanted: strin
   await startStopped();
   for (const [user, app] of working) {
     const down = await wait(async () => (isStopped(user) || (await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
-    if (down) throw new Problem("unknown", `${app.name} does not work with those files, so "${title}" has what it had before again`);
+    if (down) throw new Problem("unknown", `${app.name} does not work with those files, so "${title}" has what it had before again. To get them back all the same, stop ${app.name} first`);
   }
   forgetMoves();
+  // Someone can have stopped or started one while this waited, and then only the choice was kept.
+  for (const [user, app] of appsOf(key)) await (isStopped(user) ? exec("systemctl", ["stop", app.target]) : startApp(app));
   if (fs.existsSync(old)) console.log(`what was in it is kept for ${KEEP_REPLACED_DAYS} days, in ${old}`);
+  if (isMissingSome) console.log("some folders in it are never in a backup, as an app made them in a special way: after that they are gone, so copy what you need");
   if (waitingList().includes(key)) await startWaiting(waitingList().filter((other) => other !== key));
 }
 
@@ -1392,9 +1431,9 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     const own = waiting.filter((entry) => !entry.startsWith(STARTS_AFTER));
     console.log(own.length > 0 ? `waiting for their data: ${own.join(", ")}` : "no app is waiting for its data");
     for (const id of awaitedFolders) {
-      const { name } = foldersIn(foldersIn(state.folders)[id]);
-      const how = inBackups.has(id) ? "" : `. It is not in the backups; to go on with an empty one: erf-backup start-empty ${keyOf(id)}`;
-      console.log(`waiting for its files, and the apps that use it with it: ${keyOf(id)} "${name ?? id}"${how}`);
+      const { name: title } = foldersIn(foldersIn(state.folders)[id]);
+      const how = inBackups.has(id) ? "" : `. It is not in the backups in ${name}; if no other place has it, to go on with an empty one: erf-backup start-empty ${keyOf(id)}`;
+      console.log(`waiting for its files, and the apps that use it with it: ${keyOf(id)} "${title ?? id}"${how}`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1459,7 +1498,7 @@ erf-backup list <app>                                     backups of an app
 erf-backup restore <app> [place] [backup]                 restore an app's data
 erf-backup list | restore folder:<name or id> ...         the same for a shared folder; the apps that use it stop for it
 erf-backup list folders                                   shared folders in the backups, also deleted ones
-erf-backup start-empty folder:<name or id>                on a restored box: don't wait for its files any more
+erf-backup start-empty folder:<name or id>                go on without the files that it waits for; backups stay
 erf-backup status                                         is everything backed up
 erf-backup code | replace-code                            show the recovery sheet, or replace the recovery code first`;
 
@@ -1484,12 +1523,18 @@ async function main([command, ...args]: string[]) {
       for (const name of Object.keys(readConf().places)) {
         await open(name);
         if (first === "folders") {
-          const newest = new Map((await savedAt(name, "shared")).toSorted(byAge).toReversed().map((backup) => [tagged(backup, "folder")[0], backup]));
-          for (const [id, backup] of newest) if (id) console.log(`${keyOf(id)}  ${dateOf(backup)}  "${decodeURIComponent(tagged(backup, "name")[0] ?? "")}"  ${name}`);
+          const all = (await savedAt(name, "shared")).toSorted(byAge).toReversed();
+          // Complete ones last, as the last one of a folder counts.
+          const newest = new Map([`${INCOMPLETE}folder`, "folder"].flatMap((tag) => all.flatMap((backup) => tagged(backup, tag).map((id) => [id, { backup, tag }] as const))));
+          for (const [id, { backup, tag }] of newest) {
+            console.log(`${keyOf(id)}  ${dateOf(backup)}  "${decodeURIComponent(tagged(backup, "name")[0] ?? "")}"  ${name}${tag === "folder" ? "" : "  incomplete"}`);
+          }
           continue;
         }
-        for (const backup of (await savedAt(name, first === "config" ? first : tagOf(first ?? ""))).toSorted(byAge)) {
-          console.log(`${backup.id.slice(0, 8)}  ${dateOf(backup)}  ${Math.ceil(sizeIn(backup) / 1e6)} MB  ${name}`);
+        const tag = first === "config" ? first : tagOf(first ?? "");
+        const [complete, incomplete] = [await savedAt(name, tag), await savedAt(name, `${INCOMPLETE}${tag}`)];
+        for (const backup of [...complete, ...incomplete].toSorted(byAge)) {
+          console.log(`${backup.id.slice(0, 8)}  ${dateOf(backup)}  ${Math.ceil(sizeIn(backup) / 1e6)} MB  ${name}${incomplete.includes(backup) ? "  incomplete: some files could not be read" : ""}`);
         }
       }
       return;
@@ -1505,9 +1550,15 @@ async function main([command, ...args]: string[]) {
           throw error;
         },
       ).finally(undoUnfinished);
-    case "start-empty":
-      if (!first || !waitingList().includes(first)) throw new Problem("unknown", "that shared folder does not wait for its files");
+    case "start-empty": {
+      const folder = folderIn(first ?? "");
+      if (!first || folder === null || !waitingList().includes(first)) throw new Problem("unknown", "that shared folder does not wait for its files");
+      const dir = folderDir(folder);
+      fs.mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+      // Or modules/folders.nix would have it wait again, as there are backups of it.
+      if (!fs.existsSync(dir)) await btrfs("subvolume", "create", dir);
       return startWaiting(waitingList().filter((other) => other !== first));
+    }
     case "restore-config":
       return restoreConfig(first, second, fs.readFileSync(0, "utf8").trim());
     case "finish-restore":

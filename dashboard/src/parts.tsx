@@ -81,10 +81,10 @@ export function Shared({ part, id, children }: { part: "icon" | "name"; id: stri
   )
 }
 
-const stateOf = ({ busy, enabled, running, healthy }: AppInfo) => {
+const stateOf = ({ busy, enabled, running, healthy, waitsFor }: AppInfo) => {
   if (busy) return busy.queued ? "app.waiting" : (`doing.${busy.action}` as const)
   if (!enabled) return "app.notInstalled"
-  if (!running) return "app.stopped"
+  if (!running) return waitsFor ? "app.waitsFor" : "app.stopped"
   return healthy === false ? "app.notAnswering" : "app.running"
 }
 

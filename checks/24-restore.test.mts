@@ -64,6 +64,8 @@ function makeBox({ port = web.port, folders = { ".": true, cache: false } as Rec
   bin("systemctl", `case "$*" in "show -p ActiveState"*) cat $T/active ;; stop*) echo inactive > $T/active ;; start*erf-app*) echo active > $T/active; mkdir -p $T/data/apps/app; [ -e $T/var/lib/erf/secrets/apps/app.env ] || (umask 077; echo TOKEN=made > $T/var/lib/erf/secrets/apps/app.env) ;; esac`);
   bin("cp", `[ -z "$STARTED_MEANWHILE" ] || echo active > $T/active; exec ${GNU}cp "$@"`);
   bin("du", `exec ${GNU}du "$@"`);
+  // unshare --mount /bin/sh -c <script> sh <next> restic ...: what restic writes in /tmp ends up in `next`.
+  bin("unshare", `next=$6; shift 6; exec "\${@/#--target=\\/tmp/--target=$next}"`);
   if (!restic) bin("restic", `case " $* " in *" snapshots "*incomplete*) echo '[]' ;; *" snapshots "*) echo '[{"id":"abc","time":"2026-01-01T00:00:00Z","tags":["data","secrets","app=app","path=.","without=cache"]}]' ;;
  *" restore "*) to=$(printf '%s\\n' "$@" | sed -n 's/^--target=//p'); ${GNU}cp -a $T/backup/data/. $to/ ;; *" dump "*) cat $T/backup/secrets.env; exit \${DUMP_EXIT:-0} ;; esac`);
   const run = (args: string[], env: Record<string, string> = {}) => spawnSync("bun", ["--no-install", at("server/backup.ts"), ...args],

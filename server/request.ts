@@ -132,6 +132,11 @@ export type AppInfo = {
   isOwn?: boolean;
   enabled: boolean;
   running: boolean;
+  /**
+   * It does not start before the files of these shared folders are back from the backups. Ids, and none for who doesn't get
+   * to see those. Missing when it doesn't wait.
+   */
+  waitsFor?: string[];
   /** null while the app is not supposed to run, or when it can't be told yet. */
   healthy: boolean | null;
   /** Share of the whole box, 0-1. */
@@ -982,7 +987,8 @@ export type BackupInfo = {
   /**
    * The shared folders, by id; only with `folders.manage`, like `shared`. Each is backed up once, whichever apps use it.
    * `policy` is `optional` for films: not backed up is then no reason for a warning. `POST /api/backups/folders/<id>/on` or
-   * `/off` changes `on`. `waiting`: the box was restored, but not this folder yet. Apps that use it don't start before that.
+   * `/off` changes `on`. `waiting`: its files are gone from the disk, or the box was restored and this folder not yet. Apps that use it don't
+   * start before they are back.
    */
   folders: Record<string, BackupState & { name: string; policy: BackupPolicy; on: boolean; size: number | null; waiting: boolean; busy: boolean }>;
 };
