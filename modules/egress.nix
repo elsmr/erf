@@ -11,7 +11,7 @@
   ...
 }:
 let
-  inherit (import ../lib/app-file.nix { inherit lib; }) boxPorts;
+  inherit (import ../lib/app-file.nix { inherit lib; }) boxPorts signInDoor;
   cfg = config.erf;
   apps = cfg.apps;
 
@@ -62,6 +62,8 @@ let
     app:
     [ "CAP_NET_BIND_SERVICE" ] ++ lib.optional (app.egress.internet.mode == "listed") "CAP_NET_ADMIN";
 
+  withSignIn = lib.filterAttrs (_: app: app.enable && app.signsIn) apps;
+
   portsOf =
     protocol: app:
     map (one: one.port) (lib.filter (one: one.protocol == protocol) (lib.attrValues app.ports));
@@ -96,6 +98,7 @@ let
         ${lib.optionalString (portsOf "udp" app != [ ])
           "fib daddr type local udp dport { ${lib.concatMapStringsSep ", " toString (portsOf "udp" app)} } accept"
         }
+        ${lib.optionalString (withSignIn ? ${id}) "ip daddr 127.0.0.1 tcp dport ${toString signInDoor.port} accept"}
         # Devices outside, which are in the ranges for home.
         oifname "erf-remote" goto refuse_${id}
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
@@ -172,6 +175,12 @@ let
             _: app:
             "meta skuid { ${toString app.uid}, ${range app} } meta skgid != @downloading meta l4proto { tcp, udp } th dport 53 dnat ip to ${resolver app}"
           ) withNames
+        )}
+        ${lib.concatStringsSep "\n    " (
+          lib.mapAttrsToList (
+            _: app:
+            "meta skuid { ${toString app.uid}, ${range app} } ip daddr ${signInDoor.address} tcp dport 80 dnat ip to 127.0.0.1:${toString signInDoor.port}"
+          ) withSignIn
         )}
       }
       chain output {

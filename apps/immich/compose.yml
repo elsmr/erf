@@ -12,6 +12,17 @@ services:
     environment:
       DB_PASSWORD: ${DB_PASSWORD}
       IMMICH_CONFIG_NEW_VERSION_CHECK_ENABLED: "false"
+      IMMICH_CONFIG_OAUTH_ENABLED: ${SIGN_IN_ID:+true}
+      IMMICH_CONFIG_OAUTH_ISSUER_URL: ${SIGN_IN_URL}
+      IMMICH_CONFIG_OAUTH_CLIENT_ID: ${SIGN_IN_ID}
+      IMMICH_CONFIG_OAUTH_CLIENT_SECRET: ${SIGN_IN_SECRET}
+      IMMICH_CONFIG_OAUTH_TOKEN_ENDPOINT_AUTH_METHOD: ${SIGN_IN_ID:+client_secret_basic}
+      IMMICH_CONFIG_OAUTH_SCOPE: ${SIGN_IN_ID:+openid profile email groups}
+      IMMICH_CONFIG_OAUTH_ALLOW_INSECURE_REQUESTS: ${SIGN_IN_ID:+true}
+      IMMICH_CONFIG_OAUTH_ROLE_CLAIM: ${SIGN_IN_ID:+groups}
+      IMMICH_CONFIG_OAUTH_AUTO_LAUNCH: ${SIGN_IN_ID:+true}
+      # The page for its first account, which the box's first Admin gets without it.
+      IMMICH_ALLOW_SETUP: ${SIGN_IN_ID:+false}
     depends_on:
       redis: {condition: service_healthy}
       database: {condition: service_healthy}

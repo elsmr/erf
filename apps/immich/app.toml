@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "4.0.1-1"
+version = "4.0.1-2"
 name = "Immich"
 description = "Photos and videos from your phone"
 # Its user on the box; never changes.
@@ -21,6 +21,10 @@ compose = "https://github.com/immich-app/immich/blob/main/docker/docker-compose.
 [needs]
 memory = "6G"
 disk = "10G"
+
+[signIn]
+callbacks = ["/auth/login", "/user-settings", "app.immich:///oauth-callback"]
+signOut = "/api/oauth/backchannel-logout"
 
 [secrets]
 DB_PASSWORD = "${hex:32}"

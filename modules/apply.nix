@@ -30,6 +30,7 @@ let
           realmDir
           engineGid
           inputs
+          signsIn
           secretsFile
           ;
         inherit (app.ports.web) port path;
@@ -53,6 +54,8 @@ in
 
   systemd.tmpfiles.rules = [
     "d /run/erf/requests 0770 root erf"
+    # Hashes of what apps show when people sign in to them; see makeSecrets in realms.nix.
+    "d /run/erf/sign-in 0750 root erf"
     "d /var/lib/erf/apply 0750 root erf"
     # Who changed what: see server/changes.ts.
     "d /var/lib/erf/history 0750 root erf"

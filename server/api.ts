@@ -66,7 +66,7 @@ import {
   withdrawInvite,
 } from "./people.ts";
 import { askRemote, remoteInfo, remoteNotices } from "./remote.ts";
-import { answerApps, isForApps } from "./oauth.ts";
+import { answerApps, isForApps, isForServers } from "./oauth.ts";
 import { provider } from "./oauth-config.ts";
 import {
   accessAfter,
@@ -134,6 +134,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   links?: AppDetail["links"];
   /** Missing then too. As in app.toml: "2G". */
   needs?: { memory?: string; disk?: string };
+  /** Missing then too, and without that. */
+  signIn?: { callbacks: string[]; signOut: string | null };
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
   /** What app.toml says about sharing its folders. */
@@ -435,6 +437,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       icon: app.icon,
       needs: app.needs && Object.fromEntries(Object.entries(app.needs).map(([what, size]) => [what, bytesOf(size)])),
       isOwn: app.isOwn,
+      ...(app.signIn && { signIn: app.signIn.signOut ? "ends" : "stays" }),
       port: app.port,
       path: app.path,
       enabled: app.enabled,
@@ -459,7 +462,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices()]), isSure),
     lastBackup: backups.lastBackup,
     ...(caller !== "root" && { me: meOf(caller) }),
-    ...(provider() && { canConnect: true }),
+    ...(provider()?.tools && { canConnect: true }),
     ...(running?.version && {
       platform: { version: running.version, updated: all.findLast(({ version, state }) => version === running.version && state === "applied")?.time ?? null },
     }),
@@ -1212,3 +1215,16 @@ Bun.serve({
   port: PORT,
   fetch: (request, server) => handle(request, { isAdmin: false, address: server.requestIP(request)?.address ?? "unknown", keepOpen: () => server.timeout(request, 0) }),
 });
+// The only door that the firewall leaves open for apps, see modules/egress.nix.
+const door = provider()?.port;
+if (door) {
+  Bun.serve({
+    ...options,
+    hostname: "127.0.0.1",
+    port: door,
+    fetch(request) {
+      const url = URL.canParse(request.url) ? new URL(request.url) : null;
+      return url && isAllowedHost(url.hostname) && isForServers(url.pathname) ? answerApps(request, url, "127.0.0.1") : json({ error: "not found" }, 404);
+    },
+  });
+}

@@ -25,8 +25,8 @@ type Policy = {
   later?: string[];
   /** From app.toml. */
   settings?: Record<string, string>;
-  /** Whether people sign in with their account of the box. */
-  signIn?: boolean;
+  /** When people sign in with their account of the box: "<its name>=<its address in the containers>". */
+  signIn?: string;
   leaveOut?: string[];
   mounts?: Record<string, string>;
   timeZone?: string | null;
@@ -143,6 +143,9 @@ function environmentOf({ environment = {} }: Service): Record<string, string | n
   if (!Array.isArray(environment)) return environment;
   return Object.fromEntries(environment.map((line) => (line.includes("=") ? [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)] : [line, null])));
 }
+function hostsOf({ extra_hosts = [] }: Service): string[] {
+  return Array.isArray(extra_hosts) ? (extra_hosts as string[]) : Object.entries(extra_hosts as Record<string, string>).map(([name, address]) => `${name}=${address}`);
+}
 /** What only counts when people sign in with the box. Many apps don't take an empty value for one that isn't there. */
 const isForSignIn = (value: string | null) => /\$\{?SIGN_IN_/.test(value ?? "");
 
@@ -228,6 +231,7 @@ function rewritten({ logging, develop, deploy, env_file, ...service }: Service, 
     ...(volumes && { volumes: volumes.filter((volume) => !isClock(volume)) }),
     ...(list && { ports: list.map(({ host_ip: _, ...port }) => port) }),
     ...((service.environment || Object.keys(filled).length > 0) && { environment: filled }),
+    ...(policy.signIn && Object.values(filled).some(isForSignIn) && { extra_hosts: [...hostsOf(service), policy.signIn] }),
     ...(isThere && { env_file }),
     ...(isAsWho && { user: "0:0" }),
   };

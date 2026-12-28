@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# One account for the box and its apps: Ann installs Immich and is in it as its admin, Bob as an ordinary user, and out of it
+# when she removes him. Immich's server reaches the box for that, and nothing else of it. Needs a box that checks/01 has been on.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/checks/target.sh"
+
+lib="$realm_lib$story_lib"
+box() { on_box bash -c "$lib$(cat)"; }
+
+box <<'EOF'
+box=$(hostname).local port=2283 me=10.66.9.1
+# Another device at home: the box refuses to show itself its page for signing in.
+ip netns add check-home 2>/dev/null || true
+ip link add checkhome type veth peer name eth0 netns check-home 2>/dev/null || true
+ip addr replace $me/24 dev checkhome; ip link set checkhome up
+ip -n check-home addr replace 10.66.9.2/24 dev eth0; ip -n check-home link set eth0 up
+# As someone's browser there. <person> <arguments of curl>
+web() { local who=$1; shift; ip netns exec check-home curl -s -m 30 --resolve "$box:80:$me" --resolve "$box:$port:$me" -b /root/web-$who -c /root/web-$who "$@"; }
+# signs_in <person>
+signs_in() {
+  rm -f /root/web-$1
+  [ "$(web $1 -o /dev/null -w "%{http_code}" -H "Origin: http://$box" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"name\":\"$1\",\"password\":\"correct horse battery\",\"device\":\"phone\"}" "http://$box/api/sign-in")" = 200 ] || fail "$1 can't sign in"
+}
+# opens_immich <person>: through the box, without typing anything. The answer is in /tmp/<person>.json.
+opens_immich() {
+  local back
+  start=$(web $1 -H "Content-Type: application/json" -d "{\"redirectUri\":\"http://$box:$port/auth/login\"}" http://$box:$port/api/oauth/authorize | jq -r .url)
+  [[ $start = "http://$box/auth/oauth2/authorize?"* ]] || fail "Immich doesn't send $1 to the box: $start"
+  back=$(web $1 -o /dev/null -w "%{redirect_url}" "$start")
+  [[ $back = "http://$box:$port/auth/login?"*code=* ]] || fail "the box doesn't send $1 back: $back"
+  web $1 -H "Content-Type: application/json" -d "{\"url\":\"$back\"}" http://$box:$port/api/oauth/callback > /tmp/$1.json
+}
+is_in() { [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/api/users/me)" = 200 ]; }
+
+claims
+does apps/immich/install "{}"; until_true sees apps ".apps.immich.busy == null"; sees apps ".apps.immich | .failure == null and .healthy" || fail "$(jq -c .apps.immich /tmp/body)"
+did "installs Immich"
+signs_in Ann; opens_immich Ann; jq -e ".name == \"Ann\" and .isAdmin" /tmp/Ann.json >/dev/null || fail "Ann in Immich: $(cat /tmp/Ann.json)"
+is_in Ann || fail "Ann is not in"
+did "is in Immich, as its admin"
+
+code=$(erf people add Bob | grep -oE "[0-9A-Z]{4}-[0-9A-Z]{4}" | head -n 1)
+[ "$(curl -s -o /tmp/body -w "%{http_code}" -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"device\":\"laptop\"}" localhost/api/codes/use)" = 200 ] || fail "Bob: $(cat /tmp/body)"
+signs_in Bob; opens_immich Bob; jq -e ".name == \"Bob\" and (.isAdmin | not)" /tmp/Bob.json >/dev/null || fail "Bob in Immich: $(cat /tmp/Bob.json)"
+is_in Bob || fail "Bob is not in"
+erf people remove Bob
+for _ in $(seq 50); do is_in Bob || break; sleep 0.2; done
+! is_in Bob || fail "Bob is still in Immich"
+is_in Ann || fail "Ann went with him"
+did "gives Bob a place in it, and takes it away with his account"
+
+server=$(d immich ps -qf name=immich-server)
+asks() { d immich exec $server curl -s -m 5 -o /dev/null -w "%{http_code}" "$@" || true; }
+[ "$(asks http://$box/auth/.well-known/openid-configuration)" = 200 ] || fail "Immich does not reach the box"
+for path in /api/session /api/apps / /auth/oauth2/authorize /auth/oauth2/register /auth/oauth2/end-session /auth/sign-in/username; do
+  [ "$(asks http://$box$path)" = 404 ] || fail "Immich reaches $path"
+done
+for to in http://$me/ http://$me:22 http://127.0.0.1:65080/auth/jwks http://192.0.2.1:22; do [ "$(asks $to)" = 000 ] || fail "Immich reaches $to"; done
+[ "$(web Ann -o /dev/null -w "%{http_code}" -H "Content-Type: application/json" -d "{\"redirect_uris\":[\"https://example.org/\"]}" http://$box/auth/oauth2/register)" = 404 ] || fail "anyone can register an app"
+did "has an Immich that reaches only that of the box"
+
+acts immich remove
+[[ $(web Ann -o /dev/null -w "%{redirect_url}" "$start") = "http://$box/?error="* ]] || fail "the box still signs people in to Immich"
+did "removes Immich, and the box forgets it"
+EOF
+echo PASS

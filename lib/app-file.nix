@@ -9,9 +9,18 @@ let
     min = 31000;
     max = 59999;
   };
+  # Where the servers of apps that people sign in to with the box find it: `port` is on the box's loopback, `address` what
+  # their containers think it is, one that is for examples and leads nowhere. See egress.nix and server/oauth.ts.
+  signInDoor = {
+    port = 65080;
+    address = "192.0.2.1";
+  };
   # Of the box itself: looking up names, for the apps as well (egress.nix), and Avahi, which announces the box's name.
   boxPorts = {
-    tcp = [ 53 ];
+    tcp = [
+      53
+      signInDoor.port
+    ];
     udp = [
       53
       5353
@@ -606,6 +615,7 @@ in
 {
   inherit
     boxPorts
+    signInDoor
     fields
     newest
     upgraded

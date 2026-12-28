@@ -2,8 +2,13 @@
 // make themselves known, by the address of a document about them (CIMD) or by registering (DCR). Apps from the catalog are
 // known already; their rows say `skipConsent`.
 
+import * as fs from "node:fs";
+import { networkInterfaces } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { countInMinute, lastMinute, Refused, textOf } from "./codes.ts";
 import { answerAs, type Caller, continuing, db, dropLooseTokens, mayChange, maySee, personById, signature, type Visitor } from "./people.ts";
+import { provider } from "./oauth-config.ts";
+import { readJson } from "./lib.ts";
 import type { AppConnection, ConnectedApp, ConsentRequest } from "./request.ts";
 
 type Client = { clientId: string; name: string | null; clientDiscoveryId: string | null; skipConsent: number | null; redirectUris?: string };
@@ -65,12 +70,41 @@ export function forgetStranger(asked: URLSearchParams) {
   if (named.some((id) => !clientWith(textOf(id)))) for (const name of ["id_token_hint", "client_id"]) asked.delete(name);
 }
 
+type SignsIn = { name: string; port: number; enabled: boolean; signIn?: { callbacks: string[]; signOut: string | null } };
+
+/** Who the apps are that the box installed. Each time: they come and go without a restart of this server. */
+export function knowCatalog() {
+  const { names, apps } = readJson<{ names: string[]; apps: Record<string, SignsIn> }>("/etc/erf/apps.json");
+  const addresses = Object.values(networkInterfaces()).flatMap((all) => (all ?? []).flatMap(({ family, internal, address }) => (family === "IPv4" && !internal ? [address] : [])));
+  const known = Object.entries(apps).flatMap(([id, { name, port, enabled, signIn }]) => {
+    const secret = `/run/erf/sign-in/${id}`;
+    if (!enabled || !signIn || !fs.existsSync(secret)) return [];
+    const callbacks = signIn.callbacks.flatMap((to) => (to.startsWith("/") ? [...names, ...addresses].map((host) => `http://${host}:${port}${to}`) : [to]));
+    // Straight to the app: the box doesn't look up its own name.
+    const signOut = signIn.signOut && `http://127.0.0.1:${port}${signIn.signOut}`;
+    return [{ clientId: id, name, clientSecret: fs.readFileSync(secret, "utf8"), redirectUris: JSON.stringify(callbacks), backchannelLogoutUri: signOut }];
+  });
+  const ours = "skipConsent = 1 and softwareId = 'erf'";
+  const before = db.query(`select clientId, name, clientSecret, redirectUris, backchannelLogoutUri from oauthClient where ${ours} order by clientId`).all();
+  if (isDeepStrictEqual(before, known.toSorted((a, b) => (a.clientId < b.clientId ? -1 : 1)))) return;
+  db.transaction(() => {
+    db.query(`delete from oauthClient where ${ours} and clientId not in (select value from json_each(?))`).run(JSON.stringify(known.map(({ clientId }) => clientId)));
+    const add = db.query(
+      `insert into oauthClient (id, clientId, name, clientSecret, redirectUris, backchannelLogoutUri, tokenEndpointAuthMethod, applicationType, grantTypes, responseTypes, requirePKCE, skipConsent, enableEndSession, softwareId, createdAt)
+       values ($id, $clientId, $name, $clientSecret, $redirectUris, $backchannelLogoutUri, 'client_secret_basic', 'web', '["authorization_code","refresh_token"]', '["code"]', 1, 1, 1, 'erf', $now)
+       on conflict (clientId) do update set name = $name, clientSecret = $clientSecret, redirectUris = $redirectUris, backchannelLogoutUri = $backchannelLogoutUri`,
+    );
+    for (const one of known) add.run({ ...one, id: crypto.randomUUID(), now: new Date().toISOString() });
+  })();
+}
+
 /** Whether the box would have to fetch a document from the internet to know this app. */
 export const isStranger = (id: string) => /^https:/i.test(id) && !clientWith(id);
 
 /** Goes on with what an app asked. Answers where to, or what to ask first. */
 export async function continueToApp(visitor: Visitor, query: unknown, request: Request): Promise<{ to: string } | { ask: ConsentRequest }> {
   const params = continuing(visitor, query);
+  if (isStranger(params.get("client_id") ?? "") && !provider()?.tools) throw new Refused(400, "The box doesn't know that app", "app-request-refused");
   prepare(params);
   const { url } = await answerAs(visitor, `/auth/oauth2/authorize?${params}`, request);
   if (!url.startsWith("/consent?")) return { to: url };
