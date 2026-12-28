@@ -101,8 +101,8 @@ $(cat cas.pub)" "ssh-ed25519 $(printf "\0\0\0\013ssh-ed25519\0\0\0\001x" | base6
 opens ann; opens installer
 id=$(key ann@check); echo > proof; expect 403 "removing with only the cookie" post ann.cookie ssh-keys/$id/remove
 sure; (expect 200 "removing it" post ann.cookie ssh-keys/$id/remove) & removing=$!
-sleep 1; systemd-run -q --collect --uid=admin -p PAMName=sshd "$(command -v bash)" -c "sleep 600; : open-late"
-is_open late || fail "no session that opens meanwhile"
+sleep 1; systemd-run -q --collect --unit=late --uid=admin -p PAMName=sshd -p Type=exec "$(command -v bash)" -c "sleep 600; : open-late"
+is_open late || fail "no session that opens meanwhile: $(journalctl -u late -o cat | tail -n 5; loginctl list-sessions --no-legend)"
 wait $removing; is_ended late
 refused ann; is_ended ann; is_open installer || fail "ends the session of someone else"
 history ssh-remove ".person == \"Ann\""
