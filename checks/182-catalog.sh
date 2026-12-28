@@ -270,7 +270,7 @@ arr() { json "$@" -H "Content-Type: application/json" -H "X-Api-Key: $(account k
 # Its page has the key, for who signed in.
 arr_sign_in() {
   scheme=None; rm -f /root/check-182-cookies
-  ! page /initialize.json > /dev/null 2>&1 || { echo "open to anyone"; return 1; }
+  ! page /initialize.json | jq -e .apiKey > /dev/null 2>&1 || { echo "open to anyone"; return 1; }
   page /login -d username=admin -d "password=$(password)" > /dev/null; page /initialize.json | jq -e --arg key "$(account key)" ".apiKey == \$key" > /dev/null
 }
 arr_changes() { arr $1/config/host | jq --arg new "$2" ".password = \$new | .passwordConfirmation = \$new" | arr $1/config/host/1 -X PUT -d @- > /dev/null; }

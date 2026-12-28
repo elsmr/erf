@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "4.0.20.3014-ls11-2"
+version = "4.0.20.3014-ls11-1"
 name = "Sonarr"
 description = "Finds new episodes of your series"
 # Its user on the box; never changes.

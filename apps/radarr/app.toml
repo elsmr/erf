@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "7.1.2.11103-ls333-2"
+version = "7.1.2.11103-ls333-1"
 name = "Radarr"
 description = "Finds the films that you want"
 # Its user on the box; never changes.
