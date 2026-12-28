@@ -28,11 +28,14 @@ let
     no-hosts
     # Not address=: that says the name doesn't exist to who also asks for IPv6.
     host-record=${hostName}.internal,${hostName}.local,${cfg.address}
-    # Phones ask it for every name while they are connected. Not for those at home, and which devices there are.
+    # Phones ask it for every name while they are connected. Not for those at home, and which devices there are: what routers
+    # call their network, and no IPv6, as an address at home looks like any other there.
     domain-needed
     bogus-priv
     stop-dns-rebind
-    local=/lan/local/internal/home.arpa/
+    local=/lan/local/internal/home.arpa/home/localdomain/intranet/private/corp/fritz.box/easy.box/o2.box/speedport.ip/
+    local=/ip6.arpa/
+    filter-AAAA
   '';
 in
 {

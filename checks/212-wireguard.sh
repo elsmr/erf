@@ -28,8 +28,8 @@ connect() {
 on() { ip netns exec "$@"; }
 # opens <name> <address> <port>
 opens() { on $1 busybox nc -w 3 $2 $3 </dev/null >/dev/null 2>&1; }
-# finds <name>: its address, for the phone.
-finds() { { on phone busybox nslookup -type=a $1 $box || true; } | sed "1,/^Name/d; s/^Address: *//"; }
+# finds <name> [type]: its address, for the phone.
+finds() { { on phone busybox nslookup -type=${2:-a} $1 $box || true; } | sed "1,/^Name/d; s/^Address: *//"; }
 closed() { ! opens "$@" || fail "$1 gets to $2:$3"; }
 adds() {
   confirms; does remote/devices/add "{\"person\":\"$2\",\"name\":\"$1\"}"; jq -r .config /tmp/body > $1.conf
@@ -80,6 +80,10 @@ name=$(hostname).internal
 finds $name | grep -q $box || fail "no DNS"
 ! on phone busybox nslookup $name $box 2>&1 | grep NXDOMAIN || fail "asking for IPv6 says that there is no such name"
 [ -n "$(finds example.com)" ] || fail "the phone finds nothing else any more"
+busybox nslookup -type=aaaa example.com | grep -q "^Address: .*:.*:" || fail "control: the box finds no IPv6 address"
+[ -z "$(finds example.com aaaa)" ] || fail "the phone is told IPv6 addresses"
+busybox nslookup -type=a fritz.box | grep -q ^Name || fail "control: the box does not find fritz.box"
+[ -z "$(finds fritz.box)" ] || fail "the phone is told names at home"
 [ "$(on phone curl -s -m 5 --resolve $name:80:$box http://$name/api/session | jq -r .state)" = signed-out ] || fail "no dashboard at $name"
 opens phone $box 22 || fail "no SSH"
 for port in 8097 5999 5353 631; do closed phone $box $port; done

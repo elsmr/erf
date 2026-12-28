@@ -146,6 +146,9 @@ function up() {
   const ip = (...args: string[]) => execFileSync("ip", args);
   ip("link", "add", "erf-remote", "type", "wireguard");
   wg("listen-port", WG_PORT, "private-key", `${KEYS}/key`, ...devices.flatMap(peer));
+  // Someone may have removed one since: see changeTunnel.
+  const left = readJson<Tunnel>(TUNNEL).devices.map(({ id }) => id);
+  for (const { id, publicKey } of devices) if (!left.includes(id)) wg("peer", publicKey, "remove");
   ip("address", "add", `${ADDRESS}/24`, "dev", "erf-remote");
   ip("link", "set", "erf-remote", "up");
 }
@@ -186,9 +189,9 @@ function changeTunnel(asked: string, { by, ...more }: Record<string, unknown>, t
   }
   const device = asked === "device-remove" && tunnel.devices.find(({ id }) => id === more.id);
   if (!device) return false;
-  // Not running, for a moment, when it starts again: then it starts without this one.
-  if (fs.existsSync("/sys/class/net/erf-remote")) wg("peer", device.publicKey, "remove");
+  // First: `up` looks at the list once more after it let everyone in, so one of the two removes it.
   write(TUNNEL, { ...tunnel, devices: tunnel.devices.filter((one) => one !== device) } satisfies Tunnel);
+  if (fs.existsSync("/sys/class/net/erf-remote")) wg("peer", device.publicKey, "remove");
   record({ what: "wireguard-remove", device: device.name, by: claimedBy(by) });
   return true;
 }
