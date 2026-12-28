@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { record } from "./changes.ts";
 import { ADMIN_SOCKET } from "./lib.ts";
-import { type Access, type AppDetail, type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session, type SharedFolder } from "./request.ts";
+import { type Access, type AppDetail, type BackupInfo, type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session, type SharedFolder } from "./request.ts";
 import { currentVersion, findVersions, install, isNewer, isOld } from "./versions.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
@@ -27,6 +27,7 @@ erf inputs <app> <NAME>                 asks for it and restarts the app; empty 
 erf folder                              the shared folders, and which app can do what in them
 erf folder add <name> [limit]           a new one, with a limit such as 500G or 50%
 erf folder give <app> <its folder> <shared folder>[/<folder inside>] read|change
+erf folder backup <shared folder> on|off
 erf folder take <app> <its folder>      it stops first; if it doesn't work without, it stays stopped
 erf folder remove <shared folder>       with all files in it, after asking
 erf claim-code [hours]                  a code that makes a new Admin, by default within an hour
@@ -215,10 +216,22 @@ async function folder([action, first, second, third, can, ...rest]: string[]) {
     const [name = "", ...inside] = third.split("/");
     await changeAccess(first, second, { use: [(await findFolder(name)).id, ...inside].join("/"), can });
   } else if (action === "take" && second && third === undefined) await changeAccess(first, second, null);
-  else if (action === "remove" && second === undefined) {
+  else if (action === "backup" && (second === "on" || second === "off") && third === undefined) {
+    const { id, name } = await findFolder(first);
+    if (second === "off") console.log(`What is in ${name} will only be on this box from then on.`);
+    await call(`backups/folders/${id}/${second}`, { understood: true });
+    const saved = await untilDone(async () => {
+      const { busy, on } = (await call<BackupInfo>("backups")).folders[id]!;
+      return busy ? undefined : on === (second === "on") ? null : "The box did not do it: journalctl -u erf-apply says why.";
+    });
+    if (saved) throw new Error(saved);
+    console.log("Done.");
+  } else if (action === "remove" && second === undefined) {
     const { id, name, uses } = await findFolder(first);
     if (uses.length === 0) {
-      const typed = await askValue(`All files in ${name} go with it, for good. No backup has them. Type its name to go on: `, false);
+      const { backups = [] } = (await call<BackupInfo>("backups")).folders[id] ?? {};
+      const left = backups.length > 0 ? "Only what is in the backups by now stays" : "No backup has them";
+      const typed = await askValue(`All files in ${name} go with it, for good. ${left}. Type its name to go on: `, false);
       if (typed.trim() !== name) throw new Error("Nothing was removed.");
     }
     await call(`folders/${id}/remove`, { understood: uses.length === 0 });

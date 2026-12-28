@@ -7,6 +7,7 @@ import { uptime } from "node:os";
 import { join } from "node:path";
 import { CODE_SOCKET, exec, isStopped, jsonFiles, readJson } from "./lib.ts";
 import {
+  accessIn,
   type AppRequest,
   type Backup,
   type BackupDisk,
@@ -18,6 +19,8 @@ import {
   type BackupWarning,
   type BoxInfo,
   type By,
+  foldersIn,
+  idIn,
   type Notice,
   PLACE_NAME,
   type PlaceSetting,
@@ -26,6 +29,7 @@ import {
   placeOf,
   type RecoverySheet,
   settingOf,
+  SHARED_FOLDER,
 } from "./request.ts";
 
 /** Readable by the dashboard, so nothing secret goes in. */
@@ -78,16 +82,20 @@ export type App = {
   secretsFile: string;
   shouldRun: boolean;
   folders: Record<string, { name: string | null; policy: BackupPolicy; on: boolean }>;
+  /** Its folders that a shared one takes the place of, as in state.json. */
+  shared: Record<string, unknown>;
 };
+/** A shared folder. */
+export type Folder = { name: string; kind: string | null; limit: string; policy: BackupPolicy; on: boolean };
 /** `uploadLimit`: KiB per second. */
-export type Conf = { hostName: string; dataDir: string; uploadLimit: number | null; places: Record<string, Place>; apps: Record<string, App> };
+export type Conf = { hostName: string; dataDir: string; uploadLimit: number | null; places: Record<string, Place>; apps: Record<string, App>; folders: Record<string, Folder> };
 
 /** As the box last saw it: a disk that is not plugged in has no name. */
 export type DiskName = Pick<BackupDisk, "label" | "model">;
 /** What a job left in STATE/<job>.json. */
 export type Report = {
   time: number;
-  /** `backups`: by app, or `config`; newest first. */
+  /** `backups`: by app, `folder:<id>`, or `config`; newest first. The other two know apps and shared folders in the same way. */
   places: Record<
     string,
     { repository: string; problem: BackupWarning | null; log?: string; backups: Record<string, Backup[]>; used: number | null; diskName?: DiskName }
@@ -114,9 +122,29 @@ export function readReport(job: Job, conf: Conf): Report | null {
   return { ...report, places: Object.fromEntries(same) };
 }
 
-/** Restored without their data. Starting one, which is allowed, means it starts empty. */
-export const waitingApps = (conf: Conf): string[] =>
-  fs.existsSync(WAITING) ? readJson<string[]>(WAITING).filter((id) => !conf.apps[id]?.shouldRun) : [];
+/** In WAITING, before the id of an app that has its own data, and starts once its shared folders have their files. */
+export const STARTS_AFTER = "start:";
+export const waitingList = () => (fs.existsSync(WAITING) ? readJson<string[]>(WAITING) : []);
+/** Restored without their data. Starting one, which is allowed, means it starts empty. Also has `folder:<id>` of shared folders. */
+export const waitingApps = (conf: Conf): string[] => waitingList().filter((entry) => !conf.apps[entry.replace(STARTS_AFTER, "")]?.shouldRun);
+
+const usesOf = ({ shared }: App) =>
+  Object.entries(foldersIn(shared)).flatMap(([folder, value]) => {
+    const access = accessIn(value);
+    return access ? [{ folder, id: idIn(access), inside: access.use.slice(idIn(access).length + 1) || null }] : [];
+  });
+export const usersOf = ({ apps }: Conf, id: string) => Object.entries(apps).filter(([, app]) => usesOf(app).some((use) => use.id === id));
+/** Shared folders of the app that wait for their files. Until then it does not start: with an empty one it could forget what it knows. */
+export const awaited = (app: App, waiting = waitingList()) => [...new Set(usesOf(app).map(({ id }) => id))].filter((id) => waiting.includes(`${SHARED_FOLDER}${id}`));
+/** For the user. `mayKnow`: what shared folders are called. */
+export function whyWaiting(app: string, mayKnow: boolean, conf = readConf()): string | null {
+  const ids = Object.hasOwn(conf.apps, app) ? awaited(conf.apps[app]!) : [];
+  if (ids.length === 0) return null;
+  const names = mayKnow ? ids.map((id) => `"${conf.folders[id]?.name ?? id}"`).join(" and ") : "a shared folder";
+  return `waits until the files of ${names} are back from the backups`;
+}
+/** For the user, about deleting it. */
+export const hasBackups = (id: string) => backupsOf(readReport("data", readConf()), `${SHARED_FOLDER}${id}`).length > 0;
 
 const STALE = 48 * 3600;
 const warn = (code: BackupTrouble, text: string): BackupWarning => ({ code, text });
@@ -135,7 +163,7 @@ function stale(backups: Backup[]) {
   return age > STALE ? warn("old", `last backed up ${Math.floor(age / 86_400)} days ago`) : null;
 }
 
-function appWarning(app: App, backups: Backup[], problem: BackupWarning | undefined, hasPlace: boolean) {
+function appWarning(app: Pick<App, "folders">, backups: Backup[], problem: BackupWarning | undefined, hasPlace: boolean) {
   const folders = Object.values(app.folders);
   if (folders.every(({ on }) => !on)) return warn("off", "not backed up: it is switched off");
   if (!hasPlace) return NO_PLACE;
@@ -173,8 +201,8 @@ function lastSetup(isSettingUp: boolean): BackupInfo["setup"] {
   return isCutOff ? { ...setup, state: "failed", warning: warn("unknown", "the box stopped halfway; try again") } : setup;
 }
 
-/** `isManager`: may also see where the backups are. */
-export async function backupInfo(isBusy: (id: string) => boolean, isManager = true): Promise<BackupInfo> {
+/** `isManager`: may also see where the backups are. `knowsFolders`: the shared folders. */
+export async function backupInfo(isBusy: (id: string) => boolean, isManager = true, knowsFolders = true): Promise<BackupInfo> {
   const conf = readConf();
   const [config, data, check] = [readReport("config", conf), readReport("data", conf), readReport("check", conf)];
   const waiting = waitingApps(conf);
@@ -200,17 +228,35 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
     .map(([id, app]) => {
       const backups = backupsOf(data, id);
       const isWaiting = waiting.includes(id);
+      const why = app.shouldRun ? null : whyWaiting(id, knowsFolders, conf);
       const info: BackupState = {
         backups,
         warning: isWaiting
           ? warn("waiting", "waiting for its data to be restored")
-          : appWarning(app, backups, data?.apps[id] ?? check?.apps[id], hasPlace),
+          : why
+            ? warn("waiting", why)
+            : appWarning(app, backups, data?.apps[id] ?? check?.apps[id], hasPlace),
       };
       const folders = Object.fromEntries(
         Object.entries(app.folders).map(([path, folder]) => [path, { ...folder, size: data?.sizes[id]?.[path] ?? null }]),
       );
-      return [id, { ...info, folders, waiting: isWaiting, busy: isBusy(id) }] as const;
+      const shared = knowsFolders ? usesOf(app).map((use) => ({ ...use, name: app.folders[use.folder]?.name ?? null })) : [];
+      return [id, { ...info, folders, shared, waiting: isWaiting, busy: isBusy(id) }] as const;
     });
+  const folders = Object.entries(knowsFolders ? conf.folders : {}).map(([id, folder]) => {
+    const key = `${SHARED_FOLDER}${id}`;
+    const backups = backupsOf(data, key);
+    const isWaiting = waiting.includes(key);
+    const { name, policy, on } = folder;
+    // Films are not backed up unless someone wants that. And one that no app has used has nothing in it.
+    const isFine = !on ? policy !== "required" : backups.length === 0 && usersOf(conf, id).length === 0;
+    const warning = isWaiting
+      ? warn("waiting", "waiting for its files to be restored")
+      : isFine
+        ? null
+        : appWarning({ folders: { ".": folder } }, backups, data?.apps[key] ?? check?.apps[key], hasPlace);
+    return [id, { backups, warning, name, policy, on, size: data?.sizes[key]?.["."] ?? null, waiting: isWaiting, busy: isBusy(key) }] as const;
+  });
 
   const backups = backupsOf(config, "config");
   const { isSettingUp, running, next } = await units();
@@ -223,6 +269,7 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
     places: isManager ? Object.fromEntries(places) : {},
     config: { backups, warning: hasPlace ? stale(backups) : NO_PLACE },
     apps: Object.fromEntries(apps),
+    folders: Object.fromEntries(folders),
   };
 }
 
@@ -238,7 +285,8 @@ export type Situation = { now: number; uptime: number; isClockSet: boolean; runn
 
 /** What to tell people about their backups. Nothing yet when the box did not have a chance to make one. */
 export function aboutBackups({ conf, config, data, waiting, isSheetShown }: Known, { now, uptime, isClockSet, runningFor }: Situation) {
-  const apps = Object.entries(conf.apps).flatMap(([id, { folders }]) => {
+  const shared = Object.entries(conf.folders).map(([id, folder]) => [`${SHARED_FOLDER}${id}`, { folders: { ".": folder } }] as const);
+  const apps = [...Object.entries(conf.apps), ...shared].flatMap(([id, { folders }]: readonly [string, Pick<App, "folders">]) => {
     const on = Object.keys(folders).filter((folder) => folders[folder]!.on);
     const [backups, sizes] = [backupsOf(data, id), data?.sizes[id]];
     // Sizes are from the last night, so an app that is new or empty has none.
@@ -355,6 +403,23 @@ export function chooseBackup(
     };
   }
   queue(id, { backup: { [folder]: action === "on" } });
+  return { status: 202, body: {} };
+}
+
+/** `POST /api/backups/folders/<id>/<on|off>` with `{ understood? }`: of a shared folder. */
+export function chooseFolderBackup(
+  id: string,
+  action: "on" | "off",
+  { understood }: Record<string, unknown>,
+  queue: (app: string, patch: Omit<AppRequest, "app">) => void,
+): Answer {
+  const { folders } = readConf();
+  if (!Object.hasOwn(folders, id)) return refuse(404, "that shared folder is not there");
+  const { name, policy } = folders[id]!;
+  if (action === "off" && policy === "required" && understood !== true) {
+    return { status: 409, body: { warning: `What is in ${name} will only be on this box from then on. If the box breaks or gets stolen, it is gone for good` } };
+  }
+  queue(`${SHARED_FOLDER}${id}`, { sharedFolder: { backup: action === "on" } });
   return { status: 202, body: {} };
 }
 

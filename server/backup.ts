@@ -3,7 +3,10 @@
 // Every place has one encrypted repository for this box, opened by its recovery code. Backups are tagged
 // `config` (the box itself) or `data` plus `app=<id>`, with `path=<folder>` and `without=<folder>` for what is in them:
 // restoring one must leave alone what it does not have. Those of an app have its data in `data/`, and next to it its
-// generated passwords if they are tagged `secrets`.
+// generated passwords if they are tagged `secrets`. What an app has in a shared folder is not in them.
+//
+// A shared folder has backups of its own, tagged `shared` plus `folder=<id>`, with `name=`, `kind=` and `limit=` to make it
+// again after someone deleted it. Not `data`: a version that doesn't know them leaves them alone.
 
 import * as fs from "node:fs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -11,10 +14,12 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type App,
+  awaited,
   backupInfo,
   type CodeAnswer,
   type DiskName,
   disks,
+  type Folder,
   isClockSet,
   parseSetup,
   type Place,
@@ -27,13 +32,18 @@ import {
   SETUP_REQUESTS,
   type SetupRequest,
   SHEET_SHOWN,
+  STARTS_AFTER,
   STATE,
+  usersOf,
   WAITING,
   waitingApps,
+  waitingList,
+  whyWaiting,
 } from "./backup-api.ts";
 import { addHistory, claimedBy, HISTORY, record, withBy } from "./changes.ts";
 import { answers, exec, INFLIGHT, isStopped, jsonFiles, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, write } from "./lib.ts";
 import {
+  accessIn,
   ACTIONS,
   type AppPatch,
   type ApplyStatus,
@@ -42,10 +52,14 @@ import {
   type BackupTrouble,
   type BackupWarning,
   foldersAsNow,
+  foldersIn,
+  idIn,
   PLACE,
   placeOf,
   type PlaceSetting,
   type RecoverySheet,
+  SHARED_FOLDER,
+  type SharedFolderSetting,
 } from "./request.ts";
 
 const REPO = "/etc/nixos";
@@ -95,6 +109,13 @@ const UNKNOWN = "something went wrong with the backup; ask whoever set up the bo
 /** For the box's people, whatever happened. */
 const warningOf = (error: unknown): BackupWarning =>
   error instanceof Problem ? { code: error.code, text: error.message } : { code: "unknown", text: UNKNOWN };
+
+// An app is known by its id, and a shared folder by this: in reports, WAITING, WORK, the journal and at the command line.
+const keyOf = (folder: string) => `${SHARED_FOLDER}${folder}`;
+const folderIn = (key: string) => (key.startsWith(SHARED_FOLDER) ? key.slice(SHARED_FOLDER.length) : null);
+const folderDir = (folder: string) => join(readConf().dataDir, "folders", folder);
+/** What its backups are tagged with. */
+const tagOf = (key: string) => (folderIn(key) === null ? `app=${key}` : `folder=${folderIn(key)}`);
 
 const now = () => Math.floor(Date.now() / 1000);
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -716,6 +737,18 @@ async function backUpData() {
       report.app(id, warningOf(error));
     }
   }
+  // After the apps: what they know of is then in here too, unless it was deleted since. And films can fill a place.
+  for (const [id, folder] of Object.entries(conf.folders)) {
+    const [key, dir] = [keyOf(id), folderDir(id)];
+    if (key === stuck?.id || !fs.existsSync(dir)) continue;
+    try {
+      report.sizes(key, { ".": await sizeOf([dir]) });
+      if (reachable.length > 0 && folder.on) await backUpFolder(id, folder, dir, reachable, report);
+    } catch (error) {
+      if (!(error instanceof Problem)) console.error(error);
+      report.app(key, warningOf(error));
+    }
+  }
   for (const name of reachable) {
     const stats = await attempt(name, ["stats", "--json", "--mode=raw-data"]);
     if (stats.code === 0) report.used(name, JSON.parse(stats.out).total_size);
@@ -747,27 +780,46 @@ async function backUpApp(id: string, app: App, on: string[], names: string[], re
   const paths = on.includes(".") ? ["."] : on.filter((folder) => fs.existsSync(join(app.dataDir, folder)));
   const without = on.includes(".") ? Object.keys(app.folders).filter((folder) => !on.includes(folder)) : [];
   if (paths.length === 0) return;
-  const { path, release } = await snapshot(id, app);
+  const { path, release } = await snapshot(id, app.dataDir, [app]);
   // Its passwords go along: what is in its databases does not open with those of another box.
   const secrets = on.includes(".") && fs.existsSync(app.secretsFile);
   try {
     for (const folder of paths) checkParents(join(path, DATA_NAME), folder);
-    // They are not in a snapshot.
-    if ((await btrfs("subvolume", "list", "-o", app.dataDir)).stdout.trim()) {
+    if (await hasSubvolumes(app.dataDir)) {
       report.app(id, { code: "incomplete", text: "some of its folders can't be backed up: the app made them in a special way" });
     }
     if (secrets) fs.copyFileSync(app.secretsFile, join(path, SECRETS_NAME));
     const tags = ["data", ...(secrets ? ["secrets"] : []), ...paths.map((path) => `path=${path}`), ...without.map((path) => `without=${path}`)];
     const what = [...paths.map((folder) => join(DATA_NAME, folder)), ...(secrets ? [SECRETS_NAME] : [])];
-    for (const name of names) {
-      try {
-        const excludes = without.map((folder) => `--exclude=${join(path, DATA_NAME, folder)}`);
-        await save(name, `app=${id}`, [`--tag=${tags.join(",")}`, ...excludes, "--", ...what], path);
-        await report.saw(name, `app=${id}`, id);
-      } catch (error) {
-        report.failed(name, error);
-      }
+    const excludes = without.map((folder) => `--exclude=${join(path, DATA_NAME, folder)}`);
+    await saveTo(names, id, [`--tag=${tags.join(",")}`, ...excludes, "--", ...what], path, report);
+  } finally {
+    await release();
+  }
+}
+
+async function saveTo(names: string[], key: string, args: string[], path: string, report: ReturnType<typeof reporter>) {
+  for (const name of names) {
+    try {
+      await save(name, tagOf(key), args, path);
+      await report.saw(name, tagOf(key), key);
+    } catch (error) {
+      report.failed(name, error);
     }
+  }
+}
+
+async function backUpFolder(id: string, { name, kind, limit }: Folder, dir: string, names: string[], report: ReturnType<typeof reporter>) {
+  const key = keyOf(id);
+  // Also those that only read: which of them can change it may be different by now.
+  const { path, release } = await snapshot(key, dir, usersOf(readConf(), id).map(([, app]) => app));
+  try {
+    if (await hasSubvolumes(dir)) {
+      report.app(key, { code: "incomplete", text: "some folders in it can't be backed up: an app made them in a special way" });
+    }
+    // Encoded, as a tag ends at a comma.
+    const tags = ["shared", ...Object.entries({ name, kind: kind ?? "", limit }).map(([what, value]) => `${what}=${encodeURIComponent(String(value))}`)];
+    await saveTo(names, key, [`--tag=${tags.join(",")}`, "--", DATA_NAME], path, report);
   } finally {
     await release();
   }
@@ -785,12 +837,15 @@ export const drop = async (path: string) => {
   if (fs.existsSync(path)) await btrfs("subvolume", "delete", "--recursive", path);
 };
 
+/** They are not in a snapshot. */
+const hasSubvolumes = async (dir: string) => (await btrfs("subvolume", "list", "-o", dir)).stdout.trim() !== "";
+
 /**
- * What an app has stored at one moment, in a directory that stays as it is until `release`. To a database it looks like
+ * What is in `dir` at one moment, while `apps`, which use it, stand still, in a directory that stays as it is until `release`. To a database it looks like
  * after a power cut, which it can deal with. Reading along with a running app is not that: it gave broken databases
  * without any error.
  */
-async function snapshot(id: string, app: App) {
+async function snapshot(id: string, dir: string, apps: App[]) {
   const path = join(WORK, "snapshot", id);
   const release = async () => {
     await drop(join(path, DATA_NAME));
@@ -799,16 +854,18 @@ async function snapshot(id: string, app: App) {
   await release();
   fs.mkdirSync(path, { recursive: true });
   // So that little is left to write while the app stands still.
-  await btrfs("filesystem", "sync", app.dataDir);
+  await btrfs("filesystem", "sync", dir);
   const start = performance.now();
   // A snapshot can wait long for a busy disk. It is of one moment without standing still as well.
-  const deadline = setTimeout(() => thaw(app), FROZEN_AT_MOST);
+  const deadline = setTimeout(() => apps.forEach(thaw), FROZEN_AT_MOST);
   try {
-    if (!(await freeze(app))) throw new Problem("app-stuck", `${app.name} did not stand still for its backup`);
-    await btrfs("subvolume", "snapshot", "-r", app.dataDir, join(path, DATA_NAME));
+    const stood = await Promise.all(apps.map(freeze));
+    const moving = apps.find((_, index) => !stood[index]);
+    if (moving) throw new Problem("app-stuck", `${moving.name} did not stand still for the backup`);
+    await btrfs("subvolume", "snapshot", "-r", dir, join(path, DATA_NAME));
   } finally {
     clearTimeout(deadline);
-    thaw(app);
+    apps.forEach(thaw);
   }
   console.log(`${id}: stood still for ${Math.round(performance.now() - start)} ms`);
   return { path, release };
@@ -843,11 +900,20 @@ function setFrozen(app: App, value: "0" | "1") {
 const isActive = async (unit: string) =>
   (await exec("systemctl", ["show", "-p", "ActiveState", "--value", unit])).stdout.trim() !== "inactive";
 
-async function stopApp(id: string, app: App) {
+async function untilNoChange() {
   const busy = await wait(async () => (fs.existsSync(INFLIGHT) ? "busy" : null), 3600);
   if (busy) throw new Problem("busy", "the box was busy with another change for too long");
+}
+
+/** Until `startStopped`: see isBeingRestored. */
+function hold(key: string) {
   fs.mkdirSync(STOPPED, { recursive: true });
-  fs.writeFileSync(join(STOPPED, id), "");
+  fs.writeFileSync(join(STOPPED, key), "");
+}
+
+async function stopApp(id: string, app: App) {
+  await untilNoChange();
+  hold(id);
   // The slice as well, with its Docker: a target does not wait for its containers, which may still write.
   await exec("systemctl", ["stop", app.target, app.slice]).catch(() => {});
   if (!(await isActive(app.slice))) return;
@@ -873,9 +939,21 @@ async function startStopped() {
   }
 }
 
-/** Then only the choice to start or stop it is kept, and counts once the restore is done. */
-export const isBeingRestored = (id: string) =>
-  fs.existsSync(join(STOPPED, id)) || (fs.existsSync(JOURNAL) && readJson<Journal>(JOURNAL).app === id);
+/** The apps that have to stop for a restore of `key`: the app itself, or all that use the shared folder. */
+function appsOf(key: string): [string, App][] {
+  const conf = readConf();
+  const folder = folderIn(key);
+  if (folder !== null) return usersOf(conf, folder);
+  return Object.hasOwn(conf.apps, key) ? [[key, conf.apps[key]!]] : [];
+}
+
+/** Then only the choice to start or stop it is kept, and counts once the restore is done. Also for a shared folder. */
+export function isBeingRestored(key: string) {
+  if (fs.existsSync(join(STOPPED, key))) return true;
+  if (!fs.existsSync(JOURNAL)) return false;
+  const { app } = readJson<Journal>(JOURNAL);
+  return app === key || appsOf(app).some(([id]) => id === key);
+}
 
 /** After anything that ended halfway. At boot this runs before the apps start. */
 async function undoUnfinished() {
@@ -883,10 +961,9 @@ async function undoUnfinished() {
   for (const app of Object.values(readConf().apps)) thaw(app);
   if (fs.existsSync(JOURNAL)) {
     const { app: id, moves } = readJson<Journal>(JOURNAL);
-    const app = readConf().apps[id];
-    if (app && (await isActive(app.slice))) {
-      fs.mkdirSync(STOPPED, { recursive: true });
-      fs.writeFileSync(join(STOPPED, id), "");
+    for (const [user, app] of appsOf(id)) {
+      if (!(await isActive(app.slice))) continue;
+      hold(user);
       await exec("systemctl", ["stop", app.target, app.slice]);
     }
     undo(moves);
@@ -935,13 +1012,16 @@ async function check() {
       // Before anything gets deleted.
       await restic(name, ["check", "--read-data-subset=5%"]);
       await restic(name, ["forget", "--tag=config", "--group-by=host", ...KEEP_CONFIG]);
-      const data = (await savedAt(name, "data")).filter((backup) => tagged(backup, "app").length > 0);
-      const all = Map.groupBy(data, (backup) => tagged(backup, "app")[0]!);
-      for (const [id, ofApp] of all) {
-        if (shrank(ofApp)) report.app(id, { code: "shrunk", text: "much smaller than before: is something missing? Older backups are kept for now" });
-        else await restic(name, ["forget", `--tag=app=${id}`, "--group-by=host", ...KEEP_DATA]);
+      const saved = [
+        ...(await savedAt(name, "data")).flatMap((backup) => tagged(backup, "app").slice(0, 1).map((key) => ({ key, backup }))),
+        ...(await savedAt(name, "shared")).flatMap((backup) => tagged(backup, "folder").slice(0, 1).map((id) => ({ key: keyOf(id), backup }))),
+      ];
+      for (const [key, all] of Map.groupBy(saved, ({ key }) => key)) {
+        if (shrank(all.map(({ backup }) => backup))) report.app(key, { code: "shrunk", text: "much smaller than before: is something missing? Older backups are kept for now" });
+        else await restic(name, ["forget", `--tag=${tagOf(key)}`, "--group-by=host", ...KEEP_DATA]);
       }
-      for (const tag of ["config", ...Object.keys(readConf().apps).map((id) => `app=${id}`)]) {
+      const { apps, folders } = readConf();
+      for (const tag of ["config", ...[...Object.keys(apps), ...Object.keys(folders).map(keyOf)].map(tagOf)]) {
         await restic(name, ["forget", `--tag=${INCOMPLETE}${tag}`, "--group-by=host", "--keep-last=3"]);
       }
       await restic(name, ["prune"]);
@@ -962,6 +1042,7 @@ function shrank(ofApp: Saved[]) {
 // --- restoring ---
 
 export type Move = [from: string, to: string];
+/** `app`: also `folder:<id>`. */
 type Journal = { app: string; moves: Move[] };
 
 /**
@@ -1055,6 +1136,9 @@ async function find(tag: string, from: string | undefined, wanted: string | unde
 
 const dateOf = (backup: Saved) => new Date(backup.time).toLocaleString("sv").slice(0, 16);
 
+const replacing = (current: string, before: string, after: string): Move[] =>
+  [...(fs.existsSync(current) ? [[current, before] as Move] : []), [after, current]];
+
 /** Where the generated passwords of a backup wait, and those they replace. */
 const secretsBeside = ({ secretsFile }: App) => [`${secretsFile}.new`, `${secretsFile}.old`] as const;
 
@@ -1093,8 +1177,6 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   // file, so it is quick and takes no space.
   const kept = lacking(app.dataDir, next, covered);
   for (const [from, to] of kept) await exec("cp", ["-a", "--reflink=auto", "-T", "--", from, to]);
-  const replacing = (current: string, before: string, after: string): Move[] =>
-    [...(fs.existsSync(current) ? [[current, before] as Move] : []), [after, current]];
   const [newSecrets, oldSecrets] = secretsBeside(app);
   if (secrets !== null) {
     fs.mkdirSync(dirname(app.secretsFile), { recursive: true, mode: 0o700 });
@@ -1125,12 +1207,86 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   if (isStopped(id)) await exec("systemctl", ["stop", app.target]);
   if (!isWaiting) return;
   // Only now: from here on it counts as an app like any other.
-  write(WAITING, readJson<string[]>(WAITING).filter((other) => other !== id));
-  const failure = await apply(id, ACTIONS.start);
-  if (failure) throw new Problem("unknown", `the data is back, but the app does not start: ${failure}`);
+  await startWaiting(waitingList().map((other) => (other === id ? `${STARTS_AFTER}${id}` : other)));
+  const why = whyWaiting(id, true);
+  if (why) console.log(`${app.name} has its data back, and ${why}`);
 }
 
-const restored = (id: string) => ({ what: "restore", app: readConf().apps[id]?.name ?? id, by: "root" }) as const;
+/** Starts the apps in `waiting`, the new WAITING, that have all they waited for. */
+async function startWaiting(waiting: string[]) {
+  const { apps } = readConf();
+  const ready = waiting.filter((entry) => {
+    const app = entry.startsWith(STARTS_AFTER) && apps[entry.slice(STARTS_AFTER.length)];
+    return app && awaited(app, waiting).length === 0;
+  });
+  write(WAITING, waiting.filter((entry) => !ready.includes(entry)));
+  const failures: string[] = [];
+  for (const id of ready.map((entry) => entry.slice(STARTS_AFTER.length))) {
+    const failure = await apply(id, ACTIONS.start);
+    if (failure) failures.push(`everything is back, but ${apps[id]!.name} does not start: ${failure}`);
+  }
+  if (failures.length > 0) throw new Problem("unknown", failures.join("\n"));
+}
+
+/** A shared folder as a whole. The apps that use it stop for it, and what they stored themselves stays as it is. */
+async function restoreFolder(id: string, from: string | undefined, wanted: string | undefined) {
+  const key = keyOf(id);
+  const { name, backup } = await find(tagOf(key), from, wanted);
+  const [title, kind, limit] = ["name", "kind", "limit"].map((what) => decodeURIComponent(tagged(backup, what)[0] ?? ""));
+  console.log(`"${title}" as it was on ${dateOf(backup)}, from ${name}`);
+  if (!Object.hasOwn(readConf().folders, id)) {
+    // Someone deleted it. No app has access to it until someone gives it again.
+    const failure = await apply(key, { sharedFolder: { name: title!, ...(kind && { kind: kind as SharedFolderSetting["kind"] }), limit: limit! } });
+    if (failure) throw new Problem("unknown", `cannot make "${title}" again: ${failure}`);
+  }
+
+  const dir = folderDir(id);
+  const next = join(WORK, "restore", key, "next");
+  fs.mkdirSync(dirname(next), { recursive: true });
+  needSpace(sizeIn(backup), `restore "${title}" next to what is in it now`);
+  await btrfs("subvolume", "create", next);
+  await restic(name, ["restore", `${backup.id}:/${DATA_NAME}`, `--target=${next}`, "--quiet"]);
+
+  // First: no app gets it from here on, and it isn't deleted. See folderProblem in server/apply.ts.
+  hold(key);
+  await untilNoChange();
+  const working: [string, App][] = [];
+  for (const [user, app] of appsOf(key)) if (app.shouldRun && (await answers(app.port, app.path))) working.push([user, app]);
+  for (const [user, app] of appsOf(key)) await stopApp(user, app);
+  const old = join(WORK, "replaced", `${key}-${now()}`);
+  fs.mkdirSync(dirname(old), { recursive: true });
+  // As modules/folders.nix does, which may not have been here yet.
+  fs.mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+  await btrfs("filesystem", "sync", next);
+  const moves = replacing(dir, old, next);
+  for (const [, app] of appsOf(key)) if (await isActive(app.slice)) throw new Problem("busy", `${app.name} was started while "${title}" was being restored`);
+  write(JOURNAL, { app: key, moves } satisfies Journal);
+  move(moves);
+
+  await startStopped();
+  for (const [user, app] of working) {
+    const down = await wait(async () => (isStopped(user) || (await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
+    if (down) throw new Problem("unknown", `${app.name} does not work with those files, so "${title}" has what it had before again`);
+  }
+  forgetMoves();
+  if (fs.existsSync(old)) console.log(`what was in it is kept for ${KEEP_REPLACED_DAYS} days, in ${old}`);
+  if (waitingList().includes(key)) await startWaiting(waitingList().filter((other) => other !== key));
+}
+
+const nameOf = (key: string) => {
+  const { apps, folders } = readConf();
+  return (folderIn(key) === null ? apps[key]?.name : folders[folderIn(key)!]?.name) ?? key;
+};
+const restored = (key: string) => ({ what: "restore", app: nameOf(key), by: "root" }) as const;
+
+/** `folder:Films` is as good as `folder:k3f9`, when there is one of that name. */
+function keyFrom(asked: string) {
+  const wanted = folderIn(asked);
+  const { folders } = readConf();
+  if (wanted === null || Object.hasOwn(folders, wanted)) return asked;
+  const [found, other] = Object.keys(folders).filter((id) => folders[id]!.name === wanted);
+  return found && !other ? keyOf(found) : asked;
+}
 
 /** Has erf-apply do it, with the download that it may need. Resolves to why that did not work. */
 async function apply(app: string, patch: AppPatch): Promise<string | null> {
@@ -1194,9 +1350,22 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     // 0.1.0 had it in state.json.
     const savedStops = join(dir, STOPPED_APPS);
     const wasRunning = (id: string) => (fs.existsSync(savedStops) ? !fs.existsSync(join(savedStops, id)) : (state.apps[id]!.running ?? true));
-    const waiting = !isNew ? [] : Object.entries(state.apps).flatMap(([id, { enabled }]) =>
-      enabled && ((wasRunning(id) && withData.has(id)) || stillWaiting.includes(id)) ? [id] : [],
+    // Also one that is not in the backups, like films: the apps that use it knew what was in there.
+    const inBackups = new Set(
+      (await savedAt(name, "shared", code)).flatMap((backup) => [...tagged(backup, "folder"), ...tagged(backup, `${INCOMPLETE}folder`)]),
     );
+    const usedBy = (id: string) =>
+      Object.values(foldersIn(state.apps[id]!.enabled && state.apps[id]!.folders)).flatMap((value) => (accessIn(value) ? [idIn(accessIn(value)!)] : []));
+    const used = Object.keys(state.apps).flatMap(usedBy);
+    const awaitedFolders = !isNew ? [] : Object.keys(foldersIn(state.folders)).filter(
+      (id) => !fs.existsSync(folderDir(id)) && (inBackups.has(id) || used.includes(id) || stillWaiting.includes(keyOf(id))),
+    );
+    const waiting = !isNew ? [] : Object.entries(state.apps).flatMap(([id, { enabled }]) => {
+      if (!enabled) return [];
+      if ((wasRunning(id) && withData.has(id)) || stillWaiting.includes(id)) return [id];
+      const isHeld = usedBy(id).some((folder) => awaitedFolders.includes(folder));
+      return isHeld && (wasRunning(id) || stillWaiting.includes(`${STARTS_AFTER}${id}`)) ? [`${STARTS_AFTER}${id}`] : [];
+    });
     fs.writeFileSync(stateFile, `${JSON.stringify({ ...state, backup: choices }, null, 2)}\n`);
     await git("add", "-A");
     await git("commit", "-q", "--allow-empty", "-m", `box: restored from the backup of ${dateOf(backup)}`);
@@ -1206,10 +1375,10 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     });
 
     if (isNew) {
-      write(WAITING, waiting);
+      write(WAITING, [...waiting, ...awaitedFolders.map(keyOf)]);
       addHistory(join(dir, HISTORY));
       if (fs.existsSync(savedStops)) await exec("cp", ["-a", `${savedStops}/.`, STOPPED_APPS]);
-      for (const id of waiting) setStopped(id, true);
+      for (const entry of waiting) setStopped(entry.replace(STARTS_AFTER, ""), true);
       fs.rmSync(join(dir, CODE), { force: true });
       writeSecret(RESTORED_CODE, `${code}\n`);
     }
@@ -1220,7 +1389,13 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     if (gone.length > 0) console.log(`not installed, as this version doesn't have them; what they stored stays in the backups: ${gone.join(", ")}`);
     if (!isNew) console.log("the shared folders stay as they are now");
     if (leftOut.length > 0) console.log(`not given back, as these apps have less access now; erf folder give can do that:\n  ${leftOut.join("\n  ")}`);
-    console.log(waiting.length > 0 ? `waiting for their data: ${waiting.join(", ")}` : "no app is waiting for its data");
+    const own = waiting.filter((entry) => !entry.startsWith(STARTS_AFTER));
+    console.log(own.length > 0 ? `waiting for their data: ${own.join(", ")}` : "no app is waiting for its data");
+    for (const id of awaitedFolders) {
+      const { name } = foldersIn(foldersIn(state.folders)[id]);
+      const how = inBackups.has(id) ? "" : `. It is not in the backups; to go on with an empty one: erf-backup start-empty ${keyOf(id)}`;
+      console.log(`waiting for its files, and the apps that use it with it: ${keyOf(id)} "${name ?? id}"${how}`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1260,7 +1435,7 @@ async function finishRestore() {
 
 /** Fails when something needs attention. */
 async function printStatus() {
-  const { places, config, apps, running, next } = await backupInfo(() => false);
+  const { places, config, apps, folders, running, next } = await backupInfo(() => false);
   const at = (time: number | null) => (time ? new Date(time * 1000).toLocaleString("sv").slice(0, 16) : "never");
   const note = (warning: BackupWarning | null) => (warning ? `  ! ${warning.text}` : "");
   const megabytes = (size: number | null) => (size === null ? "" : `${Math.ceil(size / 1e6)} MB`);
@@ -1269,19 +1444,28 @@ async function printStatus() {
   const placeLines = Object.entries(places).map(
     ([name, { warning, checked, used }]) => `to ${name.padEnd(9)} checked ${at(checked)}, uses ${megabytes(used)}${note(warning)}`,
   );
-  console.log([line("the box", config), ...Object.entries(apps).map(([id, app]) => line(id, app)), ...placeLines].join("\n"));
+  const appLines = Object.entries(apps).flatMap(([id, app]) => [
+    line(id, app),
+    ...app.shared.map(({ folder, id, inside }) => `  its ${folder} is not in there, but in ${nameOf(keyOf(id))}${inside ? `/${inside}` : ""}, ${keyOf(id)}`),
+  ]);
+  const folderLines = Object.entries(folders).map(([id, folder]) => `${line(keyOf(id), folder)}${folder.on ? "" : "  not backed up"}  "${folder.name}"`);
+  console.log([line("the box", config), ...appLines, ...folderLines, ...placeLines].join("\n"));
   console.log(running ? "a backup is running" : `next backup: ${at(next)}`);
-  if ([config, ...Object.values(apps), ...Object.values(places)].some(({ warning }) => warning)) process.exitCode = 1;
+  if ([config, ...Object.values(apps), ...Object.values(folders), ...Object.values(places)].some(({ warning }) => warning)) process.exitCode = 1;
 }
 
 const USAGE = `erf-backup config | data | check                          what the timers do
 erf-backup list <app>                                     backups of an app
 erf-backup restore <app> [place] [backup]                 restore an app's data
+erf-backup list | restore folder:<name or id> ...         the same for a shared folder; the apps that use it stop for it
+erf-backup list folders                                   shared folders in the backups, also deleted ones
+erf-backup start-empty folder:<name or id>                on a restored box: don't wait for its files any more
 erf-backup status                                         is everything backed up
 erf-backup code | replace-code                            show the recovery sheet, or replace the recovery code first`;
 
 async function main([command, ...args]: string[]) {
-  const [first, second, third] = args.map((arg) => arg || undefined);
+  const [asked, second, third] = args.map((arg) => arg || undefined);
+  const first = asked && keyFrom(asked);
   // Whoever has the lock does this first: `undo` itself does not wait for it. See modules/backup.nix.
   if (["check", "restore-config", "replace-code"].includes(command ?? "")) await undoUnfinished();
   switch (command) {
@@ -1299,7 +1483,12 @@ async function main([command, ...args]: string[]) {
     case "list": {
       for (const name of Object.keys(readConf().places)) {
         await open(name);
-        for (const backup of (await savedAt(name, first === "config" ? first : `app=${first}`)).toSorted(byAge)) {
+        if (first === "folders") {
+          const newest = new Map((await savedAt(name, "shared")).toSorted(byAge).toReversed().map((backup) => [tagged(backup, "folder")[0], backup]));
+          for (const [id, backup] of newest) if (id) console.log(`${keyOf(id)}  ${dateOf(backup)}  "${decodeURIComponent(tagged(backup, "name")[0] ?? "")}"  ${name}`);
+          continue;
+        }
+        for (const backup of (await savedAt(name, first === "config" ? first : tagOf(first ?? ""))).toSorted(byAge)) {
           console.log(`${backup.id.slice(0, 8)}  ${dateOf(backup)}  ${Math.ceil(sizeIn(backup) / 1e6)} MB  ${name}`);
         }
       }
@@ -1309,13 +1498,16 @@ async function main([command, ...args]: string[]) {
       if (!first) break;
       fs.mkdirSync(WORK, { recursive: true, mode: 0o700 });
       await undoUnfinished();
-      return restoreApp(first, second, third).then(
+      return (folderIn(first) === null ? restoreApp(first, second, third) : restoreFolder(folderIn(first)!, second, third)).then(
         () => record(restored(first)),
         (error: unknown) => {
           record({ ...restored(first), failure: { reason: warningOf(error).text, reverted: false } });
           throw error;
         },
       ).finally(undoUnfinished);
+    case "start-empty":
+      if (!first || !waitingList().includes(first)) throw new Problem("unknown", "that shared folder does not wait for its files");
+      return startWaiting(waitingList().filter((other) => other !== first));
     case "restore-config":
       return restoreConfig(first, second, fs.readFileSync(0, "utf8").trim());
     case "finish-restore":

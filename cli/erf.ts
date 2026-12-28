@@ -24,6 +24,8 @@ erf backup status|now <box>             is everything backed up; make a backup n
 erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here;
                                         --replace makes a new one first
 erf backup restore <box> --app <id>     restore an app's data; --list shows the backups there are
+erf backup restore <box> --folder <id>  the same for a shared folder; the apps that use it stop for it. Its id: erf
+                                        backup status
 erf backup restore <box> --config       bring a newly installed box back to its settings and apps, without their data;
                                         --from <place> and --backup <id> pick another backup than the newest
 erf handover <box>                      ERASE everything people left on it, to give the box to someone else: people, what the
@@ -1025,7 +1027,7 @@ const LETTERS = /^[a-z0-9-]*$/;
 
 function restoreApp(box: string, target: Target, app: string, { from = "", backup = "" }: Which) {
   confirm(
-    `This stops ${app} on ${box} and replaces what it stored with ${backup ? `backup ${backup}` : "the newest backup"}.
+    `This stops ${app.startsWith("folder:") ? `the apps that use ${app}` : app} on ${box} and replaces what is in it with ${backup ? `backup ${backup}` : "the newest backup"}.
 What it has now is kept on the box for a week, in /data/.backup/replaced.`,
     box,
   );
@@ -1059,19 +1061,21 @@ async function restoreConfig(box: string, target: Target, direct: boolean, { fro
   pull(box, target);
 }
 
-async function backup(action: string, box: string, target: Target, direct: boolean, options: Which & { app?: string; config?: boolean; list?: boolean; replace?: boolean }) {
+async function backup(action: string, box: string, target: Target, direct: boolean, options: Which & { app?: string; folder?: string; config?: boolean; list?: boolean; replace?: boolean }) {
   reach(box, target);
   // They end up in a command for the box.
-  if ([options.app, options.from, options.backup].some((value) => value !== undefined && !LETTERS.test(value))) stop(USAGE);
+  if ([options.app, options.folder, options.from, options.backup].some((value) => value !== undefined && !LETTERS.test(value))) stop(USAGE);
   const show = (script: string) => onBox(box, target, script, { stdio: "inherit" }).ok;
+  // As erf-backup has it.
+  const what = options.folder ? `folder:${options.folder}` : options.app;
   if (action === "status" || action === "now") {
     if (action === "now" && !show("systemctl start erf-backup.service")) stop("the backup did not run");
     if (!show("erf-backup status")) stop(`${box}: not everything is backed up`);
   } else if (action === "code") showCode(box, target, options.replace ?? false);
-  else if (action === "restore" && options.list && (options.app || options.config)) {
-    if (!show(`erf-backup list ${options.app ?? "config"}`)) stop("cannot list the backups");
-  } else if (action === "restore" && options.app && !options.config) restoreApp(box, target, options.app, options);
-  else if (action === "restore" && options.config && !options.app) await restoreConfig(box, target, direct, options);
+  else if (action === "restore" && options.list && (what || options.config)) {
+    if (!show(`erf-backup list ${what ?? "config"}`)) stop("cannot list the backups");
+  } else if (action === "restore" && what && !options.config) restoreApp(box, target, what, options);
+  else if (action === "restore" && options.config && !what) await restoreConfig(box, target, direct, options);
   else stop(USAGE);
 }
 
@@ -1117,6 +1121,7 @@ async function main() {
       wifi: { type: "string" },
       system: { type: "string" },
       app: { type: "string" },
+      folder: { type: "string" },
       from: { type: "string" },
       backup: { type: "string" },
       config: { type: "boolean" },

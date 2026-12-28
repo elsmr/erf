@@ -145,6 +145,7 @@ const backedUp = (size: number, folders: AppBackup["folders"] = everything(size)
   folders,
   waiting: false,
   busy: false,
+  shared: [],
 })
 const storageBox = { kind: "ssh", host: "u123456.your-storagebox.de", port: 23, user: "u123456-sub1", path: "backups/maple" } as const
 const backups: BackupInfo = {
@@ -175,6 +176,7 @@ const backups: BackupInfo = {
       ".": { name: null, policy: "required", on: true, size: 0.01 * GB },
     }),
   },
+  folders: {},
 }
 const noBackups: BackupInfo = {
   ...backups,

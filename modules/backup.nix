@@ -31,6 +31,14 @@ let
       };
     }
     // app.folders;
+  # What is in state.json, perhaps written by hand, must not keep the whole box from changes: see sharedProblems in
+  # server/compose.ts for what else is not a folder.
+  sharedFolders = lib.filterAttrs (id: _: builtins.match "[a-z0-9]{4,32}" id != null) (
+    let
+      inherit (cfg.state) folders;
+    in
+    if cfg.state ? folders && lib.isAttrs folders then folders else { }
+  );
 
   place =
     { name, config, ... }:
@@ -110,7 +118,7 @@ let
         data | check) exec 9>/run/erf-backup.lock; flock 9 ;;
         # Whoever has it does this first anyway.
         undo) exec 9>/run/erf-backup.lock; flock -n 9 || exit 0 ;;
-        restore | restore-config | replace-code)
+        restore | restore-config | replace-code | start-empty)
           exec 9>/run/erf-backup.lock
           flock -n 9 || { echo "a backup is running; try again when it is done" >&2; exit 1; }
           # For erf-apply: it can take hours, and an update may restart the box.
@@ -241,7 +249,25 @@ in
             on = cfg.state.apps.${id}.backup.${folder} or (policyOf.${kind} == "required");
           }
         ) (foldersOf app);
+        # Also a mistake in it: that app doesn't start.
+        shared = app.sharedFolders;
       }) cfg.apps;
+      folders = lib.mapAttrs (
+        id: folder:
+        let
+          kind = folder.kind or null;
+          # Without a kind too: too much is safer than too little.
+          policy = policyOf.${if kind == "media" then "media" else "data"};
+          backup = folder.backup or null;
+          name = folder.name or null;
+        in
+        {
+          name = if lib.isString name then name else id;
+          inherit kind policy;
+          limit = folder.limit or "90%";
+          on = if lib.isBool backup then backup else policy == "required";
+        }
+      ) sharedFolders;
     };
 
     environment.systemPackages = [ erf-backup ];

@@ -12,6 +12,9 @@ import {
   type Answer,
   askForCode,
   backupInfo,
+  chooseFolderBackup,
+  hasBackups,
+  whyWaiting,
   backupsAtAGlance,
   backUpNow,
   chooseBackup,
@@ -722,7 +725,7 @@ function listFolders(): SharedFolder[] {
       limit: String(limit ?? "90%"),
       used: disk.get(`folders/${id}`) ?? null,
       uses: uses.filter((one) => one.id === id).map(({ use }) => use),
-      busy: state !== "applying" ? null : patch?.sharedFolder ? "add" : "remove",
+      busy: state !== "applying" ? null : !patch?.sharedFolder ? "remove" : "name" in patch.sharedFolder ? "add" : null,
       failure: state === "failed" || state === "reverted" ? reason : gone ? "its files are still there" : null,
       ...(leaving.length > 0 && { leaving }),
       ...(gone && { gone }),
@@ -776,7 +779,7 @@ function removeFolder(id: string, { understood }: Record<string, unknown>, by: B
   if (!folder || folder.gone === "not-made") return json({ error: "that shared folder is not there" }, 404);
   const users = [...new Set(folder.uses.map(({ app }) => apps[app]!.name))];
   if (users.length > 0) return json({ error: `first take it away from ${users.join(", ")}` }, 409);
-  if (understood !== true) return json({ warning: `All files in ${folder.name} go with it, for good. No backup has them` }, 409);
+  if (understood !== true) return json({ warning: `All files in ${folder.name} go with it, for good. ${hasBackups(id) ? "Only what is in the backups by now stays" : "No backup has them"}` }, 409);
   confirm();
   return queued(`${SHARED_FOLDER}${id}`, { sharedFolder: null }, by);
 }
@@ -788,13 +791,14 @@ function backups(caller: Caller) {
     ...pending(readBox().apps).map(([app]) => app),
     ...statuses().flatMap(({ app, state }) => (app && state === "applying" ? [app] : [])),
   ]);
-  return backupInfo((app) => changing.has(app), mayDo(caller, "backups.manage"));
+  return backupInfo((app) => changing.has(app), mayDo(caller, "backups.manage"), mayDo(caller, "folders.manage"));
 }
 
-const chooseFolder = (id: string, action: "on" | "off", body: Record<string, unknown>, by: By): Answer =>
+/** `choose`: for a folder of an app, or for a shared one. */
+const chooseFolder = (choose: typeof chooseBackup, id: string, action: "on" | "off", { body, caller }: Call): Response =>
   jsonFiles(REQUESTS).length >= MAX_QUEUED
-    ? { status: 503, body: { error: "too many changes are waiting" } }
-    : chooseBackup(id, action, body, (app, patch) => queue(app, patch, by));
+    ? json({ error: "too many changes are waiting" }, 503)
+    : answered(choose(id, action, body, (app, patch) => queue(app, patch, byOf(caller))));
 
 async function showCode({ caller, request, keepOpen }: Call, isNew: boolean) {
   keepOpen();
@@ -959,7 +963,13 @@ const ROUTES: Record<string, Route> = {
     },
   },
   "POST apps/:id/restart": { needs: "apps.restart", run: ({ id, caller }) => change(id, "restart", byOf(caller)) },
-  "POST apps/:id/start": { needs: "apps.run", run: ({ id, caller }) => change(id, "start", byOf(caller)) },
+  "POST apps/:id/start": {
+    needs: "apps.run",
+    run: ({ id, caller }) => {
+      const why = whyWaiting(id, mayDo(caller, "folders.manage"));
+      return why ? json({ error: `the app ${why}` }, 409) : change(id, "start", byOf(caller));
+    },
+  },
   "POST apps/:id/stop": { needs: "apps.run", run: ({ id, caller }) => change(id, "stop", byOf(caller)) },
   // The password: not for a first install. After removing the app, this can replace what was entered before.
   "POST apps/:id/install": {
@@ -981,8 +991,10 @@ const ROUTES: Record<string, Route> = {
   "GET backups": { needs: "status.read", run: ({ caller }) => backups(caller) },
   "GET backups/disks": { needs: "backups.manage", run: listDisks },
   "POST backups": { needs: "backups.manage", run: async () => answered(await backUpNow()) },
-  "POST backups/apps/:id/on": { needs: "backups.manage", run: ({ id, body, caller }) => answered(chooseFolder(id, "on", body, byOf(caller))) },
-  "POST backups/apps/:id/off": { needs: "backups.manage", run: ({ id, body, caller }) => answered(chooseFolder(id, "off", body, byOf(caller))) },
+  "POST backups/apps/:id/on": { needs: "backups.manage", run: (call) => chooseFolder(chooseBackup, call.id, "on", call) },
+  "POST backups/apps/:id/off": { needs: "backups.manage", run: (call) => chooseFolder(chooseBackup, call.id, "off", call) },
+  "POST backups/folders/:id/on": { needs: "backups.manage", run: (call) => chooseFolder(chooseFolderBackup, call.id, "on", call) },
+  "POST backups/folders/:id/off": { needs: "backups.manage", run: (call) => chooseFolder(chooseFolderBackup, call.id, "off", call) },
   // Whoever has the cookie could have every backup sent to a server of their own from then on.
   "POST backups/places/:id/save": {
     needs: "backups.manage",

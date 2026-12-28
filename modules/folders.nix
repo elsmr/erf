@@ -2,7 +2,7 @@
 # it mounted in /data/given/<app>, from where server/compose.ts puts it in the place of the app's own folder. Being mounted
 # there is the access: nothing else of an app can reach a shared folder.
 #
-# "folders": { "k3f9": { "name": "Films", "limit": "500G" } } in state.json, and in an app there
+# "folders": { "k3f9": { "name": "Films", "kind": "media", "limit": "500G" } } in state.json, and in an app there
 # "folders": { "media": { "use": "k3f9/Kids", "can": "read" } }, or "change".
 #
 # The mount translates the owners of files, so that each app sees those of the others as if they were its own.
@@ -28,6 +28,7 @@ let
         pkgs.coreutils
         pkgs.diffutils
         pkgs.findutils
+        pkgs.jq
         pkgs.util-linux
       ]
     }
@@ -73,6 +74,9 @@ let
     ! mountpoint -q $view || umount --lazy $view
     while IFS=$'\t' read -r use name mode limit idmap; do
       folder=${cfg.dataDir}/folders/''${use%%/*}
+      # With an empty one, the app could forget all that it knew was in there. WAITING in server/backup-api.ts.
+      ! jq -e --arg entry "folder:''${use%%/*}" 'index($entry)' /var/lib/erf/backup/waiting.json >/dev/null 2>&1 ||
+        { echo "$app: the files of a shared folder are not back from the backups yet" >&2; exit 1; }
       [ "$(stat -c %i "$folder" 2>/dev/null)" = 256 ] || btrfs subvolume create "$folder"
       case $limit in *%) limit=$(($(df --output=size -B1 ${cfg.dataDir} | tail -n 1) / 100 * 10#''${limit%\%})) ;; esac
       # Of a group, as with apps: an app can make subvolumes in it, which would not count otherwise.

@@ -30,6 +30,7 @@ What someone does with a box, from start to end, on one that `checks/01` just wa
 - `198-first-day.mjs`: claim it, sign in, install an app and use it, stop and start it, restart the box. In a browser, so on GitHub.
 - `198-update.sh`: a good version, one that breaks an app after it changed its data, and one during which the power goes off.
 - `198-backup.sh`: choose a place, back up, get something back, and all of it on a box without its data.
+- `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait on a new box.
 - `198-apart.sh`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.
 
 ## On GitHub

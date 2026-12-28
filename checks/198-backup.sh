@@ -19,15 +19,7 @@ acts notes install
 in_app notes sh -c "echo buy milk > /data/note"
 did "has an app with a note in it"
 
-# Somewhere else, as far as the box knows.
-mkdir -p /var/lib/check-s3/box
-systemd-run -q --unit=check-s3 $(nix build --no-link --print-out-paths nixpkgs#rclone.out)/bin/rclone serve s3 --auth-key key,secret --addr 127.0.0.1:9024 /var/lib/check-s3
-until_true curl -s -o /dev/null localhost:9024
-place='"place":{"kind":"s3","endpoint":"http://127.0.0.1:9024","bucket":"box"}'
-confirms
-does backups/places/away/save "{$place,\"secret\":\"key:secret\"}"
-until_true sees backups '.setup.state | . == "done" or . == "failed"'
-sees backups '.setup | .state == "done" and .warning == null' || fail "the place does not work: $(jq -c .setup /tmp/body)"
+chooses_place
 did "chooses where backups go"
 
 settled; until_true sees backups '.running | not'

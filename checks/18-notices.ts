@@ -41,7 +41,7 @@ const folders = { ".": { name: null, policy: "required", on: true } } as const;
 const made = (...daysAgo: number[]) => daysAgo.map((days) => ({ place: "offsite", id: "", time: now - days * DAY, size: 1 }));
 const report = (daysAgo: number, backups: Record<string, Backup[]>, rest = {}) =>
   ({ time: now - daysAgo * DAY, places: { offsite: { ...place, problem: null, backups, used: null } }, apps: {}, sizes: { a: { ".": 4096 }, b: { ".": 4096 } }, ...rest }) as Report;
-const conf = { places: { offsite: place }, apps: { a: { folders }, b: { folders } } } as unknown as Conf;
+const conf = { places: { offsite: place }, apps: { a: { folders }, b: { folders } }, folders: {} } as unknown as Conf;
 const well = { conf, config: report(0.5, { config: made(0.5) }), data: report(0.5, { a: made(0.5), b: made(0.5) }), waiting: [] as string[], isSheetShown: true };
 const calm = { now, uptime: 30 * DAY, isClockSet: true, runningFor: null };
 const about = (known: Partial<typeof well> | { data: Report | null; config: Report | null }, situation: Partial<Situation> = {}) => {

@@ -204,4 +204,16 @@ switch() {
   nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "the switch failed"; }
 }
 in_app() { local app=$1; shift; d $app exec $app-web-1 "$@"; }
+# For backups: somewhere else, as far as the box knows. The unit is gone after a restart.
+serves_place() {
+  mkdir -p /var/lib/check-s3/box
+  systemd-run -q --unit=check-s3 $(nix build --no-link --print-out-paths nixpkgs#rclone.out)/bin/rclone serve s3 --auth-key key,secret --addr 127.0.0.1:9024 /var/lib/check-s3
+  until_true curl -s -o /dev/null localhost:9024
+}
+chooses_place() {
+  serves_place; confirms
+  does backups/places/away/save "{\"place\":{\"kind\":\"s3\",\"endpoint\":\"http://127.0.0.1:9024\",\"bucket\":\"box\"},\"secret\":\"key:secret\"}"
+  until_true sees backups ".setup.state | . == \"done\" or . == \"failed\""
+  sees backups ".setup | .state == \"done\" and .warning == null" || fail "the place does not work: $(jq -c .setup /tmp/body)"
+}
 '

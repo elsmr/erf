@@ -12,7 +12,7 @@ export type AppPatch = {
   /** Folder of the app's data -> the shared folder that takes its place; null gives it its own again. */
   folders?: Record<string, Access | null>;
   /** Not of an app either: see SHARED_FOLDER. null takes it away, with its files. */
-  sharedFolder?: SharedFolderSetting | null;
+  sharedFolder?: SharedFolderSetting | Required<Pick<SharedFolderSetting, "backup">> | null;
   /** Names of what someone entered. Not kept in state.json, and the values nowhere but in the app's own secrets: see inputs.ts. */
   inputs?: string[];
 } & NetworkChange;
@@ -40,8 +40,11 @@ export const PLACE = "backup:";
 
 /** What an app may do in a shared folder. `use`: its id, or a folder inside it: `k3f9/Kids`. */
 export type Access = { use: string; can: "read" | "change" };
-/** `limit`: such as 500G, or 50% of the disk. `kind`: as folders have it in app.toml. */
-export type SharedFolderSetting = { name: string; kind?: "data" | "media"; limit: string };
+/**
+ * `limit`: such as 500G, or 50% of the disk. `kind`: as folders have it in app.toml. Without one it is `data`, for documents
+ * and photos. `backup`: where someone chose otherwise than by its kind; on for `data`, off for `media`.
+ */
+export type SharedFolderSetting = { name: string; kind?: "data" | "media"; limit: string; backup?: boolean };
 /** With an id after it: what a request has as its `app` when it is about a shared folder itself. */
 export const SHARED_FOLDER = "folder:";
 export type AppRequest = Omit<AppPatch, "inputs"> & { app: string; inputs?: InputValues };
@@ -969,8 +972,19 @@ export type BackupInfo = {
       waiting: boolean;
       /** A changed choice of folders is being saved. */
       busy: boolean;
+      /**
+       * What is in a shared folder instead, so not in these backups: `id` is that of one in `folders` below, and `inside`
+       * when it is only a folder in there. What of `folders` is backed up under this name is what the app had before.
+       */
+      shared: { folder: string; name: string | null; id: string; inside: string | null }[];
     }
   >;
+  /**
+   * The shared folders, by id; only with `folders.manage`, like `shared`. Each is backed up once, whichever apps use it.
+   * `policy` is `optional` for films: not backed up is then no reason for a warning. `POST /api/backups/folders/<id>/on` or
+   * `/off` changes `on`. `waiting`: the box was restored, but not this folder yet. Apps that use it don't start before that.
+   */
+  folders: Record<string, BackupState & { name: string; policy: BackupPolicy; on: boolean; size: number | null; waiting: boolean; busy: boolean }>;
 };
 
 /**
@@ -992,6 +1006,7 @@ export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...(second.egress && { egress: { ...first.egress, ...second.egress } }),
   ...(second.folders && { folders: { ...first.folders, ...second.folders } }),
   ...(second.inputs && { inputs: [...new Set([...(first.inputs ?? []), ...second.inputs])] }),
+  ...(first.sharedFolder && second.sharedFolder && { sharedFolder: { ...first.sharedFolder, ...second.sharedFolder } }),
 });
 
 export const isAboutNetwork = ({ ingress, egress }: NetworkChange) => ingress !== undefined || egress !== undefined;
@@ -1069,7 +1084,8 @@ const isFolders = (value: unknown): value is Record<string, Access | null> =>
   Object.keys(value).length <= MOST &&
   Object.entries(value).every(([name, access]) => FOLDER.test(name) && name.split("/").every(isPlain) && (access === null || isAccess(access)));
 const isSharedFolder = (value: unknown): value is SharedFolderSetting =>
-  hasOnly(value, ["name", "kind", "limit"]) &&
+  hasOnly(value, ["name", "kind", "limit", "backup"]) &&
+  ["undefined", "boolean"].includes(typeof value.backup) &&
   typeof value.name === "string" &&
   isPlain(value.name) &&
   [undefined, "data", "media"].includes(value.kind as SharedFolderSetting["kind"]) &&
@@ -1147,6 +1163,7 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
   if (typeof app === "string" && app.startsWith(SHARED_FOLDER)) {
     const { sharedFolder } = patch;
     if (!FOLDER_ID.test(app.slice(SHARED_FOLDER.length)) || keys.length !== 1) throw new Error("not a shared folder");
+    if (hasOnly(sharedFolder, ["backup"]) && typeof sharedFolder.backup === "boolean") return { app, sharedFolder: { backup: sharedFolder.backup } };
     if (sharedFolder !== null && !isSharedFolder(sharedFolder)) {
       throw new Error("a shared folder needs a name of at most 60 characters without /, and a limit such as 500G or 50%");
     }

@@ -289,7 +289,8 @@ function sharedProblems(mounts: (Volume & { folder: string })[], { dataDir, shar
       (own.length === 0 || !/^[A-Za-z0-9._ -]+(\/[A-Za-z0-9._ -]+)*$/.test(name) || normalize(name) !== name) && `it has no folder "${name}" that can be a shared one`,
       own.some(({ volume }) => volume?.subpath) && `it uses only a part of its volume for "${name}", which can't be a shared folder`,
       names.some((other) => other !== name && isIn(name, other)) && `"${name}" is inside another folder that is a shared one`,
-      !(isPath && /^\d+[KMGT%]$/.test(shared.folders[use.split("/")[0]!] ?? "")) && `the shared folder for "${name}" is not there`,
+      // As FOLDER_ID in request.ts: a backup of it is known by this id.
+      !(isPath && /^[a-z0-9]{4,32}(\/|$)/.test(use) && /^\d+[KMGT%]$/.test(shared.folders[use.split("/")[0]!] ?? "")) && `the shared folder for "${name}" is not there`,
       can !== "read" && can !== "change" && `it doesn't say whether it can read or change "${name}"`,
     ].filter((problem) => typeof problem === "string");
   });

@@ -37,7 +37,7 @@ import {
   wait,
   write,
 } from "./lib.ts";
-import { isClockSet } from "./backup-api.ts";
+import { isClockSet, waitingList, whyWaiting } from "./backup-api.ts";
 import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "./changes.ts";
 import { askedBy, enter, enteredIn, forgetAsked, keepAsked, takeBack } from "./inputs.ts";
@@ -245,17 +245,27 @@ const usersOf = (id: string, state: State) =>
     .map((app) => appsNow()[app]?.name ?? app);
 
 /** What the dashboard said already, unless something changed since; and it can't be trusted. */
-function folderProblem({ app, enabled, folders, sharedFolder }: AppRequest, state: State): string | null {
+function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequest, state: State): string | null {
   const shared = foldersIn(state.folders);
+  const isBusy = (id: string) => isBeingRestored(`${SHARED_FOLDER}${id}`);
+  const RESTORING = "that shared folder is being put back from a backup; try again after that";
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
+    if (sharedFolder && !("name" in sharedFolder)) return Object.hasOwn(shared, id) ? null : "that shared folder is not there";
     // Files that stayed behind are not for who makes a folder with that id.
     if (sharedFolder) return Object.hasOwn(shared, id) || fs.existsSync(folderPath(id)) ? "that shared folder is there already" : null;
     if (!Object.hasOwn(shared, id) && !fs.existsSync(folderPath(id))) return "that shared folder is not there";
+    if (isBusy(id)) return RESTORING;
     const users = usersOf(id, state);
     return users.length > 0 ? `first take it away from ${users.join(", ")}` : null;
   }
+  // Everyone can read this one.
+  const why = running && !app.startsWith(PLACE) ? whyWaiting(app, false) : null;
+  if (why) return `the app ${why}`;
   if (!folders) return null;
+  const ids = Object.values(folders).flatMap((access) => access ? [idIn(access)] : []);
+  if (ids.some(isBusy)) return RESTORING;
+  if (ids.some((id) => waitingList().includes(`${SHARED_FOLDER}${id}`))) return "the files of that shared folder are not back from the backups yet";
   if (!(enabled ?? state.apps[app]?.enabled)) return "the app is not installed";
   return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared);
 }
@@ -266,7 +276,10 @@ function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["li
   const shared = foldersIn(state.folders);
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
-    return { what: patch.sharedFolder ? "folder-add" : "folder-remove", folder: patch.sharedFolder?.name ?? nameIn({ use: id, can: "read" }, shared), by };
+    const { sharedFolder } = patch;
+    if (sharedFolder && "name" in sharedFolder) return { what: "folder-add", folder: sharedFolder.name, by };
+    const name = nameIn({ use: id, can: "read" }, shared);
+    return sharedFolder ? { what: "backup", app: name, by } : { what: "folder-remove", folder: name, by };
   }
   const apps = appsNow();
   const { name, network, standard } = apps[app]!;
@@ -428,7 +441,7 @@ function withEntry(state: State, app: string, entry: Entry): State {
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
     const { [id]: _, ...others } = foldersIn(state.folders) as NonNullable<State["folders"]>;
-    return { ...state, folders: entry?.sharedFolder ? { ...others, [id]: entry.sharedFolder } : others };
+    return { ...state, folders: entry?.sharedFolder ? { ...others, [id]: entry.sharedFolder as SharedFolderSetting } : others };
   }
   if (!app.startsWith(PLACE)) {
     const { [app]: _, ...others } = state.apps;
@@ -1351,15 +1364,16 @@ async function startOrStop(action: string, asked: string) {
   const apps = appsNow();
   if (!Object.hasOwn(CONF.apps, app) || !apps[app]?.enabled) throw new Error("no such app here");
   const patch = action === "start" ? ACTIONS.start : ACTIONS.stop;
+  const waits = patch.running ? whyWaiting(app, false) : null;
   // Before looking what else is going on: whatever that is reads this when it is done.
-  setStopped(app, !patch.running);
+  if (!waits) setStopped(app, !patch.running);
   console.log(`${app}: running=${patch.running} (by erf)`);
   const isChanging = isBeingChanged(app);
   if (!isChanging) dropTaken();
   const isCutOff = !isChanging && fs.existsSync(join(TAKEN, app));
-  const reason = patch.running ? (refusal(specOf(app))?.message ?? (isCutOff ? "the box could not finish taking a shared folder away from it; take it away once more" : undefined)) : undefined;
+  const reason = waits ? `the app ${waits}` : patch.running ? (refusal(specOf(app))?.message ?? (isCutOff ? "the box could not finish taking a shared folder away from it; take it away once more" : undefined)) : undefined;
   if (!isChanging) {
-    await setRuntime(app, { enabled: true });
+    if (!waits) await setRuntime(app, { enabled: true });
     try {
       setStatus({ id: `run-${app}`, app, patch, by: "erf", ...(reason ? { state: "failed", reason } : { state: "applied" }) });
     } catch (error) {
@@ -1367,7 +1381,7 @@ async function startOrStop(action: string, asked: string) {
       console.log(`${app}: not written down: ${error}`);
     }
     // Its image can be gone.
-    if (patch.running) await run("systemctl", "start", "--no-block", "erf-apply.service");
+    if (patch.running && !waits) await run("systemctl", "start", "--no-block", "erf-apply.service");
   }
   record({ what: patch.running ? "start" : "stop", app: apps[app].name, by, ...(reason && { failure: { reason, reverted: false } }) });
   // The socket: what goes to stdout is in the journal.

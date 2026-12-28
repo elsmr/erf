@@ -46,9 +46,9 @@ function makeBox({ port = web.port, folders = { ".": true, cache: false } as Rec
   put("server/crashfs.ts", CRASH_FS);
   const app = { name: "App", port, path: "/", target: "erf-app-app.target", slice: "user-39025.slice", uid: 39025, dataDir: at("data/apps/app"),
     secretsFile: at("var/lib/erf/secrets/apps/app.env"), shouldRun: true,
-    folders: Object.fromEntries(Object.entries(folders).map(([name, on]) => [name, { name: null, policy: "optional", on }])) };
+    folders: Object.fromEntries(Object.entries(folders).map(([name, on]) => [name, { name: null, policy: "optional", on }])), shared: {} };
   const place = { repository: at("repo"), kind: "disk", chosen: false, hasPreset: true, disk: null, secretFile: null, mount: null, device: null };
-  put("etc/erf/backup.json", JSON.stringify({ hostName: "t", dataDir: at("data"), uploadLimit: null, places: { usb: place }, apps: { app, ...(others ? { other: { ...app, name: "Other", dataDir: at("data/apps/other"), secretsFile: at("var/lib/erf/secrets/apps/other.env") } } : {}) } }));
+  put("etc/erf/backup.json", JSON.stringify({ hostName: "t", dataDir: at("data"), uploadLimit: null, places: { usb: place }, folders: {}, apps: { app, ...(others ? { other: { ...app, name: "Other", dataDir: at("data/apps/other"), secretsFile: at("var/lib/erf/secrets/apps/other.env") } } : {}) } }));
   put("data/apps/app/db", "old"); put("data/apps/app/cache/c", "kept");
   put("var/lib/erf/secrets/apps/app.env", "TOKEN=old\n", 0o600);
   put("var/lib/erf/secrets/recovery-code", "code\n", 0o600);
