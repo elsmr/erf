@@ -430,6 +430,15 @@
       "additionalProperties": {
         "additionalProperties": false,
         "properties": {
+          "inside": {
+            "description": "Which port that is in a virtual machine. For web it can be more than one, for a system that is not always on the same: the box takes the one that answers.",
+            "items": {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "What it is for, for the box's people.",
             "maxLength": 60,

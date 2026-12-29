@@ -141,7 +141,7 @@ type Input = { kind: string; options?: Record<string, string>; default?: string 
 type Runs = { command?: string[]; part?: string };
 /** What the schema can say nothing about; the file is right for that. */
 type Right = {
-  ports: Record<string, { port: number; protocol?: "tcp" | "udp" }>;
+  ports: Record<string, { port: number; protocol?: "tcp" | "udp"; inside?: number[] }>;
   secrets?: Record<string, string>;
   inputs?: Record<string, Input>;
   settings?: Table;
@@ -168,13 +168,15 @@ const rule = (isRight: boolean, path: Path, text: string): Mistake[] => (isRight
 
 function brokenInVm(app: Right): Mistake[] {
   const { vm, limits, ports } = app;
-  if (app.runtime !== "vm") return rule(!vm, ["vm"], 'it is only for an app with runtime = "vm"');
+  const onlyInVm = 'it is only for an app with runtime = "vm"';
+  if (app.runtime !== "vm") return [...rule(!vm, ["vm"], onlyInVm), ...Object.entries(ports).flatMap(([name, { inside }]) => rule(!inside, ["ports", name, "inside"], onlyInVm))];
   return [
     ...rule(vm !== undefined, ["runtime"], "it is a virtual machine, and has no [vm] that says which"),
     ...NOT_IN_VM.flatMap((name) => rule(!Object.hasOwn(app, name), [name], "a virtual machine can't have this")),
     ...rule(limits?.memory === undefined, ["limits", "memory"], "it follows from vm.memory"),
     // QEMU passes on what comes in, but with restrict=on no answer goes back.
     ...Object.entries(ports).flatMap(([name, { protocol }]) => rule(protocol !== "udp", ["ports", name], "a virtual machine can't have a udp port")),
+    ...Object.entries(ports).flatMap(([name, { inside }]) => rule(!inside || inside.length === 1 || (name === "web" && inside.length > 1), ["ports", name, "inside"], "it has to be one port, or for web more")),
   ];
 }
 

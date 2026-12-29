@@ -36,6 +36,7 @@ let
 
   tools = lib.makeBinPath [
     pkgs.coreutils
+    pkgs.curl
     pkgs.gnugrep
     pkgs.gnused
     pkgs.iproute2
@@ -118,14 +119,42 @@ let
         "net=198.51.100.0/24"
       ]
       ++ lib.mapAttrsToList (
-        _: { port, protocol, ... }: "hostfwd=${protocol}::${toString port}-:${toString port}"
+        _: { port, protocol, inside, ... }: "hostfwd=${protocol}::${toString port}-:${toString (lib.head inside)}"
       ) app.ports
     );
+
+  # For a page that is not always on the same port inside: beside QEMU, from the port that doesn't answer, or sends people to
+  # another one, to the next. What is open stays open.
+  follow =
+    id: app:
+    let
+      inherit (app.ports.web) path inside;
+      port = toString app.ports.web.port;
+    in
+    lib.optionalString (lib.length inside > 1) ''
+      works() {
+        local to
+        to=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' http://127.0.0.1:${port}${lib.escapeShellArg path}) || return 1
+        case $to in http://127.0.0.1:${port}/*) ;; http://127.0.0.1[:/]*) return 1 ;; esac
+      }
+      forward() {
+        {
+          echo '{"execute":"qmp_capabilities"}'
+          for line in "hostfwd_remove relay tcp::${port}" "hostfwd_add relay tcp::${port}-:$1"; do
+            echo "{\"execute\":\"human-monitor-command\",\"arguments\":{\"command-line\":\"$line\"}}"
+          done
+        } | socat -t 1 - UNIX-CONNECT:/run/erf-vm/${id}/qmp > /dev/null || true
+      }
+      while sleep 10; do
+        works || for port in ${toString inside}; do forward "$port"; ! works || break; done
+      done &
+    '';
 
   run =
     id: app:
     script "erf-vm" ''
       ${mac id}
+      ${follow id app}
       exec qemu-system-x86_64 -name ${id} -nodefaults -no-user-config -display none \
         -machine q35,accel=kvm -cpu host -smp ${toString app.vm.cpus} -m ${toString (megabytes app.vm.memory)} \
         -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \

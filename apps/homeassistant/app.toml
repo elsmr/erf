@@ -11,6 +11,8 @@ startTimeout = 900
 
 [ports.web]
 port = 8123
+# A new one is on 80. An older one, also when it comes back from a backup, stays on 8123.
+inside = [80, 8123]
 
 [links]
 website = "https://www.home-assistant.io"

@@ -120,12 +120,22 @@ let
         ports = mkOption {
           type = named words (
             types.submodule (
-              { name, ... }:
+              { name, config, ... }:
               {
                 options = {
                   port = mkOption {
                     type = types.port;
                     description = "The port in compose.yml. The box may give another.";
+                  };
+                  inside = mkOption {
+                    type = types.listOf types.port;
+                    default = [ config.port ];
+                    defaultText = "the same";
+                    example = [
+                      80
+                      8123
+                    ];
+                    description = "Which port that is in a virtual machine. For web it can be more than one, for a system that is not always on the same: the box takes the one that answers.";
                   };
                   protocol = mkOption {
                     type = types.enum [

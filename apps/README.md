@@ -56,7 +56,9 @@ is only for the install; after that the system updates itself, so a new version 
   devices by itself only works with `lan.mode = "all"`.
 - What it can't have is refused: secrets, inputs, an account, folders, devices. People choose what is plugged into the box and
   goes into it, on the app's page.
-- `[ports]` are also on the box, as for other apps, but only `tcp`.
+- `[ports]` are also on the box, as for other apps, but only `tcp`. `inside` is for when the machine has it on another port.
+- Whoever visits it through the box has the same address, that no home has: what a system only allows at home works at the
+  machine's own address.
 - An own app can't be one yet.
 
 ## What to check
