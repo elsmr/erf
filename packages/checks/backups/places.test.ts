@@ -127,7 +127,8 @@ test("nor does it go to a server that waits with asking until the change is refu
   // sshd reads its banner first, which can be a pipe.
   await onBox(`sleep 2; while [ "$(systemctl show -P ActiveState erf-backup-config)" = activating ]; do sleep 1; done
     mkfifo /tmp/banner; systemctl start --no-block erf-backup-config; sleep 10
-    [ -n "$(ss -Htn state established "sport = :2222")" ] || fail "control: the box is not waiting for that server"
+    [ -n "$(ss -Hltn "sport = :2222")" ] || fail "control: that server is not there"
+    [ -z "$(ss -Htn state established "sport = :2222")" ] || fail "the box is at that server, before the change is through"
     runuser -u erf -- bash -c 'for f in /run/erf/requests/*.json; do echo nonsense > $f.tmp; mv $f.tmp $f; done'
     systemctl start erf-apply.path`);
   expect((await setUp()).state).toBe("failed");
