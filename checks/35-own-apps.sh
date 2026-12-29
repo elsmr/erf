@@ -122,7 +122,10 @@ settled; [ "$(refusal)" = "checkown needs a newer version of $(hostname)" ] || f
 own checkown $'uid = 50001\nname = "Own"' 3000; platform "right again"; settled; back "after a newer manifest"
 # Of someone who wants to run something: also when it is built by hand, and from what is not committed.
 echo '{ environment.etc.hostile.text = "ran"; }' > /tmp/hostile.nix
-own checkown $'name = "Own"\negress = "/tmp/hostile.nix"' 3000; platform "hostile"; settled
+own checkown $'name = "Own"\negress = "/tmp/hostile.nix"' 3000; git add -A; git commit -qm "box: hostile"
+# It ends with an error, as the unit of an installed app fails.
+nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || true
+[[ $(cat /run/current-system/etc/erf/apply.json) = *"egress: it has to be a table"* ]] || { tail -n 5 /tmp/switch.log; fail "the box is not built with a hostile file"; }; settled
 [ ! -e /etc/hostile ] && [[ $(refusal) = *'egress: it has to be a table, not "/tmp/hostile.nix"' ]] && [ "$(app jackett .healthy)" = true ] || fail "a file of settings: $(refusal)"
 own checkown $'name = "Own"' 3000; platform "right again"; settled; back "after a hostile file"
 ok "a mistake in its file turns off only that app, which keeps its data"
