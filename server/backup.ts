@@ -1024,8 +1024,8 @@ export function isBeingRestored(key: string) {
   return app === key || appsOf(app).some(([id]) => id === key);
 }
 
-/** After anything that ended halfway. At boot this runs before the apps start. */
-async function undoUnfinished(why: unknown = new Problem("cut-off", "the box stopped halfway")) {
+/** After anything that ended halfway. At boot this runs before the apps start. `next`: what is about to be restored. */
+async function undoUnfinished(why: unknown = new Problem("cut-off", "the box stopped halfway"), next?: string) {
   fs.rmSync(RESTORED, { recursive: true, force: true });
   for (const app of Object.values(readConf().apps)) thaw(app);
   if (fs.existsSync(JOURNAL)) {
@@ -1047,7 +1047,7 @@ async function undoUnfinished(why: unknown = new Problem("cut-off", "the box sto
   for (const app of Object.values(readConf().apps)) for (const path of secretsBeside(app)) fs.rmSync(path, { force: true });
   await startStopped();
   await dropOldWork();
-  tellFailed(why);
+  tellFailed(why, next);
 }
 
 /** For the page of the app or shared folder. */
@@ -1058,11 +1058,11 @@ function tell(key: string, news: Partial<Restore>) {
 }
 
 /** Of whatever did not get to its end. */
-function tellFailed(error: unknown) {
+function tellFailed(error: unknown, but?: string) {
   for (const path of fs.existsSync(RESTORES) ? jsonFiles(RESTORES) : []) {
     const key = basename(path, ".json");
     const state = readRestore(key)?.state;
-    if (state === "fetching" || state === "placing") tell(key, { state: "failed", warning: warningOf(error) });
+    if (key !== but && (state === "fetching" || state === "placing")) tell(key, { state: "failed", warning: warningOf(error) });
   }
 }
 
@@ -1429,7 +1429,7 @@ type Wish = { what: "restore" | "put-back" | "start-empty"; key: string; place?:
 /** One at a time, and with it how that goes for the pages, and the history. */
 async function carryOut({ what, key, place, backup }: Wish, by: By) {
   fs.mkdirSync(WORK, { recursive: true, mode: 0o700 });
-  await undoUnfinished();
+  await undoUnfinished(undefined, key);
   if (what === "start-empty") return startEmpty(key);
   tell(key, { state: "fetching", share: 0, backup: null, warning: null });
   const folder = folderIn(key);
