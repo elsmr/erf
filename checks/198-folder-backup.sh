@@ -109,9 +109,10 @@ in_app camera sh -c "echo newer > /data/newer"; sync
 EOF
 
 { box || true; } <<'EOF' | cut_power_on_cue
-systemd-run -q --unit=check-restore /run/current-system/sw/bin/erf-backup restore folder:Photos
+photos=$(folder_id Photos); confirms; sees backups true
+does backups/folders/$photos/restore "$(jq -c ".folders[\"$photos\"].backups[0] | { place, backup: .id }" /tmp/body)"
 until [ -e /var/lib/erf/backup/moving.json ]; do sleep 0.01; done
-photos=$(folder_id Photos); until ls -d /data/.backup/replaced/folder:$photos-* | grep -q . && [ ! -e /data/folders/$photos/newer ]; do sleep 0.01; done
+until ls -d /data/.backup/replaced/folder:$photos-* | grep -q . && [ ! -e /data/folders/$photos/newer ]; do sleep 0.01; done
 sync; [ -e /var/lib/erf/backup/moving.json ] || fail "control: it was done already"
 echo cue
 EOF
@@ -119,8 +120,12 @@ box <<'EOF'
 photos=$(folder_id Photos)
 until_true has camera newer newer; until_true has frame 2026/beach beach
 [ ! -e /var/lib/erf/backup/moving.json ] || fail "still busy with it"
+until_true sees backups ".folders[\"$photos\"].restore | .state == \"failed\" and .warning.code == \"cut-off\""
 serves_place; restores folder:Photos; until_true has camera cat cat; ! has camera newer newer || fail "not restored"
 state_of $photos | diff /root/before - || fail "it is not as it was"
+confirms; does backups/folders/$photos/put-back "{}"; until_true sees backups ".folders[\"$photos\"].restore | .state == \"done\" and .backup == null"
+until_true has camera newer newer || fail "what was there is not back"
+restores folder:$photos; state_of $photos | diff /root/before - || fail "it is not as it was"
 did "loses power halfway: nothing is lost, and the next time it works"
 
 systemctl stop erf-app-{camera,frame}.target user@499{81,82}

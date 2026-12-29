@@ -38,6 +38,8 @@ export function ownFolders({ compose, dataDir }: { compose: string; dataDir: str
 export const ADMIN_SOCKET = "/run/erf-dashboard/admin.sock";
 /** Starts `erf-backup answer` for one request about the recovery code. Only the dashboard's user and root may open it. */
 export const CODE_SOCKET = "/run/erf-recovery-code.sock";
+/** Starts `erf-backup ask` for one request to restore something. */
+export const RESTORE_SOCKET = "/run/erf-restore.sock";
 /** For the dashboard: start, stop or look at an app, or write a line in the history. See erf-run in modules/apply.nix. */
 export const RUN_SOCKET = "/run/erf-run.sock";
 /** Of wifi-service.ts, for the dashboard and root. */

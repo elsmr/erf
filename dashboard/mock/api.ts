@@ -48,6 +48,7 @@ import {
   type PersonInfo,
   type RemoteInfo,
   type Proof,
+  type RestoreInfo,
   type Reasons,
   permissionsOf,
   type SeenDevice,
@@ -153,6 +154,7 @@ const backedUp = (size: number, folders: AppBackup["folders"] = everything(size)
   shared: [],
 })
 type FolderBackup = BackupInfo["folders"][string]
+const restored = (more: Partial<RestoreInfo>): RestoreInfo => ({ state: "done", time: ago(1), backup: night(1), share: 1, keptUntil: ago(-24 * 7), warning: null, ...more })
 /** Of a shared folder: films are off, unless someone turned that on. */
 const folderBackup = (name: string, kind: "data" | "media", size: number | null, more: Partial<FolderBackup> = {}): FolderBackup => {
   const on = more.on ?? kind === "data"
@@ -467,6 +469,18 @@ const SCENARIOS: Record<string, Scenario> = {
   wifisetup: { ...fine, wifiFails: { status: 409, error: "someone is connecting the box with a phone right now", code: "wifi-setup-open" } },
   wifisilent: { ...fine, wifiFails: { status: 503, error: "the Wi-Fi does not answer", code: "wifi-no-answer" } },
   unsafe: { ...fine, backups: noBackups },
+  restores: {
+    ...fine,
+    backups: {
+      ...backups,
+      apps: {
+        ...backups.apps,
+        immich: { ...backups.apps.immich!, restore: restored({ state: "fetching", share: 0.42, keptUntil: null }) },
+        mealie: { ...backups.apps.mealie!, restore: restored({}) },
+        paperless: { ...backups.apps.paperless!, restore: restored({ state: "failed", keptUntil: null, warning: { code: "app-down", text: "" } }) },
+      },
+    },
+  },
   down: { ...fine, isDown: true },
   // Nobody uses it yet: the code is 7K3M9-QTX4B.
   new: { ...fine, session: { state: "signed-out", hostName: "maple", isNew: true }, people: [] },
@@ -774,6 +788,27 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     setTimeout(finish, 3000)
   }
   const [, , , target, verb] = url.slice(1).split("/")
+  if (resource === "backups" && (id === "apps" || id === "folders") && target && (verb === "restore" || verb === "put-back" || verb === "start-empty")) {
+    if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    const change = (more: Partial<FolderBackup>) => {
+      const all = (states.get(name) ?? state).backups
+      saveBackups({ [id]: { ...all[id], [target]: { ...all[id][target]!, ...more } } })
+    }
+    const backup = verb === "restore" ? (state.backups[id][target]!.backups.find((one) => one.id === body.backup)?.time ?? null) : null
+    const tell = (more: Partial<RestoreInfo>) => change({ restore: { state: "fetching", time: now(), backup, share: 0, keptUntil: null, warning: null, ...more } })
+    if (verb === "start-empty") {
+      change({ waiting: false, warning: null })
+      return json({}, 202)
+    }
+    tell({})
+    for (const step of [1, 2, 3]) setTimeout(() => tell({ share: step / 4 }), step * 1500)
+    setTimeout(() => tell({ state: "placing", share: 1 }), 6000)
+    setTimeout(() => {
+      change({ waiting: false, warning: null })
+      tell({ state: "done", share: 1, keptUntil: now() + 7 * 86_400 })
+    }, 9000)
+    return json({}, 202)
+  }
   if (resource === "backups" && id === "apps" && target && state.backups.apps[target]) {
     const backup = state.backups.apps[target]
     const folder = String(body.folder)

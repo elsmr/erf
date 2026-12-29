@@ -104,7 +104,7 @@ export type Change =
     }
   | { what: "folder-add" | "folder-remove"; folder: string }
   | { what: "restart"; app: string }
-  | { what: "restore"; app: string }
+  | { what: "restore" | "put-back"; app: string }
   | { what: "delete-data"; app: string }
   | { what: "place-add" | "place-change" | "place-remove"; name: string; place: BackupPlace | null }
   | { what: "update"; version: string }
@@ -1082,6 +1082,11 @@ export type BackupTrouble =
   | "damaged"
   | "busy"
   | "incomplete"
+  /** Of a restore: the app didn't work with it, or the box stopped halfway. */
+  | "app-down"
+  | "cut-off"
+  /** It didn't work, and what was there could not be put back either. */
+  | "not-undone"
   | "unknown";
 /** `text` is for the user, in English; `code` is for showing it another way. */
 export type BackupWarning = { code: BackupTrouble; text: string };
@@ -1111,11 +1116,27 @@ export type BackupErrorCode =
   /** Replacing the recovery code has to wait for it. */
   | "backup-running"
   | "no-recovery-code"
+  /** A backup or another restore has to end first. */
+  | "restore-busy"
+  | "restore-gone"
   | "no-place";
+/** `time`: when it got to this state. Unix seconds, like `backup`, which is null when what was there before comes back. */
+export type RestoreInfo = {
+  state: "fetching" | "placing" | "done" | "failed";
+  time: number;
+  backup: number | null;
+  /** 0 to 1, of fetching it. */
+  share: number;
+  /** Until when what the last one replaced can be put back. */
+  keptUntil: number | null;
+  warning: BackupWarning | null;
+};
 export type BackupState = {
   /** Newest first. */
   backups: Backup[];
   warning: BackupWarning | null;
+  /** The last one, of an app or a shared folder. */
+  restore?: RestoreInfo;
 };
 /** `GET /api/backups`. Times are Unix seconds, sizes bytes. */
 export type BackupInfo = {

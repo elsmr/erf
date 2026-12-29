@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { uptime } from "node:os";
 import { join } from "node:path";
-import { CODE_SOCKET, exec, isStopped, jsonFiles, readJson } from "./lib.ts";
+import { answerOver, CODE_SOCKET, exec, isStopped, jsonFiles, readJson, RESTORE_SOCKET } from "./lib.ts";
 import {
   accessIn,
   type AppRequest,
@@ -28,6 +28,7 @@ import {
   PlaceRefused,
   placeOf,
   type RecoverySheet,
+  type RestoreInfo,
   settingOf,
   SHARED_FOLDER,
 } from "./request.ts";
@@ -36,6 +37,17 @@ import {
 export const STATE = "/var/lib/erf/backup";
 export const WAITING = `${STATE}/waiting.json`;
 export const SHEET_SHOWN = `${STATE}/sheet-shown.json`;
+
+/** How the last restore went, in <app>.json or <folder:id>.json. */
+export const RESTORES = `${STATE}/restores`;
+/** What a restore replaced. */
+export const KEEP_REPLACED_DAYS = 7;
+/** `kept`: what it replaced, as <app>-<Unix seconds>. */
+export type Restore = Omit<RestoreInfo, "keptUntil"> & { kept: string | null };
+export function readRestore(key: string): Restore | null {
+  const file = `${RESTORES}/${key}.json`;
+  return fs.existsSync(file) ? readJson<Restore>(file) : null;
+}
 
 export const SETUP = `${STATE}/setup.json`;
 /** For requests that have a sign-in with them. */
@@ -161,6 +173,21 @@ const backupsOf = (report: Report | null, key: string) =>
     .flatMap(({ backups }) => backups[key] ?? [])
     .toSorted((a, b) => b.time - a.time);
 
+export const readReports = (conf = readConf()) => ({ data: readReport("data", conf), config: readReport("config", conf) });
+/** The config job looks for those of what waits; see backUpConfig. */
+export function listedBackups(key: string, { data, config }: ReturnType<typeof readReports>) {
+  const saved = backupsOf(data, key);
+  return saved.length > 0 ? saved : backupsOf(config, key);
+}
+
+function restoreOf(key: string): { restore?: RestoreInfo } {
+  const restore = readRestore(key);
+  if (!restore) return {};
+  const { kept, ...info } = restore;
+  const keptUntil = kept === null ? null : Number(kept.split("-").at(-1)) + KEEP_REPLACED_DAYS * 86_400;
+  return { restore: { ...info, keptUntil: keptUntil !== null && keptUntil > Date.now() / 1000 ? keptUntil : null } };
+}
+
 function stale(backups: Backup[]) {
   // One made while the clock was wrong would hide for years that there are no new ones.
   const newest = backups.find(({ time }) => time < Date.now() / 1000 + 86_400);
@@ -232,7 +259,7 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
   const apps = Object.entries(conf.apps)
     .filter(([id, app]) => app.shouldRun || waiting.includes(id) || fs.existsSync(app.dataDir))
     .map(([id, app]) => {
-      const backups = backupsOf(data, id);
+      const backups = listedBackups(id, { data, config });
       const isWaiting = waiting.includes(id);
       const why = app.shouldRun ? null : whyWaiting(id, knowsFolders, conf);
       const info: BackupState = {
@@ -247,11 +274,11 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
         Object.entries(app.folders).map(([path, folder]) => [path, { ...folder, size: data?.sizes[id]?.[path] ?? null }]),
       );
       const shared = knowsFolders ? usesOf(app).map((use) => ({ ...use, name: app.folders[use.folder]?.name ?? null })) : [];
-      return [id, { ...info, folders, shared, waiting: isWaiting, busy: isBusy(id) }] as const;
+      return [id, { ...info, ...restoreOf(id), folders, shared, waiting: isWaiting, busy: isBusy(id) }] as const;
     });
   const folders = Object.entries(knowsFolders ? conf.folders : {}).map(([id, folder]) => {
     const key = `${SHARED_FOLDER}${id}`;
-    const backups = backupsOf(data, key);
+    const backups = listedBackups(key, { data, config });
     const isWaiting = waiting.includes(key);
     const { name, policy, on } = folder;
     // Films are not backed up unless someone wants that. And one that no app has used has nothing in it.
@@ -261,7 +288,7 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
       : isFine
         ? null
         : appWarning({ folders: { ".": folder } }, backups, data?.apps[key] ?? check?.apps[key], hasPlace);
-    return [id, { backups, warning, name, policy, on, size: data?.sizes[key]?.["."] ?? null, waiting: isWaiting, busy: isBusy(key) }] as const;
+    return [id, { backups, warning, ...restoreOf(key), name, policy, on, size: data?.sizes[key]?.["."] ?? null, waiting: isWaiting, busy: isBusy(key) }] as const;
   });
 
   const backups = backupsOf(config, "config");
@@ -364,6 +391,13 @@ export async function backUpNow(): Promise<Answer> {
   if (Object.keys(readConf().places).length === 0) return refuse(409, "there is no backup place yet", "no-place");
   await exec("systemctl", ["--no-ask-password", "--no-block", "start", "erf-backup.service"]);
   return { status: 202, body: {} };
+}
+
+/** `POST /api/backups/<apps|folders>/<id>/restore` with `{ place, backup }`, or `/put-back`. How it goes is `restore` in `GET /api/backups`. */
+export async function askRestore(wish: string[], by: By): Promise<Answer> {
+  if (!wish.every((word) => /^[\w:-]+$/.test(word))) return refuse(404, "that is not there any more", "restore-gone");
+  const { error, code } = JSON.parse(await answerOver(RESTORE_SOCKET, [...wish, JSON.stringify(by)].join(" "))) as { error?: string; code?: BackupErrorCode };
+  return error ? refuse(409, error, code) : { status: 202, body: {} };
 }
 
 // --- the recovery code, which only root can read ---

@@ -7,7 +7,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 
 lib="$realm_lib$story_lib"'
 S=/var/lib/erf/secrets
-has_note() { [ "$(in_app notes cat /data/note 2>/dev/null)" = "buy milk" ]; }
+has_note() { [ "$(in_app notes cat /data/note 2>/dev/null)" = "${1:-buy milk}" ]; }
 '
 box() { on_box bash -c "$lib$(cat)"; }
 
@@ -32,10 +32,26 @@ confirms; does backup-code/show "{}"; jq -r .code /tmp/body > /root/paper
 sees apps "$unseen | not" || fail "still says that nobody has the recovery code"
 did "makes a backup, and writes down the recovery code"
 
-in_app notes rm /data/note; ! has_note
-erf-backup restore notes > /tmp/out 2>&1 || { cat /tmp/out; fail "does not restore"; }
+sees backups 'true'; wish=$(jq -c '.apps.notes.backups[0] | { place, backup: .id }' /tmp/body)
+secret=$(cat $S/apps/notes.env); echo TOKEN=later > $S/apps/notes.env
+in_app notes sh -c "echo oops > /data/note"; ! has_note
+[ "$(proof= ann backups/apps/notes/restore "$wish")" = 403 ] || fail "restores without her password"
+confirms
+[ "$(ann backups/apps/notes/restore '{"place":"away","backup":"00000000"}')" = 409 ] || fail "restores what is not there"
+does backups/apps/notes/restore "$wish"
+until_true sees backups '.apps.notes.restore.state | . == "done" or . == "failed"'
+sees backups '.apps.notes | .restore.state == "done" and .restore.backup == .backups[0].time' || fail "$(jq -c .apps.notes.restore /tmp/body)"
+until_true has_note; [ "$(cat $S/apps/notes.env)" = "$secret" ] || fail "not the passwords of the backup"
+did "spoils the note by mistake, and gets it back on the page"
+
+does backups/apps/notes/put-back "{}"
+until_true sees backups '.apps.notes.restore | .backup == null and .state != "fetching" and .state != "placing"'
+sees backups '.apps.notes.restore | .state == "done" and .keptUntil > now' || fail "$(jq -c .apps.notes.restore /tmp/body)"
+until_true has_note oops; [ "$(cat $S/apps/notes.env)" = TOKEN=later ] || fail "not the passwords that belong with it"
+sees "history" '[.lines[] | select(.what == "put-back" or .what == "restore") | .by.name] == ["Ann", "Ann"]' || fail "$(cat /tmp/body)"
+erf-backup restore notes > /tmp/out 2>&1 || { cat /tmp/out; fail "does not restore at the command line"; }
 until_true has_note
-did "throws the note away by mistake, and gets it back"
+did "puts back what was there, and thinks better of it"
 
 secret=$(cat $S/apps/notes.env)
 systemctl stop erf-app-notes.target "user@$(id -u erf-notes)"

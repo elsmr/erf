@@ -123,6 +123,13 @@ let
           flock -n 9 || { echo "a backup is running; try again when it is done" >&2; exit 1; }
           # For erf-apply: it can take hours, and an update may restart the box.
           case $1 in restore*) exec 8>/run/erf-restore.lock; flock 8 ;; esac ;;
+        # What `ask` left behind, which had the lock just before.
+        restore-asked) exec 9>/run/erf-backup.lock; flock 9; exec 8>/run/erf-restore.lock; flock 8 ;;
+        # For the dashboard, over a socket; see erf-restore-ask below.
+        ask)
+          IFS= read -r -t 10 -n 2000 asked || exit 0
+          exec 9>/run/erf-backup.lock; flock -n 9 || asked=busy
+          run ask "$asked" ;;
         # For the dashboard, over a socket; see erf-recovery-code below. Nothing else that it sends gets any further.
         answer)
           IFS=' ' read -r -t 10 asked by || exit 0
@@ -344,6 +351,33 @@ in
       erf-backup-check = lib.recursiveUpdate (job "Check the backups and drop old ones") {
         serviceConfig.ExecStart = "${lib.getExe erf-backup} check";
       };
+      # One for every request. What it asks for can take hours, in erf-restore.
+      "erf-restore-ask@" = {
+        description = "Take in what to restore";
+        restartIfChanged = false;
+        # A failed unit would make every `erf deploy` undo itself.
+        unitConfig.CollectMode = "inactive-or-failed";
+        serviceConfig = {
+          ExecStart = "${lib.getExe erf-backup} ask";
+          StandardInput = "socket";
+          StandardOutput = "journal";
+          StandardError = "journal";
+        };
+      };
+      erf-restore = {
+        description = "Restore from a backup";
+        restartIfChanged = false;
+        startLimitIntervalSec = 0;
+        unitConfig = {
+          CollectMode = "inactive-or-failed";
+          RequiresMountsFor = cfg.dataDir;
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${lib.getExe erf-backup} restore-asked";
+          ExecStopPost = "${lib.getExe erf-backup} undo";
+        };
+      };
       # One for every request. The dashboard asks for someone's password first. Root can't check that, so whoever takes over
       # the dashboard itself can get the code too.
       "erf-recovery-code@" = {
@@ -363,6 +397,17 @@ in
       wantedBy = [ "sockets.target" ];
       socketConfig = {
         ListenStream = "/run/erf-recovery-code.sock";
+        SocketUser = "erf";
+        SocketMode = "0600";
+        Accept = true;
+        MaxConnections = 4;
+      };
+    };
+
+    systemd.sockets.erf-restore-ask = {
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = "/run/erf-restore.sock";
         SocketUser = "erf";
         SocketMode = "0600";
         Accept = true;

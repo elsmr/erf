@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react"
-import type { BackupDisk, BackupInfo, BackupPlace, BackupWarning } from "../../../server/request.ts"
+import type { BackupDisk, BackupInfo, BackupPlace, BackupWarning, RestoreInfo } from "../../../server/request.ts"
 import { ApiError, get } from "./api.ts"
 import { type PlainKey, t } from "./text.ts"
+
+export const isRestoring = (restore?: RestoreInfo) => restore?.state === "fetching" || restore?.state === "placing"
 
 /** undefined: not known yet. null: this box has no backups to show. */
 export function useBackups(mayLoad = true) {
@@ -13,7 +15,8 @@ export function useBackups(mayLoad = true) {
       }),
     [],
   )
-  const isChanging = backups?.running || backups?.setup?.state === "checking" || backups?.setup?.state === "saving"
+  const restores = backups ? [...Object.values(backups.apps), ...Object.values(backups.folders)].map(({ restore }) => restore) : []
+  const isChanging = restores.some(isRestoring) || backups?.running || backups?.setup?.state === "checking" || backups?.setup?.state === "saving"
   useEffect(() => {
     if (!mayLoad) return
     void load()
@@ -38,6 +41,8 @@ export const troubleOf = ({ code }: BackupWarning, about?: "app" | "folder"): Pl
   if (about === "folder" && code === "app-stuck") return "trouble.app-stuck.folder"
   return `trouble.${code}`
 }
+export const restoreTroubleOf = ({ code }: BackupWarning): PlainKey =>
+  code === "box-full" || code === "app-stuck" || code === "gone" || code === "busy" ? `trouble.${code}.restore` : `trouble.${code}`
 /** It can also wait for the files of a shared folder, with its own data in place. */
 export const appTroubleOf = ({ warning, waiting }: AppBackup): PlainKey | null => {
   if (!warning || isChoice(warning)) return null

@@ -12,6 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   type Answer,
   askForCode,
+  askRestore,
   backupInfo,
   chooseFolderBackup,
   hasBackups,
@@ -952,6 +953,16 @@ const chooseFolder = (choose: typeof chooseBackup, id: string, action: "on" | "o
     ? json({ error: "too many changes are waiting" }, 503)
     : answered(choose(id, action, body, (app, patch) => queue(app, patch, byOf(caller))));
 
+/** The password: whoever has the cookie could have an app go back to when someone else still had an account in it. */
+const restoring = (kind: "apps" | "folders", what: "restore" | "put-back" | "start-empty") => ({
+  needs: "backups.manage" as const,
+  asksPassword: true as const,
+  run: async ({ id, body, caller }: Call) => {
+    const wish = [what, `${kind === "folders" ? SHARED_FOLDER : ""}${id}`, ...(what === "restore" ? [String(body.place), String(body.backup)] : [])];
+    return answered(await askRestore(wish, byOf(caller)));
+  },
+});
+
 async function showCode({ caller, request, keepOpen }: Call, isNew: boolean) {
   keepOpen();
   if (isNew) {
@@ -1188,6 +1199,11 @@ const ROUTES: Record<string, Route> = {
   "POST backups/apps/:id/off": { needs: "backups.manage", run: (call) => chooseFolder(chooseBackup, call.id, "off", call) },
   "POST backups/folders/:id/on": { needs: "backups.manage", run: (call) => chooseFolder(chooseFolderBackup, call.id, "on", call) },
   "POST backups/folders/:id/off": { needs: "backups.manage", run: (call) => chooseFolder(chooseFolderBackup, call.id, "off", call) },
+  "POST backups/apps/:id/restore": restoring("apps", "restore"),
+  "POST backups/apps/:id/put-back": restoring("apps", "put-back"),
+  "POST backups/folders/:id/restore": restoring("folders", "restore"),
+  "POST backups/folders/:id/put-back": restoring("folders", "put-back"),
+  "POST backups/folders/:id/start-empty": restoring("folders", "start-empty"),
   // Whoever has the cookie could have every backup sent to a server of their own from then on.
   "POST backups/places/:id/save": {
     needs: "backups.manage",

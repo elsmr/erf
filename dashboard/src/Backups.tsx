@@ -1,13 +1,13 @@
 import { type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { type AppBackup, appTroubleOf, type FolderBackup, folderName, isChoice, placeName, problemsOf, troubleOf, useBackups } from "@/lib/backups"
+import { type AppBackup, appTroubleOf, type FolderBackup, folderName, isChoice, isRestoring, placeName, problemsOf, restoreTroubleOf, troubleOf, useBackups } from "@/lib/backups"
 import { nameOf } from "@/lib/folders"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatBytes, formatDate, formatWhen, isOlderThan, type PlainKey, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
-import { type AppSharing, type BackupInfo, type BackupWarning, type BoxInfo, idIn, type SharedFolder } from "../../server/request.ts"
+import { type AppSharing, type Backup, type BackupInfo, type BackupWarning, type BoxInfo, idIn, type RestoreInfo, type SharedFolder } from "../../server/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { AppIcon, Back, Rows, Section, Title } from "./parts.tsx"
@@ -364,14 +364,8 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
           )
         })}
       </Rows>
-      <p className={cn("text-xs", trouble ? "text-destructive" : "text-muted-foreground")}>
-        {[
-          trouble && t(trouble),
-          backup.backups[0] && t("backup.last", { when: formatWhen(backup.backups[0].time) }),
-        ]
-          .filter(Boolean)
-          .join(" ")}
-      </p>
+      {trouble && <p className="text-xs text-destructive">{t(trouble)}</p>}
+      <Restores path={`apps/${id}`} backup={backup} places={backups.places} stops={[name]} send={send} load={load} />
       <Confirm
         isOpen={leaving !== undefined}
         onClose={() => setLeaving(undefined)}
@@ -388,31 +382,135 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
   )
 }
 
-/** At the command line, as putting something back is not on a page. */
-const Command = ({ children }: { children: string }) => <code className="block font-mono text-xs [overflow-wrap:anywhere] select-all">{children}</code>
-const commandOf = (what: string, id: string) => `sudo erf-backup ${what} folder:${id}`
+type RestoresProps = {
+  /** As in the API. */
+  path: `apps/${string}` | `folders/${string}`
+  backup: AppBackup | FolderBackup
+  places: BackupInfo["places"]
+  /** Names of the apps that stop for it. */
+  stops: string[]
+  send: Send
+  load: () => Promise<unknown>
+}
 
-/** On the page of a shared folder whose files are gone. */
-export function FolderWaits({ id, name, boxName }: { id: string; name: string; boxName: string }) {
-  const names = { folder: name, box: boxName }
+/** The backups that there are, to restore one, and how that goes or went. */
+function Restores({ path, backup: { backups, restore }, places, stops, send, load }: RestoresProps) {
+  const [chosen, setChosen] = useState<Backup>()
+  const [isAll, setIsAll] = useState(false)
+  const isBusy = isRestoring(restore)
+  const ask = (what: "restore" | "put-back", body = {}) => void send(`backups/${path}/${what}`, body, t("cant.restore")).then(load)
+  const isApp = path.startsWith("apps/")
   return (
-    <div className="space-y-3 rounded-lg bg-warning-soft px-5 py-4" role="alert">
-      <div>
-        <p className="font-medium break-words">{t("folderWaits.title", names)}</p>
-        <p>{t("folderWaits.text")}</p>
+    <>
+      {restore && (isBusy || restore.keptUntil !== null || !isOlderThan(restore.time, 7 * 24)) && (
+        <Restored restore={restore} stops={stops} putBack={() => ask("put-back")} />
+      )}
+      {backups.length > 0 && (
+        <Rows>
+          {backups.slice(0, isAll ? undefined : 3).map((one) => {
+            const when = formatWhen(one.time)
+            return (
+              <li key={`${one.place}/${one.id}`} className="flex min-h-13 items-center gap-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium first-letter:uppercase">{when}</p>
+                  <p className="text-xs break-words text-muted-foreground">
+                    {placeName(places[one.place]?.place ?? null, one.place)}, {formatBytes(one.size)}
+                  </p>
+                </div>
+                <Button variant="ghost" className="-mr-3.5" disabled={isBusy} aria-label={t("restore.one", { when })} onClick={() => setChosen(one)}>
+                  {t("restore.restore")}
+                </Button>
+              </li>
+            )
+          })}
+        </Rows>
+      )}
+      {backups.length > 3 && !isAll && (
+        <Button variant="outline" onClick={() => setIsAll(true)}>
+          {t("restore.older")}
+        </Button>
+      )}
+      <Confirm
+        isOpen={chosen !== undefined}
+        onClose={() => setChosen(undefined)}
+        title={t("restore.title", { when: chosen ? formatWhen(chosen.time) : "" })}
+        text={[t("restore.kept"), stops.length > 0 && t("restore.stops", { apps: stops.join(", ") }), isApp && t("restore.accounts")].filter(Boolean).join(" ")}
+        yes={t("restore.restore")}
+        onYes={() => chosen && ask("restore", { place: chosen.place, backup: chosen.id })}
+      />
+    </>
+  )
+}
+
+function Restored({ restore, stops, putBack }: { restore: RestoreInfo; stops: string[]; putBack: () => void }) {
+  const { state, backup, share, keptUntil, warning } = restore
+  const when = backup === null ? "" : formatWhen(backup)
+  if (isRestoring(restore)) {
+    const percent = Math.floor(share * 100)
+    return (
+      <div className="space-y-3 rounded-lg bg-muted px-5 py-4" role="status">
+        <p className="font-medium tabular-nums">
+          {backup === null ? t("restore.puttingBack") : t("restore.going", { when })}
+          {state === "fetching" && backup !== null && ` ${percent}%`}
+        </p>
+        {state === "fetching" && backup !== null && (
+          <div role="progressbar" aria-label={t("restore.going", { when })} aria-valuenow={percent} className="h-1.5 overflow-hidden rounded-full bg-accent">
+            <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
+          </div>
+        )}
+        {state === "placing" && stops.length > 0 && <p>{t("restore.stops", { apps: stops.join(", ") })}</p>}
       </div>
-      <p>{t("folderWaits.restore", names)}</p>
-      <Command>{commandOf("restore", id)}</Command>
-      <p>{t("folderWaits.empty")}</p>
-      <Command>{commandOf("start-empty", id)}</Command>
+    )
+  }
+  const hasFailed = state === "failed"
+  return (
+    <div className={cn("flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg px-5 py-4", hasFailed ? "bg-warning-soft" : "bg-muted")} role={hasFailed ? "alert" : "status"}>
+      <div className="min-w-0 flex-[1_1_16rem]">
+        <p className="font-medium">
+          {hasFailed ? t(warning?.code === "not-undone" ? "restore.broken" : "restore.failed") : backup === null ? t("restore.isBack") : t("restore.done", { when })}
+        </p>
+        {hasFailed && warning && <p>{t(restoreTroubleOf(warning))}</p>}
+        {keptUntil !== null && <p className="text-xs text-muted-foreground">{t("restore.until", { date: formatDate(keptUntil) })}</p>}
+      </div>
+      {keptUntil !== null && (
+        <Button variant="outline" onClick={putBack}>
+          {t("restore.putBack")}
+        </Button>
+      )}
     </div>
   )
 }
 
-type FolderBackupProps = { id: string; backups: BackupInfo; load: () => Promise<unknown>; boxName: string; send: Send }
+type FolderWaitsProps = { id: string; name: string; boxName: string; backups: BackupInfo; load: () => Promise<unknown>; send: Send }
+
+/** On the page of a shared folder whose files are gone. */
+export function FolderWaits({ id, name, boxName, backups, load, send }: FolderWaitsProps) {
+  const [isLeaving, setIsLeaving] = useState(false)
+  const names = { folder: name, box: boxName }
+  const backup = backups.folders[id]!
+  return (
+    <div className="space-y-3">
+      <Callout title={t("folderWaits.title", names)} text={t("folderWaits.text")} action={null} />
+      <Restores path={`folders/${id}`} backup={backup} places={backups.places} stops={[]} send={send} load={load} />
+      <Button variant="outline" disabled={isRestoring(backup.restore)} onClick={() => setIsLeaving(true)}>
+        {t("folderWaits.empty")}
+      </Button>
+      <Confirm
+        isOpen={isLeaving}
+        onClose={() => setIsLeaving(false)}
+        title={t("folderWaits.empty.title", names)}
+        text={t("folderWaits.empty.text")}
+        yes={t("folderWaits.empty")}
+        onYes={() => void send(`backups/folders/${id}/start-empty`, {}, t("cant.startEmpty")).then(load)}
+      />
+    </div>
+  )
+}
+
+type FolderBackupProps = { id: string; backups: BackupInfo; load: () => Promise<unknown>; boxName: string; /** Names of the apps that use it. */ stops: string[]; send: Send }
 
 /** On the page of a shared folder. */
-export function FolderBackupSection({ id, backups, load, boxName, send }: FolderBackupProps) {
+export function FolderBackupSection({ id, backups, load, boxName, stops, send }: FolderBackupProps) {
   const [chosen, setChosen] = useState<boolean>()
   const [isLeaving, setIsLeaving] = useState(false)
   const backup = backups.folders[id]
@@ -436,7 +534,6 @@ export function FolderBackupSection({ id, backups, load, boxName, send }: Folder
       .then(load)
       .finally(() => setChosen(undefined))
   }
-  const last = backup.backups[0]
   // That it waits is above it.
   const trouble = warning && !isChoice(warning) && !waiting ? troubleOf(warning, "folder") : null
   return (
@@ -455,20 +552,9 @@ export function FolderBackupSection({ id, backups, load, boxName, send }: Folder
           />
         </li>
       </Rows>
-      <p className={cn("text-xs", trouble ? "text-destructive" : "text-muted-foreground")}>
-        {[trouble && t(trouble), last ? t("backup.last", { when: formatWhen(last.time) }) : on && !trouble && !waiting && t("folderBackup.first")].filter(Boolean).join(" ")}
-      </p>
-      {last && !waiting && (
-        <details>
-          <summary className="w-fit cursor-pointer rounded-md py-2 text-sm text-muted-foreground hover:text-foreground">{t("folderBackup.restore")}</summary>
-          <div className="space-y-3 pt-2 text-xs">
-            <p>{t("folderBackup.restore.text", names)}</p>
-            <Command>{commandOf("restore", id)}</Command>
-            <p>{t("folderBackup.restore.older")}</p>
-            <Command>{commandOf("list", id)}</Command>
-          </div>
-        </details>
-      )}
+      {trouble && <p className="text-xs text-destructive">{t(trouble)}</p>}
+      {!trouble && on && !waiting && backup.backups.length === 0 && <p className="text-xs text-muted-foreground">{t("folderBackup.first")}</p>}
+      {!waiting && <Restores path={`folders/${id}`} backup={backup} places={backups.places} stops={stops} send={send} load={load} />}
       <Confirm
         isOpen={isLeaving}
         onClose={() => setIsLeaving(false)}

@@ -178,7 +178,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
           {!gone && !backup?.waiting && <p className="text-muted-foreground">{spaceOf(folder)}</p>}
           <State folder={folder} />
         </div>
-        {backup?.waiting && <FolderWaits id={id} name={folder.name} boxName={boxName} />}
+        {backup?.waiting && <FolderWaits id={id} name={folder.name} boxName={boxName} backups={backups!} load={loadBackups} send={send} />}
         {isUsable(folder) && (
           <Section id="users" title={t("folder.users")}>
             {users.size === 0 && <p>{t("folder.nobody")}</p>}
@@ -209,7 +209,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
             )}
           </Section>
         )}
-        {isUsable(folder) && !busy && backups && <FolderBackupSection id={id} backups={backups} load={loadBackups} boxName={boxName} send={send} />}
+        {isUsable(folder) && !busy && backups && <FolderBackupSection id={id} backups={backups} load={loadBackups} boxName={boxName} stops={[...users].filter((app) => box.apps[app]?.running).map((app) => box.apps[app]!.name)} send={send} />}
         <div className="space-y-3">
           <p>
             <a className="rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.history}>
@@ -245,7 +245,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
         title={t("deleteFolder.title", names)}
         text={[
           used === null ? t("deleteFolder.text") : t("deleteFolder.textSize", { size: formatBytes(used) }),
-          backup && t(backup.backups.length > 0 ? "deleteFolder.backup" : "deleteFolder.noBackup", { box: boxName, command: "sudo erf-backup list folders" }),
+          backup && t(backup.backups.length > 0 ? "deleteFolder.backup" : "deleteFolder.noBackup"),
         ]
           .filter(Boolean)
           .join(" ")}

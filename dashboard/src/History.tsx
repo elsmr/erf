@@ -41,6 +41,7 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
       return [t(`history.${line.what}`, { who, folder: line.folder })]
     case "restart":
     case "restore":
+    case "put-back":
     case "delete-data":
       return [t(`history.${line.what}`, { who, app: line.app })]
     case "place-add":

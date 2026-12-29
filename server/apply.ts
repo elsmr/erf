@@ -37,8 +37,8 @@ import {
   wait,
   write,
 } from "./lib.ts";
-import { isClockSet, waitingList, whyWaiting } from "./backup-api.ts";
-import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
+import { isClockSet, KEEP_REPLACED_DAYS, waitingList, whyWaiting } from "./backup-api.ts";
+import { drop, forgetRestores, isBeingRestored, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "./changes.ts";
 import { accountIn, askedBy, enter, enteredIn, forgetAsked, keepAsked, nameAccount, takeBack } from "./inputs.ts";
 import { isUid, ownApps, type Uids, uidsIn, withUids } from "./app-file.ts";
@@ -1303,6 +1303,7 @@ async function deleteData(app: string): Promise<Failed | null> {
     const failure = await deleteSubvolume(path);
     if (failure) return failure;
   }
+  forgetRestores(app);
   // Last: without them, data that is still there can't be used.
   if (fs.existsSync(secretsFile)) {
     fs.rmSync(secretsFile);
