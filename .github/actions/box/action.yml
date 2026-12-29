@@ -5,6 +5,9 @@ inputs:
   only-image:
     description: "true: only makes the image if the cache doesn't have it, and starts nothing."
     default: "false"
+  fresh:
+    description: "true: also makes one when the cache only has one of older code."
+    default: "false"
 
 runs:
   using: composite
@@ -20,10 +23,21 @@ runs:
       with:
         path: /var/lib/erf-base
         lookup-only: ${{ inputs.only-image }}
-        # What checks/01 can't bring up to date, or would take long to. It does the rest in each job. Also in boxes.yml.
-        key: box-${{ hashFiles('flake.lock', 'modules/disk.nix', 'modules/machine.nix', 'dev/test-vm.nix', 'dev/test-registry.nix', 'dev/lab-vm.sh', '.github/actions/box/action.yml') }}
+        # First what checks/01 can't bring up to date, or would take long to; also in boxes.yml. Then the code: of another
+        # one the newest will do, as 01 does the rest in each job.
+        key: box-${{ hashFiles('flake.lock', 'modules/disk.nix', 'modules/machine.nix', 'dev/test-vm.nix', 'dev/test-registry.nix', 'dev/lab-vm.sh', '.github/actions/box/action.yml') }}-${{ hashFiles('server/**', 'dashboard/**', 'modules/**', 'lib/**', 'apps/**') }}
+        restore-keys: box-${{ hashFiles('flake.lock', 'modules/disk.nix', 'modules/machine.nix', 'dev/test-vm.nix', 'dev/test-registry.nix', 'dev/lab-vm.sh', '.github/actions/box/action.yml') }}-
+    - name: Whether to make one
+      id: make
+      shell: bash
+      run: |
+        if [ -z "$FOUND" ] || { [ "$FRESH" = true ] && [ "$FOUND" != "$KEY" ]; }; then echo image=true >> "$GITHUB_OUTPUT"; fi
+      env:
+        FOUND: ${{ steps.cache.outputs.cache-matched-key }}
+        KEY: ${{ steps.cache.outputs.cache-primary-key }}
+        FRESH: ${{ inputs.fresh }}
     - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: steps.make.outputs.image
     - name: Its key
       shell: bash
       # Anyone can read it in the cache. It only opens VMs that nothing but their own runner can reach.
@@ -31,7 +45,7 @@ runs:
         [ -e "$ERF_KEY" ] || ssh-keygen -q -t ed25519 -N '' -C erf-ci -f "$ERF_KEY"
         sed -i "s|ssh-ed25519 [^\"]*|$(cat "$ERF_KEY.pub")|" dev/test-vm.nix
     - name: Make the image
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: steps.make.outputs.image
       shell: bash
       run: |
         dev/lab-vm.sh create make
@@ -57,7 +71,7 @@ runs:
     # What a pull request saves, only that pull request can read: GitHub keeps them apart. Those from forks save nothing, to
     # keep the 10 GB there is for the others.
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: steps.cache.outputs.cache-hit != 'true' && !github.event.pull_request.head.repo.fork
+      if: steps.make.outputs.image && !github.event.pull_request.head.repo.fork
       with:
         path: /var/lib/erf-base
         key: ${{ steps.cache.outputs.cache-primary-key }}

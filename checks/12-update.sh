@@ -3,16 +3,16 @@
 # break the dashboard or an app, power cuts on the way, apps that change their data, and versions with another kernel, for
 # which the box restarts. Then starts the system from before an update, and lets the box do that by itself when a version
 # doesn't start. The versions are made on the box, from its own copy of erf.
-# list is `erf update`, with 12-github.mts instead of GitHub; not on Lima, whose flake.nix no release has. starts neither:
-# what makes a box go back is in machine.nix, which Lima does not have.
+# list is `erf update`, with 12-github.mts instead of GitHub; not on Lima, whose flake.nix no release has. starts and stuck
+# neither: what makes a box go back is in machine.nix, which Lima does not have.
 #
-#   checks/12-update.sh [section...]    sections: versions list cuts data restart menu starts
+#   checks/12-update.sh [section...]    sections: versions list cuts data restart menu starts stuck
 #
 # Cuts the box's power.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
-sections=${*:-versions list cuts data restart menu starts}
+sections=${*:-versions list cuts data restart menu starts stuck}
 
 lib="set -Eeuo pipefail; $realm_lib"'
 trap "echo \"FAIL: line \$LINENO: \$BASH_COMMAND\"" ERR
@@ -828,12 +828,9 @@ if wants starts && [[ $target != lima:* ]]; then
   box <<'EOF'
 make nostart older 'boot.kernelParams = [ "rdinit=/nope" ];'; pack nostart
 # Works until the box starts with it.
-# The same with an app that only this version has, and with another kernel, for which the box restarts at once.
+# The same with an app that only this version has.
 make newapp older 'boot.kernelParams = [ "rdinit=/nope" ];'
 cp -r /tmp/erf-newapp/apps/checka /tmp/erf-newapp/apps/checkb; sed -i 's/checka/checkb/; s/9991/9992/g' /tmp/erf-newapp/apps/checkb/{app.toml,compose.yml}; pack newapp
-make kernelnostart older 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest; boot.kernelParams = [ "rdinit=/nope" ];'; pack kernelnostart
-make nodashstart older 'boot.kernelParams = [ "check.nodashboard" ]; systemd.services.erf-dashboard.unitConfig.ConditionKernelCommandLine = "!check.nodashboard";
-  systemd.services.erf-started.environment.LIMIT = lib.mkForce "20";'; pack nodashstart
 [ "$(cat /etc/check-version)" = one ] || { go one; ended applied; }
 runs one
 # Someone's own app without an exact image: the box writes that down after the switch, so git is ahead of what runs.
@@ -877,6 +874,17 @@ EOF
 went_back "the box didn't start with this version. What was changed in apps after that update is undone too: it didn't work with the version from before"
 [ "$(jq .apps.checkb /etc/nixos/state.json)" = null ] || fail "git still has an app that this version doesn't know"
 ok "two versions in a row that can't start, then more changes than the menu keeps, with one that the version from before can't have: it runs without them, and says so"
+EOF
+fi
+
+if wants stuck && [[ $target != lima:* ]]; then
+  box <<'EOF'
+# With another kernel, for which the box restarts at once.
+make kernelnostart older 'boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest; boot.kernelParams = [ "rdinit=/nope" ];'; pack kernelnostart
+make nodashstart older 'boot.kernelParams = [ "check.nodashboard" ]; systemd.services.erf-dashboard.unitConfig.ConditionKernelCommandLine = "!check.nodashboard";
+  systemd.services.erf-started.environment.LIMIT = lib.mkForce "20";'; pack nodashstart
+[ "$(cat /etc/check-version)" = one ] || { go one; ended applied; }
+runs one
 go kernelnostart
 until_true test -e /var/lib/erf/inflight.json
 EOF

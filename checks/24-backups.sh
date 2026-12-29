@@ -2,9 +2,15 @@
 # Backups of a test box to an SFTP server, an S3 server and a disk, all inside that box: the box's settings after a change,
 # the apps' data, what is left out, restoring both (onto a box that is as good as new), the recovery code, a place that
 # fails, an old backup, and a power cut during one. Wipes the box's apps. See checks/README.md for which box.
+#
+#   checks/24-backups.sh [section...]    sections: settings places restore cuts failing newbox
+#
+# Each begins with a box that has made a backup.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
+sections=${*:-settings places restore cuts failing newbox}
+wants() { [[ " $sections " == *" $1 "* ]]; }
 
 lib="set -euo pipefail; $realm_lib"'
 PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#sqlite.bin)/bin
@@ -133,8 +139,8 @@ code=$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")
 EOF
 ok "a box with three backup places"
 
-box <<'EOF'
-systemctl start erf-backup-config
+box <<<"systemctl start erf-backup-config"
+! wants settings || box <<'EOF'
 [ "$(stat -c %U:%a $S/recovery-code)" = root:600 ] || fail "the recovery code is not a secret"
 grep -qE '^([0-9A-HJKMNP-TV-Z]{4}-){5}[0-9A-HJKMNP-TV-Z]{4}$' $S/recovery-code || fail "odd code"
 for to in offsite s3 usb; do [ $(count $to config) -ge 1 ] || fail "no settings at $to"; done
@@ -161,9 +167,8 @@ mkdir /data/apps/evil; echo 'preload = ["./evil.ts"]' > /data/apps/evil/bunfig.t
 (cd /data/apps/evil; erf-backup status > /dev/null || true); [ ! -e /tmp/evil ] || fail "an app's folder can run code as root"; rm -r /data/apps/evil
 echo "ok: settings backed up after a change; the recovery code stays secret"
 EOF
-ok settings
 
-box <<'EOF'
+! wants settings || box <<'EOF'
 # The code in the dashboard. sheet <show|replace> [curl option]...: as Ann, with $proof
 sheet() { local what=$1; shift; curl -s "$@" -D /tmp/head -o /tmp/body -w "%{http_code}" -b /root/ann -c /root/ann -H "Origin: http://localhost" -H "X-Erf: 1" -H "X-Erf-Proof: ${proof-}" -H "Content-Type: application/json" -d "{}" localhost/api/backup-code/$what || true; }
 sure() { [ "$(ann password/confirm '{"password":"correct horse battery"}')" = 200 ] || fail "cannot confirm"; proof=$(jq -r .proof /tmp/body); }
@@ -202,8 +207,8 @@ for code in "$old" "$new" "$last"; do
   ! grep -rqsF "$code" /var/lib/erf/backup /var/lib/erf/people /var/lib/erf/apply /var/cache /run/erf /run/erf-dashboard /tmp || fail "the code is in a file"
 done
 journalctl -b --no-pager -u erf-dashboard -o cat | grep "^Ann .* was shown the recovery code" > /dev/null || fail "does not say who saw it"
+echo "ok: the recovery code in the dashboard"
 EOF
-ok "the recovery code in the dashboard"
 
 box <<'EOF'
 sqlite3 $D/check.db "create table t (n); insert into t values (1)"
@@ -242,7 +247,7 @@ EOF
 ok "data, and which folders"
 
 # The dashboard adds a place, with a password, and removes it; then one that is in host.nix.
-box <<'EOF'
+! wants places || box <<'EOF'
 place='{"kind":"ssh","host":"127.0.0.1","user":"vault","path":"extra/box"}'
 save() { [ "$(post backups/places/extra/save "$1")" = 202 ] || fail "$(cat /tmp/body)"; done_setup; }
 done_setup() { for _ in $(seq 300); do case $(api .setup.state) in done | failed) return ;; esac; sleep 1; done; fail "setting up does not finish"; }
@@ -325,10 +330,10 @@ jq 'del(.backup)' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /e
 nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1; settle
 is '.places.usb.preset'; systemctl start erf-backup; up
 curl -sf $SOCK localhost/api/backups/disks | jq -e 'type == "array"' > /dev/null || fail "cannot list disks"
+echo "ok: places from the dashboard"
 EOF
-ok "places from the dashboard"
 
-box <<'EOF'
+! wants restore || box <<'EOF'
 sqlite3 $D/check.db "insert into t values (2)"; echo x > $D/new
 # As an update leaves them.
 copies=/data/.backup/before-update/update-$(date +%s); mkdir -p $copies; echo '{"commit":"","copies":[]}' > $copies.json
@@ -382,10 +387,11 @@ for _ in $(seq 600); do ls /home/vault/backups/locks | grep -vq tmp && busy erf-
 systemctl kill -s KILL erf-backup-check; systemctl reset-failed erf-backup-check erf-backup
 timeout 300 systemctl start erf-backup || fail "a check that was cut off blocks the backups"
 is '.places | all(.warning == null)'
+echo "ok: restoring data"
 EOF
-ok "restoring data"
 
 # Power cuts: one while uploading, one while a restore moves folders.
+if wants cuts; then
 { box || true; } <<'EOF' | cut_power_on_cue
 head -c 600000000 /dev/urandom > $D/huge; sync
 systemctl start --no-block erf-backup
@@ -437,8 +443,9 @@ box <<'EOF'
 up; [ -e $D/check.db ] && [ ! -e /var/lib/erf/backup/moving.json ] || fail "a restore that was cut off is not undone"
 EOF
 ok "power cuts"
+fi
 
-box <<'EOF'
+! wants failing || box <<'EOF'
 old=$(cat $S/recovery-code)
 erf-backup replace-code > /tmp/sheet
 new=$(cat $S/recovery-code); [ "$new" != "$old" ] && grep -qF "$new" /tmp/sheet || fail "no new code on the sheet"; rm /tmp/sheet
@@ -466,11 +473,11 @@ mv /home/vault/backups /home/vault/gone; systemctl start erf-backup-config
 is '.places.offsite.warning.code == "gone"'
 mv /home/vault/gone /home/vault/backups; systemctl start erf-backup-config
 is '.places.offsite.warning == null'
+echo "ok: failing places, old backups"
 EOF
-ok "a new recovery code, failing places, old backups"
 
 # The machine is replaced: a new installation knows the places and their sign-ins, nothing else.
-box <<'EOF'
+! wants newbox || box <<'EOF'
 settle; cd /etc/nixos
 # With an app that the catalog drops afterwards.
 cp -r /var/lib/erf-src/apps/checkbak /var/lib/erf-src/apps/checkgone; sed -i 's/9990/9989/' /var/lib/erf-src/apps/checkgone/app.toml; sed -i 's/checkbak/checkgone/; s/9990/9989/g' /var/lib/erf-src/apps/checkgone/compose.yml
@@ -528,6 +535,6 @@ erf-backup restore checkbak; up 9990; [ "TOKEN=$(token)" = "$(cat /root/token)" 
 systemctl start erf-backup; is '[.apps.jackett, .apps.checkbak] | all(.warning == null)'
 act checkbak remove
 rm /root/sheet /root/lock /root/lock-backup /root/head /root/token /root/ann; erf people remove --all
+echo "ok: a new box: settings first, then data"
 EOF
-ok "a new box: settings first, then data"
 echo PASS

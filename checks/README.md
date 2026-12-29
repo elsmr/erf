@@ -28,7 +28,7 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 What someone does with a box, from start to end, on one that `checks/01` just was on. They leave their apps behind.
 
 - `198-first-day.mjs`: the first visit, sign in, install an app and use it, stop and start it, restart the box. In a browser, so on GitHub.
-- `198-update.sh`: a good version, one with only another dashboard, during which the app runs on, one that breaks an app after it changed its data, and one during which the power goes off.
+- `198-update.sh`: a good version, one with only another dashboard, during which the app runs on, one that breaks an app after it changed its data, and one during which the power goes off. `good` and `bad` are its halves, side by side on GitHub.
 - `198-backup.sh`: choose a place, back up, get something back, and all of it on a box without its data.
 - `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but before a release, and by hand after a change to backups or shared folders.
 - `198-from-published.sh`: a box with the newest published version gets one that can't start and then the new one, keeps everything both times, gets an address, and comes back on an empty box. 15 minutes, so before a release, and by hand after a change to updates.
@@ -54,7 +54,7 @@ gh workflow run boxes.yml --ref mybranch -f check="182-catalog immich"   # witho
 ```
 
 The VM starts from an image in GitHub's cache (`.github/actions/box`), in a minute. Master makes a new one when `flake.lock` or
-something else in it changes. GitHub drops it after a week in which nobody used it; then each pull request makes its own, which
+something else in it changes, and each night when the code did: `checks/01` then has less to build in each job. GitHub drops it after a week in which nobody used it; then each pull request makes its own, which
 takes 5 minutes more the first time, until someone makes one for all:
 `gh workflow run boxes.yml --ref master -f check=01-skeleton`.
 

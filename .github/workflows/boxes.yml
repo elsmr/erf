@@ -7,11 +7,16 @@ on:
   # Never pull_request_target: this runs the code of strangers.
   pull_request:
     paths-ignore: ["**.md", LICENSE]
-  # Only makes the image that pull requests start from, when it has to be another one: they can read what master has in the
-  # cache, not what others have. The same files as in the key in .github/actions/box.
+  # Both only make the image that pull requests start from: they can read what master has in the cache, not what others have.
+  # At once when they could not use the old one (the files of the key in .github/actions/box) or would each download a lot.
+  # Else once a day, or they build more and more themselves.
+  schedule:
+    - cron: "40 3 * * *"
   push:
     branches: [master]
     paths:
+      - server/package-lock.json
+      - dashboard/pnpm-lock.yaml
       - flake.lock
       - modules/disk.nix
       - modules/machine.nix
@@ -64,23 +69,25 @@ jobs:
           # From the folders, so that a new app can't be forgotten. These two are in the other checks.
           mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vx norish | sed 's/^/182-catalog /')
           case $CHECK in
-            stories) checks=(198-first-day 198-update 198-backup 198-apart) ;;
-            # Side by side, each at most half an hour; the parts of one check that share nothing are jobs of their own.
+            stories) checks=(198-first-day "198-update good" "198-update bad" 198-backup 198-apart) ;;
+            # Side by side, each at most a quarter of an hour; the parts of one check that share nothing are jobs of their own.
             release) checks=(198-first-day 198-update 198-backup 198-apart 198-folder-backup 198-from-published 08-apps 09-apply
-              "12-update versions list" "12-update cuts data" "12-update restart" "12-update menu" "12-update starts"
-              24-backups "32-realms isolation tricks names limits updates" "32-realms cuts") ;;
+              "12-update versions" "12-update list menu" "12-update cuts restart" "12-update data" "12-update starts" "12-update stuck"
+              "24-backups settings places" "24-backups restore" "24-backups cuts" "24-backups failing newbox"
+              "32-realms isolation tricks names limits updates" "32-realms cuts") ;;
             all) checks=(08-apps 09-apply 10-api 107-history 12-update 13-install 14-wifi 16-sign-in 19-remote 208-ssh-keys 24-backups 32-realms 34-metrics 35-own-apps 148-reach 183-give 183-shared 188-inputs 198-folder-backup 198-from-published 212-wireguard "${catalog[@]}") ;;
             182-catalog) checks=("${catalog[@]}") ;;
             *) checks=("$CHECK") ;;
           esac
           echo "checks=$(printf '%s\n' "${checks[@]}" | jq -Rnc '[inputs]')" | tee -a "$GITHUB_OUTPUT"
         env:
-          CHECK: ${{ inputs.check || (github.event_name == 'push' && '01-skeleton' || 'stories') }}
+          CHECK: ${{ inputs.check || ((github.event_name == 'push' || github.event_name == 'schedule') && '01-skeleton' || 'stories') }}
       # Once, before the jobs that would otherwise each make it. One from a fork can't save it for them.
       - uses: ./.github/actions/box
         if: "!github.event.pull_request.head.repo.fork"
         with:
           only-image: true
+          fresh: ${{ github.event_name == 'push' || github.event_name == 'schedule' || inputs.check == '01-skeleton' }}
 
   box:
     needs: list
