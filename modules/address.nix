@@ -137,6 +137,10 @@ let
       to = options: ''
         reverse_proxy 127.0.0.1:${toString app.ports.web.port} {
           ${options}
+          ${
+            # Home Assistant refuses all that has it, unless it was told of the proxy.
+            lib.optionalString (app.runtime == "vm") "header_up -X-Forwarded-For"
+          }
         }
       '';
       withoutCookie = to ''
