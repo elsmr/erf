@@ -58,7 +58,8 @@ export function Help({ about, text }: { about: string; text: string }) {
         {text}
       </span>
       <Popover.Portal>
-        <Popover.Content sideOffset={6} collisionPadding={12} aria-hidden onOpenAutoFocus={(e) => e.preventDefault()} className="z-50 max-w-72 rounded-lg border bg-popover px-3 py-2 text-sm shadow-lg">
+        {/* The button keeps the focus, and closes it when that goes. */}
+        <Popover.Content sideOffset={6} collisionPadding={12} aria-hidden onOpenAutoFocus={(e) => e.preventDefault()} onFocusOutside={(e) => e.preventDefault()} className="z-50 max-w-72 rounded-lg border bg-popover px-3 py-2 text-sm shadow-lg">
           {text}
         </Popover.Content>
       </Popover.Portal>

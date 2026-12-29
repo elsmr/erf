@@ -100,7 +100,7 @@ const apps = {
   paperless: app("Paperless", "Scanned letters and invoices", 8000, { cpu: 0.01, memory: 0.6 * GB, disk: 6.4 * GB }),
   audiobookshelf: app("Audiobookshelf", "Audiobooks and podcasts", 13378, { disk: 88 * GB }),
   actual: app("Actual", "The household budget", 5006, { memory: 0.09 * GB, disk: 0.04 * GB }),
-  homeassistant: app("Home Assistant", "Runs your lights, sensors and everything else in a smart home.", 8123, { cpu: 0.02, memory: 2.1 * GB, disk: 5.2 * GB }),
+  homeassistant: app("Home Assistant", "Runs your lights, sensors and everything else in a smart home.", 8123, { icon: "apps/homeassistant/icon.svg", cpu: 0.02, memory: 2.1 * GB, disk: 5.2 * GB }),
   skoop: app("Skoop", "Movies and shows", 5700, { ...off, disk: 96 * GB }),
   jackett: app("Jackett", "Searches torrent sites for Skoop", 9117, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, icon: "apps/jackett/icon.png", category: "media" }),
   jellyfin: app("Jellyfin", "Your own films and series, on every screen", 8096, { ...available, needs: { memory: 2 * GB, disk: 3 * GB }, category: "media" }),
