@@ -17,6 +17,7 @@ import { formatBytes, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
 import type { AppAccount, AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "@erf/contract/request.ts"
 import { AppFolderPage, FoldersSection } from "./AppFolders.tsx"
+import { DevicesSection } from "./AppDevices.tsx"
 import { InputsBefore, InputsSection } from "./AppInputs.tsx"
 import { AppLog, Lines } from "./AppLog.tsx"
 import { NetworkPage, NetworkSection } from "./AppNetwork.tsx"
@@ -352,6 +353,7 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load, f
       {detail?.inputs && <InputsSection id={id} app={app} inputs={detail.inputs} send={send} load={load} />}
       {detail?.network && <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={{}} box={box} boxName={boxName} />}
       {detail?.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} boxName={boxName} />}
+      {detail?.canHaveDevices && <DevicesSection id={id} app={app} boxName={boxName} send={send} />}
       {may(box, "backups.manage") && <AppBackupSection id={id} name={app.name} boxName={boxName} sharing={detail?.sharing} shared={folders} send={send} />}
       {detail?.update && may(box, "settings.manage") && (
         <Section title={t("update.title")}>
@@ -449,7 +451,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       setChange(network)
     })
   }
-  const isOnlyShown = detail?.network && !detail.network.canChange
+  const isOnlyShown = detail?.network && (!detail.network.canChange || (detail.network.isMachine && part !== "exposure"))
   if (tab === "settings" && part && isPart(part) && may(box, "apps.network") && !isOnlyShown) {
     if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
     const save = (changed: NetworkChange) => {

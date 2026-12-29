@@ -11,10 +11,10 @@ import { Back, Rows, Section, Title } from "./parts.tsx"
 
 export type Send = (path: string, body?: Record<string, unknown>, failed?: string) => Promise<boolean>
 
-type RowProps = { name: string; text: string; remove: { text: string; label: string }; onRename?: (name: string) => void; onRemove: () => void }
+type RowProps = { icon?: React.ReactNode; name: string; text: React.ReactNode; remove: { text: string; label: string }; onRename?: (name: string) => void; onRemove: () => void }
 
 /** Without `onRename` it can't be changed. */
-export function NamedRow({ name: saved, text, remove, onRename, onRemove }: RowProps) {
+export function NamedRow({ icon, name: saved, text, remove, onRename, onRemove }: RowProps) {
   const [name, setName] = useState<string>()
   if (name !== undefined) {
     return (
@@ -47,9 +47,10 @@ export function NamedRow({ name: saved, text, remove, onRename, onRemove }: RowP
   }
   return (
     <li className="flex min-h-13 flex-wrap items-center gap-x-4 gap-y-1 py-3">
+      {icon}
       <div className="min-w-40 flex-1">
         <p className="font-medium break-words">{saved}</p>
-        <p className="text-xs text-muted-foreground">{text}</p>
+        <div className="text-xs text-muted-foreground">{text}</div>
       </div>
       {onRename && (
         <div className="-mx-3.5 flex">

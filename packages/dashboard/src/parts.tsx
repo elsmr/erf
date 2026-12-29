@@ -1,5 +1,6 @@
-import { ChevronLeft, LoaderCircle } from "lucide-react"
-import { ViewTransition } from "react"
+import { ChevronLeft, CircleQuestionMark, LoaderCircle } from "lucide-react"
+import { Popover } from "radix-ui"
+import { useId, useState, ViewTransition } from "react"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
 import { cn } from "@/lib/utils"
@@ -31,12 +32,49 @@ export function Title({ children }: { children: React.ReactNode }) {
 }
 
 /** With an `id`, its title can have the focus. */
-export function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
+/** What someone may want to know but doesn't have to read. Not for what goes wrong. */
+export function Help({ about, text }: { about: string; text: string }) {
+  const [isOpen, setIsOpen] = useState(false)
+  const id = useId()
+  return (
+    <Popover.Root open={isOpen} onOpenChange={setIsOpen}>
+      <Popover.Anchor asChild>
+        <button
+          type="button"
+          aria-label={t("help", { what: about })}
+          aria-describedby={id}
+          className="-m-2 inline-flex p-2 align-middle text-muted-foreground hover:text-foreground"
+          onClick={() => setIsOpen(true)}
+          // Not for a click, which opens it anyway: that would come right after.
+          onFocus={(e) => e.currentTarget.matches(":focus-visible") && setIsOpen(true)}
+          onBlur={() => setIsOpen(false)}
+          onPointerEnter={(e) => e.pointerType === "mouse" && setIsOpen(true)}
+          onPointerLeave={(e) => e.pointerType === "mouse" && setIsOpen(false)}
+        >
+          <CircleQuestionMark className="size-4" aria-hidden />
+        </button>
+      </Popover.Anchor>
+      <span id={id} hidden>
+        {text}
+      </span>
+      <Popover.Portal>
+        <Popover.Content sideOffset={6} collisionPadding={12} aria-hidden onOpenAutoFocus={(e) => e.preventDefault()} className="z-50 max-w-72 rounded-lg border bg-popover px-3 py-2 text-sm shadow-lg">
+          {text}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+export function Section({ id, title, help, children }: { id?: string; title: string; help?: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
-      <h2 id={id} tabIndex={id ? -1 : undefined} className="font-heading text-lg font-medium outline-none">
-        {title}
-      </h2>
+      <div className="flex items-center gap-2">
+        <h2 id={id} tabIndex={id ? -1 : undefined} className="font-heading text-lg font-medium outline-none">
+          {title}
+        </h2>
+        {help && <Help about={title} text={help} />}
+      </div>
       {children}
     </section>
   )
@@ -102,7 +140,7 @@ export function Offline({ boxName, isUpdating = false }: { boxName: string; isUp
   )
 }
 
-type ChoiceProps = { group: string; title: string; text: string; isChosen: boolean; isDisabled?: boolean; onChoose: () => void }
+type ChoiceProps = { group: string; title: string; text: React.ReactNode; isChosen: boolean; isDisabled?: boolean; onChoose: () => void }
 
 /** One of a few, all shown. */
 export function Choice({ group, title, text, isChosen, isDisabled = false, onChoose }: ChoiceProps) {

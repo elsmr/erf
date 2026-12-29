@@ -8,6 +8,7 @@ import {
   type Action,
   ACTIONS,
   type AppConnection,
+  type AppDevices,
   type AppAccount,
   type AppDetail,
   type AppInfo,
@@ -26,6 +27,7 @@ import {
   type CodeInfo,
   type ConnectedApp,
   type ConsentRequest,
+  type Device,
   type DeviceInfo,
   type Openness,
   type HistoryLine,
@@ -66,7 +68,7 @@ import { connections, destinations, live, log, metrics, traffic } from "./histor
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -98,6 +100,7 @@ const apps = {
   paperless: app("Paperless", "Scanned letters and invoices", 8000, { cpu: 0.01, memory: 0.6 * GB, disk: 6.4 * GB }),
   audiobookshelf: app("Audiobookshelf", "Audiobooks and podcasts", 13378, { disk: 88 * GB }),
   actual: app("Actual", "The household budget", 5006, { memory: 0.09 * GB, disk: 0.04 * GB }),
+  homeassistant: app("Home Assistant", "Runs your lights, sensors and everything else in a smart home.", 8123, { cpu: 0.02, memory: 2.1 * GB, disk: 5.2 * GB }),
   skoop: app("Skoop", "Movies and shows", 5700, { ...off, disk: 96 * GB }),
   jackett: app("Jackett", "Searches torrent sites for Skoop", 9117, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, icon: "apps/jackett/icon.png", category: "media" }),
   jellyfin: app("Jellyfin", "Your own films and series, on every screen", 8096, { ...available, needs: { memory: 2 * GB, disk: 3 * GB }, category: "media" }),
@@ -358,6 +361,7 @@ const STANDARD: Record<string, AppNetwork> = {
   jackett: { ...NOTHING, egress: { ...NOTHING.egress, internet: { mode: "open", names: [] } } },
   hermes: { ...NOTHING, egress: { ...NOTHING.egress, internet: { mode: "open", names: [] } } },
   paperless: { ...NOTHING, egress: listed("raw.githubusercontent.com") },
+  homeassistant: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: [] } },
   skoop: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: ["jackett"] } },
 }
 const asMember = (people: PersonInfo[]) => people.map((person) => ({ ...person, isMe: person.role === "member" && person.name === "Mum" }))
@@ -369,6 +373,8 @@ const SCENARIOS: Record<string, Scenario> = {
     backups: { ...noBackups, apps: {} },
     box: { ...box, apps: Object.fromEntries(Object.entries(apps).map(([id, info]) => [id, { ...info, ...available }])) },
   },
+  // Two that look the same, and one that another app has. The Sonoff is plugged in a few seconds after someone looks.
+  devices: { ...fine, given: [{ kind: "usb", id: "0403:6001", name: "Smart meter" }, { kind: "usb", id: "0bda:b85b", serial: "00e04c000001", name: "Bluetooth" }] },
   empty: { ...fine, box: { ...box, apps: {} } },
   // What the API sends as long as the contract is not built.
   old: { ...attention, box: { ...oldBox, apps: oldApps }, isOld: true },
@@ -535,6 +541,7 @@ const REASONS: Record<string, Reasons> = {
       "For the AI model you choose, whose maker gets what you tell Hermes and often asks money for it, and to read any website. A website can trick it into sending away what is in it, so only give it keys and papers that you could do without.",
   },
   paperless: { ...SAYS_NOTHING, internet: "To download the languages of your papers. The papers stay on the box." },
+  homeassistant: { ...SAYS_NOTHING, internet: "Its updates, and the services of the devices that you add.", lan: "To find and control the devices in your home." },
   skoop: {
     internet: "Films and series can come from any website.",
     lan: "To play on the TVs in your home.",
@@ -542,6 +549,28 @@ const REASONS: Record<string, Reasons> = {
     devices: { "/dev/dri": "To convert films on the graphics chip." },
     hostNetwork: { reason: "To find TVs, and to be found by them." },
   },
+}
+type Plugged = AppDevices["free"][number] & { away?: true; later?: true };
+const PLUGGED: Plugged[] = [
+  { kind: "usb", id: "10c4:ea60", serial: "0001", says: "Sonoff Zigbee 3.0 USB Dongle Plus", maker: "Silicon Labs", sort: "serial", later: true },
+  { kind: "usb", id: "0403:6001", says: "FT232R USB UART", maker: "FTDI", sort: "serial", away: true },
+  { kind: "usb", id: "0573:1573", says: "USB Audio and HID", maker: "CSCTEK", sort: "sound" },
+  { kind: "usb", id: "0bda:b85b", serial: "00e04c000001", says: "Bluetooth Radio", maker: "Realtek", sort: "bluetooth" },
+  { kind: "usb", id: "046d:c52b", port: "1-2", says: "USB Receiver", maker: "Logitech", sort: "input" },
+  { kind: "usb", id: "046d:c52b", port: "1-4", says: "USB Receiver", maker: "Logitech", sort: "input" },
+  { kind: "usb", id: "1a86:55d4", serial: "5A47012345", says: "Zigbee stick", maker: "SONOFF", sort: "serial", usedBy: "Zigbee2MQTT" } as const,
+].map((one) => ({ ...one, name: one.says }) as Plugged);
+const isDevice = (one: Device) => (other: Device) => one.id === other.id && one.port === other.port;
+function devicesOf({ given = [], isGiving, looked = now() }: Scenario): AppDevices {
+  return {
+    canChange: true,
+    isChanging: isGiving ?? false,
+    given: given.map((one) => {
+      const { says, maker, sort, away } = PLUGGED.find(isDevice(one))!;
+      return { ...one, says, maker, sort, state: away ? "away" : isGiving ? "waiting" : "in-use" };
+    }),
+    free: PLUGGED.filter((one) => !one.away && !given.some(isDevice(one)) && (!one.later || now() - looked > 5)).map(({ away: _, later: __, ...one }) => one),
+  };
 }
 const SEEN: SeenDevice[] = [
   { id: "tv", name: "Living room TV", ip: "192.168.1.31" },
@@ -555,6 +584,7 @@ const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInf
     now: chosen,
     standard,
     canChange: true,
+    ...(id === "homeassistant" && { isMachine: true as const }),
     isChanging,
     hints: HINTS[id] ?? [],
     blocked:
@@ -647,7 +677,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
   if (resource === "folders" || (resource === "apps" && action === "folders")) return "folders.manage"
   if (resource === "apps" && action === "keep-version") return "settings.manage"
   if (resource === "apps") {
-    if (action === "network") return "apps.network"
+    if (action === "network" || action === "devices") return "apps.network"
     if (action === "restart") return "apps.restart"
     if (action === "start" || action === "stop") return "apps.run"
     return action === "install" || action === "cancel" || action === "inputs" || action === "account" ? "apps.install" : "apps.remove"
@@ -750,6 +780,10 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (resource?.startsWith("metrics") && !isOld) return json(metrics("box", range, box))
     if (resource === "apps" && id && action && !isOld) {
       const [what] = action.split("?")
+      if (what === "devices") {
+        if (!state.looked) save({ looked: now() })
+        return json(devicesOf(states.get(name) ?? state))
+      }
       if (what === "metrics") return json(metrics(id, range, box))
       if (what === "log") return json(log(id, asked))
       if (what === "destinations") return json(destinations(id))
@@ -757,7 +791,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(id === "jellyfin" && { account: { name: "sam" } }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(id === "jellyfin" && { account: { name: "sam" } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(id !== "homeassistant" && { update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } }) })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -1159,6 +1193,12 @@ export function handle(method: string, url: string, referer = "", body: Record<s
         if (isWrong) save({ access: { ...(states.get(name) ?? state).access, [id]: had } })
         saveApp(id, { running: before, busy: null, failure: isWrong ? { ...failure, reverted: true } : null })
       }, 6000)
+      return json({}, 202)
+    }
+    if (action === "devices") {
+      if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+      save({ given: body.devices as Device[], isGiving: true })
+      setTimeout(() => save({ isGiving: undefined }), 3000)
       return json({}, 202)
     }
     if (action === "network") {

@@ -36,6 +36,9 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
         ...folders.map((change) => t(accessKey(change), { who, app, folder: change.folder })),
       ]
     }
+    case "device-add":
+    case "device-remove":
+      return [t(`history.${line.what}`, { who, app: line.app, device: line.device })]
     case "folder-add":
     case "folder-remove":
       return [t(`history.${line.what}`, { who, folder: line.folder })]
