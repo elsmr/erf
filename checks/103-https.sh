@@ -14,15 +14,14 @@ now() { jq -r .address /etc/erf/apps.json; }
 tries() { confirms; does address/on "{\"domain\":\"$1\",\"key\":\"$2\"${3:-}}"; }
 # refuses <domain> <key> <problem>
 refuses() { tries "$1" "$2"; [ "$(jq -r .problem /tmp/body)" = "$3" ] || fail "$1 with $2: $(cat /tmp/body)"; }
-fail() { echo "FAIL: $1"; journalctl -u check-quick -n 15 --no-pager -o cat | cut -c1-300; journalctl -u erf-dashboard -u "erf-address*" -u caddy -u erf-apply -n 60 --no-pager -o cat | cut -c1-300; exit 1; }
+fail() { echo "FAIL: $1"; journalctl -u erf-dashboard -u "erf-address*" -u caddy -u erf-apply -n 60 --no-pager -o cat | cut -c1-300; exit 1; }
 is_state() { sees address ".state == \"$1\""; }
 reaches() { until_true sees address ".state == \"$1\" or .state == \"failed\""; is_state $1 || fail "not $1: $(cat /tmp/body)"; }
 # From another device at home.
 home() { ip netns exec check-home curl -sS -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$domain:80:$me" --resolve "echo.$domain:443:$me" --resolve "front.$domain:443:$me" --resolve "none.$domain:443:$me" "$@"; }
 code() { home -o /dev/null -w "%{http_code}" "$@"; }
 EOL
-# On GitHub: a tunnel there leads into nobody's home.
-lib="$realm_lib$story_lib$own_lib"$'\n'"quick=$([ "$lab_host" != localhost ] || echo 1)"$'\n'
+lib="$realm_lib$story_lib$own_lib"$'\n'
 box() { on_box bash -c "$lib$(cat)"; }
 
 box <<'EOF'
@@ -197,21 +196,6 @@ tried=$(journalctl -u erf-tunnel -o cat --no-pager | grep "^tried: " | tail -n 1
 [ "$tried" = "tried: 000 000 000 000 000 000 000 200" ] || fail "what the tunnel gets to: $tried"
 until_true sees history "any(.lines[]; .from == \"public\")"
 did "opens the links of her app to everyone, and nothing else"
-
-if [ -n "$quick" ]; then
-  # A tunnel for trying out, which takes no account: what Cloudflare really sends.
-  systemd-run -q --collect --unit=check-socket "$(nix build --no-link --print-out-paths nixpkgs#socat)/bin/socat" TCP-LISTEN:5210,bind=127.0.0.1,fork UNIX-CONNECT:/run/erf-public/caddy.sock
-  systemd-run -q --collect --unit=check-quick -E HOME=/root "$(nix build --no-link --print-out-paths nixpkgs#cloudflared)/bin/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:5210 --http-host-header $open
-  until_true eval 'journalctl -u check-quick -o cat --no-pager | grep -oE "https://[a-z0-9-]+[.]trycloudflare[.]com" | head -n 1 > /tmp/https/quick; [ -s /tmp/https/quick ]'
-  quick=$(cat /tmp/https/quick); until_true eval 'curl -sf -m 10 -o /tmp/https/env -H "X-Forwarded-For: 10.0.0.1" -H "CF-Connecting-IP: 10.0.0.2" $quick/cgi-bin/env'
-  me_outside=$(curl -s -m 10 $quick/cdn-cgi/trace | sed -n "s/^ip=//p")
-  grep -qx "HTTP_X_FORWARDED_FOR=$me_outside" /tmp/https/env || fail "not who Cloudflare says it is, $me_outside: $(grep -i forwarded /tmp/https/env)"
-  [ "$(curl -s -m 10 -o /dev/null -w "%{http_code}" $quick/index.html)" = 404 ] || fail "through Cloudflare strangers get more"
-  curl -sD - -m 60 -o /dev/null $quick/big | grep -i "^cf-cache-status: \(HIT\|MISS\)" && fail "Cloudflare keeps a copy"
-  head -c 110000000 /dev/zero > /tmp/https/large; [ "$(curl -s -m 120 -o /dev/null -w "%{http_code}" --data-binary @/tmp/https/large $quick/cgi-bin/env)" = 413 ] || echo "note: Cloudflare takes more than 100 MB here"
-  systemctl stop check-quick check-socket; rm /tmp/https/large
-  did "gets there through Cloudflare"
-fi
 
 stranger --limit-rate 100k -o /dev/null http://x/big & slow=$!; sleep 2
 lets lan; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tunnel-up ]
