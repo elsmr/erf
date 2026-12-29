@@ -332,6 +332,9 @@ export const en = {
   "deleteFolder.textSize": "All files in it go with it: {size}.",
   "deleteFolder.noBackup": "No backup has them, so they are gone for good.",
   "deleteFolder.backup": "What is in the backups stays.",
+  "deleted.title": "Deleted",
+  "deleted.restore": "Restore {folder}?",
+  "deleted.restore.text": "No app can use it until you give it to one.",
   "deleteFolder.yes": "Delete the files",
 
   rate: "{size}/s",

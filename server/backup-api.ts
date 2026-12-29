@@ -116,6 +116,8 @@ export type Report = {
   apps: Record<string, BackupWarning>;
   /** App -> folder -> bytes. */
   sizes: Record<string, Record<string, number>>;
+  /** `folder:<id>` -> what it was called in its last backup, also of deleted ones. */
+  names?: Record<string, string>;
 };
 export type Job = "config" | "data" | "check";
 
@@ -291,6 +293,12 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
     return [id, { backups, warning, ...restoreOf(key), name, policy, on, size: data?.sizes[key]?.["."] ?? null, waiting: isWaiting, busy: isBusy(key) }] as const;
   });
 
+  const deleted = Object.entries((knowsFolders && data?.names) || {}).flatMap(([key, name]) => {
+    const id = key.slice(SHARED_FOLDER.length);
+    const last = backupsOf(data, key).find(({ size }) => size > 0);
+    return last && !Object.hasOwn(conf.folders, id) ? [[id, { name, last, ...restoreOf(key) }] as const] : [];
+  });
+
   const backups = backupsOf(config, "config");
   const { isSettingUp, running, next } = await units();
   return {
@@ -303,6 +311,7 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
     config: { backups, warning: hasPlace ? stale(backups) : NO_PLACE },
     apps: Object.fromEntries(apps),
     folders: Object.fromEntries(folders),
+    deleted: Object.fromEntries(deleted),
   };
 }
 

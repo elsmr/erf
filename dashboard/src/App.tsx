@@ -244,7 +244,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         if (third === "add") return <AddFolder box={box} boxName={boxName} />
         if (third && fourth === "give") return <GiveFolder key={third} id={third} box={box} boxName={boxName} send={send} />
         if (third) return <FolderPage key={third} id={third} box={box} boxName={boxName} send={send} />
-        return <Folders box={box} />
+        return <Folders box={box} send={send} />
       case "space":
         return <Space box={box} boxName={boxName} act={act} />
       case "look": {

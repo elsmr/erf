@@ -1196,6 +1196,8 @@ export type BackupInfo = {
    * start before they are back.
    */
   folders: Record<string, BackupState & { name: string; policy: BackupPolicy; on: boolean; size: number | null; waiting: boolean; busy: boolean }>;
+  /** Shared folders that someone deleted, with their newest backup. Restoring one makes it again, and no app has access to it. */
+  deleted?: Record<string, { name: string; last: Backup; restore?: RestoreInfo }>;
 };
 
 /**

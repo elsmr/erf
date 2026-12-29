@@ -100,7 +100,9 @@ takes player; confirms
 does folders/$films/remove '{"understood":true}'; until_true sees folders "all(.id != \"$films\")"; settled
 [ ! -e /data/folders/$films ] || fail "control: the films are still there"
 erf-backup list folders | grep -q "folder:$films .*\"Films\"" || fail "does not list the films"
-restores folder:$films; [ "$(cat /data/folders/$films/heat)" = heat ] || fail "the films are not back"
+until_true sees backups ".deleted[\"$films\"].name == \"Films\" and (.folders | has(\"$films\") | not)"
+does backups/folders/$films/restore "$(jq -c ".deleted[\"$films\"].last | { place, backup: .id }" /tmp/body)"
+until_true sees backups ".folders[\"$films\"].restore.state == \"done\" and .deleted == {}"; [ "$(cat /data/folders/$films/heat)" = heat ] || fail "the films are not back"
 sees folders "any(.[]; .id == \"$films\" and .name == \"Films\" and .kind == \"media\" and .uses == [])" || fail "$(cat /tmp/body)"
 gives player $films change; has player heat heat || fail "the player does not have them"
 did "deletes the films, and gets them back too"

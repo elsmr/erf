@@ -3,13 +3,13 @@ import { type FormEvent, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { get, post } from "@/lib/api"
-import { useBackups } from "@/lib/backups"
+import { isRestoring, restoreTroubleOf, useBackups } from "@/lib/backups"
 import { accessOf, canText, type Draft, draftOf, isUsable, labelOf, type OwnFolder, spaceOf, takeText, useFolders, waitText } from "@/lib/folders"
 import { FolderIcon, RemoveIcon } from "@/lib/icons"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
-import { formatBytes, sentence, t } from "@/lib/text"
-import type { AppDetail, AppInfo, BoxInfo, SharedFolder, SharedFolderSetting } from "../../server/request.ts"
+import { formatBytes, formatWhen, sentence, t } from "@/lib/text"
+import type { AppDetail, AppInfo, BackupInfo, BoxInfo, SharedFolder, SharedFolderSetting } from "../../server/request.ts"
 import { HowFields, SaveAccess } from "./AppFolders.tsx"
 import { FolderBackupSection, FolderWaits } from "./Backups.tsx"
 import { Confirm } from "./Confirm.tsx"
@@ -46,9 +46,52 @@ function State({ folder }: { folder: SharedFolder }) {
 const usersIn = ({ uses }: SharedFolder, box: BoxInfo) =>
   uses.map(({ app, can, inside }) => `${box.apps[app]?.name ?? app} ${canText(can, inside)}`).join(". ") || t("folder.nobody")
 
-export function Folders({ box }: Pick<Props, "box">) {
+type DeletedProps = { deleted: [string, NonNullable<BackupInfo["deleted"]>[string]][]; send: Send; load: () => Promise<unknown> }
+
+/** Shared folders that are only in the backups. */
+function Deleted({ deleted, send, load }: DeletedProps) {
+  const [chosen, setChosen] = useState<DeletedProps["deleted"][number]>()
+  const restore = ([id, { last }]: DeletedProps["deleted"][number]) =>
+    void send(`backups/folders/${id}/restore`, { place: last.place, backup: last.id }, t("cant.restore")).then(load)
+  return (
+    <Section title={t("deleted.title")}>
+      <Rows>
+        {deleted.map((one) => {
+          const [id, { name, last, restore: now }] = one
+          const hasFailed = now?.state === "failed"
+          return (
+            <li key={id} className="flex min-h-13 items-center gap-4 py-3">
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <p className="font-medium">{name}</p>
+                <p className="text-xs text-muted-foreground tabular-nums" role="status">
+                  {isRestoring(now) ? `${t("restore.going", { when: formatWhen(last.time) })} ${Math.floor(now!.share * 100)}%` : t("backup.last", { when: formatWhen(last.time) })}
+                </p>
+                {hasFailed && <p className="text-xs text-destructive">{t("restore.failed")} {now.warning && t(restoreTroubleOf(now.warning))}</p>}
+              </div>
+              <Button variant="ghost" className="-mr-3.5" disabled={isRestoring(now)} aria-label={t("restore.one", { when: name })} onClick={() => setChosen(one)}>
+                {t("restore.restore")}
+              </Button>
+            </li>
+          )
+        })}
+      </Rows>
+      <Confirm
+        isOpen={chosen !== undefined}
+        onClose={() => setChosen(undefined)}
+        title={t("deleted.restore", { folder: chosen?.[1].name ?? "" })}
+        text={t("deleted.restore.text")}
+        yes={t("restore.restore")}
+        onYes={() => chosen && restore(chosen)}
+      />
+    </Section>
+  )
+}
+
+export function Folders({ box, send }: Pick<Props, "box" | "send">) {
   const { folders, hasFailed } = useFolders(box)
-  const { backups } = useBackups(may(box, "backups.manage"))
+  const { backups, load } = useBackups(may(box, "backups.manage"))
+  // One that is still being deleted is in both.
+  const deleted = Object.entries(backups?.deleted ?? {}).filter(([id]) => folders?.every((folder) => folder.id !== id))
   return (
     <div>
       <Back href={links.settings}>{t("settings.title")}</Back>
@@ -85,6 +128,7 @@ export function Folders({ box }: Pick<Props, "box">) {
         <Button variant={folders?.length === 0 ? "default" : "outline"} asChild>
           <a href={links.addFolder}>{t("folders.add")}</a>
         </Button>
+        {deleted.length > 0 && <Deleted deleted={deleted} send={send} load={load} />}
       </div>
     </div>
   )

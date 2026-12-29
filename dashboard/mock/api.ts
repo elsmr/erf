@@ -405,6 +405,10 @@ const SCENARIOS: Record<string, Scenario> = {
         q4r6: folderBackup("Photos", "data", 41 * GB, { warning: { code: "app-stuck", text: "Actual Budget did not stand still for it" } }),
         m5n6: folderBackup("Music", "media", 31 * GB, { on: true }),
       },
+      deleted: {
+        d2e4: { name: "Old photos", last: made(12 * GB, 4)[0]! },
+        d3f5: { name: "Recipes", last: made(0.3 * GB, 9)[0]!, restore: restored({ state: "failed", keptUntil: null, warning: { code: "unreachable", text: "" } }) },
+      },
     },
     box: {
       ...box,
@@ -790,6 +794,14 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   const [, , , target, verb] = url.slice(1).split("/")
   if (resource === "backups" && (id === "apps" || id === "folders") && target && (verb === "restore" || verb === "put-back" || verb === "start-empty")) {
     if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    const gone = state.backups.deleted?.[target]
+    if (gone) {
+      const { [target]: _, ...deleted } = state.backups.deleted!
+      const restore = restored({ state: "fetching", time: now(), backup: gone.last.time, share: 0.3, keptUntil: null })
+      saveBackups({ deleted: { ...deleted, [target]: { ...gone, restore } } })
+      setTimeout(() => save({ shared: [...(states.get(name) ?? state).shared, folder(target, gone.name, { kind: "data" })] }), 4000)
+      return json({}, 202)
+    }
     const change = (more: Partial<FolderBackup>) => {
       const all = (states.get(name) ?? state).backups
       saveBackups({ [id]: { ...all[id], [target]: { ...all[id][target]!, ...more } } })

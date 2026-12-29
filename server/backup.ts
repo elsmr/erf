@@ -629,6 +629,9 @@ async function removePlace(name: string) {
 
 // --- jobs ---
 
+const listed = (place: string, all: Saved[]) =>
+  all.toSorted(byAge).map((backup) => ({ place, id: backup.id.slice(0, 8), time: secondsOf(backup), size: sizeIn(backup) }));
+
 /** Written after every step, so that what is already done shows during a long first backup. */
 function reporter(job: Job) {
   const conf = readConf();
@@ -645,6 +648,7 @@ function reporter(job: Job) {
     ),
     apps: {},
     sizes: before?.sizes ?? {},
+    names: before?.names,
   };
   const save = () => write(join(STATE, `${job}.json`), { ...report, time: now() });
   return {
@@ -657,9 +661,19 @@ function reporter(job: Job) {
     },
     /** From the place itself: what we believe to have sent says nothing about what is there. */
     async saw(name: string, tag: string, key: string) {
-      report.places[name]!.backups[key] = (await savedAt(name, tag))
-        .toSorted(byAge)
-        .map((backup) => ({ place: name, id: backup.id.slice(0, 8), time: secondsOf(backup), size: sizeIn(backup) }));
+      report.places[name]!.backups[key] = listed(name, await savedAt(name, tag));
+      save();
+    },
+    /** All shared folders that have backups there, also deleted ones. */
+    async sawFolders(name: string) {
+      // Not the incomplete ones, which have another tag.
+      const complete = (await savedAt(name, "shared")).filter((backup) => tagged(backup, "folder").length > 0);
+      const ofFolders = Map.groupBy(complete, (backup) => keyOf(tagged(backup, "folder")[0]!));
+      const place = report.places[name]!;
+      const others = Object.entries(place.backups).filter(([key]) => folderIn(key) === null);
+      place.backups = Object.fromEntries([...others, ...[...ofFolders].map(([key, all]) => [key, listed(name, all)] as const)]);
+      const names = [...ofFolders].map(([key, all]) => [key, decodeURIComponent(tagged(all.toSorted(byAge)[0]!, "name")[0] ?? "")]);
+      report.names = { ...report.names, ...Object.fromEntries(names) };
       save();
     },
     disk(name: string, diskName: DiskName) {
@@ -799,6 +813,7 @@ async function backUpData() {
     }
   }
   for (const name of reachable) {
+    await report.sawFolders(name).catch((error: unknown) => report.failed(name, error));
     const stats = await attempt(name, ["stats", "--json", "--mode=raw-data"]);
     if (stats.code === 0) report.used(name, JSON.parse(stats.out).total_size);
   }
@@ -1404,7 +1419,7 @@ async function placeFolder(id: string, title: string, next: string) {
 
 const nameOf = (key: string) => {
   const { apps, folders } = readConf();
-  return (folderIn(key) === null ? apps[key]?.name : folders[folderIn(key)!]?.name) ?? key;
+  return (folderIn(key) === null ? apps[key]?.name : (folders[folderIn(key)!]?.name ?? readReports().data?.names?.[key])) ?? key;
 };
 
 type Wish = { what: "restore" | "put-back" | "start-empty"; key: string; place?: string; backup?: string };
@@ -1445,11 +1460,13 @@ async function ask(line: string) {
   const by = rest.slice(what === "restore" ? 2 : 0).join(" ");
   const { apps, folders } = readConf();
   const folder = folderIn(key);
-  if (!["restore", "put-back", "start-empty"].includes(what) || !(folder === null ? Object.hasOwn(apps, key) : Object.hasOwn(folders, folder))) return refuse("there is nothing to restore", "restore-gone");
-  const listed = listedBackups(key, readReports()).find((one) => one.place === place && one.id === backup);
-  if (what === "restore" ? !listed : what === "put-back" && !readRestore(key)?.kept) return refuse("that is not there any more", "restore-gone");
+  const found = listedBackups(key, readReports()).find((one) => one.place === place && one.id === backup);
+  // A deleted folder comes back with a restore.
+  const isKnown = folder === null ? Object.hasOwn(apps, key) : Object.hasOwn(folders, folder) || what === "restore";
+  if (!["restore", "put-back", "start-empty"].includes(what) || !isKnown) return refuse("there is nothing to restore", "restore-gone");
+  if (what === "restore" ? !found : what === "put-back" && !readRestore(key)?.kept) return refuse("that is not there any more", "restore-gone");
   write(ASKED, { wish: { what, key, place, backup } as Wish, by: claimedBy(JSON.parse(by)) });
-  if (what !== "start-empty") tell(key, { state: "fetching", share: 0, backup: listed?.time ?? null, warning: null });
+  if (what !== "start-empty") tell(key, { state: "fetching", share: 0, backup: found?.time ?? null, warning: null });
   await exec("systemctl", ["start", "--no-block", "erf-restore.service"]);
   fs.writeSync(0, "{}");
 }

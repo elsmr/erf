@@ -15,7 +15,7 @@ export function useBackups(mayLoad = true) {
       }),
     [],
   )
-  const restores = backups ? [...Object.values(backups.apps), ...Object.values(backups.folders)].map(({ restore }) => restore) : []
+  const restores = backups ? [backups.apps, backups.folders, backups.deleted ?? {}].flatMap((all) => Object.values<{ restore?: RestoreInfo }>(all)).map(({ restore }) => restore) : []
   const isChanging = restores.some(isRestoring) || backups?.running || backups?.setup?.state === "checking" || backups?.setup?.state === "saving"
   useEffect(() => {
     if (!mayLoad) return
