@@ -1,5 +1,5 @@
 // Someone's box gets a version of erf whose app breaks after it changed its data, and one during which the power goes off. Needs
-// a box that checks/01 has been on. More that can go wrong: checks/12.
+// a box that checks/01 has been on. More that can go wrong: packages/checks/updates.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { cutPowerDuring, onBox } from "../box.ts";
 import { SERVE } from "../notes.ts";

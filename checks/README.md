@@ -12,7 +12,7 @@ Each script runs from the Mac against a test box and prints `PASS`. They overwri
 
 ```sh
 dev/lab-vm.sh create mybranch     # the first one for a disk layout builds an image
-ERF_TARGET=lab:mybranch checks/08-apps.sh
+ERF_TARGET=lab:mybranch checks/10-api.sh
 dev/lab-vm.sh list
 dev/lab-vm.sh destroy mybranch
 ```
@@ -27,7 +27,7 @@ Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab
 
 What someone does with a box, from start to end, on one that `checks/01` just was on. They leave their apps behind.
 
-In `packages/checks/stories`, with `bun test`; so will be the others, one by one:
+In `packages/checks/stories`, with `bun test`, as all of `packages/checks`; so will be what is still in shell, one by one:
 
 - `first-day`: the first visit, sign in, install an app and use it, stop and start it, restart the box. In a browser, so on GitHub. When it fails, the run has a trace of each page: `npx playwright show-trace`.
 - `update-good`: a new version, and one with only another dashboard, during which the app runs on.
@@ -35,9 +35,24 @@ In `packages/checks/stories`, with `bun test`; so will be the others, one by one
 - `backup`: choose a place, back up, get something back, and all of it on a box without its data.
 - `apart`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.
 
+Two are too long for each pull request, so they run before a release and by hand:
+
+- `folders`: backups of shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 8 minutes; after a change to backups or shared folders.
+- `from-published`: a box with the newest published version gets one that can't start and then the new one, keeps everything both times, gets an address, and comes back on an empty box. 11 minutes; after a change to updates.
+
 ```sh
 ERF_TARGET=lab:mybranch bun test --bail ./packages/checks/stories/backup.test.ts     # after checks/01-skeleton.sh
 ```
+
+## Apps
+
+In `packages/checks/apps`, each on a box that `checks/01` just was on: what the box does with a change to an app. 3 to 9 minutes
+each, so before a release, and by hand after a change to `erf-apply` or to how apps start:
+
+- `install`: one app from its install to its removal, with restarts and without internet; and what the dashboard may ask.
+- `downloads`: a registry that is busy, wants a sign-in or doesn't have the image, and images that are gone from the box.
+- `broken`: apps that don't work, one that breaks the dashboard, and an undo that fails itself.
+- `cuts`: `erf-apply` is killed, and the power goes off at eleven moments of a change.
 
 ## Backups
 
@@ -51,11 +66,36 @@ itself. 5 to 8 minutes each, so before a release, and by hand after a change to 
 - `failing`: places that are away or empty, old backups, and a new recovery code at the command line.
 - `new-box`: the machine is replaced.
 
+## Realms
+
+In `packages/checks/realms`: what keeps apps apart, tried with throwaway apps, each on a new VM that `checks/01` has been on. Before a
+release, and by hand after a change to that part:
+
+- `rights`: files, programs, passwords and disks of others, and how much memory, processes and disk an app gets.
+- `network`: what an app reaches by address and by name, what it was granted, and that this ends when it is taken away.
+- `updates`: a version whose app can't be downloaded, wants too much or doesn't get healthy, and one whose rules don't load.
+- `cuts`: the power goes off while an app is downloaded, or a part of it is removed.
+- `starts`: the same while an app starts, at each moment of it.
+
+## Updates
+
+In `packages/checks/updates`, each on a box that `checks/01` just was on, with versions that are made on the box itself. 3 to 14
+minutes each, so before a release, and by hand after a change to that part. `cuts` and `restart` take the longest, with all
+moments of a power cut:
+
+- `versions`: good ones, files that are refused, and versions that break the dashboard or an app.
+- `list`: how the box finds them, with `erf update` and through the dashboard, from a stand-in for GitHub (`github.mts`).
+- `data`: apps that change their data, which an undone update puts back.
+- `cuts`: the power goes off during an update.
+- `restart`: another kernel, for which the box restarts by itself.
+- `starts`: versions that the box can't start with, so that it goes back by itself.
+- `starts-data`: the same, and a kernel that breaks an app, with the data of apps.
+- `menu`: the start menu, with the system from before the last update.
+
+`list`, `menu`, `starts` and `starts-data` not on a Lima box.
+
 ## Still in shell
 
-
-- `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but before a release, and by hand after a change to backups or shared folders.
-- `198-from-published.sh`: a box with the newest published version gets one that can't start and then the new one, keeps everything both times, gets an address, and comes back on an empty box. 15 minutes, so before a release, and by hand after a change to updates.
 - `209-sign-in.sh`: Immich with the accounts of the box, for two people, until one is removed; and an Immich from before. 10 minutes, so by hand after a change to signing in to apps. `209-sign-in.sh forgejo`, or another app with `[signIn]`: a Member and an Admin in that one, also after the box got another address.
 - `103-https.sh`: an address with HTTPS, from a wrong key to removing it, with a Cloudflare, DNS server and Let's Encrypt on the box itself; signing in with a passkey, in Chrome; and an app that is open to everyone, on GitHub also through Cloudflare. By hand after a change to `address.ts`, `address.nix` or passkeys.
 - `215-door.sh <app>`: an app with one account behind the box's sign-in, and with its own again. 5 minutes, by hand after a change to how that app starts.
@@ -65,15 +105,15 @@ itself. 5 to 8 minutes each, so before a release, and by hand after a change to 
 ## On GitHub
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
-more than texts; those, `198-folder-backup`, `198-from-published`, `backups`, `08`, `09`, `12` and `32` before a release, side by side,
+more than texts; all of `packages/checks` before a release, side by side,
 on its own file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`, `208`,
 `188`, `212` and `182`, that one for each app in `apps/` but Norish: hours of work, so not without a reason. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
 the older:
 
 ```sh
-gh workflow run boxes.yml --ref mybranch -f check=09-apply
-gh workflow run boxes.yml --ref mybranch -f check=backups/restore       # backups: all six
+gh workflow run boxes.yml --ref mybranch -f check=10-api
+gh workflow run boxes.yml --ref mybranch -f check=backups/restore       # backups: all of them, as with the other folders
 gh workflow run boxes.yml --ref mybranch -f check="182-catalog immich"   # without an app: all of them
 ```
 

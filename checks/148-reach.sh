@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Someone chooses what an app can reach, over the dashboard's API: when installing it and later, from blocked to allowed and
-# back. What the rules themselves keep apart: checks/32. Takes a few minutes, and the internet.
+# back. What the rules themselves keep apart: packages/checks/realms. Takes a few minutes, and the internet.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"

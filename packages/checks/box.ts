@@ -16,13 +16,19 @@ async function run(script: string, input = ""): Promise<string> {
 const tools = Promise.withResolvers<string>();
 run(`on_box bash -c "$realm_lib"'echo "$PATH"'`).then(tools.resolve, tools.reject);
 /** The functions of target.sh for scripts on the box, and what comes in. */
-const script = async () => `on_box bash -c "PATH=${await tools.promise}"$'\n'"$(grep -v ^PATH= <<< "$realm_lib")$story_lib$(cat)"`;
+const script = async () => `on_box bash -c "PATH=${await tools.promise}"$'\n'"$(grep -v ^PATH= <<< "$realm_lib")$story_lib$names_lib$(cat)"`;
 
 /** As root on the box; resolves to what it prints. sudo writes all of `text` to the journal, so no real secrets in it. */
 export const onBox = async (text: string) => run(await script(), text);
 
+/** The same while the box restarts by itself: a connection from then would otherwise hang for two minutes. */
+export const onBoxSoon = async (text: string) => run(`target_ssh+=(-o ConnectTimeout=3 -o ServerAliveInterval=1 -o ServerAliveCountMax=3); ${await script()}`, text);
+
 /** As it is: nothing in it is for the shell. */
 export const putFile = (path: string, text: string) => onBox(`mkdir -p "$(dirname ${path})"; cat > ${path} <<'END_OF_FILE'\n${text}\nEND_OF_FILE`);
+
+/** A file of this computer, whatever is in it. */
+export const sendFile = (from: string, to: string) => run(`on_box bash -c 'cat > ${to}' < '${from}'`);
 
 /** For a browser: where dev/lab-vm.sh forwards what is after the port of SSH, on the machine that the VM runs on. */
 export const boxPort = async (after: number) => Number(await run('echo "$target_port"')) + after;
@@ -55,14 +61,15 @@ export async function dashboard(): Promise<string> {
 
 // --- power ---
 
-async function goesAway(how: string, input?: string) {
+/** `how`: for the shell of this computer, with the functions of target.sh. */
+export async function goesAway(how: string, input?: string) {
   close();
   const said = await run(how, input);
   way.tunnel = undefined;
   return said;
 }
-/** When to cut it, in seconds after something begins. With ERF_SHORT, as before a release, only at those in `short`. */
-export const moments = (all: number[], short: number[]) => (process.env.ERF_SHORT ? short : all);
+/** When to cut it, such as in seconds after something begins. With ERF_SHORT, as before a release, only at those in `short`. */
+export const moments = <T>(all: T[], short: T[]) => (process.env.ERF_SHORT ? short : all);
 export const restart = () => goesAway("reboot_box");
 /** Runs that on the box, and cuts the power when it prints "cue". */
 export const cutPowerDuring = async (text: string) => goesAway(`{ ${await script()} || true; } | cut_power_on_cue`, text);

@@ -26,7 +26,7 @@
   boot.loader.efi.canTouchEfiVariables = false;
   # Ends up in the journal of the VM's unit on lab.
   boot.kernelParams = [ "console=ttyS0" ];
-  # A box goes back past all of them, three starts each: checks/12 waits for that.
+  # A box goes back past all of them, three starts each: packages/checks/updates waits for that.
   boot.loader.systemd-boot.configurationLimit = 3;
 
   # Nobody else has its address; asking around for that takes 5 seconds at each start.

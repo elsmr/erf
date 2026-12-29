@@ -152,7 +152,7 @@ on_box='{"hostNetwork":true}'
 accepted '{"network_mode":"host","user":"0:0"}' "$on_box"
 refused "(cap_add)" '{"network_mode":"host","user":"0:0","cap_add":["NET_ADMIN"]}' "$on_box"
 refused "(group_add)" '{"network_mode":"host","user":"0:0","group_add":["65535"]}' "$on_box"
-# The group of the app's Docker, which the firewall lets through during downloads; see checks/32.
+# The group of the app's Docker, which the firewall lets through during downloads; see packages/checks/realms.
 accepted '{"network_mode":"host"}' "$on_box"
 [ "$(jq -r .services.part.user $out/compose.json)" = 0:0 ] || { echo "FAIL: on the box's network without saying as who"; exit 1; }
 for service in '"network_mode":"host","user":"0"' '"network_mode":"host","user":"0:65535"' '"network_mode":"service:other","user":"1000:65535"'; do

@@ -1,6 +1,6 @@
 // Someone has an app that she does not trust. It reaches no other app, not the box and not her home; another app reaches what it
 // was allowed to, and no longer once she takes that away. Needs a box that checks/01 has been on. All the ways to try, also
-// over IPv6 and on the box's own network: checks/32.
+// over IPv6 and on the box's own network: packages/checks/realms.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, until } from "../box.ts";
 import { claims } from "../person.ts";
