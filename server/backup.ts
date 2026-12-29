@@ -49,7 +49,7 @@ import {
 } from "./backup-api.ts";
 import { uidsIn } from "./app-file.ts";
 import { addHistory, claimedBy, HISTORY, record, withBy } from "./changes.ts";
-import { answers, exec, INFLIGHT, isStopped, jsonFiles, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, write } from "./lib.ts";
+import { answers, exec, INFLIGHT, isStopped, jsonFiles, PATIENCE, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, write } from "./lib.ts";
 import {
   accessIn,
   ACTIONS,
@@ -103,7 +103,9 @@ const REPLACED = join(WORK, "replaced");
 const REPLACED_SECRETS = join(WORK, "replaced-secrets");
 /** What the dashboard asked erf-restore.service to do; see `ask`. */
 const ASKED = "/run/erf-restore.json";
-const APP_TIMEOUT = 180;
+const APP_TIMEOUT = 180 * PATIENCE;
+/** Milliseconds. */
+const PROBE_TIMEOUT = 120_000 * PATIENCE;
 /** Milliseconds. */
 const FROZEN_AT_MOST = 20_000;
 const SPARE = 2 ** 30;
@@ -356,7 +358,7 @@ const PROBE = ["cat", "config", "--no-lock"];
 
 async function open(name: string, code?: string) {
   checkAccess(name);
-  await restic(name, PROBE, { code, timeout: 120_000 });
+  await restic(name, PROBE, { code, timeout: PROBE_TIMEOUT });
   await dropStaleLocks(name, code);
 }
 
@@ -371,7 +373,7 @@ async function replacesAnother(names: string[]) {
   const probes = names.map(async (name) => {
     try {
       checkAccess(name);
-      return (await attempt(name, PROBE, { timeout: 120_000 })).code === 12;
+      return (await attempt(name, PROBE, { timeout: PROBE_TIMEOUT })).code === 12;
     } catch (error) {
       if (error instanceof Problem) return false;
       throw error;
@@ -385,7 +387,7 @@ async function openOrCreate(name: string, isReplacement: boolean) {
   checkAccess(name);
   const { repository } = readConf().places[name]!;
   const known = fs.existsSync(KNOWN) ? readJson<string[]>(KNOWN) : [];
-  const probe = await attempt(name, PROBE, { timeout: 120_000 });
+  const probe = await attempt(name, PROBE, { timeout: PROBE_TIMEOUT });
   if (probe.code === 12 && !fs.existsSync(CODE)) throw new Problem("wrong-code", FOREIGN);
   if (probe.code === 10) {
     if (known.includes(repository)) throw new Problem("gone", "the backups that were there are gone", `see ${KNOWN}`);

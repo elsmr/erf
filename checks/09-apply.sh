@@ -130,7 +130,7 @@ app() {
   dir=/var/lib/erf-src/apps/$1; mkdir -p $dir
   cp /var/lib/erf-src/apps/jackett/icon.png $dir/
   printf 'name: %s\nservices: { web: { image: "%s", restart: unless-stopped, stop_grace_period: 1s, command: [%s] } }\n' $1 $(image busybox) "$3" > $dir/compose.yml
-  printf '%s\n' 'manifestVersion = 1' 'version = "1.0-1"' "uid = $((30000 + $2))" "name = \"$1\"" "ports.web.port = $2" > $dir/app.toml
+  printf '%s\n' 'manifestVersion = 1' 'version = "1.0-1"' "uid = $((30000 + $2))" "name = \"$1\"" "ports.web.port = $2" "startTimeout = 30" > $dir/app.toml
 }
 app checkcrash 9993 '"false"'
 app checkdeaf 9995 '"sleep", "infinity"'
@@ -157,7 +157,7 @@ await uncrash applied; await unjackett applied
 agree
 
 # One batch, two broken apps: only those are reverted.
-systemctl stop erf-apply.path
+impatient; systemctl stop erf-apply.path
 request crash '{"app":"checkcrash","enabled":true}'
 request deaf '{"app":"checkdeaf","enabled":true}'
 request good '{"app":"jackett","enabled":true}'
@@ -197,7 +197,7 @@ request stuck '{"app":"checkplatform","enabled":true}'
 in_switch
 while systemctl is-active -q erf-switch; do sleep 0.2; done
 exec 9>/run/nixos/switch-to-configuration.lock; flock 9
-await stuck failed
+await stuck failed; patient
 grep -q "switch the box off and on again" <<<"$(status stuck reason)" || fail "wrong reason: $(status stuck reason)"
 # This change broke the dashboard itself, so ask a second one from the previous system.
 read -r bun flag api _ site < <(sed -n "s/^ExecStart=//p" $system/etc/systemd/system/erf-dashboard.service)

@@ -498,9 +498,9 @@ cp /tmp/yml $yml; cp $src/apps/checka/app.toml /tmp/app.toml
 alter 'egress.internet.mode = "open"'
 mkdir -p /run/systemd/system/erf-egress.service.d
 printf '[Service]\nExecReload=\nExecReload=/run/current-system/sw/bin/false\n' > /run/systemd/system/erf-egress.service.d/x.conf; systemctl daemon-reload
-ask
+impatient; ask
 until undoFailed; do sleep 0.5; done
-rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
+rm -r /run/systemd/system/erf-egress.service.d; patient
 settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted
 reason "the rules for what apps can reach do not load"
 same; cp /tmp/app.toml $src/apps/checka/app.toml
@@ -510,13 +510,13 @@ ok "rules that don't load: undone"
 isOpen() { nft list chain inet erf app_checka | grep -qE '^\s*jump internet'; }
 sed 's|"wget", .*\]|"false"]|' /tmp/yml > $yml
 alter 'egress.internet.mode = "open"'
-ask
+impatient; ask
 until isOpen; do sleep 0.1; done
 mkdir -p /run/systemd/system/erf-egress.service.d
 printf '[Service]\nExecReload=\nExecReload=/run/current-system/sw/bin/false\n' > /run/systemd/system/erf-egress.service.d/x.conf; systemctl daemon-reload
 until undoFailed; do sleep 0.5; done
 isOpen || fail "control: the old rules loaded, so this proves nothing"
-rm -r /run/systemd/system/erf-egress.service.d; systemctl daemon-reload
+rm -r /run/systemd/system/erf-egress.service.d; patient
 settled; id=$(basename "$(ls -t /var/lib/erf/apply/update-*.json | head -n 1)" .json); await $id reverted
 same; ! isOpen || fail "undone, but the rules are still those of the new version"
 cp /tmp/app.toml $src/apps/checka/app.toml

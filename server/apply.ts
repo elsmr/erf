@@ -25,6 +25,7 @@ import {
   isStopped,
   jsonFiles,
   ownFolders,
+  PATIENCE,
   readJson,
   readSpooled,
   REQUESTS,
@@ -150,10 +151,10 @@ const HELD = "/run/erf-held";
 /** With less than this free on the data disk, copies go before their time. */
 const MIN_FREE = 5 * 2 ** 30;
 
-const PLATFORM_TIMEOUT = 90;
-const APP_TIMEOUT = 180;
+const PLATFORM_TIMEOUT = 90 * PATIENCE;
+const APP_TIMEOUT = 180 * PATIENCE;
 /** An app can be silent for a while, during its backup or right after it started, without being broken. */
-const BUSY_TIMEOUT = 60;
+const BUSY_TIMEOUT = 60 * PATIENCE;
 // Docker waits longer and longer before it starts a container again: this many take half a minute. Fewer are normal for an
 // app that comes up before its database.
 const HOPELESS_RESTARTS = 8;

@@ -114,6 +114,9 @@ export const jsonFiles = (dir: string) =>
 
 export const exec = promisify(execFile);
 
+/** The share of a time limit that the box waits. Only the checks set it, where something is meant to fail. */
+export const PATIENCE = Number(process.env.ERF_PATIENCE ?? 1);
+
 /** Polls until `problem` finds nothing; resolves to the last problem otherwise. */
 export async function wait(problem: () => Promise<string | null>, seconds: number): Promise<string | null> {
   const deadline = performance.now() + seconds * 1000;

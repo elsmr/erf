@@ -31,6 +31,9 @@ export const fs: typeof real = { ...real, ...Object.fromEntries(changing.map((na
   fsyncSync: (fd: number) => { log("sync " + opened.get(fd)); real.fsyncSync(fd); } } as any;
 `;
 
+const APP_TIMEOUT = "const APP_TIMEOUT = 180 * PATIENCE;";
+if (!fs.readFileSync(join(SERVER, "backup.ts"), "utf8").includes(APP_TIMEOUT)) throw new Error(`backup.ts has no ${APP_TIMEOUT}`);
+
 function makeBox({ port = web.port, folders = { ".": true, cache: false } as Record<string, boolean>, restic = "", others = false } = {}) {
   const T = fs.mkdtempSync(`${TMP}/erf-24.`);
   boxes.push(T);
@@ -40,7 +43,7 @@ function makeBox({ port = web.port, folders = { ".": true, cache: false } as Rec
     put(`server/${file}`, fs.readFileSync(join(SERVER, file), "utf8")
       .replace(/(["`])(?=\/(var\/lib\/erf|etc\/nixos|etc\/erf|run\/erf|sys\/fs))/g, `$1${T}`)
       .replace('import * as fs from "node:fs";', file === "backup.ts" || file === "lib.ts" ? 'import { fs } from "./crashfs.ts";' : 'import * as fs from "node:fs";')
-      .replace("const APP_TIMEOUT = 180;", "const APP_TIMEOUT = 1;")
+      .replace(APP_TIMEOUT, "const APP_TIMEOUT = 1;")
       .replace("const FROZEN_AT_MOST = 20_000;", "const FROZEN_AT_MOST = 1_000;"));
   }
   put("server/crashfs.ts", CRASH_FS);

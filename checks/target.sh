@@ -135,6 +135,17 @@ ask_update() {
   printf "{ \"version\": \"%s\", \"url\": \"%s\", \"narHash\": \"%s\" }" "$@" > /var/lib/erf/.update
   mv /var/lib/erf/.update /var/lib/erf/update
 }
+# impatient: until `patient` or a restart, erf-apply and backups wait a third of the time for what does not come. Only where
+# something is meant to fail: what works on a slow machine needs all of it.
+impatient() {
+  local unit dir
+  for unit in erf-apply erf-backup erf-backup-config; do
+    dir=/run/systemd/system/$unit.service.d; mkdir -p $dir
+    printf "[Service]\nEnvironment=ERF_PATIENCE=0.33\n" > $dir/patience.conf
+  done
+  systemctl daemon-reload
+}
+patient() { rm -f /run/systemd/system/*.service.d/patience.conf; systemctl daemon-reload; }
 slice() { echo /sys/fs/cgroup/user.slice/user-$(id -u erf-$1).slice; }
 # image <busybox|older|jackett>: from dev/test-registry.nix, which gets it from the internet the first time.
 image() {

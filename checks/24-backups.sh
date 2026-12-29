@@ -344,7 +344,7 @@ rm $copies.json; btrfs subvolume delete $copies/checkbak >/dev/null; rmdir $copi
 cp -a $D /tmp/good; systemctl stop erf-app-jackett.target user@39117
 rm -rf $D; echo "not a directory" > $D; systemctl start erf-backup; rm $D; cp -a /tmp/good $D; rm -rf /tmp/good
 systemctl stop erf-app-jackett.target; systemctl reset-failed erf-app-jackett; systemctl start erf-app-jackett.target; up
-! erf-backup restore jackett > /tmp/out 2>&1 || fail "kept data that jackett does not work with"
+! ERF_PATIENCE=0.33 erf-backup restore jackett > /tmp/out 2>&1 || fail "kept data that jackett does not work with"
 up; [ "$(sqlite3 $D/check.db "select count(*) from t")" = 1 ] || fail "did not go back: $(cat /tmp/out)"
 systemctl start erf-backup
 echo "ok: restored data"
@@ -450,14 +450,14 @@ done
 systemctl start erf-backup; is '[.places[].warning] | all(. == null)'
 echo "ok: a new recovery code"
 # A place that fails, and backups that are too old.
-systemctl stop check-s3
+impatient; systemctl stop check-s3
 systemctl start erf-backup
 is '.places.s3.warning.code == "unreachable" and .places.offsite.warning == null and .apps.jackett.warning == null'
 losetup -D; systemctl stop mnt-backup\\x2dusb.mount 2>/dev/null || true; udevadm settle
 systemctl start erf-backup-config
 is '.places.usb.warning.code == "unplugged"'
 [ ! -e /mnt/backup-usb/$(hostname) ] || fail "made backups onto the box itself"
-systemctl start check-s3; systemctl restart check-usb; udevadm settle
+systemctl start check-s3; systemctl restart check-usb; udevadm settle; patient
 jq '(.. | .time? // empty) -= 260000' /var/lib/erf/backup/data.json > /tmp/data.json; cp /tmp/data.json /var/lib/erf/backup/data.json
 is '.apps.jackett.warning.code == "old"'
 ! erf-backup status > /dev/null || fail "status is fine with an old backup"

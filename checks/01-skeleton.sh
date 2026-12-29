@@ -13,6 +13,9 @@ mount=$([[ $target != lima:* ]] || dirname "$(git -C "$repo" rev-parse --path-fo
 on_box bash -euo pipefail -c "
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost \"\$@\"; }
 
+# Of a check that stopped halfway; see impatient in target.sh.
+rm -f /run/systemd/system/*.service.d/patience.conf; systemctl daemon-reload
+
 # Only Lima has a disk of its own for the data, perhaps still from before realms.
 if [ -e /dev/vdb ] && ! blkid -t TYPE=btrfs /dev/vdb >/dev/null; then
   systemctl stop 'erf-app-*.target' erf-app.slice || true

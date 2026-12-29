@@ -217,7 +217,7 @@ until_true grep -qs '"applied"' /var/lib/erf/apply/checkfirst.json; ended applie
 [ "$(status $id time)" -lt "$(status checkfirst time)" ] || fail "an app change went before the update"
 ok "and another, before an app change that was already waiting"
 
-go nodashboard; ended reverted "the dashboard stopped answering"; runs one
+impatient; go nodashboard; ended reverted "the dashboard stopped answering"; runs one; patient
 ok "a version that breaks the dashboard: undone"
 go noapp; seen=
 until_true grep -qs '"undoing"' /var/lib/erf/inflight.json
@@ -245,7 +245,7 @@ run_app() { curl -sf -o /dev/null --unix-socket /run/erf-dashboard/admin.sock -H
 stays_stopped() { sleep 3; [ "$(cat /etc/check-version)" = $1 ] && ! answers && ! grep -qs "populated 1" $(slice checka)/cgroup.events || fail "stopped checka runs: $2"; }
 run_app stop
 go two; ended applied; stays_stopped two "after an update"
-go nodashboard; ended reverted "the dashboard stopped answering"; stays_stopped two "after an update that was undone"
+impatient; go nodashboard; ended reverted "the dashboard stopped answering"; patient; stays_stopped two "after an update that was undone"
 # Docker first starts the container of before the update, until Compose replaces it.
 run_app start; until_true has_image; runs two
 go one; until_true test -e /var/lib/erf/inflight.json; run_app stop
@@ -499,7 +499,8 @@ sed -i 's#command: .*#command: ["sh", "-c", "echo old >> /data/starts; exec http
 changing good "" "" busybox
 changing bad "" false
 changing noengine 'systemd.user.services.erf-engine.serviceConfig.ExecStart = lib.mkForce "/run/current-system/sw/bin/false";'
-changing badkernel "boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;" "uname -r | grep -qx $(uname -r)"
+# After the restart its own erf-apply waits for the app; see impatient.
+changing badkernel "boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest; systemd.services.erf-apply.environment.ERF_PATIENCE = \"0.33\";" "uname -r | grep -qx $(uname -r)"
 # With the same image: another one the update would have removed, so that the old version can't run before it is back.
 changing later 'boot.kernelParams = [ "rdinit=/nope" ];' "" busybox
 changing latest 'boot.kernelParams = [ "rdinit=/nope" ];' "" busybox
@@ -533,7 +534,7 @@ mv $aside /data/.backup/replaced/checka-$(($(date +%s) - 8 * 86400)); systemctl 
 in_limit $before || fail "what the app still has of that does not count for it"
 ok "what is kept aside does not count for the app; after a week it is gone, and what the app still has of it counts again"
 
-note; go bad
+impatient; note; go bad
 until_true jq -e .undoing /var/lib/erf/inflight.json >/dev/null 2>&1
 # The old version's dashboard doesn't start either, so the undo is tried again while its apps already run.
 broken=/run/systemd/system/erf-dashboard.service.d
@@ -544,7 +545,7 @@ back() { [ "$(cat /etc/check-version)" = old ] && [ "$(d checka exec checka-web-
 until_true back
 d checka exec checka-web-1 sh -c "echo since > /data/since"
 until_true stuck
-rm -r $broken; systemctl daemon-reload
+rm -r $broken; patient
 has_old_data "checka: the app keeps crashing"; aside
 [ "$(d checka exec checka-web-1 cat /data/since)" = since ] || fail "lost what was written after the version from before was back"
 ok "an undo that is tried again while the old version runs: keeps what was written since"
@@ -672,7 +673,8 @@ make slow older "$kernel"
 sed -i "s|command: .*|command: [\"sh\", \"-c\", \"sleep 30; exec httpd -f -p 9991 -h /etc\"]|; s|interval: 2s|interval: 2s, start_period: 60s|" /tmp/erf-slow/apps/checka/compose.yml
 pack slow
 # Works until the box runs the new kernel.
-make kernelnoapp older "$kernel"
+# After the restart its own erf-apply waits for the app; see impatient.
+make kernelnoapp older "$kernel systemd.services.erf-apply.environment.ERF_PATIENCE = \"0.33\";"
 sed -i "s#\"CMD\", \"wget\", .*\]#\"CMD-SHELL\", \"uname -r | grep -qx $(uname -r)\"]#" /tmp/erf-kernelnoapp/apps/checka/compose.yml
 grep -q "uname -r" /tmp/erf-kernelnoapp/apps/checka/compose.yml || fail "kernelnoapp has nothing wrong with it"
 pack kernelnoapp
