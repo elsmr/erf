@@ -426,7 +426,7 @@ function Restores({ path, backup: { backups, restore }, places, stops, send, loa
         </Rows>
       )}
       {backups.length > 3 && !isAll && (
-        <Button variant="outline" onClick={() => setIsAll(true)}>
+        <Button variant="outline" className="flex" onClick={() => setIsAll(true)}>
           {t("restore.older")}
         </Button>
       )}
@@ -449,9 +449,9 @@ function Restored({ restore, stops, putBack }: { restore: RestoreInfo; stops: st
     const percent = Math.floor(share * 100)
     return (
       <div className="space-y-3 rounded-lg bg-muted px-5 py-4" role="status">
-        <p className="font-medium tabular-nums">
+        <p className="flex justify-between gap-4 font-medium tabular-nums">
           {backup === null ? t("restore.puttingBack") : t("restore.going", { when })}
-          {state === "fetching" && backup !== null && ` ${percent}%`}
+          {state === "fetching" && backup !== null && <span>{percent}%</span>}
         </p>
         {state === "fetching" && backup !== null && (
           <div role="progressbar" aria-label={t("restore.going", { when })} aria-valuenow={percent} className="h-1.5 overflow-hidden rounded-full bg-accent">

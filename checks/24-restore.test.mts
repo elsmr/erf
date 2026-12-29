@@ -119,7 +119,9 @@ test("the journal is gone for good before anything it names is removed or moved"
 
 test("a journal that a power cut brings back after its undo takes nothing away", () => {
   const box = makeBox({ port: 1 }); const journal = box.at("var/lib/erf/backup/moving.json");
-  box.run(["restore", "app"], { CRASH_AT: "19" }); const text = fs.readFileSync(journal, "utf8");
+  const whole = makeBox({ port: 1 }); whole.run(["restore", "app"]);
+  const swap = whole.ops().filter((line) => /^\w+Sync /.test(line)).findIndex((line) => line.startsWith("renameSync /data/apps/app "));
+  box.run(["restore", "app"], { CRASH_AT: String(swap + 2) }); const text = fs.readFileSync(journal, "utf8");
   box.run(["undo"]); expect(box.state()).toBe(OLD);
   fs.writeFileSync(journal, text); box.run(["undo"]); expect(box.state()).toBe(OLD);
 });

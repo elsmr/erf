@@ -599,7 +599,7 @@ export const en = {
   "restore.done": "Restored: {when}",
   "restore.isBack": "What was there is back",
   "restore.putBack": "Put back what was there",
-  "restore.until": "Kept until {date}",
+  "restore.until": "What was there is kept until {date}.",
   "restore.failed": "That didn’t work. Nothing changed.",
   "restore.broken": "That didn’t work",
   "place.usb": "USB disk",
