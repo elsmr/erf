@@ -26,6 +26,13 @@
   boot.loader.efi.canTouchEfiVariables = false;
   # Ends up in the journal of the VM's unit on lab.
   boot.kernelParams = [ "console=ttyS0" ];
+  # A box goes back past all of them, three starts each: checks/12 waits for that.
+  boot.loader.systemd-boot.configurationLimit = 3;
+
+  # Nobody else has its address; asking around for that takes 5 seconds at each start.
+  networking.dhcpcd.extraConfig = "noarp";
+  # It begins right after the first start, and slows down what a check does then.
+  nix.optimise.automatic = false;
 
   # A quarter of the image, for hardware that a VM doesn't have.
   hardware.enableRedistributableFirmware = false;

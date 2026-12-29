@@ -72,7 +72,7 @@ fstrim -av
 EOF
 }
 reset
-trap 'reset; cleanup' EXIT
+[ -n "${KEEP:-}" ] || trap 'reset; cleanup' EXIT
 
 box <<'EOF'
 request install '{"app":"jackett","enabled":true,"running":true}'

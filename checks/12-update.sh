@@ -791,8 +791,8 @@ EOF
   box <<'EOF'
 ended applied; runs menu; on_kernel new 1
 go noapp; ended reverted "checka: the app keeps crashing"; runs menu
-# One more than the menu has of the others.
-change_apps 11
+# One more than the menu has of the others: see dev/test-vm.nix.
+change_apps 4
 before=$(cat /root/check-before)
 way_back $before
 ok "after an update, one that was undone and more changes to apps than the menu keeps: it has the system from before the update"
@@ -865,8 +865,8 @@ rm -f /var/lib/erf/apply/checknew.json
 runuser -u erf -- sh -c 'echo "{\"app\":\"checkb\",\"enabled\":true}" > /run/erf/requests/checknew.json'
 until_true grep -qsE '"(applied|failed|reverted)"' /var/lib/erf/apply/checknew.json; settled
 [ "$(status checknew state)" = applied ] || fail "checkb: $(status checknew reason)"
-# As many as the menu keeps.
-change_apps 10
+# As many as the menu keeps: see dev/test-vm.nix.
+change_apps 3
 grep -q "init=$(cat /root/check-before)/" /boot/loader/entries/*.conf || fail "the start menu lost the last version that did start"
 EOF
   goes_back 1800

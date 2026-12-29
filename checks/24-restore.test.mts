@@ -1,4 +1,4 @@
-// Restoring an app, killed before every change it makes to files; run by checks/24-backups.sh. The real server/backup.ts on
+// Restoring an app, killed before every change it makes to files. The real server/backup.ts on
 // this computer: paths moved into a temporary directory; btrfs, systemctl and restic faked. Needs GNU's cp and du (on a
 // Mac coreutils from Homebrew), and RESTIC_BIN, the directory with restic.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";

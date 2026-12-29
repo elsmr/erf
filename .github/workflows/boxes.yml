@@ -93,6 +93,8 @@ jobs:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
     env:
       CHECK: ${{ matrix.check }}
+      # Nothing to clean up: the machine is gone after it. To 16 it means something else.
+      KEEP: ${{ !startsWith(matrix.check, '16-') && '1' || '' }}
       ERF_SHORT: ${{ inputs.check == 'release' && '1' || '' }}
     defaults:
       run:

@@ -42,11 +42,6 @@ box() { on_box bash -c "$lib$(cat)"; }
 start=$(date +%s)
 ok() { echo "ok: $1 ($((($(date +%s) - start) / 60)) min)"; }
 
-PATH=$PATH:/nix/var/nix/profiles/default/bin
-RESTIC_BIN=$(nix --extra-experimental-features "nix-command flakes" build --no-link --print-out-paths --inputs-from "$repo" 'nixpkgs#restic^out')/bin \
-  bun test "$repo/checks/24-restore.test.mts" 2>&1 | grep -E '^\(fail\)|error:|^ +[0-9]+ (pass|fail)' || { echo "FAIL: checks/24-restore.test.mts"; exit 1; }
-ok "restores that are killed at every step, on this computer"
-
 # Its app would be unknown to a new copy of the platform.
 box <<'EOF'
 idle; [ ! -e /etc/nixos/state.json ] || ! jq -e .apps.checkbak /etc/nixos/state.json >/dev/null || {

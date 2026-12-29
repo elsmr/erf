@@ -82,7 +82,7 @@ nobody's access can be found by using it.
 - `checks/01` formats the data disk of a Lima box that is not btrfs yet.
 - `checks/08b` and `11` need skoop, so the private fleet repo, which has the app (`ERF_FLEET`), and its token in the box's
   `/var/lib/erf/secrets/skoop`. `13` leaves it out without the repo or `~/.config/erf/secrets/skoop`.
-- `checks/24` begins with `24-restore.test.mts` on this computer, which on a Mac needs GNU's cp and du: `brew install coreutils`.
+- `24-restore.test.mts` needs no box, and runs for each pull request. On a Mac it needs GNU's cp and du: `brew install coreutils`.
 - `checks/19` brings its own Headscale and cuts the box's power. Not on a Lima box.
 - `checks/13` makes its own VM on lab, from the installer, and destroys it. It ignores `ERF_TARGET`.
 - `checks/37-compose.ts` takes Compose files through `server/compose.ts`: no box, a second. With `ERF_SAMPLES` also those of 20 apps

@@ -4,6 +4,8 @@
   networking.hostName = "erf";
   erf.admin.authorizedKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFTfrmoPUlu9P8I5vviYOO3zHn4oYn3CCgXWgHePILI6 erf-admin" ];
   nixpkgs.hostPlatform = "aarch64-linux";
+  # As in test-vm.nix: checks/12 makes more changes than fit in the start menu.
+  boot.loader.systemd-boot.configurationLimit = 3;
 
   # lima-init writes this to /etc/fstab at boot; NixOS regenerates fstab on switch and would unmount it.
   fileSystems."/Users/elias/projects/github/elsmr/erf" = {
