@@ -1,5 +1,6 @@
 // What an app.toml can and can't say, what is wrong then and on which line. No box, a second.
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -196,6 +197,19 @@ const found = checkAll({
     realms: put("realms", file("")),
   },
 });
+// Who has which uid, as far as the box can say while it builds. A folder that can't be an app asks for nothing.
+const uidsOf = (apps: Record<string, unknown>, given = {}, taken: number[] = []) => {
+  const [asked, out] = [join(dir, "asked"), join(dir, "out")];
+  fs.writeFileSync(asked, JSON.stringify({ schema: schemaFile, ports: BOX_PORTS, apps, given, taken }));
+  const { status } = spawnSync(process.execPath, [join(root, "server/app-file.ts"), "all", asked], { env: { ...process.env, out }, stdio: "inherit" });
+  return status === 0 && Object.values(JSON.parse(fs.readFileSync(out, "utf8")) as Record<string, { uid?: number }>).map(({ uid }) => uid ?? null);
+};
+const asks = put("asks", file("uid = 50001"));
+expect("next to a folder with a dash", uidsOf({ own: asks, "my-app": asks }), [50001, null]);
+expect("two that ask for the same", uidsOf({ own: asks, other: asks }), [null, null]);
+expect("one of which has it", uidsOf({ own: asks, other: asks }, { own: 50001 }), [50001, null]);
+expect("of the catalog", uidsOf({ own: asks }, {}, [50001]), [null]);
+expect("a name that JavaScript knows", uidsOf({ constructor: asks }), [50001]);
 fs.rmSync(dir, { recursive: true });
 expect("only the right one runs", Object.keys(found).filter((id) => found[id]!.app), ["fine"]);
 for (const [id, says] of Object.entries({ huge: "at most 64 KB", latin: "saved as UTF-8", alone: "no compose.yml", gone: "no app.toml", "my-app": "can only have a-z and 0-9", realms: "not be realms" })) {
