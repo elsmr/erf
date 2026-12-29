@@ -409,7 +409,7 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
         <Choice
           group="where"
           title={t("exposure.away")}
-          text={t(can("private") || can("public") ? "exposure.away.text" : info.exposures.includes("public") ? "exposure.public.ask" : "exposure.away.not", { box: boxName })}
+          text={t(can("private") || can("public") ? "exposure.away.text" : info.exposures.includes("public") ? "exposure.public.ask" : "exposure.away.not")}
           isChosen={isAway}
           isDisabled={!can("private") && !can("public")}
           onChoose={() => (can("private") ? set("private") : setIsAsking(true))}
