@@ -26,6 +26,10 @@ export const INSTALL_ASKED = `${REQUESTS}/install-newest`;
  */
 export const STOPPED_APPS = "/var/lib/erf/stopped";
 
+/** The box's network card and its virtual machines as one network, and that card in it: see modules/vm.nix. */
+export const HOME_BRIDGE = "lan";
+export const CARD = "cable";
+
 /** The folders of an app that a shared one can take the place of, or of a folder in them. Null when compose.yml is refused. */
 export function ownFolders({ compose, dataDir }: { compose: string; dataDir: string }): string[] | null {
   const file = join(compose, "directories");

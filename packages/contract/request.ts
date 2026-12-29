@@ -21,7 +21,14 @@ export type AppPatch = {
   inputs?: string[];
   /** For good, and only of an app that is not installed, or together with removing it: its files, passwords and settings. */
   deleteData?: true;
+  /** What is plugged into the box and only this app gets: all of it, instead of what it had. For now only of a virtual machine. */
+  devices?: Device[];
 } & NetworkChange;
+/**
+ * `id`: what it is, as 10c4:ea60. `serial`: when it has one. `port`: when there was another one that says the same, so it has to
+ * stay there. `name`: as it said itself.
+ */
+export type Device = { kind: "usb"; id: string; serial?: string; port?: string; name: string };
 /**
  * What an app asks for that only its people know, by name: `inputs` in its app.toml. `options`: what the app gets, and what
  * people see. `default`: as the app gets it.
@@ -103,6 +110,7 @@ export type Change =
       folders?: AccessChange[];
     }
   | { what: "folder-add" | "folder-remove"; folder: string }
+  | { what: "device-add" | "device-remove"; app: string; device: string }
   | { what: "restart"; app: string }
   | { what: "restore" | "put-back"; app: string }
   | { what: "delete-data"; app: string }
@@ -464,6 +472,8 @@ export type AppDetail = {
   account?: Pick<AppAccount, "name">;
   /** Only with `folders.manage`. */
   sharing?: AppSharing;
+  /** `GET /api/apps/<id>/devices` has which it was given, and what else is there. */
+  canHaveDevices?: true;
   /** Its maker's, all https. */
   links?: { website?: string; docs?: string };
   dataDir: string;
@@ -479,6 +489,22 @@ export type AppDetail = {
    * `POST /api/apps/<id>/keep-version` `{ isKept }`, not built yet.
    */
   update?: { available: string | null; isKept: boolean };
+};
+
+// --- devices ---
+
+/** `says`: what it is called by itself, or in the list of USB devices. */
+type AboutDevice = { says: string; maker: string | null; sort: "sound" | "camera" | "bluetooth" | "input" | "printer" | "serial" | null };
+/**
+ * `GET /api/apps/<id>/devices`. `given`: `twins` when several fit, and the box doesn't guess. `free`: what else is plugged in, but
+ * what the box needs itself; `usedBy` another app. `POST` there with `{ devices: Device[] }` changes `given`, while the app
+ * runs; it takes the password.
+ */
+export type AppDevices = {
+  canChange?: true;
+  isChanging: boolean;
+  given: (Device & AboutDevice & { state: "in-use" | "waiting" | "away" | "twins" })[];
+  free: (Device & AboutDevice & { usedBy?: string })[];
 };
 
 // --- shared folders ---
@@ -730,6 +756,8 @@ export type AppNetworkInfo = {
   standard: AppNetwork;
   /** Missing for who may not, and from versions that can't: then the page only shows it. */
   canChange?: true;
+  /** A virtual machine: what it reaches is fixed, and only who can open it changes. */
+  isMachine?: true;
   isChanging: boolean;
   hints: NetworkHint[];
   /** Empty without `apps.logs`. */
@@ -1245,6 +1273,15 @@ const isEgress = (value: unknown) =>
   hasOnly(value, Object.keys(isPartOf)) &&
   Object.entries(value).every(([part, chosen]) => chosen === null || isPartOf[part as keyof Egress](chosen));
 
+const isGivenDevice = (value: unknown) =>
+  hasOnly(value, ["kind", "id", "serial", "port", "name"]) &&
+  value.kind === "usb" &&
+  isText(value.id, /^[0-9a-f]{4}:[0-9a-f]{4}$/) &&
+  isText(value.name, DEVICE_NAME) &&
+  (value.serial === undefined || isText(value.serial, DEVICE_NAME)) &&
+  (value.port === undefined || isText(value.port, /^\d+-\d+(\.\d+)*$/));
+export const isDevices = (value: unknown): value is Device[] => isListOf(value, isGivenDevice);
+
 /** For everything that is kept, logged or shown. */
 export const withoutValues = ({ app: _, inputs, ...patch }: AppRequest): AppPatch => ({ ...patch, ...(inputs && { inputs: Object.keys(inputs) }) });
 
@@ -1389,14 +1426,14 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     return { app, sharedFolder };
   }
   if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
-  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "folders", "ingress", "egress", "deleteData"].includes(key))) {
-    throw new Error("expected app plus enabled, running, backup, inputs, folders, ingress, egress and/or deleteData");
+  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "folders", "ingress", "egress", "deleteData", "devices"].includes(key))) {
+    throw new Error("expected app plus enabled, running, backup, inputs, folders, ingress, egress, devices and/or deleteData");
   }
   const { deleteData, enabled = false, ...others } = patch;
   if (deleteData !== undefined && (deleteData !== true || enabled !== false || Object.keys(others).length > 0)) {
     throw new Error("deleteData must be true, and goes only with removing the app");
   }
-  const { backup, inputs, folders, ingress, egress, ...switches } = patch;
+  const { backup, inputs, folders, ingress, egress, devices, ...switches } = patch;
   if (!Object.values(switches).every((value) => typeof value === "boolean")) {
     throw new Error("enabled and running must be booleans");
   }
@@ -1405,6 +1442,10 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     throw new Error("ingress must be lan, private or public, and whole only goes with public");
   }
   if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
+  if (devices !== undefined && !isDevices(devices)) {
+    const isOther = Array.isArray(devices) && devices.some((one) => isObject(one) && one.kind !== "usb");
+    throw new Error(isOther ? "an app can only be given devices of the kind usb" : "devices must be a list, each with kind, id and name, and maybe serial and port");
+  }
   if (folders !== undefined && !isFolders(folders)) throw new Error("folders must be folders of the app, each with a shared folder and read or change, or null");
   if (inputs !== undefined && !isInputs(inputs)) throw new Error("inputs must be names with one line of text, of at most 2000 characters");
   return { app, ...patch };

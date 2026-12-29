@@ -38,6 +38,10 @@ let
         inherit (app.ports.web) port path;
         canSignIn = app.signIn.callbacks or [ ] != [ ];
         compose = "${app.compose}";
+        ${if app.runtime == "vm" then "vm" else null} = {
+          inherit (app.vm) image;
+          devices = app.givenDevices;
+        };
         # Only erf-apply writes it.
         pins = if app.isOwn then "/etc/nixos/apps/${id}/images.json" else null;
       }) cfg.apps;
@@ -88,6 +92,8 @@ in
       pkgs.cosign
       pkgs.curl
       pkgs.docker-client
+      pkgs.iproute2
+      pkgs.iputils
       pkgs.nftables
       pkgs.util-linux
     ];
@@ -161,7 +167,7 @@ in
       lib.mapAttrsToList (id: app: [
         "erf-app-${id}.service"
         "user@${toString app.uid}.service"
-      ]) cfg.apps
+      ] ++ lib.optional (app.runtime == "vm") "erf-vm-${id}.service") cfg.apps
     );
     path = [ pkgs.gitMinimal ];
     environment.HOME = "/root";

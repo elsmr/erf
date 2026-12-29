@@ -1,5 +1,6 @@
 // What erf-apply does with the Docker of an app: download its images, look after its containers, throw it all away. How
-// the app starts and stops is up to its units; see modules/realms.nix.
+// the app starts and stops is up to its units; see modules/realms.nix, and modules/vm.nix for a virtual machine, which has one
+// image and no containers.
 
 import * as fs from "node:fs";
 import { join } from "node:path";
@@ -27,6 +28,8 @@ export type App = {
   secretsFile: string;
   /** Output of compose.ts. */
   compose: string;
+  /** For a virtual machine: its first disk, and what people gave it. */
+  vm?: { image: { url: string; sha256: string }; devices: unknown };
   /** Only for an own app: the file in the box's repo that says which exact image each tag was. */
   pins?: string | null;
 };
@@ -46,7 +49,7 @@ const RETRY_WAITS = [5, 15, 40];
 // An engine that hangs must not hold up every other change.
 const TIMEOUT = 120;
 
-const engineOf = ({ uid }: App) => `user@${uid}.service`;
+const engineOf = ({ uid, target, vm }: App) => (vm ? target.replace(/^erf-app-(.*)target$/, "erf-vm-$1service") : `user@${uid}.service`);
 
 /** As the app's user. `config`: a directory with sign-ins. */
 const docker = ({ uid }: App, args: string[], config = "/var/empty", timeout = TIMEOUT) =>
@@ -87,7 +90,12 @@ export function pinsOf({ pins }: App): Record<string, string> {
   }
 }
 
+/** Only until its disk is made of it. */
+const vmImage = ({ realmDir }: App) => join(realmDir, "image");
+const hasDisk = ({ dataDir }: App) => fs.existsSync(join(dataDir, "disk.raw"));
+
 export async function missingImages(app: App): Promise<Image[]> {
+  if (app.vm) return hasDisk(app) || fs.existsSync(vmImage(app)) ? [] : [{ image: app.vm.image.url }];
   await startEngine(app);
   const images = imagesOf(app);
   const pins = pinsOf(app);
@@ -144,15 +152,32 @@ async function pull(app: App, { image, platform }: Image, config: string, [secon
   return waited ? pull(app, { image, platform }, config, later) : result;
 }
 
+const online = ["element", "inet", "erf", "downloading"];
+
+/** As the app's user, and with its rules: the address is what the app's file says, so it must not lead to something at home. */
+async function downloadVm(app: App, { url, sha256 }: NonNullable<App["vm"]>["image"]): Promise<Failed | null> {
+  const folders = await run("systemctl", "start", app.target.replace(/^erf-app-(.*)target$/, "erf-realm-$1service"));
+  if (!folders.ok) throw stepFailed(TROUBLE, folders.log);
+  const steps = 'curl -fsSL --globoff --proto =https --proto-redir =https --retry 3 -o "$1.tmp" -- "$2" && echo "$3  $1.tmp" | sha256sum --check --quiet && sync "$1.tmp" && mv "$1.tmp" "$1"';
+  try {
+    await run("nft", "add", ...online, `{ ${app.engineGid} timeout ${DOWNLOAD_TIMEOUT}s }`);
+    const { ok, log } = await run("setpriv", `--reuid=${app.uid}`, `--regid=${app.engineGid}`, "--clear-groups", "timeout", String(DOWNLOAD_TIMEOUT), "/bin/sh", "-c", steps, "sh", vmImage(app), url, sha256);
+    if (ok) return null;
+    return /did NOT match/i.test(log) ? new Failed("what was downloaded is not what its maker published", log) : stepFailed(NO_DOWNLOAD, log);
+  } finally {
+    await run("nft", "delete", ...online, `{ ${app.engineGid} }`);
+  }
+}
+
 /** Resolves to why it did not work; throws `Failed` when it could not even start. */
 export async function download(app: App): Promise<Failed | null> {
   const refused = refusal(app);
   if (refused) return refused;
   const missing = await missingImages(app);
   if (missing.length === 0) return null;
+  if (app.vm) return downloadVm(app, app.vm.image);
   // Readable by the app, and only now: the sign-in never gets into its realm.
   const config = `/run/erf/auth-${app.uid}`;
-  const online = ["element", "inet", "erf", "downloading"];
   try {
     fs.rmSync(config, { recursive: true, force: true });
     fs.mkdirSync(config, { mode: 0o750 });
@@ -179,7 +204,10 @@ export async function download(app: App): Promise<Failed | null> {
 }
 
 /** Frees what only the previous version used. Never before the new one is healthy: an undo should not need a download. */
-export const prune = (app: App) => docker(app, ["image", "prune", "--all", "--force"]);
+export async function prune(app: App) {
+  if (!app.vm) await docker(app, ["image", "prune", "--all", "--force"]);
+  else if (hasDisk(app)) fs.rmSync(vmImage(app), { force: true });
+}
 
 /** A removed app keeps its data, not its images. */
 export async function clear(app: App) {
@@ -207,7 +235,7 @@ async function removeContainers(app: App) {
  * takes; `withContainers`: Docker would start those again with the next one.
  */
 export async function leave(app: App, withContainers: boolean) {
-  if (withContainers) await removeContainers(app);
+  if (withContainers && !app.vm) await removeContainers(app);
   await run("systemctl", "stop", engineOf(app));
 }
 
@@ -225,7 +253,7 @@ export async function halt({ target, slice }: App) {
  * because it doesn't start, all of its realm goes. The images in there can be downloaded again.
  */
 export async function forget(app: App) {
-  if (!(await removeContainers(app).catch(() => false))) {
+  if (!app.vm && !(await removeContainers(app).catch(() => false))) {
     await clear(app);
     if (fs.existsSync(app.realmDir)) throw new Failed(TROUBLE, `can't remove the containers of ${app.realmDir}`);
   }
@@ -234,6 +262,7 @@ export async function forget(app: App) {
 
 /** How often its containers were started again, of the one that needed it most. */
 export async function restarts(app: App) {
+  if (app.vm) return 0;
   const { ok, log } = await docker(app, ["ps", "--all", "--quiet"]);
   if (!ok || log === "") return 0;
   const counts = await docker(app, ["inspect", "--format", "{{.RestartCount}}", ...log.split("\n")]);

@@ -19,6 +19,7 @@ let
     ;
   cfg = config.erf;
   apps = cfg.apps;
+  hasMachines = lib.any (app: app.enable && app.runtime == "vm") (lib.attrValues apps);
 
   range = app: "${toString app.subidBase}-${toString (app.subidBase + 65535)}";
 
@@ -230,7 +231,17 @@ let
       chain input {
         type filter hook input priority filter; policy accept;
         ${lib.optionalString (apps != { }) "iifname != \"lo\" counter name ct mark map { ${counters "received"} }"}
+        ${lib.optionalString hasMachines "meta mark ${cfg.vmMark} jump from_vm"}
       }
+      ${lib.optionalString hasMachines ''
+        # From a virtual machine, which has its own place on the home network, to the box: nothing but answers. vm.nix marks
+        # it on the bridge.
+        chain from_vm {
+          ct state established,related accept
+          icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+          goto refuse
+        }
+      ''}
       chain postrouting {
         type filter hook postrouting priority filter; policy accept;
         ${lib.optionalString (apps != { }) "oifname != \"lo\" counter name ct mark map { ${counters "sent"} }"}

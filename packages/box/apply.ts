@@ -20,7 +20,9 @@ import { isDeepStrictEqual } from "node:util";
 import {
   ADMIN_SOCKET,
   answers,
+  exec,
   Failed,
+  HOME_BRIDGE,
   INFLIGHT,
   isStopped,
   jsonFiles,
@@ -42,6 +44,7 @@ import { isClockSet, KEEP_REPLACED_DAYS, waitingList, whyWaiting } from "@erf/co
 import { drop, forgetRestores, isBeingRestored, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "@erf/common/changes.ts";
 import { accountIn, askedBy, enter, enteredIn, forgetAsked, keepAsked, nameAccount, takeBack } from "./inputs.ts";
+import { givenIn, isSame } from "@erf/common/devices.ts";
 import { isUid, ownApps, type Uids, uidsIn, withUids } from "@erf/common/app-file.ts";
 import { type App, clear, digestsOf, download, forget, halt, leave, missingImages, pinsOf, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "@erf/common/release.ts";
@@ -57,6 +60,7 @@ import {
   type ApplyStatus,
   type By,
   type Change as Told,
+  type Device,
   foldersIn,
   foldersInBoth,
   idIn,
@@ -219,7 +223,7 @@ const hasOwnAccounts = ({ dataDir, secretsFile }: App) =>
   fs.existsSync(dataDir) && !(fs.existsSync(secretsFile) && /^SIGN_IN_SECRET=/m.test(fs.readFileSync(secretsFile, "utf8")));
 
 /** Null when it can't be now, which shows with the app. `state`: with what was asked before it, in `earlier`. */
-function readRequest(path: string, id: string, state: State, earlier: Claimed[]): Claimed | null {
+async function readRequest(path: string, id: string, state: State, earlier: Claimed[]): Promise<Claimed | null> {
   // A hundred websites, or what people enter, can be more than the usual limit.
   const { text, uid } = readSpooled(path, 2 ** 16);
   const request = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
@@ -233,7 +237,7 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
     if (line) record({ ...line, failure: { reason, reverted: false } });
     return null;
   };
-  const cant = dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state);
+  const cant = (await machineProblem(request)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state);
   if (cant) return refuse(cant);
   if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
   if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
@@ -267,6 +271,33 @@ const usersOf = (id: string, state: State) =>
   Object.keys(CONF.apps)
     .filter((app) => [accessNow(app), accessOf(state.apps[app])].flatMap((folders) => Object.values(folders)).some((value) => accessIn(value) && idIn(accessIn(value)!) === id))
     .map((app) => appsNow()[app]?.name ?? app);
+
+/** The network of the home, by cable: the box's address there and its router. */
+async function homeNow() {
+  const { stdout } = await exec("ip", ["-4", "-json", "route", "show", "default"]);
+  const [route] = (JSON.parse(stdout || "[]") as { dev: string; gateway?: string; prefsrc?: string }[]).filter(({ dev }) => dev === HOME_BRIDGE || (fs.existsSync(`/sys/class/net/${dev}/device`) && !fs.existsSync(`/sys/class/net/${dev}/wireless`)));
+  return route?.gateway && route.prefsrc ? { address: route.prefsrc, router: route.gateway, card: route.dev } : null;
+}
+
+/** What a virtual machine needs, or can't have. */
+async function machineProblem({ app, enabled, devices, egress }: AppRequest): Promise<string | null> {
+  const { vm } = Object.hasOwn(CONF.apps, app) ? specOf(app) : {};
+  if (!vm) return devices ? "the app can't be given devices" : null;
+  if (egress) return "what a virtual machine can reach can't be changed yet";
+  if (!enabled) return null;
+  if (!fs.existsSync("/dev/kvm")) return "the app is a virtual machine, and this box can't run one. If its processor can, it is switched off in the setup of the machine (BIOS), as VT-x or SVM";
+  return (await homeNow()) ? null : "the app needs the box to have a network cable: it gets its own place on the home network, and Wi-Fi can't do that";
+}
+
+/** Whether the box is where it was: a machine's first start makes a bridge of its network card. */
+async function homeProblem(before: NonNullable<Awaited<ReturnType<typeof homeNow>>>) {
+  const now = await homeNow();
+  if (now?.address !== before.address) return "it has another address, or none";
+  // Not whether it answers this, as some don't: only whether it is there.
+  await run("ping", "-c", "1", "-W", "1", before.router);
+  const { stdout } = await exec("ip", ["neigh", "show", before.router]);
+  return /\b(REACHABLE|DELAY|PROBE|STALE)\b/.test(stdout) ? null : "its router is out of reach";
+}
 
 function dataProblem({ app, enabled, deleteData }: AppRequest, state: State, earlier: Claimed[]): string | null {
   // All that is asked at once becomes one change, which deletes last: also what an install after it would make.
@@ -335,6 +366,12 @@ function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["li
   }
   const apps = appsNow();
   const { name, network, standard } = apps[app]!;
+  if (patch.devices) {
+    const [has, had] = [patch.devices, givenIn(state.apps[app]?.devices)];
+    const without = (some: Device[], others: Device[]) => some.filter((one) => !others.some((other) => isSame(one, other))).map((one) => one.name).join(", ");
+    const [added, gone] = [without(has, had), without(had, has)];
+    return added || gone ? { what: added ? "device-add" : "device-remove", app: name, device: added || gone, by } : undefined;
+  }
   const { enabled, running, inputs, backup, deleteData } = patch;
   if (deleteData && enabled === undefined) return { what: "delete-data", app: name, by };
   const reach = isAboutNetwork(patch) ? reachChanged(network, networkAfter(network, standard, patch), (id) => apps[id]?.name ?? id) : {};
@@ -447,9 +484,10 @@ async function claimUpdate(): Promise<Job | null> {
 }
 
 /** Moves everything queued into INFLIGHT, as part of the job that `jobOf` makes; null if there is nothing valid to do. */
-function claim(jobOf = newJob): Job | null {
+async function claim(jobOf = newJob): Promise<Job | null> {
   const files = jsonFiles(REQUESTS);
-  const requests = files.reduce<Claimed[]>((earlier, path) => {
+  const requests = await files.reduce<Promise<Claimed[]>>(async (before, path) => {
+    const earlier = await before;
     const id = basename(path, ".json");
     if (!REQUEST_ID.test(id)) {
       console.log(`ignoring request with invalid id ${JSON.stringify(id)}`);
@@ -457,7 +495,7 @@ function claim(jobOf = newJob): Job | null {
     }
     try {
       const state = earlier.reduce((state, { app, patch }) => withEntry(state, app, entryAfter(entryOf(state, app), patch)), stateAt("HEAD"));
-      const request = readRequest(path, id, state, earlier);
+      const request = await readRequest(path, id, state, earlier);
       return request ? [...earlier, request] : earlier;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
@@ -465,7 +503,7 @@ function claim(jobOf = newJob): Job | null {
       setStatus({ id, state: "rejected", reason });
       return earlier;
     }
-  }, []);
+  }, Promise.resolve([]));
   const job = jobOf(requests);
   if (requests.length > 0) {
     write(INFLIGHT, job);
@@ -813,7 +851,12 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
   // One that didn't work before may need what it gets now, and more time than this.
   const working = await Promise.all(ready.map(async ({ app, network }) => network && (await isUp(specOf(app)))));
   const isSameSystem = changes.every(({ inputsOnly }) => inputsOnly);
+  const home = changes.some(({ app, before, wanted }) => Object.hasOwn(CONF.apps, app) && specOf(app).vm && !before?.enabled !== !wanted.enabled) ? await homeNow() : null;
+  // For the start of the bridge, when there is no network to see that by.
+  if (home && home.card !== HOME_BRIDGE) fs.writeFileSync("/var/lib/erf/bridge", fs.readFileSync(`/sys/class/net/${home.card}/address`), { flush: true });
   if (!isSameSystem) await switchTo(await build(), !job.hasStarted);
+  const lost = home && (await wait(() => homeProblem(home), 60));
+  if (lost) throw new Failed("with this change the box lost its place on the home network", lost);
   // Not sooner: it can need what it may reach from now on to start with what someone entered.
   for (const { app, before, inputs } of ready) if (inputs) await startAgain(app, before);
   const unhealthy = await failuresOf(ready, async (change) =>
@@ -1156,7 +1199,7 @@ async function restart(job: Job) {
   try {
     // Not an interruption, so the attempts start again.
     const next = { ...job, attempt: 0, restarting: { system: fs.realpathSync(CURRENT), boot: bootId() } };
-    if (!claim((requests) => ({ ...next, requests: [...job.requests, ...requests] }))) write(INFLIGHT, next);
+    if (!(await claim((requests) => ({ ...next, requests: [...job.requests, ...requests] })))) write(INFLIGHT, next);
     const { ok, log } = await run("systemctl", "reboot");
     if (!ok) throw new Error(`the box does not restart: ${log}`);
   } catch (error) {
@@ -1572,7 +1615,7 @@ for (;;) {
   });
   if (!(back ?? inflight)?.wentBack) await release();
   if (!back && !inflight && !(await isRestoring())) giveUids();
-  const job = back ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? claim();
+  const job = back ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? (await claim());
   // It waits for a restore, but app changes don't: the restore ends with one.
   if (!job && fs.existsSync(UPDATE)) {
     await sleep(5000);

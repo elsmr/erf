@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { networkInterfaces } from "node:os";
-import { exec } from "@erf/common/lib.ts";
+import { CARD, exec, HOME_BRIDGE } from "@erf/common/lib.ts";
 import type { ErrorCode, WifiInfo, WifiNetwork } from "@erf/contract/request.ts";
 
 export type WifiAnswer = { status: number } & ({ error: string; code: ErrorCode } | { ids: string[] });
@@ -115,12 +115,13 @@ export async function settlePasswords(name: string) {
   await wpa(name, "save_config");
 }
 
-// A VPN or a container's network is not one.
+const read = (path: string) => (fs.existsSync(path) ? fs.readFileSync(path, "utf8").trim() : null);
+// A VPN or a container's network is not one. A bridge keeps its address without the cable, for as long as a machine is on it.
+const isCable = (name: string) => (name === HOME_BRIDGE ? read(`/sys/class/net/${CARD}/operstate`) === "up" : fs.existsSync(`/sys/class/net/${name}/device`) && !isWireless(name));
 export const hasCable = () =>
   Object.entries(networkInterfaces()).some(
     ([name, addresses]) =>
-      fs.existsSync(`/sys/class/net/${name}/device`) &&
-      !isWireless(name) &&
+      isCable(name) &&
       addresses?.some(({ family, address, internal }) => family === "IPv4" && !internal && !address.startsWith("169.254.")),
   );
 

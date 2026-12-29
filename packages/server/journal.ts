@@ -15,7 +15,15 @@ const MAX_RUNNING = 4;
 
 // Docker's own way in: what else is there of an app is about Docker and its user manager. journald says itself whose slice
 // it is, so an app can't write lines for another one.
-const from = (slice: string) => ["--namespace=erf-apps", "--quiet", "--no-pager", "--all", "--output=json", "--output-fields=MESSAGE,CONTAINER_NAME", `_SYSTEMD_SLICE=${slice}`, "_TRANSPORT=journal"];
+const READ = ["--namespace=erf-apps", "--quiet", "--no-pager", "--all", "--output=json", "--output-fields=MESSAGE,CONTAINER_NAME"];
+const from = (app: string, slice: string, part: string | null = null) => {
+  const own = `_SYSTEMD_SLICE=${slice}`;
+  // The second is what a virtual machine shows on its console, see modules/vm.nix. Other apps have nothing like it.
+  return [
+    ...[own, "_TRANSPORT=journal", ...(part ? [`CONTAINER_NAME=${part}`, `CONTAINER_NAME=${app}-${part}-1`] : [])],
+    ...(!part || part === "system" ? ["+", own, "_TRANSPORT=stdout", "CONTAINER_NAME=system"] : []),
+  ];
+};
 
 type Entry = Partial<Record<"MESSAGE" | "CONTAINER_NAME" | "__CURSOR" | "__REALTIME_TIMESTAMP", string | number[] | null>>;
 
@@ -45,11 +53,11 @@ export function argumentsFor(app: string, slice: string, query: URLSearchParams)
   for (const id of [before, after]) if (id) checkCursor(id);
   if (part && !/^[\w.-]{1,100}$/.test(part)) throw new Refused(400, "That is not a part of the app");
   return [
-    ...from(slice),
+    ...READ,
     ...(after ? [`--after-cursor=${after}`, `--lines=+${PAGE}`] : ["--reverse", `--lines=${PAGE + 2}`]),
     ...(before && !after ? [`--cursor=${before}`] : []),
     ...(search ? [`--grep=${plain(search.slice(0, 200))}`, "--case-sensitive=no"] : []),
-    ...(part ? [`CONTAINER_NAME=${part}`, `CONTAINER_NAME=${app}-${part}-1`] : []),
+    ...from(app, slice, part),
   ];
 }
 
@@ -105,7 +113,7 @@ const EVERY = 200;
 function startFollower(app: string, slice: string): Follower {
   const listeners = new Set<Follow>();
   // The last line there is comes at once, and says that it is listening.
-  const child = spawn("journalctl", [...from(slice), "--follow", "--lines=1"], { stdio: ["ignore", "pipe", "ignore"] });
+  const child = spawn("journalctl", [...READ, ...from(app, slice), "--follow", "--lines=1"], { stdio: ["ignore", "pipe", "ignore"] });
   const waiting: LogLine[] = [];
   const { promise: ready, resolve } = Promise.withResolvers<void>();
   // An app that never wrote anything has no last line.

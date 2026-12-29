@@ -1,6 +1,6 @@
 # Apps from the catalog (apps/<id>) and the box's own, switched on and off by state.json: what is the same for every app,
 # whatever runs it.
-# What runs them is realms.nix. It gives the app
+# What runs them is realms.nix, or vm.nix for one that is a virtual machine. It gives the app
 #   erf-app-<id>.target   the handle: start, stop, restart
 #   erf-app-<id>.service  active only while every part of the app is healthy
 #   <slice>               everything the app runs; usage, limits and freezing go by it
@@ -108,7 +108,7 @@ let
         };
         source = mkOption {
           type = types.path;
-          description = "The app's directory, with compose.yml.";
+          description = "The app's directory, with app.toml.";
         };
         isOwn = mkOption {
           type = types.bool;
@@ -122,7 +122,7 @@ let
           default = null;
           description = "What is wrong in its folder: it stays off, with its data, and most of these options are not what the file says.";
         };
-        # Made in realms.nix. As with a compose.yml that is refused: nothing of the app runs, and the dashboard says why.
+        # Made in realms.nix or vm.nix. As with a compose.yml that is refused: nothing of the app runs, and the dashboard says why.
         compose = mkOption {
           apply = made: if config.mistake != null then pkgs.writeTextDir "refused" config.mistake else made;
         };
@@ -167,6 +167,18 @@ let
           type = types.str;
           readOnly = true;
           default = "${cfg.dataDir}/apps/${name}";
+        };
+        mayStart = mkOption {
+          internal = true;
+          type = types.listOf types.str;
+          readOnly = true;
+          description = "ConditionPathExists of what runs it.";
+          default = [
+            # See erf-hold in apply.nix.
+            "!/run/erf-held/${name}"
+            # Someone stopped it: see STOPPED_APPS in packages/common/lib.ts.
+            "!/var/lib/erf/stopped/${name}"
+          ];
         };
         # The admin puts the token there: it must not end up in git or the store.
         login = mkOption {

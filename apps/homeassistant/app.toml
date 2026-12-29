@@ -1,0 +1,40 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
+manifestVersion = 2
+runtime = "vm"
+version = "18.4-1"
+name = "Home Assistant"
+description = "Runs your lights, sensors and everything else in a smart home."
+# Its user on the box; never changes.
+uid = 38123
+# The first start downloads the newest Home Assistant itself.
+startTimeout = 900
+
+[ports.web]
+port = 8123
+
+[links]
+website = "https://www.home-assistant.io"
+docs = "https://www.home-assistant.io/docs/"
+source = "https://github.com/home-assistant/operating-system"
+releases = "https://github.com/home-assistant/operating-system/releases"
+
+[needs]
+memory = "2G"
+disk = "10G"
+
+[vm]
+cpus = 2
+memory = "2G"
+disk = "32G"
+
+[vm.image]
+url = "https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz"
+sha256 = "756ec485b1b153099ca53e88a5eebd63a801d56b791afe5c6d63ef94a35dc02d"
+
+[egress.internet]
+mode = "open"
+reason = "Its updates, and the services of the devices that you add."
+
+[egress.lan]
+mode = "all"
+reason = "To find and control the devices in your home."

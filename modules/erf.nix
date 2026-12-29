@@ -112,6 +112,7 @@ in
     ./network.nix
     ./people.nix
     ./realms.nix
+    ./vm.nix
   ];
 
   options.erf = {
@@ -237,6 +238,8 @@ in
         ${if cfg.address != null then "url" else null} = "https://${id}.${cfg.address}";
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;
+        ${if app.runtime == "vm" then "isMachine" else null} = true;
+        ${if app.runtime == "vm" then "devices" else null} = app.givenDevices;
       }) cfg.apps;
     };
 

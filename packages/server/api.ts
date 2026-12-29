@@ -94,6 +94,7 @@ import {
   ACTIONS,
   type AppAccount,
   type AppDetail,
+  type AppDevices,
   type AppInfo,
   type AppInput,
   type AppNetwork,
@@ -141,6 +142,7 @@ import {
   withoutValues,
   opennessOf,
 } from "@erf/contract/request.ts";
+import { describe, find, givenIn, isInMachine, overlap, type Plugged, pluggedIn } from "@erf/common/devices.ts";
 import { currentVersion, type Found, isNewer } from "@erf/common/versions.ts";
 
 type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "url" | "hasDoor" | "enabled" | "running"> & {
@@ -173,6 +175,10 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   hints?: Record<string, { kind: FolderKind; share: "useful" | "risky" | null; writes: boolean }>;
   /** What it can do in shared folders, as in state.json. */
   access?: unknown;
+  /** A virtual machine: what it reaches can't be changed yet. */
+  isMachine?: true;
+  /** What people gave it, as in state.json. Missing when it can't have any. */
+  devices?: unknown;
   network: AppNetwork;
   /** The same as its app.toml has it. */
   standard: AppNetwork;
@@ -661,6 +667,65 @@ function exposuresOf({ enabled, sharesLinks, canOpenWhole, hasAccount, signsIn, 
   };
 }
 
+const givenTo = (id: string, apps: Box["apps"]) => changesOf(id, apps).findLast(({ devices }) => devices)?.devices ?? givenIn(apps[id]!.devices);
+
+/** What the list of USB devices says about one, which comes with the system; see hwdb(7). */
+const inUsbList = new Map<string, Promise<{ maker: string; product: string }>>();
+function listed(id: string) {
+  const known = inUsbList.get(id);
+  if (known) return known;
+  const [vendor, product] = id.toUpperCase().split(":");
+  const found = exec("systemd-hwdb", ["query", `usb:v${vendor}p${product}`]).then(
+    ({ stdout }) => {
+      const valueOf = (name: string) => new RegExp(`^ID_${name}_FROM_DATABASE=(.*)$`, "m").exec(stdout)?.[1] ?? "";
+      return { maker: valueOf("VENDOR"), product: valueOf("MODEL") };
+    },
+    () => ({ maker: "", product: "" }),
+  );
+  inUsbList.set(id, found);
+  return found;
+}
+
+const SORTS: Record<string, AppDevices["free"][number]["sort"]> = { "01": "sound", "02": "serial", "03": "input", "07": "printer", "0a": "serial", "0e": "camera", e0: "bluetooth" };
+async function about(id: string, one?: Plugged) {
+  const list = await listed(id);
+  const maker = one?.maker || list.maker;
+  const says = one?.product || list.product || (maker ? `USB device from ${maker}` : "USB device");
+  const sort = one?.classes.map((number) => SORTS[number] ?? null).find(Boolean) ?? (/uart|serial/i.test(`${says} ${list.product}`) ? ("serial" as const) : null);
+  return { says, maker: maker || null, sort };
+}
+
+async function devicesOf(id: string, caller: Caller): Promise<AppDevices | Response> {
+  const { apps } = readBox();
+  if (!isKnown(id) || apps[id]!.devices === undefined) return json({ error: "the app can't be given devices" }, 404);
+  const all = pluggedIn();
+  const stateOf = (found: Plugged[]) => (found.length === 0 ? "away" : found.length > 1 ? "twins" : apps[id]!.running && isInMachine(found[0]!) ? "in-use" : "waiting");
+  const given = givenTo(id, apps).map((device) => ({ device, found: find(device, all) }));
+  const mine = given.flatMap(({ found }) => (found.length === 1 ? found : []));
+  const userOf = (one: Plugged) => Object.entries(apps).find(([other, { enabled }]) => other !== id && enabled && givenTo(other, apps).some((device) => find(device, all).includes(one)))?.[1].name;
+  return {
+    ...(mayDo(caller, "apps.network") && { canChange: true as const }),
+    isChanging: changesOf(id, apps).some((patch) => patch.devices !== undefined),
+    given: await Promise.all(given.map(async ({ device, found }) => ({ ...device, ...(await about(device.id, found[0])), state: stateOf(found) }))),
+    free: await Promise.all(
+      all.filter((one) => !mine.includes(one)).map(async (one) => {
+        const [what, usedBy] = [await about(one.id, one), userOf(one)];
+        return { ...describe(one, all), ...what, name: what.says, ...(usedBy && { usedBy }) };
+      }),
+    ),
+  };
+}
+
+function changeDevices(id: string, { devices }: Record<string, unknown>, by: By): Response {
+  const { apps } = readBox();
+  if (!isKnown(id) || apps[id]!.devices === undefined) return json({ error: "the app can't be given devices" }, 404);
+  if (!apps[id]!.enabled) return json({ error: "the app is not installed" }, 409);
+  const { devices: wanted = [] } = parsed(id, { devices });
+  const other = Object.entries(apps).find(([one, { enabled }]) => one !== id && enabled && givenTo(one, apps).some((device) => wanted.some((mine) => overlap(mine, device))));
+  if (other) return json({ error: `${other[1].name} has that already` }, 409);
+  return queued(id, { devices: wanted }, by);
+}
+
 async function detailOf(id: string, caller: Caller): Promise<AppDetail | Response> {
   const { apps } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
@@ -671,6 +736,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
     ...(inputs.length > 0 && { inputs }),
     ...(account && { account: { name: account.name } }),
     ...(mayDo(caller, "folders.manage") && { sharing: sharingOf(id, app, apps) }),
+    ...(app.devices !== undefined && { canHaveDevices: true as const }),
     dataDir: app.dataDir,
     uid: app.uid,
     parts: partsOf(app),
@@ -682,6 +748,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       now: networkNow(id, apps),
       standard: named(app.standard),
       ...(mayDo(caller, "apps.network") && { canChange: true }),
+      ...(app.isMachine && { isMachine: true as const }),
       isChanging: changesOf(id, apps).some(isAboutNetwork),
       hints: [],
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
@@ -1173,6 +1240,9 @@ const ROUTES: Record<string, Route> = {
   },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
+  // Whoever has the cookie could give an app what the box's people use themselves.
+  "GET apps/:id/devices": { needs: "apps.install", run: ({ id, caller }) => devicesOf(id, caller) },
+  "POST apps/:id/devices": { needs: "apps.network", asksPassword: true, run: ({ id, body, caller }) => changeDevices(id, body, byOf(caller)) },
   // Whoever has the cookie could sign in to the app with it.
   "POST apps/:id/open": { needs: "status.read", run: ({ id, body, caller }) => openDoor(caller, doorOf(id), body.to) },
   "POST apps/:id/account": { needs: "apps.install", asksPassword: true, run: ({ id, caller }) => showAccount(id, caller) },

@@ -16,7 +16,7 @@ let
   inherit (lib) mkOption types;
   inherit (import ../lib/app-file.nix { inherit lib; }) signInDoor;
   # Every app of the catalog has its user and engine, installed or not: images are downloaded before the app is.
-  apps = cfg.apps;
+  apps = lib.filterAttrs (_: app: app.runtime == "compose") cfg.apps;
   installed = lib.filterAttrs (_: app: app.enable) apps;
 
   attrsOrNone = value: if lib.isAttrs value then value else { };
@@ -185,12 +185,6 @@ let
 
   # Someone stopped it: see STOPPED_APPS in packages/common/lib.ts.
   stopped = id: "/var/lib/erf/stopped/${id}";
-
-  mayStart = id: [
-    # See erf-hold in apply.nix.
-    "!/run/erf-held/${id}"
-    "!${stopped id}"
-  ];
 
   # The command that prints a new secret of a form such as ${password:32}.
   makeValue =
@@ -374,7 +368,14 @@ in
             compose = mkOption {
               type = types.package;
               readOnly = true;
-              default = resolve name config;
+              default = if config.runtime == "vm" then config.machine else resolve name config;
+            };
+            prepare = mkOption {
+              internal = true;
+              type = types.package;
+              readOnly = true;
+              default = prepareRealm name config;
+              description = "Makes its folders, with their limit. As root, while nothing of the app runs.";
             };
             realmDir = mkOption {
               type = types.str;
@@ -542,7 +543,7 @@ in
             # Of all its containers together: they share the room there is, and one that never stops would push the others out.
             LogRateLimitIntervalSec = "5min";
             LogRateLimitBurst = 1000;
-            ExecStartPre = "+${prepareRealm id app}";
+            ExecStartPre = "+${app.prepare}";
             # NixOS leaves users alone. Not of a removed app, or the switch that stops it would start it again.
             X-RestartIfChanged = app.enable;
             # See UserStopDelaySec.
@@ -556,7 +557,7 @@ in
           after = [ "user@${toString app.uid}.service" ];
           unitConfig = {
             RequiresMountsFor = cfg.dataDir;
-            ConditionPathExists = mayStart id;
+            ConditionPathExists = app.mayStart;
           };
           serviceConfig = {
             Type = "oneshot";
@@ -579,7 +580,7 @@ in
             "caddy.service"
             "firewall.service"
           ];
-          unitConfig.ConditionPathExists = mayStart id;
+          unitConfig.ConditionPathExists = app.mayStart;
           # systemd would give up on it, also for the start after its images came back. RestartSec is pause enough.
           startLimitIntervalSec = 0;
           # Restarting it only recreates the containers that changed.
