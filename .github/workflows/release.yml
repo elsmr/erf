@@ -172,7 +172,7 @@ jobs:
         shell: bash
         run: |
           {
-            jq -r '.notes[] | "- \(gsub("\\{box\\}"; "The box"))"' out/version.json
+            bun cli/release.ts page out
             echo
             echo "Tried on test boxes before it was published ([log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)):"
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \

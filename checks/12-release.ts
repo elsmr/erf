@@ -7,13 +7,14 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkSchemas, type Note, parseNote, planVersion, promote, release, signer as signerOf, withdraw } from "../cli/release.ts";
+import { asPage, checkSchemas, type Note, parseNote, planVersion, promote, release, signer as signerOf, withdraw } from "../cli/release.ts";
 import { newest } from "../server/versions.ts";
 import { APPS, checkFile, offered, openIndex, Refused, RELEASE, type SignedIndex, type Version } from "../server/release.ts";
 
 const note = (kind: string, text = "It works.", more = "") => parseNote(`---\nkind: ${kind}\n${more}---\n${text}\n`);
 assert.deepEqual(note("fixes", "{box} is\nfaster.", "restart: true\n"), { kind: "fixes", restart: true, text: "{box} is faster." });
 assert.deepEqual(note("internal", "").kind, "internal");
+assert.equal(asPage(["{box} is faster. {box} says so: {box} is.", "Use {box} away from home."]), "- The box is faster. The box says so: The box is.\n- Use the box away from home.");
 for (const [bad, why] of [
   [() => parseNote("It works."), /---/],
   [() => note("feature"), /kind/],

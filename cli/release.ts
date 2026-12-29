@@ -7,6 +7,7 @@
 //   publish <dir> <action> <version>    writes <dir>/index.json, signed: release adds <dir>/version.json,
 //                                       promote makes a version stable, withdraw takes it back
 //   verify <dir>                        is what is in <dir> what a box would accept?
+//   page <dir>                          the notes of <dir>/version.json, as its page on GitHub has them
 //
 // <dir>/current.json is the signed index as it is now; none before the first release.
 
@@ -67,6 +68,10 @@ export function planVersion(notes: Record<string, Note>, index: Index | null, wa
     files: Object.keys(notes),
   };
 }
+
+/** On GitHub there is no box with a name. */
+export const asPage = (notes: string[]) =>
+  notes.map((note) => `- ${note.replace(/(^|[.!?:] )\{box\}/g, "$1The box").replaceAll("{box}", "the box")}`).join("\n");
 
 const known = (index: Index | null, version: string) => {
   const found = index?.erf.versions.find((one) => one.version === version);
@@ -184,7 +189,8 @@ if (import.meta.main) {
       fs.writeFileSync(join(dir, "plan.json"), `${JSON.stringify(plan, null, 2)}\n`);
     } else if (command === "publish") publish(dir, args[0] ?? "", args[1] ?? "");
     else if (command === "verify") verify(dir);
-    else throw new Error("check, plan, publish or verify");
+    else if (command === "page") console.log(asPage((JSON.parse(fs.readFileSync(join(dir, "version.json"), "utf8")) as Version).notes));
+    else throw new Error("check, plan, publish, verify or page");
   } catch (error) {
     console.error(error instanceof Refused ? `refused: ${error.message}` : (error as Error).message);
     process.exit(1);
