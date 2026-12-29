@@ -183,11 +183,15 @@ let
               ether type arp accept
               # Its address at home, from the router. Only to all: to one address it would be a way out.
               ip daddr 255.255.255.255 udp sport 68 udp dport 67 accept
+              # What answers it, even with a refusal, would send that elsewhere.
+              ip saddr != @home drop
               ${lib.optionalString (lan.mode != "none") "meta l4proto { tcp, udp } th dport 53 goto turned"}
               ${lib.optionalString (lan.mode == "all") ''
                 ip daddr @home accept
                 ip daddr { 224.0.0.0/4, 255.255.255.255 } accept
-                ip6 daddr { fe80::/10, fc00::/7, ff00::/8 } accept
+                ip6 saddr { ::, fe80::/10, fc00::/7 } ip6 daddr { fe80::/10, fc00::/7, ff00::/8 } accept
+                # From any address, or it would wait for the router instead of being refused.
+                icmpv6 type nd-neighbor-solicit ip6 daddr { fe80::/10, fc00::/7, ff00::/8 } accept
               ''}
               ${lib.optionalString (lan.mode == "listed" && lan.devices != [ ])
                 "ip daddr @home ip daddr { ${devices} } accept"
