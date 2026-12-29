@@ -455,8 +455,9 @@ in
       lib.mapAttrs' (
         id: app:
         lib.nameValuePair "erf-names-${id}" {
-          # Comes and goes with what runs the app.
-          wantedBy = [ (if app.tap == null then "user@${toString app.uid}.service" else "erf-vm-${id}.service") ];
+          # Comes and goes with what runs the app. A switch starts what a target newly wants, but not what a service does that
+          # goes on running, as a virtual machine does.
+          wantedBy = [ (if app.tap == null then "user@${toString app.uid}.service" else app.target) ];
           unitConfig.StopWhenUnneeded = true;
           after = [ "erf-egress.service" ];
           serviceConfig = {
