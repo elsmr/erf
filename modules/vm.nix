@@ -118,13 +118,19 @@ let
         # at home without a password.
         "net=198.51.100.0/24"
       ]
-      ++ lib.mapAttrsToList (
-        _: { port, protocol, inside, ... }: "hostfwd=${protocol}::${toString port}-:${toString (lib.head inside)}"
-      ) app.ports
+      ++ lib.concatMap (
+        { port, protocol, inside, ... }:
+        if lib.length inside == 1 then
+          [ "hostfwd=${protocol}::${toString port}-:${toString (lib.head inside)}" ]
+        else
+          # In its PrivateTmp, for `follow` to look; that opens the port.
+          map (inside: "hostfwd=unix:/tmp/${toString inside}-:${toString inside}") inside
+      ) (lib.attrValues app.ports)
     );
 
-  # For a page that is not always on the same port inside: beside QEMU, from the port that doesn't answer, or sends people to
-  # another one, to the next. What is open stays open.
+  # For a page that is not always on the same port inside: beside QEMU, opens the port of the box to the one where the page is,
+  # once it is there and doesn't send people to another one. Until then nobody gets an answer, so nobody takes the app for
+  # healthy too early. What is open stays open.
   follow =
     id: app:
     let
@@ -134,7 +140,7 @@ let
     lib.optionalString (lib.length inside > 1) ''
       works() {
         local to
-        to=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' http://127.0.0.1:${port}${lib.escapeShellArg path}) || return 1
+        to=$(curl -s -m "$@" -o /dev/null -w '%{redirect_url}' http://127.0.0.1:${port}${lib.escapeShellArg path}) || return 1
         case $to in http://127.0.0.1:${port}/*) ;; http://127.0.0.1[:/]*) return 1 ;; esac
       }
       forward() {
@@ -145,8 +151,10 @@ let
           done
         } | socat -t 1 - UNIX-CONNECT:/run/erf-vm/${id}/qmp > /dev/null || true
       }
-      while sleep 10; do
-        works || for port in ${toString inside}; do forward "$port"; ! works || break; done
+      while sleep 1; do
+        if works 5; then sleep 9; continue; fi
+        # Not patient: a connection from before the machine was there goes on hanging.
+        for port in ${toString inside}; do ! works 2 --unix-socket "/tmp/$port" || { forward "$port"; break; }; done
       done &
     '';
 
