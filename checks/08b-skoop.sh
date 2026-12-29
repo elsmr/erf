@@ -28,7 +28,7 @@ systemctl is-active -q erf-app-skoop.target || { echo 'FAIL: erf-app-skoop.targe
 test -f /data/apps/skoop/config/config.toml || { echo 'FAIL: skoop config not under /data/apps/skoop/config'; exit 1; }
 test -d /data/apps/skoop/media/downloads || { echo 'FAIL: skoop downloads not under /data/apps/skoop/media'; exit 1; }
 [ \"\$(stat -c %u:%g /data/apps/skoop/config /data/apps/skoop/media | sort -u)\" = 35700:35700 ] || { echo 'FAIL: skoop dirs not owned by 35700'; exit 1; }
-curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -Eq '\"skoop\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: /api/apps does not list skoop as enabled+running'; exit 1; }
+curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq -e '.apps.skoop | .enabled and .running' > /dev/null || { echo 'FAIL: /api/apps does not list skoop as enabled+running'; exit 1; }
 pid=\$(d skoop inspect -f '{{.State.Pid}}' skoop-skoop-1)
 grep -q '/user-35700.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container pid \$pid in \$(cat /proc/\$pid/cgroup)\"; exit 1; }
 [ \"\$(stat -c %u /proc/\$pid)\" = 35700 ] || { echo 'FAIL: skoop runs as uid' \$(stat -c %u /proc/\$pid); exit 1; }

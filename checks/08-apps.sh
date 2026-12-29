@@ -22,7 +22,7 @@ for _ in \$(seq 90); do curl -so /dev/null -f localhost:9117 && break; sleep 2; 
 curl -so /dev/null -f localhost:9117 || { echo 'FAIL: jackett does not answer on :9117'; exit 1; }
 systemctl is-active -q erf-app-jackett.target || { echo 'FAIL: erf-app-jackett.target inactive'; exit 1; }
 test -f /data/apps/jackett/config/Jackett/ServerConfig.json || { echo 'FAIL: jackett data not under /data/apps/jackett'; exit 1; }
-curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -Eq '\"jackett\":\\{[^}]*\"enabled\":true[^}]*\"running\":true' || { echo 'FAIL: /api/apps does not list jackett as enabled+running'; exit 1; }
+curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq -e '.apps.jackett | .enabled and .running' > /dev/null || { echo 'FAIL: /api/apps does not list jackett as enabled+running'; exit 1; }
 systemctl is-active -q erf-app-jackett.service || { echo 'FAIL: erf-app-jackett.service inactive'; exit 1; }
 pid=\$(d jackett inspect -f '{{.State.Pid}}' jackett-jackett-1)
 grep -q '/user-39117.slice/' /proc/\$pid/cgroup || { echo \"FAIL: container pid \$pid in \$(cat /proc/\$pid/cgroup)\"; exit 1; }
@@ -56,7 +56,7 @@ for _ in \$(seq 60); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; don
 [ ! -e /data/realms/jackett ] || { echo 'FAIL: disabling jackett kept its images'; exit 1; }
 ! systemctl is-active -q user@39117 || { echo 'FAIL: the Docker of a disabled app still runs'; exit 1; }
 test -d /data/apps/jackett/config || { echo 'FAIL: disabling deleted jackett data'; exit 1; }
-curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -Eq '\"jackett\":\\{[^}]*\"enabled\":false' || { echo 'FAIL: /api/apps does not list jackett as disabled'; exit 1; }
+curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq -e '.apps.jackett.enabled == false' > /dev/null || { echo 'FAIL: /api/apps does not list jackett as disabled'; exit 1; }
 "
 
 # Downloads that fail, from a registry that answers the first <tries> with <status>. Docker makes one try of several
