@@ -335,7 +335,7 @@ function checkedApps(dir: string): Record<string, Checked> {
     const file = join(apps, name, "app.toml");
     return [name, { file: isFile(file) ? file : null, hasCompose: isFile(join(apps, name, "compose.yml")) }];
   });
-  const checked = checkAll({ schema: join(ERF, "apps/manifest-1.schema.json"), ports: BOX_PORTS, apps: Object.fromEntries(asked) });
+  const checked = checkAll({ schema: join(ERF, "apps/manifest-2.schema.json"), ports: BOX_PORTS, apps: Object.fromEntries(asked) });
   const mistakes = Object.entries(checked).flatMap(([app, { mistake }]) => (mistake ? [`${app} can't run: ${mistake}`] : []));
   if (mistakes.length > 0) stop(`${plain(mistakes.join("\n"))}\nNothing was changed on the box`);
   return checked;

@@ -1,6 +1,6 @@
 # The catalog
 
-Each app is a folder with two files that we keep up ourselves, and an icon. Nothing in them may depend on another file
+Each app is a folder with two files that we keep up ourselves, and an icon. One that is a virtual machine has only `app.toml`. Nothing in them may depend on another file
 here. The app's id is the folder's name: only a–z and 0–9, and it never changes.
 
 ## Adding one
@@ -17,7 +17,7 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
      don't have it. `kind = "secret"` only works in `environment`.
    - A health check for each part that people need, if its image has none.
    - The maker's update check and usage reports off, if there is a setting.
-2. **`app.toml`**, the manifest: the fields are in `manifest-1.schema.json`, which most editors show as you type.
+2. **`app.toml`**, the manifest: the fields are in `manifest-2.schema.json`, which most editors show as you type.
    - `version`: the maker's, then our own number from 1, as in `4.0.1-1`.
    - `uid`: 30000 + the port, or any other from 31000 to 49999 that no app has. It never changes, also when the port does.
    - `[ports.web]` is the page that Open uses. Every other port of `compose.yml` has a name of its own there.
@@ -45,6 +45,19 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    [selfh.st/icons](https://github.com/selfhst/icons).
 4. `<app>_fill` and `<app>_has`, and with `[account]` `<app>_changes`, in `checks/182-catalog.sh`: what puts something in it, and finds it again.
 5. A note in `.changes/`.
+
+## A virtual machine
+
+For a whole system that can't be a container, such as Home Assistant OS. `manifestVersion = 2` and `runtime = "vm"`, with
+`[vm]` instead of a `compose.yml`: processors, memory, how large its disk can become, and the image of its first disk. That
+is only for the install; after that the system updates itself, so a new version of the app is only about new installs and `[vm]`.
+
+- It has its own address at home, so the box needs a cable. `[egress]` has to say that it reaches the internet and everything
+  at home. It can't reach the box, nor other apps yet.
+- What it can't have is refused: secrets, inputs, an account, folders, devices. People choose what is plugged into the box and
+  goes into it, on the app's page.
+- `[ports]` are also on the box, as for other apps.
+- An own app can't be one yet.
 
 ## What to check
 
@@ -81,6 +94,6 @@ that doesn't answer gives a warning; without its answer the version isn't publis
 
 ## Another field in app.toml
 
-`manifestVersion` says which fields there are. Once a release has `manifest-1.schema.json`, that file stays as it is: a new or
-stricter field, or something else that `compose.yml` may do, is version 2, with a schema of its own. Boxes read all versions
+`manifestVersion` says which fields there are. Once a release has a `manifest-*.schema.json`, that file stays as it is: a new or
+stricter field, or something else that `compose.yml` may do, is a new version, with a schema of its own. Boxes read all versions
 from 1 on. One that is too old for an app says so, and leaves the rest alone.

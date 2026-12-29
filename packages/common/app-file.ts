@@ -89,7 +89,7 @@ type Asked = {
 };
 type One = Pick<Asked, "schema" | "ports"> & { file: string; id: string };
 
-const NEWEST = 1;
+const NEWEST = 2;
 /** Nix looks at the same texts again, and its patterns crash on very long ones. */
 const MAX_TEXT = 2000;
 const ODD = /[\p{C}\u2028\u2029]/gu;
@@ -150,7 +150,13 @@ type Right = {
   signIn?: Runs & { callbacks?: string[]; door?: boolean; header?: string; open?: string[] };
   account?: Runs & { password: string; key?: string };
   public?: { paths?: string[]; except?: string[] };
+  runtime?: "compose" | "vm";
+  vm?: Table;
+  limits?: { memory?: string };
+  egress?: { internet?: { mode?: string }; lan?: { mode?: string }; apps?: Table };
 };
+/** For containers, or for what is in front of them. */
+const NOT_IN_VM = ["account", "devices", "folders", "hostNetwork", "inputs", "leaveOut", "login", "mounts", "public", "secrets", "settings", "signIn", "user"];
 
 function canBeDefault({ kind, options = {}, default: value }: Input) {
   if (value === undefined) return true;
@@ -159,13 +165,29 @@ function canBeDefault({ kind, options = {}, default: value }: Input) {
   return kind === "text" || (kind === "yes-no" && ["true", "false"].includes(value));
 }
 
+const rule = (isRight: boolean, path: Path, text: string): Mistake[] => (isRight ? [] : [{ path, text }]);
+
+function brokenInVm(app: Right): Mistake[] {
+  const { vm, limits, egress = {} } = app;
+  if (app.runtime !== "vm") return rule(!vm, ["vm"], 'it is only for an app with runtime = "vm"');
+  return [
+    ...rule(vm !== undefined, ["runtime"], "it is a virtual machine, and has no [vm] that says which"),
+    ...NOT_IN_VM.flatMap((name) => rule(!Object.hasOwn(app, name), [name], "a virtual machine can't have this")),
+    ...rule(limits?.memory === undefined, ["limits", "memory"], "it follows from vm.memory"),
+    // What it gets for now, whatever this says.
+    ...rule(egress.internet?.mode === "open", ["egress", "internet"], 'a virtual machine reaches all of the internet, so this has to be mode = "open", with the reason'),
+    ...rule(egress.lan?.mode === "all", ["egress", "lan"], 'a virtual machine reaches every device at home, so this has to be mode = "all", with the reason'),
+    ...rule(egress.apps === undefined, ["egress", "apps"], "a virtual machine can't use the other apps of the box yet"),
+  ];
+}
+
 function brokenRules(app: Right, id: string, own: Ports): Mistake[] {
   const { ports, secrets = {}, inputs = {}, settings = {}, folders = {}, login, signIn, account } = app;
   const { paths = [], except = [] } = app.public ?? {};
-  const rule = (isRight: boolean, path: Path, text: string): Mistake[] => (isRight ? [] : [{ path, text }]);
   const runs = ({ command = [], part }: Runs = {}) => (command.length > 0) === (part !== undefined);
   const parts = Object.keys(folders).map((folder) => folder.split("/"));
   return [
+    ...brokenInVm(app),
     ...Object.entries(inputs).flatMap(([name, input]) => [
       ...rule(!Object.hasOwn(secrets, name), ["inputs", name], "it has the name of a secret"),
       ...rule(canBeDefault(input), ["inputs", name], "it has a default that it can't have"),
@@ -285,7 +307,8 @@ export function check(schema: Schema, id: string, text: string | null, ports = B
   };
   // In a newer version, other fields are to be expected.
   if (Number.isInteger(manifestVersion) && (manifestVersion as number) > NEWEST) return { ...rest, isNewer: true, mistake: "it needs a newer version" };
-  const found = wrongIn(schema, content, []);
+  const since2 = ["runtime", "vm"].flatMap((name) => rule(manifestVersion !== 1 || !Object.hasOwn(app, name), [name], "it needs manifestVersion = 2"));
+  const found = [...since2, ...wrongIn(schema, content, [])];
   const [first] = found.length > 0 ? found : brokenRules(app as Right, id, ports);
   if (!first) return { app };
   const { path, text: what } = first;
@@ -301,6 +324,7 @@ export function checkAll({ schema, ports, apps }: Pick<Asked, "schema" | "ports"
     const { status, stdout } = spawnSync(process.execPath, [import.meta.path, "one", JSON.stringify({ schema, ports, file, id } satisfies One)], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 2 ** 22, stdio: ["ignore", "pipe", "ignore"] });
     if (status !== 0) return { mistake: `apps/${id}/app.toml: it can't be read` };
     const checked = JSON.parse(stdout) as Checked;
+    if (checked.app?.runtime === "vm") return { ...checked, app: undefined, mistake: `apps/${id}: for now only apps from the catalog can be a virtual machine, as one can talk to every device at home` };
     return checked.app && !hasCompose ? { ...checked, app: undefined, mistake: `apps/${id}: there is no compose.yml in this folder` } : checked;
   });
 }

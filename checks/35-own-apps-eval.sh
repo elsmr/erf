@@ -85,7 +85,7 @@ own() { nix eval --json "path:$work/box#nixosConfigurations.box.config.erf.apps.
 box $'color = "red"\nlimits.memory = "50%"\nfolders.films.kind = "media"'; off "own can't run: apps/own/app.toml, line 1: color: there is no such field" "a field that isn't there"
 is "$(own)" '[true,50001,3100,"Own","media","25%"]' "keeps what its data hangs on, and nothing else"
 is "$(value erf.apps.own.compose.text)" "\"own can't run: apps/own/app.toml, line 1: color: there is no such field\"" "nothing of it runs, and it says why"
-box $'manifestVersion = 2\ncolor = "red"'; off "own needs a newer version of erf" "a newer manifest"
+box $'manifestVersion = 3\ncolor = "red"'; off "own needs a newer version of erf" "a newer manifest"
 more 'description = "Own'; off "line 7: " "a file that is no TOML"; is "$(own)" '[true,50001,50001,"own",null,"25%"]' "but its data still has a user"
 # Nix would read that file as settings, and run it if it were Nix.
 echo '{ environment.etc.hostile.text = "ran"; }' > "$work/hostile.nix"
@@ -201,8 +201,8 @@ box $'egress.internet = { mode = "open", reason = "Any website." }\negress.apps 
 is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own | [.network.egress.internet.mode, .reasons]')" \
   '["none",{"apps":{"gone":null,"jackett":"To search."},"devices":{"/dev/dri":"To play films."},"hostNetwork":{"reason":null},"internet":"Any website.","lan":null}]' "the page gets the reasons, also of what someone changed"
 
-# For editors, made from the same fields. After changing those: this command, with > apps/manifest-1.schema.json
+# For editors, made from the same fields. After changing those: this command, with > apps/manifest-2.schema.json
 schema=$(nix eval --json --impure --expr "(import $repo/lib/app-file.nix { inherit ((builtins.getFlake \"path:$repo\").inputs.nixpkgs) lib; }).schema" 2> /dev/null | jq .) || true
-is "$(diff <(echo "$schema") "$repo/apps/manifest-1.schema.json" > /dev/null 2>&1 && echo same)" same "apps/manifest-1.schema.json has the same fields"
+is "$(diff <(echo "$schema") "$repo/apps/manifest-2.schema.json" > /dev/null 2>&1 && echo same)" same "apps/manifest-2.schema.json has the same fields"
 [ $failed = 0 ] && echo PASS
 exit $failed

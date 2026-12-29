@@ -1,4 +1,4 @@
-# The apps in a folder, each <id>/ with app.toml (its fields: app-file.nix), compose.yml and maybe icon.svg or icon.png.
+# The apps in a folder, each <id>/ with app.toml (its fields: app-file.nix), compose.yml if that runs it, and maybe icon.svg or icon.png.
 # Data and no Nix: a folder that comes from someone else can't bring code into the box's build.
 { lib }:
 let
@@ -67,7 +67,7 @@ in
             builtins.toJSON (
               asked
               // {
-                schema = "${../apps/manifest-1.schema.json}";
+                schema = "${../apps/manifest-2.schema.json}";
                 apps = lib.genAttrs ids (id: {
                   file =
                     if hasFile (dir + "/${id}") "app.toml" then

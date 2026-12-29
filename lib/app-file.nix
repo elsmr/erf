@@ -1,5 +1,5 @@
 # app.toml, the manifest of an app: its fields, which are also the options of erf.apps.<id>, and which version of the
-# manifest this is. After a change here, make apps/manifest-1.schema.json again; checks/35-own-apps-eval.sh says how.
+# manifest this is. After a change here, make the newest apps/manifest-*.schema.json again; checks/35-own-apps-eval.sh says how.
 # Once a release has that file, any change to the fields is a new version of the manifest.
 { lib }:
 let
@@ -159,6 +159,51 @@ let
           source = link "Where its code is.";
           releases = link "Where the maker says what is new.";
           compose = link "The maker's own Compose file.";
+        };
+        runtime = mkOption {
+          type = types.enum [
+            "compose"
+            "vm"
+          ];
+          default = "compose";
+          description = "What runs it: containers, with a compose.yml next to this file, or a virtual machine, with `vm` here and no compose.yml. The second only for apps of the catalog. Since manifestVersion 2.";
+        };
+        vm = mkOption {
+          default = null;
+          description = "The virtual machine: a whole system, that updates itself. It gets a place of its own on the home network, so `egress` has to say that it reaches the internet and every device at home.";
+          type = types.nullOr (
+            types.submodule {
+              options = {
+                cpus = mkOption {
+                  type = types.ints.positive // {
+                    max = 16;
+                  };
+                  description = "How many processors it sees.";
+                };
+                memory = mkOption {
+                  type = types.strMatching "[1-9][0-9]{0,4}[MG]";
+                  example = "2G";
+                  description = "What the machine gets. The limit of the app follows from it.";
+                };
+                disk = mkOption {
+                  type = types.strMatching "[1-9][0-9]{0,3}G";
+                  example = "32G";
+                  description = "As large as its disk can become; it takes what is in it. More in a later version makes it larger, less does nothing.";
+                };
+                image = {
+                  url = mkOption {
+                    type = types.strMatching "https://${domain}(/[!-~]*)?";
+                    example = "https://example.org/system-1.0.qcow2.xz";
+                    description = "Its disk for the first start, as qcow2 in xz. It has to start with UEFI, without Secure Boot.";
+                  };
+                  sha256 = mkOption {
+                    type = types.strMatching "[0-9a-f]{64}";
+                    description = "Of that file.";
+                  };
+                };
+              };
+            }
+          );
         };
         uid = mkOption {
           type = types.nullOr (types.ints.between uids.min uids.max);
@@ -559,7 +604,10 @@ let
 
   about.options.manifestVersion = mkOption {
     # As NEWEST in packages/common/app-file.ts.
-    type = types.enum [ 1 ];
+    type = types.enum [
+      1
+      2
+    ];
     description = "The version of the manifest that the file is written in.";
   };
 

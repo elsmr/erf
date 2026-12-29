@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { check, checkAll, BOX_PORTS, withUids, wishIn } from "@erf/common/app-file.ts";
 
 const root = join(import.meta.dirname, "..");
-const schemaFile = join(root, "apps/manifest-1.schema.json");
+const schemaFile = join(root, "apps/manifest-2.schema.json");
 const schema = JSON.parse(fs.readFileSync(schemaFile, "utf8"));
 const failed: string[] = [];
 const expect = (what: string, found: unknown, wanted: unknown) => {
@@ -52,6 +52,31 @@ for (const line of [
   'folders."." = { kind = "data" }',
 ]) right(line, file(line));
 right("no version", without("version"));
+
+const MACHINE = `
+runtime = "vm"
+egress = { internet.mode = "open", lan.mode = "all" }
+[vm]
+cpus = 2
+memory = "2G"
+disk = "32G"
+image = { url = "https://example.org/system.qcow2.xz", sha256 = "${"0".repeat(64)}" }`;
+const V2 = "manifestVersion = 2";
+right("a virtual machine", file(V2, MACHINE));
+right("containers that say so", file(V2, 'runtime = "compose"'));
+last(MACHINE, "runtime: it needs manifestVersion = 2");
+for (const [text, says] of [
+  ['runtime = "docker"', 'runtime: it has to be "compose" or "vm", not "docker"'],
+  ['runtime = "vm"', "runtime: it is a virtual machine, and has no [vm] that says which"],
+  [MACHINE.replace('runtime = "vm"', ""), 'vm: it is only for an app with runtime = "vm"'],
+  [MACHINE.replace('lan.mode = "all"', 'lan.mode = "none"'), "egress.lan: a virtual machine reaches every device at home"],
+  [MACHINE.replace("https://example.org", "file:///etc"), "vm.image.url: it can't be"],
+  [MACHINE.replace("https://example.org", "https://example.org/$(reboot)#' x"), "vm.image.url: it can't be"],
+  [MACHINE.replace('"2G"', '"2G,help"'), "vm.memory: it can't be"],
+  [`${MACHINE}\nargs = ["-hda", "/dev/sda"]`, "vm.args: there is no such field"],
+  ...['devices."/dev/dri" = {}', "hostNetwork = {}", "user = 911", 'settings.A = "b"', 'leaveOut = ["docker.sock"]', "secrets.P = '${password:20}'", 'folders.a.kind = "data"', "signIn.door = true"].map((line) => [`${line}\n${MACHINE}`, "a virtual machine can't have this"]),
+  [`limits.memory = "50%"\n${MACHINE}`, "limits.memory: it follows from vm.memory"],
+] as [string, string][]) wrong(file(V2, text), says);
 
 const PASSWORD = 'secrets.P = "${password:20}"\n';
 for (const [line, says] of [
@@ -113,7 +138,7 @@ for (const [line, says] of [
   ...['icon = "../../x"', 'source = "/etc"', 'dataDir = "/data/apps/norish"', "isOwn = false", "enable = true", 'constructor = "x"'].map((line) => [line, `${line.split(" ")[0]}: there is no such field`]),
 ] as [string, string][]) first(line, says);
 
-wrong(file("manifestVersion = 2", 'color = "red"'), "it needs a newer version");
+wrong(file("manifestVersion = 3", 'color = "red"'), "it needs a newer version");
 wrong(without("manifestVersion"), "it has no `manifestVersion`");
 wrong(without("ports"), "it has no `ports`");
 wrong(`${without("ports")}\nports.other.port = 3100`, "ports: it has no `web`");

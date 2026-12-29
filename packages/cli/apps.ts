@@ -37,6 +37,8 @@ type Manifest = {
   signIn?: object;
   leaveOut?: string[];
   mounts?: Record<string, string>;
+  runtime?: string;
+  vm?: { image: { url: string; sha256: string } };
 };
 /** A folder in the catalog, as git has it: a box downloads the same bytes. */
 export type Folder = { id: string; files: { name: string; mode: string; hash: string }[] };
@@ -68,7 +70,7 @@ function misplaced({ id, files }: Folder): string[] {
     ...files.map(({ name, mode }) =>
       mode !== "100644" ? `${name || "its folder"} is a link, a program or another repo, not a plain file` : !allowed.includes(name) && `${name} is not a file that an app has`,
     ),
-    ...["app.toml", "compose.yml"].map((name) => !files.some((file) => file.name === name) && `it has no ${name}`),
+    !files.some(({ name }) => name === "app.toml") && "it has no app.toml",
   ].filter((reason) => typeof reason === "string");
 }
 
@@ -86,6 +88,14 @@ export const policyOf = (id: string, source: string, { ports = {}, devices = {},
   leaveOut,
   mounts,
 });
+
+/** The first disk of a virtual machine, or null for an app that isn't one. Written as an image is, with what has to be in it. */
+function diskOf(files: Map<string, Buffer>, { runtime = "compose", vm }: Manifest): string | null {
+  if (runtime === "vm" && files.has("compose.yml")) throw new Refused("it is a virtual machine, and has a compose.yml");
+  if (runtime !== "vm" && !files.has("compose.yml")) throw new Refused("it has no compose.yml");
+  if (runtime === "vm" && !vm) throw new Refused("it is a virtual machine, and has no [vm]");
+  return runtime === "vm" ? `${vm!.image.url}@sha256:${vm!.image.sha256}` : null;
+}
 
 /** The images that a box would run, or why it wouldn't: the same two steps as `resolve` in modules/realms.nix. */
 function imagesOf(id: string, files: Map<string, Buffer>, manifest: Manifest): string[] {
@@ -125,6 +135,9 @@ function parseImage(image: string) {
 /** 9 and 17-alpine are whatever is the newest of those; 9.2.2, 17.12-alpine and 2026-12-01 are one version. */
 const isExact = (tag: string) => /\d[._-]\d/.test(tag);
 
+/** Of a virtual machine. Nobody asks for it here: the box checks what it downloads. */
+const isDisk = (image: string) => image.startsWith("https://");
+
 type Seen = Pick<AppVersion, "app" | "version" | "uid" | "secrets" | "images">;
 
 /** What is wrong with a version that is not in the list, going by the list alone. */
@@ -139,8 +152,8 @@ export function refusals({ app, version, uid, secrets, images }: Seen, list: App
   return [
     version !== next &&
       (earlier.some((one) => one.version === version) ? `${version} is published already, and stays as it is: make this ${next}` : `its version is ${version}, and has to be ${next}`),
-    ...parsed.map(({ image, tag }) => !isExact(tag) && `its image ${image} has no exact tag, such as 9.2.2`),
-    !parsed.some(({ tag }) => tag.replace(/^v/, "") === maker) && `none of its images has the tag ${maker}, as its version says`,
+    ...parsed.map(({ image, tag }) => !isDisk(image) && !isExact(tag) && `its image ${image} has no exact tag, such as 9.2.2`),
+    !parsed.some(({ image, tag }) => (isDisk(image) ? image.includes(maker) : tag.replace(/^v/, "") === maker)) && `none of its images has the tag ${maker}, as its version says`,
     !Number.isInteger(uid) && "it has no uid",
     earlier[0] && earlier[0].uid !== uid && `its uid was ${earlier[0].uid}, and never changes`,
     taken && `its uid is that of ${taken.app}`,
@@ -162,7 +175,8 @@ export async function judge(folder: Folder, commit: string, list: AppVersion[], 
   try {
     const manifest = Bun.TOML.parse(contents.get("app.toml")!.toString()) as Manifest;
     const { version, manifestVersion, uid, secrets = {} } = manifest;
-    const images = imagesOf(id, contents, manifest);
+    const disk = diskOf(contents, manifest);
+    const images = disk ? [disk] : imagesOf(id, contents, manifest);
     const added: AppVersion = { app: id, version: String(version), date: now.toISOString().slice(0, 10), manifestVersion, uid, secrets: Object.keys(secrets).sort(), images, commit, files };
     const refused = refusals(added, list);
     if (refused.length) return { id, refused, unsure: [] };
