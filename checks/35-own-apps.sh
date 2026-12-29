@@ -131,7 +131,7 @@ own checkown $'name = "Own"' 3000; platform "right again"; settled; back "after 
 ok "a mistake in its file turns off only that app, which keeps its data"
 
 # As an old version that the box keeps, or one that someone changed.
-cp -r /var/lib/erf-src/apps/jackett apps/; sed -i 's/^name = .*/name = "Kept"/' apps/jackett/app.toml
+cp -r /var/lib/erf-src/apps/jackett apps/; sed -i '0,/^name = .*/s//name = "Kept"/' apps/jackett/app.toml
 platform "a jackett of its own"
 [ "$(app jackett '[.name, .isOwn, .enabled]')" = '["Kept",true,true]' ] || fail "the catalog's wins: $(app jackett .)"
 for _ in $(seq 60); do ! curl -sf -o /dev/null localhost:9117 || break; sleep 2; done
