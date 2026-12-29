@@ -7,7 +7,7 @@
     };
     rootSize = lib.mkOption {
       type = lib.types.str;
-      default = "64G";
+      default = "32G";
       description = "Nix store and logs; apps, with their images, are on the data partition.";
     };
   };

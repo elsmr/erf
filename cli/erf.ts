@@ -46,7 +46,7 @@ const SECRETS = process.env.ERF_SECRETS ?? join(HOME, ".config/erf/secrets");
 const KNOWN_HOSTS = join(FLEET, "known_hosts");
 const NO_DISK = "/dev/disk/by-id/CHANGE-ME";
 // What modules/disk.nix takes for the system, and some room for data.
-const MIN_DISK = 80e9;
+const MIN_DISK = 60e9;
 // Longer than a deploy waits for the box to be well. checks/13 does not have the time.
 const UNDO_MINUTES = Number(process.env.ERF_UNDO_MINUTES ?? 10);
 /** In a box's directory: the box's commit that the fleet's copy goes on from. Not one of the box's files. */
