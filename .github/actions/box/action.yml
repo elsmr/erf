@@ -53,7 +53,7 @@ runs:
         checks/01-skeleton.sh
         . checks/target.sh
         # What the stories would each download: tools, and the images of their apps.
-        on_box bash -euo pipefail -c "$realm_lib image busybox; image older; nix build --no-link nixpkgs#{pkgsStatic.busybox,rclone.out,restic^out}"
+        on_box bash -euo pipefail -c "$realm_lib image busybox; image older; image jackett; nix build --no-link nixpkgs#{pkgsStatic.busybox,rclone.out,restic^out,skopeo.out}"
         # With what it takes to build the dashboard, for a change to that.
         on_box bash -euo pipefail -c '
           nix-store -qR $(nix path-info --derivation /etc/nixos#nixosConfigurations.box.config.system.build.toplevel) |

@@ -155,10 +155,11 @@ image() {
       # The official ones, but not from Docker Hub: that refuses an address that asks often.
       busybox) from=public.ecr.aws/docker/library/busybox:1.37 ;;
       older) from=public.ecr.aws/docker/library/busybox:1.36 ;;
-      jackett) from=$(sed -n "s/.*image: \(lscr.io[^:]*\):[^@]*\(@.*\)/\1\2/p" /var/lib/erf-src/apps/jackett/compose.yml) ;;
+      # lscr.io only points there, and sometimes takes for ever.
+      jackett) from=ghcr.io/$(sed -n "s/.*image: lscr.io.\([^:]*\):[^@]*\(@.*\)/\1\2/p" /var/lib/erf-src/apps/jackett/compose.yml) ;;
     esac
     skopeo=$(nix build --no-link --print-out-paths nixpkgs#skopeo.out)/bin/skopeo
-    $skopeo --insecure-policy copy -q --all --dest-tls-verify=false docker://$from $copy >&2 || return
+    $skopeo --insecure-policy --command-timeout 5m copy -q --all --dest-tls-verify=false docker://$from $copy >&2 || return
     mkdir -p ${digest%/*}
     # Of the list with every architecture, which is what an app refers to.
     $skopeo inspect --raw --tls-verify=false $copy > $digest.raw || return
