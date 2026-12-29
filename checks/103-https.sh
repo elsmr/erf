@@ -187,7 +187,7 @@ jq -e "map(select(.type == \"CNAME\"))[0] | .proxied and (.content | endswith(\"
 until_true eval 'stranger http://x/cgi-bin/env | grep -qx "PUBLIC=https://$open"' || fail "the app does not know where it is open: $(stranger http://x/cgi-bin/env)"
 stranger -H "X-Forwarded-For: 10.0.0.1" -H "X-Forwarded-Proto: http" http://x/cgi-bin/env > /tmp/https/env
 grep -qx "HTTP_X_FORWARDED_FOR=203.0.113.9" /tmp/https/env && grep -qx "HTTP_X_FORWARDED_PROTO=https" /tmp/https/env || fail "who it is, for the app: $(grep -i forwarded /tmp/https/env)"
-for path in / /index.html /cgi-bin/closed /CGI-BIN/CLOSED /cgi-bin//closed /cgi-bin/./closed /cgi-bin/x/../closed /cgi-bin/%2e%2e/index.html /cgi-bin/x%2f..%2fclosed /cgi-bin/%63losed /cgi-bin/env%2fx "/cgi-bin/..\\index.html" /big/../index.html; do
+for path in / /index.html /cgi-bin/closed /CGI-BIN/CLOSED /cgi-bin//closed /cgi-bin/./closed /cgi-bin/x/../closed /cgi-bin/%2e%2e/index.html /cgi-bin/x%2f..%2fclosed /cgi-bin/%63losed /cgi-bin/env/x%5cy "/cgi-bin/..\\index.html" /big/../index.html; do
   [ "$(stranger_code "http://x$path")" = 404 ] || fail "strangers get $path: $(stranger_code "http://x$path")"
 done
 for host in lab.brabo.test echo.lab.brabo.test other-lab.brabo.test localhost ""; do [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] && [ "$(stranger_code http://x/api/session)" != 200 ] || fail "strangers get $host"; done; unset host
@@ -218,7 +218,7 @@ fi
 sees apps/front ".network.opens == [\"public\"]" || fail "all of an app with the sign-in of the box in front: $(jq -c .network /tmp/body)"
 [ "$(stranger_code http://x/index.html)" = 404 ] || fail "control: it is open as a whole already"
 lets public ",\"whole\":true"; until_true eval '[ "$(stranger http://x/)" = hi ]'
-[ "$(stranger_code http://x/cgi-bin/env%2fx) $(host=lab.brabo.test stranger_code http://x/) $(host=front-lab.brabo.test stranger_code http://x/)" = "404 404 404" ] || fail "strangers get more than the app"
+[ "$(stranger_code http://x/cgi-bin/env/x%5cy) $(host=lab.brabo.test stranger_code http://x/) $(host=front-lab.brabo.test stranger_code http://x/)" = "404 404 404" ] || fail "strangers get more than the app"
 # tries_from <address> [curl's]: a wrong password
 tries_from() { ip=$1 stranger_code -d "x=y" "${@:2}"; }
 many() { for i in $(seq $1); do "${@:2}"; echo; done | sort | uniq -c | xargs; }
