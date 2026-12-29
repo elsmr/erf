@@ -14,9 +14,11 @@ runs() { jq -r .version /run/current-system/etc/erf/apply.json; }
 # norish <SQL>: in its database. Who signs in to it does that through the box, which checks/209 tries.
 norish() { d norish exec norish-db-1 psql -U postgres -d norish -v ON_ERROR_STOP=1 -tAc "$1"; }
 has_recipe() { [ "$(norish "select name from check_recipe")" = soup ]; }
-# jackett [JSON]: its settings, or changes them.
+# jackett [JSON]: its settings, or changes them. At an address of its own it has no password.
 jackett() {
+  rm -f /tmp/jackett
   curl -sL -m 30 -o /dev/null -b /tmp/jackett -c /tmp/jackett "localhost:9117/UI/Login?cookiesChecked=1"
+  sed -n "s/^PASSWORD=/password=/p" $S/apps/jackett.env | tr -d "\n" | curl -s -m 30 -o /dev/null -b /tmp/jackett -c /tmp/jackett -d @- localhost:9117/UI/Dashboard
   curl -s -m 30 -b /tmp/jackett ${1:+-H "Content-Type: application/json" -d "$1"} localhost:9117/api/v2.0/server/config
 }
 # What an update leaves alone, whatever the version.
