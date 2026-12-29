@@ -92,6 +92,13 @@ t_both_sides_merge() {
   grep -q fleet "$BOX/etc/nixos/host.nix" && grep -q box "$BOX/etc/nixos/host.nix" || no "a change got lost"
   grep -q '"x"' "$BOX/etc/nixos/state.json" && grep -q '"x"' "$dir/state.json" || no "the box's apps got lost"
 }
+t_own_apps_get_a_uid() {
+  mkdir -p "$dir/apps/own" "$dir/apps/wish"; echo 'name = "Own"' > "$dir/apps/own/app.toml"; echo 'uid = 50001' > "$dir/apps/wish/app.toml"
+  echo '{"version":1,"apps":{"x":{"enabled":true}},"uids":{"gone":55000}}' > "$BOX/etc/nixos/state.json"; box_commit
+  erf deploy || no "deploy failed"
+  [ "$(bun -p 'const { apps, uids } = require(process.argv[1]); JSON.stringify([apps, uids])' "$BOX/etc/nixos/state.json")" = '[{"x":{"enabled":true}},{"gone":55000,"own":55001,"wish":50001}]' ] || no "the box has $(cat "$BOX/etc/nixos/state.json")"
+  cmp -s "$BOX/etc/nixos/state.json" "$dir/state.json" || no "the fleet has others"
+}
 t_newer_lock_stays() {
   lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit
   perl -pi -e 's/^a$/fleet/' "$dir/host.nix"

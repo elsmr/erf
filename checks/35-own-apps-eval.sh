@@ -106,14 +106,20 @@ cp -R "$work/box/apps/own" "$work/box/apps/other"; sed -i.bak 's/50001/50002/' "
 # Another uid would stay with its user, also after the file is right again.
 box 'uid = "50001"'; off "option \`uid' is not of type" "no wrong type of uid"
 box 'uid = 62400'; off "option \`uid' is not of type" "nor one that others on the box have"
-box '# uid'; sed -i.bak '/^uid/d' "$work/box/apps/own/app.toml"; off "option \`uid' was accessed but has no value" "nor without one"
-is "$(value erf.apps | jq 'has("own")')" false "and then it has no user"
+box '# uid'; sed -i.bak '/^uid/d' "$work/box/apps/own/app.toml"; expect ok "nothing about its uid"
+is "$(value erf.apps | jq 'has("own")')" false "and then it is not there until the box gave it one"
+uids() { jq -c ".uids = $1" "$work/box/state.json" > "$work/state"; mv "$work/state" "$work/box/state.json"; }
+uids '{"own":55000}'; is "$(value erf.apps.own.uid)" 55000 "that the box gave it"
+box; uids '{"own":55000}'; is "$(value erf.apps.own.uid)" 55000 "which it keeps, whatever its file says later"
+box; uids '{"gone":50001}'; is "$(value erf.apps | jq 'has("own")')" false "not the uid of an app that is gone"
+box '# version'; sed -i.bak '/^version/d' "$work/box/apps/own/app.toml"; expect ok "without a version"
 box 'uid = "39117"' '{"jackett":{"enabled":true}}'; mv "$work/box/apps/own" "$work/box/apps/jackett"; expect ok "a catalog app that the box has a version of"
 is "$(value erf.apps | jq 'has("jackett")')" false "does not run on the data of that one"
 
 (cd "$repo"; git ls-files -z | tar --null -T - -cf -) | (mkdir "$work/erf"; tar -xf - -C "$work/erf")
 { echo 'color = "red"'; cat "$repo/apps/jackett/app.toml"; } > "$work/erf/apps/jackett/app.toml"
 box; expect "option \`color' does not exist" "a mistake in the catalog stops the build" --override-input erf "path:$work/erf"
+grep -v '^uid' "$repo/apps/jackett/app.toml" > "$work/erf/apps/jackett/app.toml"; expect "it needs a uid and a version" "and so does one without a uid" --override-input erf "path:$work/erf"
 
 # What the box computes or finds is no field, or an app could say that it is somewhere else.
 for line in 'icon = "../../x"' 'source = "/etc"' 'dataDir = "/data/apps/norish"' 'isOwn = false' 'enable = true' 'dockerSocket = true'; do

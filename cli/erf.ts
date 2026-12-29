@@ -8,6 +8,7 @@ import { lookup } from "node:dns/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { ownApps, readSmall, uidsIn, wishIn, withUids } from "../server/app-file.ts";
 
 const USAGE = `erf new <box> [--apps a,b]              add a box to the fleet; --name <name> gives it another name in its own
                                         home than here. More than one box can be called "home" there
@@ -401,6 +402,8 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   fs.mkdirSync(source);
   must("tar", ["-x", "-C", source], { input: tar(dir, filesOf(dir)), stdio: ["pipe", "pipe", "inherit"] });
   fs.writeFileSync(join(source, "facter.json"), `${JSON.stringify(JSON.parse(onInstaller("nixos-facter")), null, 2)}\n`);
+  const state = withUidsFor(source);
+  if (state) fs.writeFileSync(join(source, "state.json"), state);
   console.log("Checking the configuration");
   nix(["flake", "lock", `path:${source}`, ...overrideFor(version)]);
 
@@ -726,6 +729,17 @@ const sourceOf = (version: string) => {
     : `github:elsmr/erf?ref=${version}`;
 };
 
+/** The box's state.json with a uid for each of its own apps, or null when they all have one. */
+function withUidsFor(dir: string): string | null {
+  const state = JSON.parse(fs.readFileSync(join(dir, "state.json"), "utf8")) as { apps: Record<string, { enabled?: boolean }>; uids?: unknown };
+  const own = ownApps(dir);
+  const catalog = Object.keys(state.apps).filter((app) => state.apps[app]!.enabled && !own.some((one) => one.app === app));
+  const taken = catalog.flatMap((app) => wishIn(readSmall(join(ERF, "apps", app, "app.toml")) ?? "") ?? []);
+  const given = uidsIn(state);
+  const uids = withUids(given, own.toSorted((a, b) => Number(state.apps[b.app]?.enabled ?? false) - Number(state.apps[a.app]?.enabled ?? false)), taken);
+  return Object.keys(uids).length === Object.keys(given).length ? null : `${JSON.stringify({ ...state, uids }, null, 2)}\n`;
+}
+
 const overrideFor = (version: string | undefined) => (version === undefined ? [] : ["--override-input", "erf", sourceOf(version)]);
 
 /** For a script on the box: ends it when the fleet does not know all that is there. */
@@ -750,6 +764,8 @@ async function deploy(box: string, target: Target, direct: boolean, version?: st
     stdio: "inherit",
   });
   const files = filesOf(dir).filter((file) => file !== "state.json");
+  // As pulled, so nothing that the box chose since gets lost.
+  const state = withUidsFor(dir);
   const built = onBox(
     box,
     target,
@@ -757,7 +773,9 @@ async function deploy(box: string, target: Target, direct: boolean, version?: st
     ${asPulled(dir)}
     rm -rf deploy; git clone -q /etc/nixos deploy
     find deploy -mindepth 1 -maxdepth 1 ! -name .git ! -name state.json -exec rm -rf {} +
-    tar -x --no-same-owner -C deploy; git -C deploy add -A
+    tar -x --no-same-owner -C deploy
+    ${state ? `printf %s ${quote(state)} > deploy/state.json` : ""}
+    git -C deploy add -A
     ! git -C deploy diff --cached --quiet || { echo "nothing to deploy"; exit 0; }
     git -C deploy -c user.name=erf -c user.email=erf@localhost commit -qm "box: deploy"
     nix build --out-link deploy-system "git+file:///var/lib/erf/deploy#nixosConfigurations.box.config.system.build.toplevel"`,

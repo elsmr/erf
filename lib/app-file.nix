@@ -19,7 +19,8 @@ let
   };
   # Where other apps find an app, by its id: in a range for trying out networks, that nobody has. See egress.nix.
   appNetwork = "198.18.0.0/15";
-  inAppNetwork = uid: "198.18.${toString ((uid - uids.min) / 256)}.${toString (lib.mod (uid - uids.min) 256)}";
+  inAppNetwork =
+    uid: "198.18.${toString ((uid - uids.min) / 256)}.${toString (lib.mod (uid - uids.min) 256)}";
   # Of the box itself: looking up names, for the apps as well (egress.nix), and Avahi, which announces the box's name.
   boxPorts = {
     tcp = [
@@ -71,8 +72,13 @@ let
   # On the app's own address. For the proxy, which would do more with other signs.
   path = types.strMatching "/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?";
   line = types.strMatching "[^\n]+";
+  # For people. The limit is only in the schema, so for files: Nix counts bytes, and host.nix may say more.
+  text = max: types.str // { inherit max; };
+  textLine = max: line // { inherit max; };
+  # What can't be seen, or changes the direction of the text around it.
+  oddCharacters = "\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40";
   reason = mkOption {
-    type = types.nullOr line;
+    type = types.nullOr (textLine 300);
     default = null;
     description = "Why the app needs this: one line in plain words, for the box's people.";
   };
@@ -95,16 +101,17 @@ let
     {
       options = {
         version = mkOption {
-          type = types.strMatching "[0-9A-Za-z][0-9A-Za-z._+-]*-[1-9][0-9]*";
+          type = types.nullOr (types.strMatching "[0-9A-Za-z][0-9A-Za-z._+-]*-[1-9][0-9]*");
+          default = null;
           example = "4.0.1-2";
-          description = "The maker's version, then our own number for it, from 1: any change to a file of the app is a new version.";
+          description = "The maker's version, then our own number for it, from 1: any change to a file of the app is a new version. An own app can do without.";
         };
         name = mkOption {
-          type = types.str;
+          type = text 40;
           description = "What people call it.";
         };
         description = mkOption {
-          type = types.str;
+          type = text 160;
           default = "";
           description = "One line under its name.";
         };
@@ -116,7 +123,7 @@ let
                 options = {
                   port = mkOption {
                     type = types.port;
-                    description = "The port on the box, as compose.yml publishes it.";
+                    description = "The port in compose.yml. The box may give another.";
                   };
                   protocol = mkOption {
                     type = types.enum [
@@ -126,7 +133,7 @@ let
                     default = "tcp";
                   };
                   name = mkOption {
-                    type = types.nullOr types.str;
+                    type = types.nullOr (text 60);
                     default = null;
                     example = "Phones that send their photos";
                     description = "What it is for, for the box's people.";
@@ -152,8 +159,9 @@ let
           compose = link "The maker's own Compose file.";
         };
         uid = mkOption {
-          type = types.ints.between uids.min uids.max;
-          description = "Its user on the box. Never changes: the app's files belong to it. An own app takes one from 50000 on that no other app has; the catalog has those below.";
+          type = types.nullOr (types.ints.between uids.min uids.max);
+          default = null;
+          description = "Its user on the box, for an app of the catalog. Leave it out of any other: the box gives one. It keeps the first that it had, whatever this says later.";
         };
         user = mkOption {
           type = types.ints.u16;
@@ -177,9 +185,11 @@ let
           description = "When it is there, compose.yml may use the box's network directly (network_mode: host), for discovery at home.";
         };
         startTimeout = mkOption {
-          type = types.ints.positive;
+          type = types.ints.positive // {
+            max = 3600;
+          };
           default = 180;
-          description = "Seconds until every part of the app must be healthy.";
+          description = "Seconds until every part of the app must be healthy, at most an hour.";
         };
         secrets = mkOption {
           type = named secretNames (types.strMatching "[$][{](password|hex|base64):[1-9][0-9]{1,2}[}]");
@@ -226,12 +236,12 @@ let
                   description = "secret: a password or key, never shown again; choice and choices: one, or one or more, of `options`.";
                 };
                 name = mkOption {
-                  type = line;
+                  type = textLine 60;
                   example = "Languages of your papers";
                   description = "What it is, for the box's people.";
                 };
                 description = mkOption {
-                  type = types.nullOr line;
+                  type = types.nullOr (textLine 500);
                   default = null;
                   description = "What it is for, and what happens without it.";
                 };
@@ -242,7 +252,7 @@ let
                   description = "Without it, or a default, the app can't be installed.";
                 };
                 options = mkOption {
-                  type = named (lib.all (value: builtins.match "[A-Za-z0-9._:/+-]+" value != null)) line;
+                  type = named (lib.all (value: builtins.match "[A-Za-z0-9._:/+-]+" value != null)) (textLine 60);
                   default = { };
                   example = {
                     nld = "Dutch";
@@ -437,7 +447,7 @@ let
                   description = "settings and data: backed up unless someone turns it off; media: only when someone turns it on; cache: never, the app can make or download it again.";
                 };
                 name = mkOption {
-                  type = types.nullOr types.str;
+                  type = types.nullOr (text 60);
                   default = null;
                   example = "Photos and videos";
                   description = "What it is, for the box's people.";
@@ -520,7 +530,7 @@ let
                           example = "192.168.1.20";
                         };
                         name = mkOption {
-                          type = types.str;
+                          type = text 60;
                           default = "";
                         };
                       };
@@ -539,7 +549,7 @@ let
             example = {
               jackett.reason = "To search with it.";
             };
-            description = "Other apps on the box by id, which is also their name for it: http://jackett.";
+            description = "Other apps by the name that this one calls them: http://jackett. A person says which app of the box that is.";
           };
         };
       };
@@ -678,42 +688,50 @@ let
 
   schemaOf =
     type:
-    {
-      str.type = "string";
-      bool.type = "boolean";
-      int.type = "integer";
-      intBetween = {
-        type = "integer";
-        minimum = uids.min;
-        maximum = uids.max;
+    if type ? max && type.name != "positiveInt" then
+      {
+        type = "string";
+        pattern = "^[^${oddCharacters}]${if type.name == "str" then "*" else "+"}$";
+        maxLength = type.max;
+      }
+    else
+      {
+        str.type = "string";
+        bool.type = "boolean";
+        int.type = "integer";
+        intBetween = {
+          type = "integer";
+          minimum = uids.min;
+          maximum = uids.max;
+        };
+        positiveInt = {
+          type = "integer";
+          minimum = 1;
+          maximum = type.max;
+        };
+        unsignedInt16 = {
+          type = "integer";
+          minimum = 0;
+          maximum = 65535;
+        };
+        enum.enum = type.functor.payload.values;
+        # No null in TOML: the field is just not there.
+        nullOr = schemaOf type.nestedTypes.elemType;
+        listOf = {
+          type = "array";
+          items = schemaOf type.nestedTypes.elemType;
+        };
+        attrsOf = {
+          type = "object";
+          additionalProperties = schemaOf type.nestedTypes.elemType;
+        };
+        submodule = objectOf (type.getSubOptions [ ]);
+      }
+      .${type.name} or {
+        type = "string";
+        # Fails for a type that is not in this list.
+        pattern = "^(${type.functor.payload.pattern})$";
       };
-      positiveInt = {
-        type = "integer";
-        minimum = 1;
-      };
-      unsignedInt16 = {
-        type = "integer";
-        minimum = 0;
-        maximum = 65535;
-      };
-      enum.enum = type.functor.payload.values;
-      # No null in TOML: the field is just not there.
-      nullOr = schemaOf type.nestedTypes.elemType;
-      listOf = {
-        type = "array";
-        items = schemaOf type.nestedTypes.elemType;
-      };
-      attrsOf = {
-        type = "object";
-        additionalProperties = schemaOf type.nestedTypes.elemType;
-      };
-      submodule = objectOf (type.getSubOptions [ ]);
-    }
-    .${type.name} or {
-      type = "string";
-      # Fails for a type that is not in this list.
-      pattern = "^(${type.functor.payload.pattern})$";
-    };
   objectOf =
     set:
     let

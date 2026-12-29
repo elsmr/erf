@@ -141,6 +141,7 @@ export function refusals({ app, version, uid, secrets, images }: Seen, list: App
       (earlier.some((one) => one.version === version) ? `${version} is published already, and stays as it is: make this ${next}` : `its version is ${version}, and has to be ${next}`),
     ...parsed.map(({ image, tag }) => !isExact(tag) && `its image ${image} has no exact tag, such as 9.2.2`),
     !parsed.some(({ tag }) => tag.replace(/^v/, "") === maker) && `none of its images has the tag ${maker}, as its version says`,
+    !Number.isInteger(uid) && "it has no uid",
     earlier[0] && earlier[0].uid !== uid && `its uid was ${earlier[0].uid}, and never changes`,
     taken && `its uid is that of ${taken.app}`,
     ...(earlier[0]?.secrets ?? []).map((name) => !secrets.includes(name) && `the secret ${name} is gone, which its data needs`),

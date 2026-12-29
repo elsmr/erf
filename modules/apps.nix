@@ -17,19 +17,38 @@ let
 
   inherit (import ../lib/app-file.nix { inherit lib; }) fields;
   published = import ../lib/apps.nix { inherit lib; } ../apps;
-  inOwnRepo = lib.optionalAttrs (cfg.ownApps != null) (
+  # See giveUids in server/apply.ts.
+  given = lib.filterAttrs (_: uid: lib.isInt uid && uid >= 31000 && uid <= 59999) (
+    cfg.state.uids or { }
+  );
+  inOwnRepo = lib.mapAttrs (
+    id: app:
+    let
+      wish = app.uid or null;
+      isFree = !lib.elem wish (lib.attrValues given);
+      uid = given.${id} or (if isFree then wish else null);
+    in
+    removeAttrs app [ "uid" ]
+    // lib.optionalAttrs (uid != null) {
+      inherit uid;
+      ports = app.ports or { web.port = uid; };
+    }
+  ) found;
+  found = lib.optionalAttrs (cfg.ownApps != null) (
     import ../lib/apps.nix {
       inherit lib;
       mayBreak = true;
     } cfg.ownApps
   );
   broken = lib.filterAttrs (_: app: app.isBroken or false) inOwnRepo;
-  # Not with a uid of ours: NixOS never changes that of a user, so it would keep it when the file is right again.
-  leftOut = lib.filterAttrs (_: app: !(app ? uid)) broken;
+  # Not with a uid of ours: NixOS never changes that of a user, so it would keep it.
+  leftOut = lib.filterAttrs (_: app: !(app ? uid)) inOwnRepo;
   own = removeAttrs inOwnRepo (lib.attrNames leftOut);
   whyOff =
     id: app:
-    if app.needsNewer then
+    if !(app.isBroken or false) then
+      "${id} has no uid yet. Run `systemctl start erf-apply`, then build again"
+    else if app.needsNewer then
       "${id} needs a newer version of ${config.networking.hostName}"
     else
       "${id} can't run: there is a mistake in its app.toml";
@@ -99,8 +118,7 @@ let
         };
         # Made in realms.nix. As with a compose.yml that is refused: nothing of the app runs, and the dashboard says why.
         compose = mkOption {
-          apply =
-            made: if config.isBroken then pkgs.writeTextDir "refused" (whyOff name config) else made;
+          apply = made: if config.isBroken then pkgs.writeTextDir "refused" (whyOff name config) else made;
         };
         enable = mkOption {
           type = types.bool;
@@ -171,9 +189,9 @@ in
       # Also when it is left out, or the published one would run on its data.
       # One that isn't installed makes way for an own app with its uid, or a new one in the catalog would stop the update.
       default =
-        lib.filterAttrs (
-          id: app: cfg.state.apps.${id}.enabled or false || !lib.elem app.uid ownUids
-        ) (removeAttrs published (lib.attrNames leftOut))
+        lib.filterAttrs (id: app: cfg.state.apps.${id}.enabled or false || !lib.elem app.uid ownUids) (
+          removeAttrs published (lib.attrNames leftOut)
+        )
         // own;
       description = "What each app starts with.";
     };
@@ -228,7 +246,8 @@ in
             # The registry gets to see it, and in the same folder are the backups' sign-ins and the recovery code.
             assertion =
               app.login == null
-              || app.login.secret == id && !lib.any (place: place.secret == id) (lib.attrValues cfg.backup.active);
+              ||
+                app.login.secret == id && !lib.any (place: place.secret == id) (lib.attrValues cfg.backup.active);
             message = "erf: app '${id}' can only sign in with the secret '${id}'";
           }
         ]) cfg.apps
@@ -250,6 +269,6 @@ in
           ) "erf: ignoring unknown app '${id}' in state.json"
         ) cfg.state.apps
       )
-      ++ lib.mapAttrsToList (id: app: "erf: app '${id}' is off: ${whyOff id app}") broken;
+      ++ lib.mapAttrsToList (id: app: "erf: app '${id}' is off: ${whyOff id app}") (leftOut // broken);
   };
 }

@@ -10,7 +10,12 @@
 }:
 dir:
 let
-  inherit (import ./app-file.nix { inherit lib; }) fields newest read upgraded;
+  inherit (import ./app-file.nix { inherit lib; })
+    fields
+    newest
+    read
+    upgraded
+    ;
   ids = lib.attrNames (lib.filterAttrs (_: type: type == "directory") (builtins.readDir dir));
   # The value, or null if it is wrong.
   attempt =
@@ -59,6 +64,12 @@ let
       app = attempt (read file);
     in
     if app == null then remainsOf id file else app;
+  readPublished =
+    file:
+    let
+      app = read file;
+    in
+    lib.throwIfNot (app ? uid && app ? version) "${toString file}: it needs a uid and a version" app;
   appIn =
     id:
     let
@@ -69,7 +80,7 @@ let
         "icon.png"
       ];
     in
-    (if mayBreak then readOwn id else read) (folder + "/app.toml")
+    (if mayBreak then readOwn id else readPublished) (folder + "/app.toml")
     // {
       # A copy of only this folder: with the path into the box's repo, each change of state.json would make a new version of
       # the app.

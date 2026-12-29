@@ -41,6 +41,8 @@
     },
     "description": {
       "description": "One line under its name.",
+      "maxLength": 160,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
       "type": "string"
     },
     "devices": {
@@ -49,7 +51,8 @@
         "properties": {
           "reason": {
             "description": "Why the app needs this: one line in plain words, for the box's people.",
-            "pattern": "^([^\n]+)$",
+            "maxLength": 300,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
             "type": "string"
           }
         },
@@ -68,14 +71,15 @@
             "properties": {
               "reason": {
                 "description": "Why the app needs this: one line in plain words, for the box's people.",
-                "pattern": "^([^\n]+)$",
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
                 "type": "string"
               }
             },
             "required": [],
             "type": "object"
           },
-          "description": "Other apps on the box by id, which is also their name for it: http://jackett.",
+          "description": "Other apps by the name that this one calls them: http://jackett. A person says which app of the box that is.",
           "type": "object"
         },
         "internet": {
@@ -99,7 +103,8 @@
             },
             "reason": {
               "description": "Why the app needs this: one line in plain words, for the box's people.",
-              "pattern": "^([^\n]+)$",
+              "maxLength": 300,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
               "type": "string"
             }
           },
@@ -120,6 +125,8 @@
                     "type": "string"
                   },
                   "name": {
+                    "maxLength": 60,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
                     "type": "string"
                   }
                 },
@@ -139,7 +146,8 @@
             },
             "reason": {
               "description": "Why the app needs this: one line in plain words, for the box's people.",
-              "pattern": "^([^\n]+)$",
+              "maxLength": 300,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
               "type": "string"
             }
           },
@@ -165,11 +173,14 @@
           },
           "name": {
             "description": "What it is, for the box's people.",
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
             "type": "string"
           },
           "reason": {
             "description": "Why the app needs this: one line in plain words, for the box's people.",
-            "pattern": "^([^\n]+)$",
+            "maxLength": 300,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
             "type": "string"
           },
           "share": {
@@ -198,7 +209,8 @@
       "properties": {
         "reason": {
           "description": "Why the app needs this: one line in plain words, for the box's people.",
-          "pattern": "^([^\n]+)$",
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
           "type": "string"
         }
       },
@@ -229,7 +241,8 @@
           },
           "description": {
             "description": "What it is for, and what happens without it.",
-            "pattern": "^([^\n]+)$",
+            "maxLength": 500,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
             "type": "string"
           },
           "kind": {
@@ -249,12 +262,14 @@
           },
           "name": {
             "description": "What it is, for the box's people.",
-            "pattern": "^([^\n]+)$",
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
             "type": "string"
           },
           "options": {
             "additionalProperties": {
-              "pattern": "^([^\n]+)$",
+              "maxLength": 60,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
               "type": "string"
             },
             "description": "What there is to choose from: as the app gets it, and what people see.",
@@ -371,6 +386,8 @@
     },
     "name": {
       "description": "What people call it.",
+      "maxLength": 40,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
       "type": "string"
     },
     "needs": {
@@ -396,6 +413,8 @@
         "properties": {
           "name": {
             "description": "What it is for, for the box's people.",
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
             "type": "string"
           },
           "path": {
@@ -404,7 +423,7 @@
             "type": "string"
           },
           "port": {
-            "description": "The port on the box, as compose.yml publishes it.",
+            "description": "The port in compose.yml. The box may give another.",
             "maximum": 65535,
             "minimum": 0,
             "type": "integer"
@@ -526,12 +545,13 @@
       "type": "object"
     },
     "startTimeout": {
-      "description": "Seconds until every part of the app must be healthy.",
+      "description": "Seconds until every part of the app must be healthy, at most an hour.",
+      "maximum": 3600,
       "minimum": 1,
       "type": "integer"
     },
     "uid": {
-      "description": "Its user on the box. Never changes: the app's files belong to it. An own app takes one from 50000 on that no other app has; the catalog has those below.",
+      "description": "Its user on the box, for an app of the catalog. Leave it out of any other: the box gives one. It keeps the first that it had, whatever this says later.",
       "maximum": 59999,
       "minimum": 31000,
       "type": "integer"
@@ -543,7 +563,7 @@
       "type": "integer"
     },
     "version": {
-      "description": "The maker's version, then our own number for it, from 1: any change to a file of the app is a new version.",
+      "description": "The maker's version, then our own number for it, from 1: any change to a file of the app is a new version. An own app can do without.",
       "pattern": "^([0-9A-Za-z][0-9A-Za-z._+-]*-[1-9][0-9]*)$",
       "type": "string"
     }
@@ -551,9 +571,7 @@
   "required": [
     "manifestVersion",
     "name",
-    "ports",
-    "uid",
-    "version"
+    "ports"
   ],
   "title": "app.toml, an app for erf",
   "type": "object"

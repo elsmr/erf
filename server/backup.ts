@@ -41,6 +41,7 @@ import {
   waitingList,
   whyWaiting,
 } from "./backup-api.ts";
+import { uidsIn } from "./app-file.ts";
 import { addHistory, claimedBy, HISTORY, record, withBy } from "./changes.ts";
 import { answers, exec, INFLIGHT, isStopped, jsonFiles, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, write } from "./lib.ts";
 import {
@@ -1373,6 +1374,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
       apps: Record<string, { enabled?: boolean; running?: boolean; folders?: unknown }>;
       folders?: Record<string, unknown>;
       backup?: { places?: Record<string, PlaceSetting> };
+      uids?: unknown;
     };
     const current = readJson<State>(join(REPO, "state.json"));
     const { state: old, leftOut } = isNew ? { state: readJson<State>(stateFile), leftOut: [] } : foldersAsNow(readJson<State>(stateFile), current);
@@ -1407,7 +1409,11 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
       const isHeld = usedBy(id).some((folder) => awaitedFolders.includes(folder));
       return isHeld && (wasRunning(id) || stillWaiting.includes(`${STARTS_AFTER}${id}`)) ? [`${STARTS_AFTER}${id}`] : [];
     });
-    fs.writeFileSync(stateFile, `${JSON.stringify({ ...state, backup: choices }, null, 2)}\n`);
+    // The files in the backup are of these users. Apps that came after it keep theirs.
+    const uidsThen = uidsIn(state);
+    const since = Object.entries(uidsIn(current)).filter(([, uid]) => !Object.values(uidsThen).includes(uid));
+    const uids = { ...Object.fromEntries(since), ...uidsThen };
+    fs.writeFileSync(stateFile, `${JSON.stringify({ ...state, backup: choices, uids }, null, 2)}\n`);
     await git("add", "-A");
     await git("commit", "-q", "--allow-empty", "-m", `box: restored from the backup of ${dateOf(backup)}`);
     const system = `git+file://${DEPLOY}#nixosConfigurations.box.config.system.build.toplevel`;

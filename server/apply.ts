@@ -41,6 +41,7 @@ import { isClockSet, waitingList, whyWaiting } from "./backup-api.ts";
 import { drop, isBeingRestored, KEEP_REPLACED_DAYS, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "./changes.ts";
 import { accountIn, askedBy, enter, enteredIn, forgetAsked, keepAsked, nameAccount, takeBack } from "./inputs.ts";
+import { isUid, ownApps, type Uids, uidsIn, withUids } from "./app-file.ts";
 import { type App, clear, digestsOf, download, forget, halt, leave, missingImages, pinsOf, prune, refusal, restarts, TROUBLE } from "./realm.ts";
 import type { Version } from "./release.ts";
 import {
@@ -87,7 +88,7 @@ type Conf = {
   apps: Record<string, App>;
 };
 type Entry = AppPatch | undefined;
-type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string };
+type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string; /** Of own apps; see giveUids. */ uids?: Uids };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string; /** For the history, once it is known how it went. */ line?: Told & { by: By } };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
 type Wanted = { version: string; source: string; /** Who asked for it. */ by?: By };
@@ -156,6 +157,7 @@ const BUSY_TIMEOUT = 60;
 const HOPELESS_RESTARTS = 8;
 const NOT_STARTED = "the box didn't start with this version";
 const CHANGES_DROPPED = "box: changes to apps undone, which the version from before can't have";
+const UIDS_GIVEN = "box: users for apps";
 const NO_RULES = "the rules for what apps can reach do not load";
 const RESTORING_APP = "the app is being put back from a backup; try again after that";
 const ATTEMPTS = 2;
@@ -537,6 +539,24 @@ async function writeDown(app: string, spec: App) {
 /** Not worth stopping a change or an update of the box. The next time it is tried again. */
 const tryWriteDown = (app: string, spec: App) => writeDown(app, spec).catch((error: unknown) => console.log(`the exact images of ${app} are not written down: ${error}`));
 
+/** For the box's own apps, before a build: without one an app has no user, so the box doesn't have it. */
+function giveUids() {
+  // As in writeDown.
+  if (unitState("erf-deploy-undo.timer") === "active") return;
+  const state = stateAt("HEAD");
+  const given = uidsIn(state);
+  const { dataDir } = boxNow();
+  const apps = ownApps(REPO).map(({ app, wish }) => {
+    const owner = fs.statSync(join(dataDir, "apps", app), { throwIfNoEntry: false })?.uid;
+    return { app, wish: isUid(owner) ? owner : wish, hasData: isUid(owner) };
+  });
+  const taken = Object.entries(CONF.apps).flatMap(([app, { uid, pins }]) => (!pins && state.apps[app]?.enabled && !apps.some((own) => own.app === app) ? [uid] : []));
+  const uids = withUids(given, apps.toSorted((a, b) => Number(b.hasData) - Number(a.hasData)), taken);
+  if (isDeepStrictEqual(uids, given)) return;
+  write(join(REPO, STATE), { ...state, uids });
+  git("commit", "-q", "-m", UIDS_GIVEN, "--", STATE);
+}
+
 /** Resolves to why it did not work. */
 async function getImages(app: string, spec: App) {
   const failure = await download(spec);
@@ -844,7 +864,8 @@ const isCommitted = ({ commit }: Job, { version }: Wanted) =>
 const subjectAt = (commit: string) => git("log", "-1", "--format=%s", commit);
 
 const filesIn = (commit: string) => git("show", "-m", "--first-parent", "--format=", "--name-only", commit).split("\n").filter(Boolean);
-/** See writeDown. */
+/** See writeDown and giveUids: what runs then is not made of the newest commit. */
+const isOnlyNoted = (commit: string) => subjectAt(commit) === UIDS_GIVEN || filesIn(commit).every(isImages);
 const isImages = (file: string) => /^apps\/[a-z0-9]+\/images\.json$/.test(file);
 
 /** An update, one that was undone, or a change to an app. */
@@ -871,9 +892,9 @@ async function beforeUpdate(system: string): Promise<{ commit: string; version: 
   if (end < 0 || !sources.includes(erfAt(commits[end]!))) return null;
   const update = commits.slice(0, end).find((after) => subjectAt(after).startsWith(subjectOf("")) && erfAt(after) === latest);
   if (!update) return null;
-  // What runs can be of before the box wrote down its images. Mostly it is, and a build takes long: so that one first.
+  // What runs can be of before the box wrote something down. Mostly it is, and a build takes long: so that one first.
   const others = commits.slice(end);
-  const possible = others.slice(0, others.findIndex((commit) => !filesIn(commit).every(isImages)) + 1).toReversed();
+  const possible = others.slice(0, others.findIndex((commit) => !isOnlyNoted(commit)) + 1).toReversed();
   // Someone can have changed the box itself before the update, and the box went back over that too.
   for (const commit of possible) if ((await build(commit).catch(asFailed)) === system) return { commit, version: subjectAt(update).slice(subjectOf("").length) };
   return null;
@@ -1534,6 +1555,7 @@ for (;;) {
     throw error;
   });
   if (!(back ?? inflight)?.wentBack) await release();
+  if (!back && !inflight && !(await isRestoring())) giveUids();
   const job = back ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? claim();
   // It waits for a restore, but app changes don't: the restore ends with one.
   if (!job && fs.existsSync(UPDATE)) {
