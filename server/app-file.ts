@@ -309,7 +309,8 @@ export function checkAll({ schema, ports, apps }: Pick<Asked, "schema" | "ports"
 function uidOf(app: string, wishes: Record<string, number | undefined>, given: Uids, taken: number[]) {
   const wish = wishes[app];
   const others = [...Object.values(given), ...taken, ...Object.entries(wishes).flatMap(([other, one]) => (other === app ? [] : [one]))];
-  return given[app] ?? (others.includes(wish) ? undefined : wish);
+  if (Object.hasOwn(given, app)) return given[app];
+  return wish === undefined || others.includes(wish) ? undefined : wish;
 }
 
 const textOf = (path: string) => {
@@ -327,8 +328,8 @@ if (import.meta.main) {
     fs.writeSync(1, JSON.stringify(check(JSON.parse(fs.readFileSync(schema, "utf8")) as Schema, id, textOf(file), ports)));
   } else {
     const { given, taken, ...rest } = JSON.parse(fs.readFileSync(asked!, "utf8")) as Asked;
-    const wishes = mapValues(rest.apps, ({ file }) => (file ? wishIn(readSmall(file) ?? "") : undefined));
+    const wishes = mapValues(rest.apps, ({ file }, id) => (file && isId(id) ? wishIn(readSmall(file) ?? "") : undefined));
     const uids = uidsIn({ uids: given });
-    fs.writeFileSync(process.env.out!, JSON.stringify(mapValues(checkAll(rest), (checked, id) => ({ ...checked, uid: isId(id) ? uidOf(id, wishes, uids, taken) : undefined }))));
+    fs.writeFileSync(process.env.out!, JSON.stringify(mapValues(checkAll(rest), (checked, id) => ({ ...checked, uid: uidOf(id, wishes, uids, taken) }))));
   }
 }
