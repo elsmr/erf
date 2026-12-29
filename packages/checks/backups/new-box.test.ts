@@ -1,5 +1,5 @@
 // The machine is replaced: a new installation knows the places for backups and how to sign in there, and nothing else. With the
-// recovery code it gets first its settings back, then the apps. Needs a box that checks/01 just was on.
+// recovery code it gets first its settings back, then the apps. Needs a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, until } from "../box.ts";
 import { PASSWORD } from "../person.ts";
@@ -13,8 +13,6 @@ const PLACES_WANT_ITS_CODE = { offsite: "wrong-code", s3: "wrong-code", usb: "wr
 const hasCode = () => onBox(`[ -e ${CODE} ] && echo yes || echo no`);
 const lock = () => onBox("sha256sum < /etc/nixos/flake.lock");
 const places = async () => troubles(await ann.seesBackups()).places;
-/** Also when an app in it doesn't start. */
-const switches = () => onBox("nixos-rebuild switch --flake /etc/nixos#box 2>&1 | tail -n 1");
 
 // With an app that the catalog drops afterwards.
 await putCounter("dropped", 9989);
@@ -22,6 +20,8 @@ await onBox(`cd /etc/nixos; jq '.apps.dropped = { enabled: true, running: false 
 await settled();
 await onBox(`jq -e '.apps | has("dropped")' /etc/erf/backup.json > /dev/null || fail "control: there is no such app"`);
 await savesSettings();
+// As on a sheet that someone made anew.
+await onBox("erf-backup replace-code > /dev/null");
 const token = await tokenOfCounter();
 const head = await onBox("git -C /etc/nixos rev-parse HEAD");
 const seen = { lock: "", backups: 0 };
@@ -59,7 +59,7 @@ test("with the code it gets its settings back, but not its old version of erf", 
   await onBox("git -C /etc/nixos pull -q --ff-only /var/lib/erf/deploy HEAD");
   expect(await lock()).toBe(seen.lock);
   expect(JSON.parse(await onBox("jq .apps.dropped /etc/nixos/state.json"))).toEqual({ enabled: false, running: false });
-  await switches();
+  await onBox("nixos-rebuild switch --flake /etc/nixos#box");
   expect(await countOf("offsite", "config", SHEET), "the empty box is not in the backups").toBe(seen.backups);
   await onBox(`git -C /etc/nixos merge-base --is-ancestor ${head} HEAD || fail "the history is gone"`);
 });
@@ -68,7 +68,7 @@ test("Ann is back, and signs in again", async () => {
   // While the settings are being saved.
   expect(await onBox("systemctl start --no-block erf-backup-config; sleep 0.7; erf-backup finish-restore")).toContain("Ann (admin)");
   await settled();
-  await until("the dashboard answers", async () => (await ann.ask("session")).status > 0);
+  await until("the dashboard answers", async () => (await ann.ask("session")).status === 200);
   expect((await ann.ask("backups")).status, "with the cookie from before").toBe(401);
   await ann.does("sign-in", { name: "Ann", password: PASSWORD, device: "another laptop" });
   expect(await places()).toEqual(FINE.places);
@@ -93,4 +93,9 @@ test("each app gets its data back, with its password", async () => {
   expect(await tokenOfCounter()).toBe(token);
   await backsUp();
   expect((await ann.seesBackups()).apps).toMatchObject({ jackett: { warning: null }, counter: { warning: null } });
+});
+
+test("Ann removes an app that came back", async () => {
+  await ann.does("apps/counter/remove");
+  expect(await ann.app("counter")).toMatchObject({ enabled: false, failure: null });
 });

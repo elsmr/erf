@@ -1,5 +1,5 @@
 // The data of apps comes back from a backup, as it was and with the passwords that belong with it, at the command line; and
-// what a killed backup leaves behind. Needs a box that checks/01 just was on.
+// what a killed backup leaves behind. Needs a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox } from "../box.ts";
 import { answers, backsUp, beginWithBackups, COUNTER, FINE, JACKETT, rows, SECRETS, sql, tokenOfCounter, troubles, VAULT } from "./begin.ts";
@@ -32,7 +32,7 @@ test("data that an app can't work with is put back", async () => {
     rm -r ${JACKETT}; echo "not a directory" > ${JACKETT}; systemctl start erf-backup; rm ${JACKETT}; cp -a /tmp/good ${JACKETT}; rm -r /tmp/good
     systemctl stop erf-app-jackett.target; systemctl reset-failed erf-app-jackett; systemctl start erf-app-jackett.target`);
   await answers("jackett");
-  await expect(onBox("ERF_PATIENCE=0.33 erf-backup restore jackett")).rejects.toThrow();
+  await expect(onBox("ERF_PATIENCE=0.33 erf-backup restore jackett")).rejects.toThrow("does not work with that data");
   await answers("jackett");
   expect(await rows()).toBe("1");
   await backsUp();
@@ -75,7 +75,7 @@ test("a backup that is killed while an app stands still: the app goes on", async
     ! curl -s -m 3 -o /dev/null localhost:9117 || fail "control: jackett was not frozen"
     echo 0 > $(slice jackett)/cgroup.freeze`);
   for (const _ of Array(5)) {
-    await onBox(`events=$(slice jackett)/cgroup.events state() { systemctl show -P ActiveState erf-backup; }
+    await onBox(`events=$(slice jackett)/cgroup.events; state() { systemctl show -P ActiveState erf-backup; }
       systemctl start --no-block erf-backup
       until grep -q "frozen 1" $events || [ -e /data/.backup/snapshot/jackett/data ]; do :; done
       systemctl kill -s KILL erf-backup || true
@@ -89,7 +89,7 @@ test("a backup that is killed while an app stands still: the app goes on", async
 
 test("a check that is killed blocks no backup", async () => {
   await onBox(`systemctl start --no-block erf-backup-check
-    for _ in $(seq 600); do ! ls ${VAULT}/backups/locks | grep -vq tmp || [ "$(systemctl show -P ActiveState erf-backup-check)" != activating ] || break; sleep 0.1; done
+    until_true eval 'ls ${VAULT}/backups/locks | grep -v tmp > /dev/null && [ "$(systemctl show -P ActiveState erf-backup-check)" = activating ]'
     systemctl kill -s KILL erf-backup-check; systemctl reset-failed erf-backup-check erf-backup
     timeout 300 systemctl start erf-backup`);
   expect(troubles(await ann.seesBackups()).places).toEqual(FINE.places);

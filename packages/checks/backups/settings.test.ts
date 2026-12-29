@@ -1,5 +1,5 @@
 // The settings of a box and the data of its apps get to every place, the recovery code to nobody else, and someone chooses which
-// folders go along. Needs a box that checks/01 just was on.
+// folders go along. Needs a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, until } from "../box.ts";
 import { answers, begin, CODE, COUNTER, countOf, fills, FINE, isBackedUp, PLACES, restic, SECRETS, settled, signInOf, troubles } from "./begin.ts";
@@ -12,11 +12,14 @@ await onBox(`cp ${CODE} ${OLD}`);
 
 const code = (file = CODE) => onBox(`cat ${file}`);
 const hasUnseenCode = async () => (await ann.seesBox()).notices!.some(({ kind }) => kind === "backup-code-unseen");
-/** Which of these commands find "$code"; the file with it always does. */
-const leaks = async (file: string, sources: Record<string, string>) =>
-  (await onBox(`code=$(cat ${file}); journalctl --sync
-    ${Object.entries({ "control: its file": `grep -F "$code" ${file}`, ...sources }).map(([name, command]) => `if ${command} > /dev/null; then echo "${name}"; fi`).join("\n")}`)).split("\n");
-const NOWHERE = ["control: its file"];
+const finds = async (command: string, text: string) => (await onBox(`journalctl --sync; text="${text}"; if ${command} > /dev/null; then echo yes; else echo no; fi`)) === "yes";
+/** `sources`: commands that look for "$text", and something they surely find, as a control. */
+async function isNowhere(file: string, sources: Record<string, { command: string; known: string }>) {
+  for (const [name, { command, known }] of Object.entries(sources)) {
+    expect(await finds(command, known), `control: ${name}`).toBe(true);
+    expect(await finds(command, `$(cat ${file})`), name).toBe(false);
+  }
+}
 
 test("the settings are at all three places, and the apps not yet", async () => {
   expect(await onBox(`stat -c %U:%a ${CODE}`)).toBe("root:600");
@@ -42,12 +45,12 @@ test("a change is in the backups, with the secrets but not the recovery code", a
 });
 
 test("the recovery code is in no other place on the box", async () => {
-  expect(await leaks(CODE, {
-    "the store": 'grep -rsF -e "$code" $(nix-store -qR /run/current-system)',
-    "git": 'git -C /etc/nixos log -p --all | grep -F "$code"',
-    "the logs": 'journalctl -b --no-pager | grep -F "$code"',
-    "what the dashboard can read": 'grep -rF "$code" /var/lib/erf/backup /etc/erf',
-  })).toEqual(NOWHERE);
+  await isNowhere(CODE, {
+    "the store": { command: 'grep -rsF -e "$text" $(nix-store -qR /run/current-system)', known: "erf-backup" },
+    git: { command: 'git -C /etc/nixos log -p --all | grep -F -e "$text"', known: "box: a check of backups" },
+    "the logs": { command: 'journalctl -b --no-pager | grep -F -e "$text"', known: "erf-backup" },
+    "what the dashboard can read": { command: 'grep -rF -e "$text" /var/lib/erf/backup /etc/erf', known: "jackett" },
+  });
 });
 
 test("every table with people is in the backup, or left out on purpose: PEOPLE_TABLES", async () => {
@@ -116,10 +119,10 @@ test("Ann closes the page while it is replaced: finished, and it counts as unsee
 
 test("none of those codes stayed anywhere, only who saw them", async () => {
   for (const file of [OLD, NEW, LAST]) {
-    expect(await leaks(file, {
-      "the logs": '{ journalctl -b --no-pager; journalctl -b --no-pager --namespace="*"; } | grep -F "$code"',
-      "a file": 'grep -rsF "$code" /var/lib/erf/backup /var/lib/erf/people /var/lib/erf/apply /var/cache /run/erf /run/erf-dashboard /tmp',
-    }), file).toEqual(NOWHERE);
+    await isNowhere(file, {
+      "the logs": { command: '{ journalctl -b --no-pager; journalctl -b --no-pager --namespace="*"; } | grep -F -e "$text"', known: "erf-backup" },
+      "a file": { command: 'grep -rsF -e "$text" /var/lib/erf/backup /var/lib/erf/people /var/lib/erf/apply /var/cache /run/erf /run/erf-dashboard /tmp', known: "Ann" },
+    });
   }
   expect(await onBox("journalctl -b --no-pager -u erf-dashboard -o cat")).toMatch(/^Ann .* was shown the recovery code/m);
 });
@@ -172,6 +175,11 @@ test("Ann switches off the backup of a folder, and on again, while the app runs"
   await ann.does("backups/apps/jackett/on", { folder: "." });
   await settled();
   expect((await ann.seesBackups()).apps.jackett).toMatchObject({ warning: null, folders: { ".": { on: true } } });
+});
+
+test("root can start one at the box itself, without signing in", async () => {
+  await onBox("curl -sf --unix-socket /run/erf-dashboard/admin.sock -d '{}' localhost/api/backups");
+  await isBackedUp(ann);
 });
 
 test("no other website can start a backup, and a cookie alone sends none elsewhere", async () => {

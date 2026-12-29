@@ -1,5 +1,5 @@
 // The recovery code is replaced at the command line, and places for backups fail in all kinds of ways, which the box says. Needs
-// a box that checks/01 just was on.
+// a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox } from "../box.ts";
 import { backsUp, beginWithBackups, CODE, FINE, PLACES, restic, savesSettings, troubles, VAULT } from "./begin.ts";
@@ -37,6 +37,9 @@ test("a disk that is unplugged: no backup goes to the box itself", async () => {
 });
 
 test("backups that are too old", async () => {
+  await savesSettings();
+  await backsUp();
+  await onBox("erf-backup status");
   await onBox(`cd /var/lib/erf/backup; jq '(.. | .time? // empty) -= 260000' data.json > /tmp/data.json; cp /tmp/data.json data.json`);
   expect((await now()).apps.jackett).toBe("old");
   await expect(onBox("erf-backup status")).rejects.toThrow();

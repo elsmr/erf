@@ -1,5 +1,5 @@
 // Someone adds a place for backups, changes it and removes it, and what the box keeps to sign in there never goes to another
-// server, also when the dashboard's own process asks for that. Needs a box that checks/01 just was on.
+// server, also when the dashboard's own process asks for that. Needs a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, putFile, until } from "../box.ts";
 import { answers, backsUp, beginWithBackups, isBackedUp, savesSettings, SECRETS, settled, signInOf, troubles, UUID, VAULT } from "./begin.ts";
@@ -116,6 +116,9 @@ test("nor does it go to a server that waits with asking until the change is refu
   const repository = "sftp://mallory@127.0.0.1:2222/box";
   await pointsExtraTo(repository);
   expect(await troubleAt("extra")).toBe("sign-in-elsewhere");
+  const failsAsMallory = (since: string) => onBox(`journalctl --sync; journalctl --since "@${since}" --no-pager -o cat -u check-sshd | grep "^Failed .* mallory" || true`);
+  expect(await asksRoot({ name: "extra", setting: { repository }, secret: "wrong" })).toMatchObject({ state: "failed", code: "sign-in-refused" });
+  expect(await failsAsMallory("0"), "control: another password is seen").not.toBe("");
   const before = await signInsThere();
   const since = await onBox("date +%s; systemctl stop erf-apply.path");
   await writes("backup-setup", { name: "extra", setting: { repository }, secret: "theirs" });
@@ -124,12 +127,13 @@ test("nor does it go to a server that waits with asking until the change is refu
   // sshd reads its banner first, which can be a pipe.
   await onBox(`sleep 2; while [ "$(systemctl show -P ActiveState erf-backup-config)" = activating ]; do sleep 1; done
     mkfifo /tmp/banner; systemctl start --no-block erf-backup-config; sleep 10
+    [ -n "$(ss -Htn state established "sport = :2222")" ] || fail "control: the box is not waiting for that server"
     runuser -u erf -- bash -c 'for f in /run/erf/requests/*.json; do echo nonsense > $f.tmp; mv $f.tmp $f; done'
     systemctl start erf-apply.path`);
   expect((await setUp()).state).toBe("failed");
   await onBox("sleep 5 <> /tmp/banner; rm /tmp/banner");
   await settled();
-  expect(await onBox(`journalctl --sync; journalctl --since "@${since}" --no-pager -o cat -u check-sshd | grep "^Failed .* mallory" || true`)).toBe("");
+  expect(await failsAsMallory(since)).toBe("");
   await pointsExtraTo("sftp://vault@127.0.0.1:2222/extra/box");
   expect(await troubleAt("extra")).toBeNull();
 });

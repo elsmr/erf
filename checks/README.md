@@ -41,7 +41,7 @@ ERF_TARGET=lab:mybranch bun test --bail ./packages/checks/stories/backup.test.ts
 
 ## Backups
 
-In `packages/checks/backups`, each on a box that `checks/01` just was on, with an SFTP server, an S3 server and a disk on the box
+In `packages/checks/backups`, each on a new VM that `checks/01` has been on, with an SFTP server, an S3 server and a disk on the box
 itself. 5 to 8 minutes each, so before a release, and by hand after a change to that part:
 
 - `settings`: what is saved, the recovery code in the dashboard, and which folders go along.

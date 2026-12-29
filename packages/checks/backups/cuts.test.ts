@@ -1,4 +1,4 @@
-// The power goes off during a backup and during a restore. Needs a box that checks/01 just was on.
+// The power goes off during a backup and during a restore. Needs a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { cutPowerDuring, moments, onBox } from "../box.ts";
 import { answers, backsUp, beginWithBackups, COUNTER, FINE, JACKETT, restic, rows, S3, savesSettings, SECRETS, tokenOfCounter, troubles, VAULT } from "./begin.ts";
@@ -43,15 +43,18 @@ test("between the two renames of a restore: undone", async () => {
   expect(await rows()).toBe("1");
 });
 
-test("while a restore moves the data: whichever it became, the app has the password of it", async () => {
-  const inData = () => onBox(`cat ${COUNTER}/files/token`);
-  const put = (token: string) => onBox(`echo ${token} > ${COUNTER}/files/token; echo TOKEN=${token} > ${SECRETS}/apps/counter.env`);
+const put = (token: string) => onBox(`echo ${token} > ${COUNTER}/files/token; echo TOKEN=${token} > ${SECRETS}/apps/counter.env`);
+
+test("a backup has other data than the app, with another password", async () => {
   await answers("counter");
   await put("made-by-the-backup");
   await onBox("systemctl restart erf-app-counter");
   await answers("counter");
   await backsUp();
-  for (const moment of moments([0, 0.05, 0.2, 1], [0, 0.2])) {
+});
+
+for (const moment of moments([0, 0.05, 0.2, 1], [0, 0.2])) {
+  test(`${moment} s after a restore began to move data: whichever it became, the app has the password of it`, async () => {
     // The settings are backed up after a start: a server elsewhere would not lose what it just got, so it has to be in the sync.
     await savesSettings();
     await put("later");
@@ -59,12 +62,15 @@ test("while a restore moves the data: whichever it became, the app has the passw
       until [ -e ${MOVING} ]; do :; done
       sleep ${moment}; echo cue; sleep 30`);
     await answers("counter");
-    expect(await isMoving(), `after ${moment} s`).toBe("no");
+    expect(await isMoving()).toBe("no");
     const token = await tokenOfCounter();
     expect(["made-by-the-backup", "later"]).toContain(token);
-    expect(await inData(), `after ${moment} s`).toBe(token);
+    expect(await onBox(`cat ${COUNTER}/files/token`)).toBe(token);
     console.log(`after ${moment} s: ${token}`);
-  }
+  });
+}
+
+test("the other app has nothing of that", async () => {
   await answers("jackett");
   expect(await rows()).toBe("1");
 });
