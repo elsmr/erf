@@ -207,10 +207,11 @@ if [ -n "$quick" ]; then
   # Not the name server on the way, which can remember for long that there was no such name yet.
   outside() { curl -s -m 20 --doh-url https://1.1.1.1/dns-query "$@"; }
   until_true outside -f -o /tmp/https/env -H "X-Forwarded-For: 10.0.0.1" $quick/cgi-bin/env
-  me_outside=$(outside $quick/cdn-cgi/trace | sed -n "s/^ip=//p")
+  until_true outside -f -o /tmp/https/trace $quick/cdn-cgi/trace; me_outside=$(sed -n "s/^ip=//p" /tmp/https/trace)
   grep -qx "HTTP_X_FORWARDED_FOR=$me_outside" /tmp/https/env || fail "not who Cloudflare says it is, $me_outside: $(grep -i forwarded /tmp/https/env)"
-  [ "$(outside -o /dev/null -w "%{http_code}" -H "CF-Connecting-IP: 10.0.0.1" $quick/cgi-bin/env)" = 403 ] || fail "Cloudflare lets a visitor say who they are"
-  [ "$(outside -o /dev/null -w "%{http_code}" $quick/index.html)" = 404 ] || fail "through Cloudflare strangers get more"
+  # Cloudflare refuses who says that themselves.
+  until_true eval '[ "$(outside -o /dev/null -w "%{http_code}" -H "CF-Connecting-IP: 10.0.0.1" $quick/cgi-bin/env)" = 403 ]'
+  until_true eval '[ "$(outside -o /dev/null -w "%{http_code}" $quick/index.html)" = 404 ]'
   systemctl stop check-quick check-socket
   did "gets there through Cloudflare"
 fi
