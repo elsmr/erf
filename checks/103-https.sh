@@ -14,7 +14,7 @@ now() { jq -r .address /etc/erf/apps.json; }
 tries() { confirms; does address/on "{\"domain\":\"$1\",\"key\":\"$2\"${3:-}}"; }
 # refuses <domain> <key> <problem>
 refuses() { tries "$1" "$2"; [ "$(jq -r .problem /tmp/body)" = "$3" ] || fail "$1 with $2: $(cat /tmp/body)"; }
-fail() { echo "FAIL: $1"; journalctl -u erf-dashboard -u "erf-address*" -u caddy -u erf-apply -n 60 --no-pager -o cat | cut -c1-300; exit 1; }
+fail() { echo "FAIL: $1"; journalctl -u check-quick -n 15 --no-pager -o cat | cut -c1-300; journalctl -u erf-dashboard -u "erf-address*" -u caddy -u erf-apply -n 60 --no-pager -o cat | cut -c1-300; exit 1; }
 is_state() { sees address ".state == \"$1\""; }
 reaches() { until_true sees address ".state == \"$1\" or .state == \"failed\""; is_state $1 || fail "not $1: $(cat /tmp/body)"; }
 # From another device at home.
