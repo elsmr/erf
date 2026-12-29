@@ -2,6 +2,7 @@
 // Another situation: open /?mock=<name of a scenario>; with anything after a dot, as in fine.2, it is a fresh one.
 
 import {
+  type AddressPage,
   type Access,
   accessProblem,
   type Action,
