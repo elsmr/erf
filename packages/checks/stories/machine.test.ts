@@ -16,15 +16,15 @@ const DIR = "/tmp/machine";
 
 // --- the system on that disk ---
 
-// It hears that it has to shut down as Home Assistant's does: only from QEMU's agent. Its page is on both ports of app.toml, as
-// the box can be at the wrong one for some seconds when it just started: `follow` in modules/vm.nix.
+// It hears that it has to shut down as Home Assistant's does: only from QEMU's agent. Its page is on one of the ports of
+// app.toml, as a new Home Assistant's, so the box has to find it: `follow` in modules/vm.nix.
 await putFile(`${DIR}/root/init`, `#!/bin/sh
 /bin/busybox --install -s /bin
 mount -t devtmpfs dev /dev; mount -t proc proc /proc; mount -t sysfs sys /sys
 for module in /modules/*; do insmod $module; done
 ip link set lo up
 for card in eth0 eth1; do ip link set $card up; udhcpc -i $card -s /address; done
-for port in 80 8123; do httpd -p $port -h /www; done
+httpd -p 80 -h /www
 exec 3< /dev/$(basename $(dirname $(grep -l org.qemu.guest_agent.0 /sys/class/virtio-ports/*/name)))
 while sleep 1; do read -r asked <&3; case $asked in *guest-shutdown*) sync; poweroff -f ;; esac; done`);
 await putFile(`${DIR}/root/address`, `#!/bin/sh
