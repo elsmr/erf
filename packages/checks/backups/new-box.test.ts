@@ -22,6 +22,7 @@ await onBox(`jq -e '.apps | has("dropped")' /etc/erf/backup.json > /dev/null || 
 await savesSettings();
 // As on a sheet that someone made anew.
 await onBox("erf-backup replace-code > /dev/null");
+await settled();
 const token = await tokenOfCounter();
 const head = await onBox("git -C /etc/nixos rev-parse HEAD");
 const seen = { lock: "", backups: 0 };

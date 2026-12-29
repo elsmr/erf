@@ -49,7 +49,8 @@ test("the recovery code is in no other place on the box", async () => {
     "the store": { command: 'grep -rsF -e "$text" $(nix-store -qR /run/current-system)', known: "erf-backup" },
     git: { command: 'git -C /etc/nixos log -p --all | grep -F -e "$text"', known: "box: a check of backups" },
     "the logs": { command: 'journalctl -b --no-pager | grep -F -e "$text"', known: "erf-backup" },
-    "what the dashboard can read": { command: 'grep -rF -e "$text" /var/lib/erf/backup /etc/erf', known: "jackett" },
+    // -R: those in /etc are links.
+    "what the dashboard can read": { command: 'grep -RF -e "$text" /var/lib/erf/backup /etc/erf', known: "jackett" },
   });
 });
 
