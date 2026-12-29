@@ -117,7 +117,8 @@ export const sql = (query: string) => onBox(`$(nix build --no-link --print-out-p
 export const rows = () => sql("select group_concat(n) from t");
 export const tokenOfCounter = () => onBox("in_app counter printenv TOKEN");
 
-export const answers = (app: App) => onBox(`until_true curl -s -o /dev/null localhost:${{ jackett: 9117, counter: 9990 }[app]}`);
+/** Its service too: before that is through, Docker can have started the container from before, with its old password. */
+export const answers = (app: App) => onBox(`until_true systemctl is-active -q erf-app-${app}; until_true curl -s -o /dev/null localhost:${{ jackett: 9117, counter: 9990 }[app]}`);
 export const backsUp = () => onBox("systemctl start erf-backup");
 export const savesSettings = () => onBox("systemctl start erf-backup-config");
 export const isBackedUp = (ann: Person) => until("the backup is over", async () => !(await ann.seesBackups()).running);

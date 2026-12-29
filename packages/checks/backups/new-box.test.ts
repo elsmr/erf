@@ -30,13 +30,17 @@ const seen = { lock: "", backups: 0 };
 test("a new box makes no new recovery code next to the backups that are there", async () => {
   expect(troubles(await ann.seesBackups()).config).toBeNull();
   const before = await lock();
+  // A backup that still runs would save the empty box as its newest settings.
+  await onBox("systemctl stop erf-backup-config.path");
+  await settled();
   await onBox(`rm -r /var/lib/erf-src/apps/dropped; cp ${CODE} ${SHEET}
     systemctl stop 'erf-app-*.target' 'user@[345]????.service' erf-dashboard
     rm -rf /etc/nixos/.git /var/lib/erf/{people,stopped} /var/lib/erf/backup/* ${CODE} /data/apps/* /data/.backup /var/cache/erf-backup
     # As if the app had already run here.
     echo TOKEN=other > ${SECRETS}/apps/counter.env
     echo '{ "version": 1, "apps": {} }' > /etc/nixos/state.json
-    nix flake update erf --flake /etc/nixos 2> /dev/null; git -C /etc/nixos init -q; switch`);
+    nix flake update erf --flake /etc/nixos 2> /dev/null; git -C /etc/nixos init -q
+    systemctl start erf-backup-config.path; switch`);
   seen.lock = await lock();
   expect(seen.lock, "control: it has another erf").not.toBe(before);
   await onBox("systemctl start erf-dashboard");
