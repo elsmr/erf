@@ -721,10 +721,11 @@ EOF
 ended reverted "checka: the app keeps crashing"; runs one; on_kernel old 2
 ok "an app that doesn't work with the new kernel: undone, with a second restart"
 # As when someone chooses the old system in the start menu.
-entry=$(basename "$(grep -l "init=$(system)/" /boot/loader/entries/*.conf | head -n 1)")
+# The newest line of it: an older one leaves the menu with the update.
+entry=$(entry_of $(system))
 go kernel
 until_true test -e /var/lib/erf/inflight.json
-bootctl set-oneshot "${entry/+*/.conf}"
+bootctl set-oneshot "${entry%%+*}.conf"
 EOF
   finished
   box <<'EOF'
