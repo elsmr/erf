@@ -266,7 +266,8 @@ const asProblem = (error: unknown) => {
 async function setUp(setup: Setup) {
   const { domain } = setup;
   const isOn = addressNow() === domain;
-  const at = (step: AddressStep) => isOn || tell({ state: "busy", domain, step });
+  // On a box that got its settings from a backup, the address is there before its certificate.
+  const at = (step: AddressStep) => (isOn && certificateNow()) || tell({ state: "busy", domain, step });
   const ip = await ownIp();
   if (isOn && ip === setup.ip && certificateNow() && seconds() - (setup.looked ?? 0) < DAY) return setup;
   at("names");
