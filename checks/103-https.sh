@@ -201,7 +201,7 @@ did "opens the links of her app to everyone, and nothing else"
 if [ -n "$quick" ]; then
   # A tunnel for trying out, which takes no account: what Cloudflare really sends.
   systemd-run -q --collect --unit=check-quick -E HOME=/root "$(nix build --no-link --print-out-paths nixpkgs#cloudflared)/bin/cloudflared" tunnel --no-autoupdate --unix-socket /run/erf-public/caddy.sock --http-host-header $open
-  until_true eval 'journalctl -u check-quick -o cat --no-pager | grep -oE "https://[a-z0-9-]+\\.trycloudflare\\.com" | head -n 1 > /tmp/https/quick; [ -s /tmp/https/quick ]'
+  until_true eval 'journalctl -u check-quick -o cat --no-pager | grep -oE "https://[a-z0-9-]+[.]trycloudflare[.]com" | head -n 1 > /tmp/https/quick; [ -s /tmp/https/quick ]'
   quick=$(cat /tmp/https/quick); until_true eval 'curl -sf -m 10 -o /tmp/https/env -H "X-Forwarded-For: 10.0.0.1" -H "CF-Connecting-IP: 10.0.0.2" $quick/cgi-bin/env'
   me_outside=$(curl -s -m 10 $quick/cdn-cgi/trace | sed -n "s/^ip=//p")
   grep -qx "HTTP_X_FORWARDED_FOR=$me_outside" /tmp/https/env || fail "not who Cloudflare says it is, $me_outside: $(grep -i forwarded /tmp/https/env)"
