@@ -44,7 +44,8 @@ const isNameAtHome = (name: string) => !name.includes(".") || /\.(lan|local|inte
 
 function placeOf(interfaceName: string, address: string, port: number | null, apps: Apps): Place {
   if (isToAll(address)) return { to: "lan", id: SOME_PLACES.discovery };
-  if (interfaceName === "lo") {
+  // To the box itself: over no card, or from a virtual machine, whose packets come in.
+  if (interfaceName === "lo" || interfaceName === "") {
     const all = Object.entries(apps());
     // On a port that it doesn't have, the address says which.
     const other = all.find(([, app]) => app.address === address) ?? all.find(([, app]) => app.port === port);

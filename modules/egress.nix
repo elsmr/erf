@@ -19,7 +19,10 @@ let
     ;
   cfg = config.erf;
   apps = cfg.apps;
-  hasMachines = lib.any (app: app.enable && app.runtime == "vm") (lib.attrValues apps);
+
+  # Of what an app with a network card of its own sends, nothing says whose it is but the card: see `onBridge` below.
+  taps = lib.filterAttrs (_: app: app.enable && app.tap != null) apps;
+  marks = what: lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "${toString app.uid} : ${what}${id}") taps);
 
   range = app: "${toString app.subidBase}-${toString (app.subidBase + 65535)}";
 
@@ -31,6 +34,9 @@ let
   withNames = lib.filterAttrs (_: app: app.egress.internet.mode != "none" || usable app != { }) apps;
   resolver =
     app: "127.53.${toString ((app.uid - 31000) / 256)}.${toString (lib.mod (app.uid - 31000) 256)}";
+  # The same one, for who isn't on the box's loopback: the other half of the addresses of apps.
+  resolverForTap =
+    app: "198.19.${toString ((app.uid - 31000) / 256)}.${toString (lib.mod (app.uid - 31000) 256)}";
   # Another list is another set: what was opened for a site that people took off the list closes at once.
   setOf =
     id: app:
@@ -39,7 +45,7 @@ let
     id: app:
     pkgs.writeText "erf-names-${id}.conf" (
       ''
-        listen-address=${resolver app}
+        listen-address=${resolver app}${lib.optionalString (app.tap != null) ",${resolverForTap app}"}
         bind-interfaces
         no-hosts
         # With a number, that says which answer belongs to which question.
@@ -111,6 +117,7 @@ let
         ct mark set ${toString app.uid}
         # Answers to visitors. What the app itself opens is judged on every packet, or it would outlive a grant.
         ct direction reply ct state established,related accept
+        ${lib.optionalString (taps ? ${id} && withNames ? ${id}) "ip daddr ${resolverForTap app} meta l4proto { tcp, udp } th dport 53 accept"}
         # Where that app has nothing: the rest got another address in `resolve`.
         ip daddr ${appNetwork} goto refuse_${id}
         ${lib.concatMapStringsSep "\n    " (
@@ -145,7 +152,107 @@ let
       }
     '';
 
+  # For who has a network card of its own, on the bridge (vm.nix): what may pass there to a device at home does. All else comes
+  # to the box, whatever gateway it was meant for, with the app's uid as its mark, and is judged by the same chain as that of
+  # any app. What that allows, the box sends on under its own address.
+  onBridge = ''
+    table bridge erf
+    flush table bridge erf
+    table bridge erf {
+      set home { type ipv4_addr; flags interval; auto-merge; }
+      chain prerouting {
+        type filter hook prerouting priority filter; policy accept;
+        iifname vmap { ${lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "\"${app.tap}\" : jump from_${id}") taps)} }
+      }
+      chain forward {
+        type filter hook forward priority filter; policy accept;
+        oifname vmap { ${lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "\"${app.tap}\" : jump to_${id}") taps)} }
+      }
+      ${lib.concatStrings (
+        lib.mapAttrsToList (
+          id: app:
+          let
+            inherit (app.egress) lan;
+            devices = lib.concatMapStringsSep ", " (device: device.id) lan.devices;
+          in
+          ''
+            chain from_${id} {
+              meta mark set ${toString app.uid}
+              # Nothing in a VLAN: the lines below would look past that.
+              ether type != { ip, ip6, arp } drop
+              ether type arp accept
+              # Its address at home, from the router. Only to all: to one address it would be a way out.
+              ip daddr 255.255.255.255 udp sport 68 udp dport 67 accept
+              ${lib.optionalString (lan.mode != "none") "meta l4proto { tcp, udp } th dport 53 goto turned"}
+              ${lib.optionalString (lan.mode == "all") ''
+                ip daddr @home accept
+                ip daddr { 224.0.0.0/4, 255.255.255.255 } accept
+                ip6 daddr { fe80::/10, fc00::/7, ff00::/8 } accept
+              ''}
+              ${lib.optionalString (lan.mode == "listed" && lan.devices != [ ])
+                "ip daddr @home ip daddr { ${devices} } accept"
+              }
+              goto turned
+            }
+            # Others at home open its ports on the box, like those of any app.
+            chain to_${id} {
+              ${
+                if lan.mode == "all" then
+                  "accept"
+                else
+                  ''
+                    ether type arp accept
+                    udp sport 67 udp dport 68 accept
+                    ${lib.optionalString (lan.mode == "listed" && lan.devices != [ ]) "ip saddr { ${devices} } accept"}
+                    drop
+                  ''
+              }
+            }
+          ''
+        ) taps
+      )}
+      # vm.nix gives it the box's own address (MAC). IPv6 only at home, as for all apps.
+      chain turned {
+        ether type ip meta pkttype set host accept
+        meta l4proto tcp reject with tcp reset
+        reject with icmpx admin-prohibited
+      }
+    }
+  '';
+  forTaps = ''
+    chain resolve_taps {
+      type nat hook prerouting priority dstnat; policy accept;
+      ${lib.concatStringsSep "\n    " (
+        lib.mapAttrsToList (_: app: "meta mark ${toString app.uid} meta l4proto { tcp, udp } th dport 53 dnat ip to ${resolverForTap app}") (
+          lib.intersectAttrs withNames taps
+        )
+      )}
+      # As in `resolve`, but not to the loopback, where nothing from outside should get.
+      ${lib.concatStringsSep "\n    " (
+        lib.mapAttrsToList (_: app: ''
+          meta mark { ${markList} } ip daddr ${inAppNetwork app.uid} tcp dport 80 redirect to :${toString app.ports.web.port}
+          ${lib.concatMapStringsSep "\n    " (
+            protocol: toPorts protocol (portsOf protocol app) "meta mark { ${markList} } ip daddr ${inAppNetwork app.uid} redirect"
+          ) [ "tcp" "udp" ]}
+        '') (lib.filterAttrs (_: app: app.enable) apps)
+      )}
+    }
+    chain forward {
+      type filter hook forward priority filter; policy accept;
+      meta mark vmap { ${marks "jump app_"} }
+      # What comes back. The rest is refused in vm.nix.
+      counter name ct mark map { ${counters "received"} }
+    }
+    chain leave {
+      type nat hook postrouting priority srcnat; policy accept;
+      meta mark { ${markList} } masquerade
+    }
+  '';
+  markList = lib.concatMapStringsSep ", " (app: toString app.uid) (lib.attrValues taps);
+
   counters = kind: lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "${toString app.uid} : \"${kind}_${id}\"") apps);
+
+  homes = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16";
 
   # Of nflog: what was refused goes to a program that writes it down, instead of to the kernel's log.
   refusedGroup = 1;
@@ -230,26 +337,23 @@ let
       # What really comes and goes. By mark: a packet that comes in belongs to no user yet.
       chain input {
         type filter hook input priority filter; policy accept;
+        ${lib.optionalString (taps != { }) "meta mark vmap { ${marks "jump app_"} }"}
         ${lib.optionalString (apps != { }) "iifname != \"lo\" counter name ct mark map { ${counters "received"} }"}
-        ${lib.optionalString hasMachines "meta mark ${cfg.vmMark} jump from_vm"}
       }
-      ${lib.optionalString hasMachines ''
-        # From a virtual machine, which has its own place on the home network, to the box: nothing but answers. vm.nix marks
-        # it on the bridge.
-        chain from_vm {
-          ct state established,related accept
-          icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
-          goto refuse
-        }
-      ''}
       chain postrouting {
         type filter hook postrouting priority filter; policy accept;
         ${lib.optionalString (apps != { }) "oifname != \"lo\" counter name ct mark map { ${counters "sent"} }"}
       }
+      ${lib.optionalString (taps != { }) forTaps}
     }
+    ${lib.optionalString (taps != { }) ''
+      ${onBridge}
+      flush set bridge erf home
+      add element bridge erf home { ${homes} }
+    ''}
     flush set inet erf dns
     flush set inet erf home
-    add element inet erf home { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }
+    add element inet erf home { ${homes} }
   '';
 
   load = pkgs.writeShellScript "erf-egress" ''
@@ -268,6 +372,9 @@ let
     ip route replace local ${appNetwork} dev lo src 127.0.0.1
     servers=$(sed -nE 's/^nameserver ([0-9.]+)$/add element inet erf dns { \1 }/p' /etc/resolv.conf || true)
     networks=$(ip -4 -o route show scope link | sed -nE 's|^([0-9.]+(/[0-9]+)?) .*|add element inet erf home { \1 }|p')
+    ${lib.optionalString (taps != { }) ''
+      networks+=$'\n'$(sed -n 's/ inet erf / bridge erf /p' <<< "$networks")
+    ''}
     new=$(cat ${rules} && echo "$servers" && echo "$networks")
     # A set of an older version that can't become one of this version: then without what resolvers opened.
     # Not `<<<`: above 64 KB it takes a temporary file, and a full disk would keep new rules out.
@@ -335,15 +442,17 @@ in
         extraCommands = ''
           ipset create -exist erf-ports bitmap:port range 0-65535
           iptables -w -A nixos-fw -p tcp -m set --match-set erf-ports dst -j nixos-fw-accept
-        '';
+        ''
+        # Judged by the rules above already.
+        + lib.concatMapStrings (app: "iptables -w -A nixos-fw -m mark --mark ${toString app.uid} -j nixos-fw-accept\n") (lib.attrValues taps);
       };
 
     systemd.services =
       lib.mapAttrs' (
         id: app:
         lib.nameValuePair "erf-names-${id}" {
-          # Comes and goes with the app's user@<uid>.service.
-          wantedBy = [ "user@${toString app.uid}.service" ];
+          # Comes and goes with what runs the app.
+          wantedBy = [ (if app.tap == null then "user@${toString app.uid}.service" else "erf-vm-${id}.service") ];
           unitConfig.StopWhenUnneeded = true;
           after = [ "erf-egress.service" ];
           serviceConfig = {

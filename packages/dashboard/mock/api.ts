@@ -584,7 +584,6 @@ const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInf
     now: chosen,
     standard,
     canChange: true,
-    ...(id === "homeassistant" && { isMachine: true as const }),
     isChanging,
     hints: HINTS[id] ?? [],
     blocked:

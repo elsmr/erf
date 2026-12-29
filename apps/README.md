@@ -52,8 +52,8 @@ For a whole system that can't be a container, such as Home Assistant OS. `manife
 `[vm]` instead of a `compose.yml`: processors, memory, how large its disk can become, and the image of its first disk. That
 is only for the install; after that the system updates itself, so a new version of the app is only about new installs and `[vm]`.
 
-- It has its own address at home, so the box needs a cable. `[egress]` has to say that it reaches the internet and everything
-  at home. It can't reach the box, nor other apps yet.
+- It has its own address at home, so the box needs a cable. What it reaches is up to `[egress]`, as for any app. Finding
+  devices by itself only works with `lan.mode = "all"`.
 - What it can't have is refused: secrets, inputs, an account, folders, devices. People choose what is plugged into the box and
   goes into it, on the app's page.
 - `[ports]` are also on the box, as for other apps.

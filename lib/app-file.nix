@@ -170,7 +170,7 @@ let
         };
         vm = mkOption {
           default = null;
-          description = "The virtual machine: a whole system, that updates itself. It gets a place of its own on the home network, so `egress` has to say that it reaches the internet and every device at home.";
+          description = "The virtual machine: a whole system, that updates itself. It has an address of its own at home, and reaches what `egress` says, as any app.";
           type = types.nullOr (
             types.submodule {
               options = {

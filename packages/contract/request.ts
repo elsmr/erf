@@ -756,8 +756,6 @@ export type AppNetworkInfo = {
   standard: AppNetwork;
   /** Missing for who may not, and from versions that can't: then the page only shows it. */
   canChange?: true;
-  /** A virtual machine: what it reaches is fixed, and only who can open it changes. */
-  isMachine?: true;
   isChanging: boolean;
   hints: NetworkHint[];
   /** Empty without `apps.logs`. */

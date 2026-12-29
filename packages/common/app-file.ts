@@ -153,7 +153,6 @@ type Right = {
   runtime?: "compose" | "vm";
   vm?: Table;
   limits?: { memory?: string };
-  egress?: { internet?: { mode?: string }; lan?: { mode?: string }; apps?: Table };
 };
 /** For containers, or for what is in front of them. */
 const NOT_IN_VM = ["account", "devices", "folders", "hostNetwork", "inputs", "leaveOut", "login", "mounts", "public", "secrets", "settings", "signIn", "user"];
@@ -168,16 +167,12 @@ function canBeDefault({ kind, options = {}, default: value }: Input) {
 const rule = (isRight: boolean, path: Path, text: string): Mistake[] => (isRight ? [] : [{ path, text }]);
 
 function brokenInVm(app: Right): Mistake[] {
-  const { vm, limits, egress = {} } = app;
+  const { vm, limits } = app;
   if (app.runtime !== "vm") return rule(!vm, ["vm"], 'it is only for an app with runtime = "vm"');
   return [
     ...rule(vm !== undefined, ["runtime"], "it is a virtual machine, and has no [vm] that says which"),
     ...NOT_IN_VM.flatMap((name) => rule(!Object.hasOwn(app, name), [name], "a virtual machine can't have this")),
     ...rule(limits?.memory === undefined, ["limits", "memory"], "it follows from vm.memory"),
-    // What it gets for now, whatever this says.
-    ...rule(egress.internet?.mode === "open", ["egress", "internet"], 'a virtual machine reaches all of the internet, so this has to be mode = "open", with the reason'),
-    ...rule(egress.lan?.mode === "all", ["egress", "lan"], 'a virtual machine reaches every device at home, so this has to be mode = "all", with the reason'),
-    ...rule(egress.apps === undefined, ["egress", "apps"], "a virtual machine can't use the other apps of the box yet"),
   ];
 }
 

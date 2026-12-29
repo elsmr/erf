@@ -175,8 +175,6 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   hints?: Record<string, { kind: FolderKind; share: "useful" | "risky" | null; writes: boolean }>;
   /** What it can do in shared folders, as in state.json. */
   access?: unknown;
-  /** A virtual machine: what it reaches can't be changed yet. */
-  isMachine?: true;
   /** What people gave it, as in state.json. Missing when it can't have any. */
   devices?: unknown;
   network: AppNetwork;
@@ -748,7 +746,6 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       now: networkNow(id, apps),
       standard: named(app.standard),
       ...(mayDo(caller, "apps.network") && { canChange: true }),
-      ...(app.isMachine && { isMachine: true as const }),
       isChanging: changesOf(id, apps).some(isAboutNetwork),
       hints: [],
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),

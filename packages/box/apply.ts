@@ -280,10 +280,9 @@ async function homeNow() {
 }
 
 /** What a virtual machine needs, or can't have. */
-async function machineProblem({ app, enabled, devices, egress }: AppRequest): Promise<string | null> {
+async function machineProblem({ app, enabled, devices }: AppRequest): Promise<string | null> {
   const { vm } = Object.hasOwn(CONF.apps, app) ? specOf(app) : {};
   if (!vm) return devices ? "the app can't be given devices" : null;
-  if (egress) return "what a virtual machine can reach can't be changed yet";
   if (!enabled) return null;
   if (!fs.existsSync("/dev/kvm")) return "the app is a virtual machine, and this box can't run one. If its processor can, it is switched off in the setup of the machine (BIOS), as VT-x or SVM";
   return (await homeNow()) ? null : "the app needs the box to have a network cable: it gets its own place on the home network, and Wi-Fi can't do that";

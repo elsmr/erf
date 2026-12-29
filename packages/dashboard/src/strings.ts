@@ -137,7 +137,6 @@ export const en = {
   "reach.title": "What it can reach",
   "reach.needed": "Needs this",
   "reach.rest": "{box} blocks everything else.",
-  "reach.machine": "It has its own place on your home network. It can’t open {box} or your other apps.",
   "reach.standard": "Changed. It came with: {what}",
   "reach.reasonApp": "{app}: {reason}",
 
@@ -168,6 +167,7 @@ export const en = {
   "part.internet.text": "What {app} can reach outside your home.",
   "part.lan": "Home network",
   "part.lan.text": "Which other devices in your home {app} can see and use.",
+  "part.lan.help": "Finding devices by itself only works with everything open.",
   "part.apps": "Other apps",
   "part.apps.text": "Which of your other apps {app} can use. They can’t use {app} because of it. Most apps also ask for a sign-in or a key.",
   "network.missing": "{app} doesn’t work well without: {what}.",

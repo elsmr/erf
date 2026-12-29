@@ -42,6 +42,9 @@ const seen = [
   refused("a IN= OUT=lo MAC= SRC=127.0.0.1 DST=198.18.31.181 LEN=60 PROTO=TCP SPT=1 DPT=81 SYN"),
   refused("a IN= OUT=lo MAC= SRC=10.0.2.15 DST=10.0.2.15 LEN=60 PROTO=TCP SPT=1 DPT=22 SYN"),
   refused("a IN= OUT=enp0s5 MAC= SRC=10.0.2.15 DST=239.255.255.250 LEN=60 PROTO=UDP SPT=1 DPT=1900 LEN=8"),
+  refused("vm IN=lan OUT= MAC= SRC=10.0.2.16 DST=10.0.2.15 LEN=60 PROTO=TCP SPT=1 DPT=9117 SYN"),
+  refused("vm IN=lan OUT= MAC= SRC=10.0.2.16 DST=10.0.2.15 LEN=60 PROTO=TCP SPT=1 DPT=22 SYN"),
+  refused("vm IN=lan OUT=lan MAC= SRC=10.0.2.16 DST=203.0.113.7 LEN=60 PROTO=TCP SPT=1 DPT=443 SYN"),
   line("erf-refused", "registering plugin `BASE'"),
 ].flatMap(read);
 assert.deepEqual(
@@ -62,6 +65,9 @@ assert.deepEqual(
     ["a", "app", "jackett", 81, false],
     ["a", "lan", SOME_PLACES.box, 22, false],
     ["a", "lan", SOME_PLACES.discovery, 1900, false],
+    ["vm", "app", "jackett", 9117, false],
+    ["vm", "lan", SOME_PLACES.box, 22, false],
+    ["vm", "internet", "203.0.113.7", 443, false],
   ],
 );
 

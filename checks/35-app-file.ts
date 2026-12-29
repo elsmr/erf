@@ -55,7 +55,6 @@ right("no version", without("version"));
 
 const MACHINE = `
 runtime = "vm"
-egress = { internet.mode = "open", lan.mode = "all" }
 [vm]
 cpus = 2
 memory = "2G"
@@ -69,7 +68,6 @@ for (const [text, says] of [
   ['runtime = "docker"', 'runtime: it has to be "compose" or "vm", not "docker"'],
   ['runtime = "vm"', "runtime: it is a virtual machine, and has no [vm] that says which"],
   [MACHINE.replace('runtime = "vm"', ""), 'vm: it is only for an app with runtime = "vm"'],
-  [MACHINE.replace('lan.mode = "all"', 'lan.mode = "none"'), "egress.lan: a virtual machine reaches every device at home"],
   [MACHINE.replace("https://example.org", "file:///etc"), "vm.image.url: it can't be"],
   [MACHINE.replace("https://example.org", "https://example.org/$(reboot)#' x"), "vm.image.url: it can't be"],
   [MACHINE.replace('"2G"', '"2G,help"'), "vm.memory: it can't be"],

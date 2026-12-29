@@ -26,7 +26,7 @@ import {
   type SeenDevice,
 } from "@erf/contract/request.ts"
 import { OpenToAll } from "./OpenToAll.tsx"
-import { Back, Choice, Rows, Section, Title } from "./parts.tsx"
+import { Back, Choice, Help, Rows, Section, Title } from "./parts.tsx"
 
 type SectionProps = { id: string; app: AppInfo; info: AppNetworkInfo; reasons?: Reasons; change: NetworkChange; box: BoxInfo; boxName: string }
 
@@ -35,11 +35,9 @@ const ICONS = { exposure: WhoIcon, internet: InternetIcon, lan: HomeIcon, apps: 
 /** On an app's page, before and after installing. Each line leads to where it can be changed. */
 export function NetworkSection({ id, app, info, reasons, change, box, boxName }: SectionProps) {
   const network = withChange(info, change)
-  const mayChangeAny = info.canChange === true && may(box, "apps.network")
+  const mayChange = info.canChange === true && may(box, "apps.network")
   const standard = partsOf(info.standard)
-  const canChange = (part: Part) => mayChangeAny && !(info.isMachine && part !== "exposure")
   const line = (part: Part) => {
-    const mayChange = canChange(part)
     const off = hintsFor(part, info.hints).filter((hint) => !isGiven(hint, network, box))
     const missing = off.filter(({ isNeeded }) => isNeeded).map(({ name }) => name)
     const extra = off.filter(({ isNeeded }) => !isNeeded).map(({ name }) => name)
@@ -78,7 +76,7 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
     const icon = <Icon className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
     return (
     <li key={part}>
-      {canChange(part) ? (
+      {mayChange ? (
         <a href={links.appNetwork(id, part)} className="flex min-h-13 items-center gap-4 rounded-md py-3">
           {icon}
           {line(part)}
@@ -99,9 +97,9 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
         <Rows>{row("exposure")}</Rows>
       </Section>
       <Section title={t("reach.title")}>
-        <Rows>{REACH.filter((part) => !(info.isMachine && part === "apps")).map(row)}</Rows>
+        <Rows>{REACH.map(row)}</Rows>
         <p className="text-xs text-muted-foreground" role="status">
-          {t(info.isChanging ? "network.changing" : info.isMachine ? "reach.machine" : "reach.rest", { box: boxName })}
+          {t(info.isChanging ? "network.changing" : "reach.rest", { box: boxName })}
         </p>
       </Section>
     </>
@@ -497,7 +495,10 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
         }}
       >
         <div className="space-y-1">
-          <Title>{t(`part.${part}`)}</Title>
+          <div className="flex items-center gap-2">
+            <Title>{t(`part.${part}`)}</Title>
+            {part === "lan" && <Help about={t("part.lan")} text={t("part.lan.help")} />}
+          </div>
           <p className="text-muted-foreground">{t(`part.${part}.text`, { app: app.name })}</p>
           {/* Of other apps, each has its own in its row. */}
           {part !== "apps" &&

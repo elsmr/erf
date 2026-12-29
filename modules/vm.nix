@@ -1,6 +1,7 @@
 # What runs the apps that are a virtual machine: QEMU, as the app's own user and in its slice, without any right on the box.
 #
-#   erf-bridge.service    the box's network card and the machines as one network, so that each has its own address at home
+#   erf-bridge.service    the box's network card and the machines as one network, so that each has its own address at home;
+#                         what they reach there and elsewhere is up to egress.nix
 #   erf-vm-<id>.service   the machine; stopping it is pressing its power button
 #   erf-app-<id>.service  active while the machine answers
 #   /data/apps/<id>/disk.raw   its disk, made of the image at the first start; from then on it updates itself
@@ -57,7 +58,8 @@ let
     mac() { echo "$(cat /etc/machine-id) ${id}" | sha256sum | sed -E 's/^(..)(..)(..).*/52:54:00:\1:\2:\3/'; }
   '';
 
-  # As root. It can't pose as another machine by its card, and egress.nix knows by the mark what comes from it.
+  # As root. It can't pose as another machine by its card, and what egress.nix leaves to the box is sent there. Without the
+  # mark that egress.nix gives, nothing of it goes anywhere.
   plugIn =
     id: app:
     script "erf-vm-plug-in" ''
@@ -69,9 +71,10 @@ let
       delete table bridge erf_${id}
       table bridge erf_${id} {
         chain from {
-          type filter hook prerouting priority filter; policy accept;
+          type filter hook prerouting priority filter + 1; policy accept;
           iifname "${app.tap}" ether saddr != $(mac) drop
-          iifname "${app.tap}" meta mark set ${cfg.vmMark}
+          iifname "${app.tap}" meta mark != ${toString app.uid} drop
+          iifname "${app.tap}" meta pkttype host ether daddr set $(cat /sys/class/net/${bridge}/address)
         }
       }
       RULES
@@ -181,10 +184,24 @@ let
     mac=$(cat "/sys/class/net/$name/address")
     echo "$name" > /run/erf/bridge-card
     trap '${dropBridge}' ERR
+    # The box sends on what egress.nix allows a machine, and is no router for anything else. Before it can send on at all.
+    nft -f - <<RULES
+    table inet erf_bridge {}
+    delete table inet erf_bridge
+    table inet erf_bridge {
+      chain forward {
+        type filter hook forward priority filter + 10; policy accept;
+        iifname "${bridge}" meta mark 0 ct direction reply ct state established,related accept
+        iifname "${bridge}" meta mark 0 drop
+      }
+    }
+    RULES
     ip link set "$name" name ${card}
     ip link add ${bridge} address "$mac" type bridge stp_state 0 forward_delay 0 mcast_snooping 0
     # What only passes by is not for the box's own rules.
     for file in /proc/sys/net/bridge/bridge-nf-call-*; do [ ! -e "$file" ] || echo 0 > "$file"; done
+    echo 1 > /proc/sys/net/ipv4/conf/${bridge}/forwarding
+    for name in all ${bridge}; do echo 0 > /proc/sys/net/ipv4/conf/$name/send_redirects; done
     ip address flush dev ${card}
     ip link set ${card} master ${bridge} up
     ip link set ${bridge} up
@@ -197,13 +214,6 @@ let
 in
 {
   options.erf = {
-    vmMark = mkOption {
-      internal = true;
-      readOnly = true;
-      type = types.str;
-      default = "0xe4f";
-      description = "Of what a virtual machine sends, on its way into the box.";
-    };
     apps = mkOption {
       type = types.attrsOf (
         types.submodule (
@@ -221,7 +231,7 @@ in
               readOnly = true;
               type = types.nullOr types.str;
               default = if isVm config then "vm${toString config.uid}" else null;
-              description = "Its own network card, as the box sees it.";
+              description = "Its own network card, as the box sees it. Without one, what it sends comes from its user.";
             };
             # In the place of what comes of a compose.yml. An update that changes it changes what runs; see partsOf in
             # packages/box/apply.ts.
@@ -257,6 +267,13 @@ in
         home = app.realmDir;
       }
     ) machines;
+
+    # As in erf-bridge: a switch that sets the others again would turn these off.
+    boot.kernel.sysctl = lib.mkIf (installed != { }) {
+      "net.ipv4.conf.${bridge}.forwarding" = 1;
+      "net.ipv4.conf.${bridge}.send_redirects" = 0;
+      "net.ipv4.conf.all.send_redirects" = 0;
+    };
 
     # dhcpcd leaves out a bridge that it isn't told about (nixpkgs#595565).
     networking.dhcpcd.extraConfig = lib.mkIf (installed != { }) (

@@ -451,7 +451,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       setChange(network)
     })
   }
-  const isOnlyShown = detail?.network && (!detail.network.canChange || (detail.network.isMachine && part !== "exposure"))
+  const isOnlyShown = detail?.network && !detail.network.canChange
   if (tab === "settings" && part && isPart(part) && may(box, "apps.network") && !isOnlyShown) {
     if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
     const save = (changed: NetworkChange) => {
