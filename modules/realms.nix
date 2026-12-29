@@ -628,6 +628,8 @@ in
             Restart = "on-failure";
             RestartSec = 10;
             RestartSteps = 5;
+            # Someone may stop it while it starts, which for a oneshot counts as failed.
+            SuccessExitStatus = "SIGTERM";
             RestartMaxDelaySec = "5min";
           };
         }

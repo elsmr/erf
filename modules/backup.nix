@@ -426,6 +426,7 @@ in
         "/etc/nixos/.git/logs/HEAD"
         "/var/lib/erf/secrets"
         "/var/lib/erf/people"
+        "/var/lib/erf/ssh"
         "/var/lib/erf/stopped"
       ];
     };

@@ -31,6 +31,7 @@ What someone does with a box, from start to end, on one that `checks/01` just wa
 - `198-update.sh`: a good version, one with only another dashboard, during which the app runs on, one that breaks an app after it changed its data, and one during which the power goes off.
 - `198-backup.sh`: choose a place, back up, get something back, and all of it on a box without its data.
 - `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but before a release, and by hand after a change to backups or shared folders.
+- `198-from-published.sh`: a box with the newest published version gets one that can't start and then the new one, keeps everything both times, gets an address, and comes back on an empty box. 15 minutes, so before a release, and by hand after a change to updates.
 - `209-sign-in.sh`: Immich with the accounts of the box, for two people, until one is removed; and an Immich from before. 10 minutes, so by hand after a change to signing in to apps. `209-sign-in.sh forgejo`, or another app with `[signIn]`: a Member and an Admin in that one, also after the box got another address.
 - `103-https.sh`: an address with HTTPS, from a wrong key to removing it, with a Cloudflare, DNS server and Let's Encrypt on the box itself; signing in with a passkey, in Chrome; and an app that is open to everyone, on GitHub also through Cloudflare. By hand after a change to `address.ts`, `address.nix` or passkeys.
 - `215-door.sh <app>`: an app with one account behind the box's sign-in, and with its own again. 5 minutes, by hand after a change to how that app starts.
@@ -41,7 +42,7 @@ What someone does with a box, from start to end, on one that `checks/01` just wa
 ## On GitHub
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
-more than texts; those, `198-folder-backup`, `08`, `09`, `12`, `24` and `32` before a release, side by side,
+more than texts; those, `198-folder-backup`, `198-from-published`, `08`, `09`, `12`, `24` and `32` before a release, side by side,
 on its own file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`, `208`,
 `188`, `212` and `182`, that one for each app in `apps/` but Norish: hours of work, so not without a reason. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels

@@ -173,9 +173,10 @@ ann() { curl -s -m 30 -o /tmp/body -w "%{http_code}" -b /root/ann -c /root/ann -
 does() { local code; code=$(ann "$@"); [[ $code = 20[02] ]] || fail "$1 returned $code: $(cat /tmp/body)"; }
 # sees <path> <jq condition>
 sees() { [ "$(ann $1)" = 200 ] && [ "$(jq -r "$2" /tmp/body)" = true ]; }
+# claims [password]
 claims() {
   erf people remove --all; rm -f /root/ann
-  does codes/use "{\"code\":\"$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")\",\"password\":\"correct horse battery\",\"name\":\"Ann\",\"device\":\"laptop\"}"
+  does codes/use "{\"code\":\"$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")\",\"password\":\"${1:-correct horse battery}\",\"name\":\"Ann\",\"device\":\"laptop\"}"
 }
 # With her password once more, which some changes ask for.
 confirms() { does password/confirm "{\"password\":\"correct horse battery\"}"; proof=$(jq -r .proof /tmp/body); }
@@ -220,3 +221,40 @@ chooses_place() {
   sees backups ".setup | .state == \"done\" and .warning == null" || fail "the place does not work: $(jq -c .setup /tmp/body)"
 }
 '
+
+# An address with HTTPS, after story_lib: a home network on the box, and a Cloudflare, DNS server and Let's Encrypt for it.
+read -r -d '' names_lib <<'EOL' || true
+domain=lab.brabo.test ca=/tmp/https/ca.pem me=10.66.9.1 me6=fd66:9::1 key=right-key-for-brabo-test
+# tries <domain> <key> [more JSON]: with the password typed just now.
+tries() { confirms; does address/on "{\"domain\":\"$1\",\"key\":\"$2\"${3:-}}"; }
+is_state() { sees address ".state == \"$1\""; }
+reaches() { until_true sees address ".state == \"$1\" or .state == \"failed\""; is_state $1 || fail "not $1: $(cat /tmp/body)"; }
+# From another device at home.
+home() { ip netns exec check-home curl -sS -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$domain:80:$me" --resolve "echo.$domain:443:$me" --resolve "front.$domain:443:$me" --resolve "none.$domain:443:$me" "$@"; }
+serves_names() {
+  dir=/tmp/https; rm -rf $dir /tmp/revoked; mkdir -p $dir
+  ip netns add check-home 2>/dev/null || true
+  ip link add checkhome type veth peer name eth0 netns check-home 2>/dev/null || true
+  ip addr replace $me/24 dev checkhome; ip link set checkhome up
+  ip addr replace $me6/64 dev checkhome nodad; ip -n check-home addr replace fd66:9::2/64 dev eth0 nodad
+  ip -n check-home addr replace 10.66.9.2/24 dev eth0; ip -n check-home link set eth0 up
+
+  bun=$(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun
+  pebble=$(nix build --no-link --print-out-paths nixpkgs#pebble)/bin/pebble
+  $(nix build --no-link --print-out-paths nixpkgs#openssl.bin)/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=pebble \
+    -addext "subjectAltName=IP:127.0.0.1" -keyout $dir/key.pem -out $dir/cert.pem 2>/dev/null
+  echo '{"pebble":{"listenAddress":"127.0.0.1:14000","managementListenAddress":"127.0.0.1:15000","certificate":"/tmp/https/cert.pem","privateKey":"/tmp/https/key.pem","httpPort":5002,"tlsPort":5001}}' > $dir/pebble.json
+  cp /etc/resolv.conf $dir/resolv.conf
+  systemctl stop check-names check-pebble 2>/dev/null || true
+  systemd-run -q --collect --unit=check-names $bun /var/lib/erf-src/checks/103-names.mts "$(sed -nE "s/^nameserver ([0-9.]+)$/\1/p" /etc/resolv.conf | head -n 1)" $dir/records.json
+  systemd-run -q --collect --unit=check-pebble -E PEBBLE_VA_NOSLEEP=1 $pebble -config $dir/pebble.json -dnsserver 127.0.0.1:5533
+  until_true curl -sf --cacert $dir/cert.pem -o $dir/root.pem https://127.0.0.1:15000/roots/0
+  cat /etc/ssl/certs/ca-certificates.crt $dir/root.pem > $ca
+  for unit in erf-address erf-address-ask@ erf-apply; do
+    mkdir -p /run/systemd/system/$unit.service.d
+    printf "[Service]\nEnvironment=%s\n" "LEGO_SERVER=https://127.0.0.1:14000/dir LEGO_CA_CERTIFICATES=$dir/cert.pem LEGO_DNS_RESOLVERS=127.0.0.1:5533 LEGO_DNS_PROPAGATION_DISABLE_ANS=true CLOUDFLARE_BASE_URL=http://127.0.0.1:8053 SSL_CERT_FILE=$ca" > /run/systemd/system/$unit.service.d/check.conf
+  done
+  systemctl daemon-reload
+}
+EOL
+names_lib+=$'\n'

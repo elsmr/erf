@@ -72,6 +72,7 @@ import {
   type SharedFolderSetting,
   withoutPublic,
 } from "./request.ts";
+import { bringBackKeys, DIR as SSH, INSTALLED as INSTALLED_KEYS } from "./ssh.ts";
 
 const REPO = "/etc/nixos";
 const SECRETS = "/var/lib/erf/secrets";
@@ -82,9 +83,9 @@ const RESTORED_CODE = `${SECRETS}/.recovery-code-restored`;
 /** Who may use the dashboard; server/people.ts writes to it all the time. */
 const PEOPLE = "/var/lib/erf/people/people.sqlite";
 const PEOPLE_COPY = "/var/lib/erf/people-backup/people.sqlite";
-/** Restored, but not in use yet, like RESTORED_CODE. */
+/** Restored, but not in use yet, like RESTORED_CODE. Their SSH keys are beside it. */
 const RESTORED_PEOPLE = "/var/lib/erf/people-restored/people.sqlite";
-const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY, STOPPED_APPS, HISTORY];
+const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY, SSH, STOPPED_APPS, HISTORY];
 const KNOWN = `${STATE}/known.json`;
 const KNOWN_HOSTS = `${STATE}/known_hosts`;
 const DEPLOY = "/var/lib/erf/deploy";
@@ -701,7 +702,7 @@ const head = async () => (await exec("git", ["-C", REPO, "rev-parse", "HEAD"])).
 
 /** What the settings backup has in it; a change during a backup would otherwise wait for the night. */
 const version = async () => {
-  const changed = [SECRETS, PEOPLE, STOPPED_APPS].map((path) => fs.statSync(path, { throwIfNoEntry: false })?.mtimeMs);
+  const changed = [SECRETS, PEOPLE, SSH, STOPPED_APPS].map((path) => fs.statSync(path, { throwIfNoEntry: false })?.mtimeMs);
   return [await head(), ...changed].join();
 };
 
@@ -1581,9 +1582,19 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
       writeSecret(RESTORED_CODE, `${code}\n`);
     }
     await exec("cp", ["-a", "--update=none", `${join(dir, SECRETS)}/.`, SECRETS]);
-    // Only for a new box, and once the rest works: on this one it would let in whoever was removed since.
+    // Only once the rest works, and not on the box that they are of: it would let in whoever was removed since.
     fs.rmSync(dirname(RESTORED_PEOPLE), { recursive: true, force: true });
-    if (isNew && fs.existsSync(join(dir, PEOPLE_COPY))) await exec("cp", ["-a", dirname(join(dir, PEOPLE_COPY)), dirname(RESTORED_PEOPLE)]);
+    const copy = join(dir, PEOPLE_COPY);
+    if (fs.existsSync(copy)) {
+      const [here, then] = [await idsIn(PEOPLE), await idsIn(copy)];
+      if (here.length > 0 ? !here.some((id) => then.includes(id)) : isNew) {
+        await exec("cp", ["-a", dirname(copy), dirname(RESTORED_PEOPLE)]);
+        const keys = join(dirname(RESTORED_PEOPLE), "ssh");
+        if (fs.existsSync(join(dir, SSH))) await exec("cp", ["-a", join(dir, SSH), keys]);
+        else fs.mkdirSync(keys);
+        fs.copyFileSync(INSTALLED_KEYS, join(keys, "installed"));
+      }
+    }
     if (gone.length > 0) console.log(`not installed, as this version doesn't have them; what they stored stays in the backups: ${gone.join(", ")}`);
     if (!isNew) console.log("the shared folders stay as they are now");
     if (leftOut.length > 0) console.log(`not given back, as these apps have less access now; erf folder give can do that:\n  ${leftOut.join("\n  ")}`);
@@ -1599,32 +1610,70 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
   }
 }
 
+const linesFrom = async (file: string, sql: string) => (await sqlite(file, sql, "-readonly")).trim().split("\n").filter(Boolean);
+const idsIn = async (file: string): Promise<string[]> => (fs.existsSync(file) ? linesFrom(file, "select id from user") : []);
+
+/** Puts who can sign in here with those of the backup. By the same name they are that person, with the password that they have here. */
+async function addPeopleHere() {
+  const attach = `attach '${PEOPLE}' as here`;
+  // The backup can be of an older version, which knew less about people.
+  const columnsOf = async (table: string) => {
+    const [then, now] = [await linesFrom(RESTORED_PEOPLE, `select name from pragma_table_info('${table}')`), await linesFrom(PEOPLE, `select name from pragma_table_info('${table}')`)];
+    return then.filter((name) => now.includes(name));
+  };
+  const add = async (table: string, person: string) => {
+    const columns = await columnsOf(table);
+    if (columns.length === 0) return "";
+    const quoted = columns.map((name) => `"${name}"`).join(", ");
+    return `insert into ${table} (${quoted}) select ${quoted} from here.${table} where ${person} not in (select mine from same)`;
+  };
+  const chosen = "here.account a join same on a.userId = mine where a.providerId = 'credential' and a.password is not null";
+  const statements = [
+    attach,
+    "create temp table same as select h.id as mine, u.id as theirs from here.user h join main.user u on u.username = h.username",
+    "begin",
+    `delete from main.account where providerId = 'credential' and userId in (select theirs from ${chosen})`,
+    `insert into main.account (id, accountId, providerId, userId, password, createdAt, updatedAt)
+      select a.id, theirs, 'credential', theirs, a.password, a.createdAt, a.updatedAt from ${chosen}`,
+    await add("user", "id"),
+    await add("account", "userId"),
+    await add("passkey", "userId"),
+    "commit",
+    "select mine || ' ' || theirs from same",
+  ];
+  return new Map((await sqlite(RESTORED_PEOPLE, statements.filter(Boolean).join("; "))).trim().split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]));
+}
+
 async function restorePeople() {
   if (!fs.existsSync(RESTORED_PEOPLE)) return;
-  const namesIn = async (file: string) =>
-    (await sqlite(file, "select name || ' (' || role || ')' from user order by name", "-readonly")).trim().split("\n").filter(Boolean);
-  if (fs.existsSync(PEOPLE) && (await namesIn(PEOPLE)).length > 0) {
-    console.log("someone can already sign in to this box, so the people from the backup were left out");
-  } else {
-    const names = await namesIn(RESTORED_PEOPLE);
-    await exec("systemctl", ["stop", "erf-dashboard.service"]);
-    fs.mkdirSync(dirname(PEOPLE), { recursive: true, mode: 0o700 });
-    // With its journal: that belongs to the one before.
-    for (const file of [PEOPLE, `${PEOPLE}-journal`, `${PEOPLE}-wal`, `${PEOPLE}-shm`]) fs.rmSync(file, { force: true });
-    fs.copyFileSync(RESTORED_PEOPLE, PEOPLE);
-    fs.chmodSync(PEOPLE, 0o600);
-    await exec("chown", ["-R", "erf:erf", dirname(PEOPLE)]);
-    await exec("systemctl", ["start", "erf-dashboard.service"]);
-    console.log(`These people are back, with the passwords they had; who had none yet needs a new invite. Remove who should not be here:\n  ${names.join("\n  ")}`);
-  }
+  await exec("systemctl", ["stop", "erf-dashboard.service"]);
+  const names = await linesFrom(RESTORED_PEOPLE, "select name || ' (' || role || ')' from user order by name");
+  const same = (await idsIn(PEOPLE)).length > 0 ? await addPeopleHere() : new Map<string, string>();
+  await bringBackKeys(join(dirname(RESTORED_PEOPLE), "ssh"), await linesFrom(RESTORED_PEOPLE, "select id from user where role = 'admin'"), (id) => same.get(id) ?? id);
+  fs.mkdirSync(dirname(PEOPLE), { recursive: true, mode: 0o700 });
+  // With its journal: that belongs to the one before.
+  for (const file of [`${PEOPLE}-journal`, `${PEOPLE}-wal`, `${PEOPLE}-shm`]) fs.rmSync(file, { force: true });
+  fs.copyFileSync(RESTORED_PEOPLE, `${PEOPLE}.new`);
+  fs.chmodSync(`${PEOPLE}.new`, 0o600);
+  fs.renameSync(`${PEOPLE}.new`, PEOPLE);
+  await exec("chown", ["-R", "erf:erf", dirname(PEOPLE)]);
+  await exec("systemctl", ["start", "erf-dashboard.service"]);
+  console.log(`These people are back, with the passwords they had; who had none yet needs a new invite. Remove who should not be here:\n  ${names.join("\n  ")}`);
+  const kept = await linesFrom(PEOPLE, `select name from user where id in (${[...same.values()].map((id) => `'${id}'`).join(", ")})`);
+  if (kept.length > 0) console.log(`With the password chosen on this box: ${kept.join(", ")}`);
   fs.rmSync(dirname(RESTORED_PEOPLE), { recursive: true, force: true });
+  return true;
 }
 
 /** Once the restored system runs: from now on this box adds to the backups it came from. */
 async function finishRestore() {
-  record({ what: "restore-box", by: "root" });
-  await restorePeople();
-  if (fs.existsSync(RESTORED_CODE)) fs.renameSync(RESTORED_CODE, CODE);
+  const hasPeople = await restorePeople();
+  record({ what: "restore-box", by: "root", ...(hasPeople && { hasPeople }) });
+  if (fs.existsSync(RESTORED_CODE)) {
+    // Whoever restored had it.
+    write(SHEET_SHOWN, now());
+    fs.renameSync(RESTORED_CODE, CODE);
+  }
   // Not `start`: one that already runs began without the code, and its complaint would stay until the next change.
   await exec("systemctl", ["restart", "--no-block", "erf-backup-config.service"]);
 }

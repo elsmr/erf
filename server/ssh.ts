@@ -3,17 +3,18 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { claimedBy, record } from "./changes.ts";
 import { answerOver, syncDir } from "./lib.ts";
 import type { By, SshKey } from "./request.ts";
 
-const DIR = "/var/lib/erf/ssh";
+export const DIR = "/var/lib/erf/ssh";
 const PEOPLE = `${DIR}/admin`;
 /** Of the installer's: one "<type> <key>" on each line. */
 const REMOVED = `${DIR}/removed`;
-const INSTALLED = "/etc/ssh/authorized_keys.d/admin";
+export const INSTALLED = "/etc/ssh/authorized_keys.d/admin";
 const LIMIT = 50;
 /** An RSA key of 2048 bits. */
 const RSA_BYTES = 277;
@@ -55,14 +56,14 @@ const timeOf = (stamp: string) => Date.parse(stamp.replace(/^(....)(..)(..)(..)(
 const lineOf = ({ until, type, blob, person, added, name }: Key) =>
   `${until === null ? "" : `expiry-time="${stampOf(until)}Z" `}${type} ${blob} ${person} ${added} ${name}\n`;
 
-const peoplesKeys = (): Key[] =>
-  read(PEOPLE).flatMap((line) => {
+const peoplesKeys = (path = PEOPLE): Key[] =>
+  read(path).flatMap((line) => {
     const [, stamp, type, blob, comment = ""] = LINE.exec(line) ?? [];
     const [, person, added, name] = /^([0-9a-f-]{36}) (\d+) (.*)$/.exec(comment) ?? [];
     return type && blob && person ? [{ id: idOf(blob), person, name: name!, added: Number(added), type, blob, until: stamp ? timeOf(stamp) : null }] : [];
   });
 
-const removedKeys = () => read(REMOVED).flatMap((line) => parseKey(line) ?? []);
+const removedKeys = (path = REMOVED) => read(path).flatMap((line) => parseKey(line) ?? []);
 
 /** Also those with options, which host.nix may have. */
 function installedKeys(): Key[] {
@@ -89,6 +90,7 @@ function save(path: string, text: string) {
   syncDir(DIR);
 }
 const savePeoples = (keys: Key[]) => save(PEOPLE, keys.map(lineOf).join(""));
+const saveRemoved = (keys: Pick<Key, "type" | "blob">[]) => save(REMOVED, keys.map(({ type, blob }) => `${type} ${blob}\n`).join(""));
 
 const run = promisify(execFile);
 
@@ -111,6 +113,20 @@ async function endSessions(ids: string[]) {
   // One that sshd was just letting in is not in logind's list yet.
   await setTimeout(2000);
   await endOpen(ids);
+}
+
+/** Those of a backup, in `dir`. `admins`: who may have one. `idOf`: people who were made here can be someone in the backup. */
+export async function bringBackKeys(dir: string, admins: string[], idOf: (person: string) => string) {
+  // Or whoever set up this box, with a key that was removed from the one before, could not get in any more.
+  const inUse = read(join(dir, "installed")).flatMap((line) => parseKey(KEY.exec(line)?.[0] ?? "")?.id ?? []);
+  const removed = [...removedKeys(), ...removedKeys(join(dir, "removed")).filter(({ id }) => !inUse.includes(id))];
+  const here = peoplesKeys().map((key) => ({ ...key, person: idOf(key.person!) }));
+  const back = peoplesKeys(join(dir, "admin")).filter(({ id, person }) => admins.includes(person!) && ![...here, ...removed].some((key) => key.id === id));
+  savePeoples([...here, ...back].slice(0, LIMIT));
+  if (removed.length === 0) return;
+  saveRemoved(removed);
+  // It reads that list when it starts; who is in stays in.
+  await run("systemctl", ["restart", "sshd.service"]);
 }
 
 const isPerson = (value: unknown): value is { id: string; name: string } => {
@@ -151,7 +167,7 @@ async function answer(line: string): Promise<string> {
     const key = sshKeys().find(({ id }) => id === asked.id);
     if (!key || !isReadable(key)) return "refused";
     if (key.person === null) {
-      save(REMOVED, [...removedKeys(), key].map(({ type, blob }) => `${type} ${blob}\n`).join(""));
+      saveRemoved([...removedKeys(), key]);
       await run(process.env.ERF_REFUSE_REMOVED!, []);
     } else savePeoples(keys.filter(({ id }) => id !== key.id));
     record({ what: "ssh-remove", key: key.name, person: key.person === null ? null : String(asked.person).slice(0, 100), by: claimedBy(asked.by) });

@@ -109,7 +109,8 @@ export type Change =
   | { what: "place-add" | "place-change" | "place-remove"; name: string; place: BackupPlace | null }
   | { what: "update"; version: string }
   /** `code`: the recovery code. */
-  | { what: "restore-box" | "deploy" | "help-on" | "help-off" | "help-ended" | "remote-off" | "code-show" | "code-replace" }
+  | { what: "restore-box"; /** Those of the backup came back too. */ hasPeople?: true }
+  | { what: "deploy" | "help-on" | "help-off" | "help-ended" | "remote-off" | "code-show" | "code-replace" }
   | { what: "remote-on"; account: string }
   | { what: "wireguard-on" }
   | { what: "wireguard-add" | "wireguard-remove"; device: string }

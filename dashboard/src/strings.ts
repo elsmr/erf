@@ -941,6 +941,7 @@ export const en = {
   "history.restore": "{who} put back the data of {app} from a backup",
   "history.put-back": "{who} put back what {app} had before the restore",
   "history.restore-box": "{who} put back the settings of {box} from a backup",
+  "history.restore-box.people": "{who} put back the settings and people of {box} from a backup",
   "history.place-add": "{who} added a backup place: {place}",
   "history.place-change": "{who} changed a backup place: {place}",
   "history.place-remove": "{who} removed a backup place: {place}",

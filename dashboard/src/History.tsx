@@ -51,6 +51,7 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
     case "update":
       return [t("history.update", { who, box, version: line.version })]
     case "restore-box":
+      return [t(line.hasPeople ? "history.restore-box.people" : "history.restore-box", { who, box })]
     case "deploy":
     case "help-on":
       return [t(`history.${line.what}`, { who, box })]
