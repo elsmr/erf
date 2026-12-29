@@ -113,7 +113,9 @@ let
         # It reaches nothing through here, not even the box.
         "restrict=on"
         "ipv6=off"
-        "net=10.213.77.0/24"
+        # No address that homes have: everyone who visits comes from here, also who is outside, and a system may let in who is
+        # at home without a password.
+        "net=198.51.100.0/24"
       ]
       ++ lib.mapAttrsToList (
         _: { port, protocol, ... }: "hostfwd=${protocol}::${toString port}-:${toString port}"

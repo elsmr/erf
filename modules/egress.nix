@@ -247,8 +247,21 @@ let
       # What comes back. The rest is refused in vm.nix.
       counter name ct mark map { ${counters "received"} }
     }
+    # QEMU passes on who visits, and the machine would answer them over its card at home, from an address that they didn't ask.
+    # So it sees all of them as the box. After `input` and the firewall, which judge the real address.
+    chain as_box {
+      ${lib.concatMapStringsSep "\n    " (
+        protocol: toPorts protocol (lib.concatMap (portsOf protocol) (lib.attrValues taps)) "ip saddr != 127.0.0.0/8 snat ip to 127.0.0.1"
+      ) [ "tcp" "udp" ]}
+    }
+    chain visit {
+      type nat hook input priority srcnat; policy accept;
+      jump as_box
+    }
     chain leave {
       type nat hook postrouting priority srcnat; policy accept;
+      # The same for the box and its apps, at its address at home: for what stays on the box, `visit` is too late.
+      oifname "lo" jump as_box
       meta mark { ${markList} } masquerade
     }
   '';
