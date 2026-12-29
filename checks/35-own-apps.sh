@@ -62,7 +62,7 @@ jq -e '.apps.checkown | .shouldRun and .folders["."].on and (.folders.files.on |
 env=/var/lib/erf/secrets/apps/checkown.env
 [ "$(grep -cE '^(WORD=[A-Za-z0-9]{20}|HEX=[0-9a-f]{32}|BASE=[A-Za-z0-9+/]{22}==)$' $env)" = 3 ] || fail "its secrets have another form"
 made=$(sha256sum < $env)
-rules=$(nft list table inet erf); grep -q "udp dport 5300 accept" <<<"$rules" && ! grep -q "tcp dport 5300" <<<"$rules" || fail "its udp port is not open, or tcp is as well"
+rules=$(iptables -w -S nixos-fw); grep -q "udp --dport 5300 " <<<"$rules" && ! grep -q "tcp --dport 5300 " <<<"$rules" || fail "its udp port is not open, or tcp is as well"
 ok "installs like any other"
 
 started() { d checkown inspect -f '{{.State.StartedAt}}' checkown-web-1; }
