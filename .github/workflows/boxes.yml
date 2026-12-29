@@ -67,7 +67,7 @@ jobs:
         run: |
           # From the folders, so that a new app can't be forgotten. These two are in the other checks.
           mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vx norish | sed 's/^/182-catalog /')
-          stories=(stories/{first-day,update-good,update-bad,backup,apart})
+          stories=(stories/{first-day,update-good,update-bad,backup,apart,machine})
           # Each at most a quarter of an hour. Backwards by name begins with the longest: GitHub runs 20 at a time.
           mapfile -t tests < <(ls -d packages/checks/*/*.test.ts | sed -E 's|^packages/checks/(.*)\.test\.ts$|\1|' | sort -r)
           case $CHECK in

@@ -1,0 +1,123 @@
+// Someone installs an app that is a virtual machine, opens it from another device at home, closes the internet for it, and
+// finds it back after a restart. Needs a box that checks/01 has been on. It is Home Assistant as the catalog has it, but for
+// its disk: that is half a gigabyte, and then downloads the rest. This one is made here, of the box's own kernel.
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { onBox, putFile, restart, until } from "../box.ts";
+import { claims } from "../person.ts";
+
+setDefaultTimeout(240_000);
+const APP = "homeassistant";
+const BUSYBOX = "$(nix build --no-link --print-out-paths nixpkgs#pkgsStatic.busybox)/bin/busybox";
+/** Her television. */
+const TV = "10.0.2.50";
+/** Whose disk it is: somewhere on the internet, as far as the box knows. */
+const MAKER = { name: "images.example.org", address: "203.0.113.10" };
+const DIR = "/tmp/machine";
+
+// --- the system on that disk ---
+
+// It hears that it has to shut down as Home Assistant's does: only from QEMU's agent. Its page is on both ports of app.toml, as
+// the box can be at the wrong one for some seconds when it just started: `follow` in modules/vm.nix.
+await putFile(`${DIR}/root/init`, `#!/bin/sh
+/bin/busybox --install -s /bin
+mount -t devtmpfs dev /dev; mount -t proc proc /proc; mount -t sysfs sys /sys
+for module in /modules/*; do insmod $module; done
+ip link set lo up
+for card in eth0 eth1; do ip link set $card up; udhcpc -i $card -s /address; done
+for port in 80 8123; do httpd -p $port -h /www; done
+exec 3< /dev/$(basename $(dirname $(grep -l org.qemu.guest_agent.0 /sys/class/virtio-ports/*/name)))
+while sleep 1; do read -r asked <&3; case $asked in *guest-shutdown*) sync; poweroff -f ;; esac; done`);
+await putFile(`${DIR}/root/address`, `#!/bin/sh
+[ "$1" = bound ] || exit 0
+ip addr add $ip/$mask dev $interface
+[ -z "$router" ] || ip route add default via $router
+[ -z "$dns" ] || echo "nameserver $dns" > /etc/resolv.conf`);
+const page = (name: string, script: string) => putFile(`${DIR}/root/www/cgi-bin/${name}`, `#!/bin/sh\nprintf 'Content-Type: text/plain\\r\\n\\r\\n'\n${script}`);
+await page("start", "cat /proc/sys/kernel/random/boot_id");
+await page("reaches", "nc -w 3 ${QUERY_STRING%:*} ${QUERY_STRING#*:} < /dev/null > /dev/null 2>&1 && echo yes || echo no");
+// Far behind what was downloaded.
+await page("note", `[ -z "$QUERY_STRING" ] || echo "$QUERY_STRING" | dd of=/dev/vda bs=1M seek=1000 conv=fsync 2> /dev/null
+dd if=/dev/vda bs=1M skip=1000 count=1 2> /dev/null | head -n 1 | tr -d '\\0'`);
+
+await onBox(`cd ${DIR}; mkdir -p root/{bin,dev,etc,modules,proc,sys} esp; chmod +x root/init root/address root/www/cgi-bin/*
+  cp ${BUSYBOX} root/bin/; ln -s busybox root/bin/sh; echo "A small system" > root/www/index.html
+  number=100
+  for module in $(for name in virtio_pci virtio_blk virtio_net virtio_console af_packet; do $(cat /proc/sys/kernel/modprobe) --show-depends $name; done | awk '$1 == "insmod" && !seen[$2]++ { print $2 }'); do
+    number=$((number + 1)); xz -dc $module > root/modules/$number.ko
+  done
+  truncate -s 64M disk.raw; mkfs.vfat --mbr=n disk.raw > /dev/null; mount -o loop disk.raw esp
+  mkdir -p esp/EFI/BOOT esp/loader/entries
+  cp /run/booted-system/systemd/lib/systemd/boot/efi/systemd-bootx64.efi esp/EFI/BOOT/BOOTX64.EFI; cp -L /run/booted-system/kernel esp/linux
+  (cd root; find . | ${BUSYBOX} cpio -o -H newc) > esp/initrd
+  echo "timeout 0" > esp/loader/loader.conf
+  printf "%s\\n" "title Small" "linux /linux" "initrd /initrd" "options console=ttyS0 quiet panic=1" > esp/loader/entries/small.conf
+  umount esp
+  $(nix build --no-link --print-out-paths nixpkgs#qemu_kvm)/bin/qemu-img convert -O qcow2 -f raw disk.raw disk.qcow2; xz -1 -T0 disk.qcow2`);
+
+// --- where the box gets it ---
+
+await onBox(`cd ${DIR}
+  ip netns add check-maker; ip link add checkmaker type veth peer name eth0 netns check-maker
+  ip addr add 10.66.0.1/24 dev checkmaker; ip link set checkmaker up
+  for address in 10.66.0.2/24 ${MAKER.address}/32; do ip -n check-maker addr add $address dev eth0; done; ip -n check-maker link set eth0 up
+  ip route add ${MAKER.address} via 10.66.0.2
+  $(nix build --no-link --print-out-paths nixpkgs#openssl.bin)/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=maker \\
+    -addext "subjectAltName=DNS:${MAKER.name}" -keyout key.pem -out cert.pem 2> /dev/null
+  systemd-run -q --unit=check-maker --working-directory=${DIR} $(command -v ip) netns exec check-maker $(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun -e \\
+    'Bun.serve({ port: 443, tls: { cert: Bun.file("cert.pem"), key: Bun.file("key.pem") }, fetch: () => new Response(Bun.file("disk.qcow2.xz")) })'
+  mkdir -p /run/systemd/system/erf-apply.service.d
+  printf "[Service]\\nEnvironment=CURL_CA_BUNDLE=${DIR}/cert.pem\\n" > /run/systemd/system/erf-apply.service.d/check.conf; systemctl daemon-reload
+  sed -i 's|^  networking.hostName|  networking.hosts."${MAKER.address}" = [ "${MAKER.name}" ];\\n&|' /etc/nixos/host.nix
+  sed -i "s|^url = .*|url = \\"https://${MAKER.name}/disk.qcow2.xz\\"|; s|^sha256 = .*|sha256 = \\"$(sha256sum < disk.qcow2.xz | cut -d' ' -f1)\\"|" /var/lib/erf-src/apps/${APP}/app.toml
+  nix flake update erf --flake /etc/nixos 2> /dev/null; switch`);
+
+// --- her home ---
+
+const me = await onBox('ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2');
+/** On the network that the box makes for its virtual machines, so once there is one. */
+const comesHome = () => onBox(`ip netns add check-home; ip link add checkhome type veth peer name eth0 netns check-home
+  ip link set checkhome master lan up; ip -n check-home addr add ${TV}/24 dev eth0; ip -n check-home link set eth0 up
+  ip netns exec check-home ${BUSYBOX} httpd -p 80 -h /etc`);
+/** From the television, where Open in the dashboard leads. */
+const opens = (path = "") => onBox(`ip netns exec check-home curl -sSf -m 30 'http://${me}:8123/${path}'`);
+/** Which of these places the machine gets a connection to. */
+async function reaches(places: string[]) {
+  const answers = await Promise.all(places.map((place) => opens(`cgi-bin/reaches?${place}`)));
+  return places.filter((_, index) => answers[index] === "yes");
+}
+const PLACES = ["example.com:80", "1.1.1.1:80", `${TV}:80`];
+
+const ann = await claims("Ann");
+const isHealthy = () => until("it is healthy", async () => (await ann.seesBox()).apps[APP]!.healthy);
+
+test("Ann installs an app that is a virtual machine", async () => {
+  await ann.installs(APP);
+  await isHealthy();
+});
+
+test("Ann opens it from another device, and leaves a note in it", async () => {
+  await comesHome();
+  expect(await opens()).toBe("A small system");
+  expect(await opens("cgi-bin/note?buy-milk")).toBe("buy-milk");
+});
+
+test("Ann closes the internet for it, while it runs", async () => {
+  expect(await reaches(PLACES)).toEqual(PLACES);
+  const start = await opens("cgi-bin/start");
+  await ann.does(`apps/${APP}/network`, { egress: { internet: { mode: "none", names: [] } } });
+  await onBox("settled");
+  expect((await ann.app(APP)).failure).toBeNull();
+  expect(await reaches(PLACES)).toEqual([`${TV}:80`]);
+  expect(await opens("cgi-bin/start")).toBe(start);
+  expect(await ann.sees(`apps/${APP}/destinations`)).toContainEqual(expect.objectContaining({ to: "internet", id: "1.1.1.1", isAllowed: false }));
+});
+
+test("Ann restarts the box, and finds it as she left it", async () => {
+  const start = await opens("cgi-bin/start");
+  await restart();
+  await isHealthy();
+  await comesHome();
+  expect(await opens("cgi-bin/start"), "control: it started again").not.toBe(start);
+  expect(await opens("cgi-bin/note")).toBe("buy-milk");
+  expect(await reaches(PLACES)).toEqual([`${TV}:80`]);
+});

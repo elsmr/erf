@@ -34,6 +34,7 @@ In `packages/checks/stories`, with `bun test`, as all of `packages/checks`; so w
 - `update-bad`: one that breaks an app after it changed its data, and one during which the power goes off.
 - `backup`: choose a place, back up, get something back, and all of it on a box without its data.
 - `apart`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.
+- `machine`: an app that is a virtual machine: install it, open it from another device, close the internet for it, restart the box. With a small system of its own instead of Home Assistant's, so nothing here says that Home Assistant itself starts.
 
 Two are too long for each pull request, so they run before a release and by hand:
 
@@ -126,7 +127,7 @@ takes 5 minutes more the first time, until someone makes one for all:
 
 ## Which one, for which change
 
-What a mistake would cost decides, not how much there is to run. A pull request always runs the stories, 3 minutes.
+What a mistake would cost decides, not how much there is to run. A pull request always runs the stories, 4 minutes.
 
 | Change | Besides the pull request |
 |---|---|
