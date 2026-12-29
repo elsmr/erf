@@ -80,7 +80,7 @@ ok "not in the way of others, nor they of it"
 # A mistake in one app's file: that one goes off, and nothing else notices.
 lock() { git rev-parse HEAD:flake.lock; }
 refusal() { jq -r .reason /var/lib/erf/apply/refused-checkown.json; }
-back() { for _ in $(seq 60); do ! curl -sf -o /dev/null localhost:3000/hostname || break; sleep 1; done; [ "$(app checkown .healthy)" = true ] && [ "$(d checkown exec checkown-web-1 cat /files/x)" = kept ] || fail "not back as it was: $1"; }
+back() { for _ in $(seq 60); do ! curl -sf -o /dev/null localhost:3000/hostname || [ "$(app checkown .healthy)" != true ] || break; sleep 1; done; [ "$(app checkown .healthy)" = true ] && [ "$(d checkown exec checkown-web-1 cat /files/x)" = kept ] || fail "not back as it was: $1"; }
 d checkown exec checkown-web-1 sh -c "echo kept > /files/x"; images=$(d checkown image ls -q)
 own checkrival $'uid = 50002\nname = "Rival"' 3001; platform "the rival on its own port"
 own checkown $'uid = 50001\nname = "Own"\ncolor = "red"' 3000
