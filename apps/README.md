@@ -56,7 +56,7 @@ is only for the install; after that the system updates itself, so a new version 
   devices by itself only works with `lan.mode = "all"`.
 - What it can't have is refused: secrets, inputs, an account, folders, devices. People choose what is plugged into the box and
   goes into it, on the app's page.
-- `[ports]` are also on the box, as for other apps.
+- `[ports]` are also on the box, as for other apps, but only `tcp`.
 - An own app can't be one yet.
 
 ## What to check

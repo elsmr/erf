@@ -167,12 +167,14 @@ function canBeDefault({ kind, options = {}, default: value }: Input) {
 const rule = (isRight: boolean, path: Path, text: string): Mistake[] => (isRight ? [] : [{ path, text }]);
 
 function brokenInVm(app: Right): Mistake[] {
-  const { vm, limits } = app;
+  const { vm, limits, ports } = app;
   if (app.runtime !== "vm") return rule(!vm, ["vm"], 'it is only for an app with runtime = "vm"');
   return [
     ...rule(vm !== undefined, ["runtime"], "it is a virtual machine, and has no [vm] that says which"),
     ...NOT_IN_VM.flatMap((name) => rule(!Object.hasOwn(app, name), [name], "a virtual machine can't have this")),
     ...rule(limits?.memory === undefined, ["limits", "memory"], "it follows from vm.memory"),
+    // QEMU passes on what comes in, but with restrict=on no answer goes back.
+    ...Object.entries(ports).flatMap(([name, { protocol }]) => rule(protocol !== "udp", ["ports", name], "a virtual machine can't have a udp port")),
   ];
 }
 

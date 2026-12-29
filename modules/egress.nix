@@ -250,9 +250,7 @@ let
     # QEMU passes on who visits, and the machine would answer them over its card at home, from an address that they didn't ask.
     # So it sees all of them as the box. After `input` and the firewall, which judge the real address.
     chain as_box {
-      ${lib.concatMapStringsSep "\n    " (
-        protocol: toPorts protocol (lib.concatMap (portsOf protocol) (lib.attrValues taps)) "ip saddr != 127.0.0.0/8 snat ip to 127.0.0.1"
-      ) [ "tcp" "udp" ]}
+      ${toPorts "tcp" (lib.concatMap (portsOf "tcp") (lib.attrValues taps)) "ip saddr != 127.0.0.0/8 snat ip to 127.0.0.1"}
     }
     chain visit {
       type nat hook input priority srcnat; policy accept;

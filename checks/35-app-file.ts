@@ -74,6 +74,7 @@ for (const [text, says] of [
   [`${MACHINE}\nargs = ["-hda", "/dev/sda"]`, "vm.args: there is no such field"],
   ...['devices."/dev/dri" = {}', "hostNetwork = {}", "user = 911", 'settings.A = "b"', 'leaveOut = ["docker.sock"]', "secrets.P = '${password:20}'", 'folders.a.kind = "data"', "signIn.door = true"].map((line) => [`${line}\n${MACHINE}`, "a virtual machine can't have this"]),
   [`limits.memory = "50%"\n${MACHINE}`, "limits.memory: it follows from vm.memory"],
+  [`ports.more = { port = 3101, protocol = "udp" }\n${MACHINE}`, "ports.more: a virtual machine can't have a udp port"],
 ] as [string, string][]) wrong(file(V2, text), says);
 
 const PASSWORD = 'secrets.P = "${password:20}"\n';
