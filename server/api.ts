@@ -82,6 +82,7 @@ import {
 import { addRemoteDevice, askRemote, changeAddress, dropRemoteDevices, remoteInfo, remoteNotices, turnOnWireguard } from "./remote.ts";
 import { answerDoor, type Door, openDoor } from "./door.ts";
 import { addressInfo, addressNotices, askAddress } from "./address.ts";
+import { answerStranger, strangerNotices } from "./strangers.ts";
 import { answerApps, isForApps, isForServers } from "./oauth.ts";
 import { provider } from "./oauth-config.ts";
 import {
@@ -137,6 +138,7 @@ import {
   type TrafficPage,
   type Updates,
   withoutValues,
+  opennessOf,
 } from "./request.ts";
 import type { Found } from "./updates.ts";
 import { currentVersion, isNewer } from "./versions.ts";
@@ -163,6 +165,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   signIn?: { callbacks: string[]; signOut: string | null; door?: boolean; header?: string | null } | null;
   signsIn?: boolean;
   sharesLinks?: boolean;
+  canOpenWhole?: boolean;
   hasAccount?: boolean;
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
@@ -479,7 +482,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       path: app.path,
       url: app.url,
       ...(app.hasDoor && { hasDoor: true as const }),
-      exposure: networkNow(id, apps).ingress.from,
+      exposure: opennessOf(networkNow(id, apps).ingress),
       enabled: app.enabled,
       running: app.running,
       ...(app.enabled && !app.running && waits[id] && { waitsFor: mayKnow ? waits[id] : [] }),
@@ -500,7 +503,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     hostName,
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
-    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices()]), isSure),
+    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices(), ...strangerNotices()]), isSure),
     lastBackup: backups.lastBackup,
     ...(caller !== "root" && { me: meOf(caller) }),
     ...(provider()?.tools && { canConnect: true }),
@@ -653,11 +656,15 @@ function sharingOf(id: string, app: App, apps: Box["apps"]): AppSharing {
 
 const publicLink = ({ ingress: { from, name } }: AppNetwork) => (from === "public" && name ? `https://${name}` : null);
 
-function exposuresOf({ enabled, sharesLinks }: App): Pick<AppNetworkInfo, "exposures" | "publicNeeds"> {
+function exposuresOf({ enabled, sharesLinks, canOpenWhole, hasAccount, signsIn, folders }: App): Pick<AppNetworkInfo, "exposures" | "opens" | "publicNeeds" | "isUnclaimed" | "hasVideo"> {
   const address = addressInfo();
-  const needs = !enabled || !sharesLinks ? "links" : address.state !== "on" ? "address" : address.hasTunnel ? null : "tunnel";
+  const opens = enabled ? [...(sharesLinks ? ["public" as const] : []), ...(canOpenWhole ? ["whole" as const] : [])] : [];
+  const needs = opens.length === 0 ? "links" : address.state !== "on" ? "address" : address.hasTunnel ? null : "tunnel";
   return {
-    exposures: ["lan", ...(["on", "wireguard"].includes(remoteInfo().state) ? ["private" as const] : []), ...(needs ? [] : ["public" as const])],
+    exposures: ["lan", ...(["on", "wireguard"].includes(remoteInfo().state) ? ["private" as const] : []), ...(needs ? [] : opens)],
+    opens,
+    ...(!hasAccount && !signsIn && { isUnclaimed: true as const }),
+    ...(["films", "series"].some((folder) => Object.hasOwn(folders, folder)) && { hasVideo: true as const }),
     ...(needs && { publicNeeds: needs }),
   };
 }
@@ -730,7 +737,10 @@ function networkPatch(id: string, chosen: unknown): NetworkChange {
   }
 }
 
-const isOpening = (id: string, { ingress }: { ingress?: { from?: unknown } | null }) => ingress?.from === "public" && networkNow(id, readBox().apps).ingress.from !== "public";
+function isOpening(id: string, { ingress }: { ingress?: { from?: unknown; whole?: unknown } | null }) {
+  const now = networkNow(id, readBox().apps).ingress;
+  return ingress?.from === "public" && (now.from !== "public" || (ingress.whole !== undefined && !now.whole));
+}
 
 function changeNetwork(id: string, chosen: unknown, by: By, more: Omit<AppRequest, "app"> = {}): Response {
   if (!isKnown(id)) return json({ error: "unknown app" }, 404);
@@ -1412,6 +1422,8 @@ if (ADDRESS) {
     fetch(request, server) {
       if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);
       const { hostname } = new URL(request.url);
+      const [open] = Object.entries(readBox().apps).find(([, { network: { ingress } }]) => ingress.from === "public" && ingress.name === hostname) ?? [];
+      if (open) return answerStranger(request, open);
       // At an app's own name the proxy only comes for the door.
       if (hostname !== ADDRESS && isOwnAddress(hostname)) {
         const door = doorOf(hostname.slice(0, -ADDRESS.length - 1));

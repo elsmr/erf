@@ -41,6 +41,10 @@ code=$(echo "{\"Username\":\"$ACCOUNT_NAME\",\"Pw\":\"$PASSWORD\"}" | post Users
 [ "$code" = 200 ] || { echo "signing in: $code"; exit 1; }
 ''']
 
+# Everything that is sent there: one of its old ways to sign in has the person in its path.
+[public]
+signIn = ["/Users/"]
+
 [limits]
 memory = "4G"
 

@@ -21,7 +21,8 @@ reaches() { until_true sees address ".state == \"$1\" or .state == \"failed\""; 
 home() { ip netns exec check-home curl -sS -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$domain:80:$me" --resolve "echo.$domain:443:$me" --resolve "front.$domain:443:$me" --resolve "none.$domain:443:$me" "$@"; }
 code() { home -o /dev/null -w "%{http_code}" "$@"; }
 EOL
-lib="$realm_lib$story_lib$own_lib"$'\n'
+# On GitHub: a tunnel there leads into nobody's home.
+lib="$realm_lib$story_lib$own_lib"$'\n'"quick=$([ "$lab_host" != localhost ] || echo 1)"$'\n'
 box() { on_box bash -c "$lib$(cat)"; }
 
 box <<'EOF'
@@ -52,7 +53,7 @@ systemctl daemon-reload
 claims
 # An app that says what it gets.
 app=/etc/nixos/apps/echo; mkdir -p $app
-printf "%s\n" "manifestVersion = 1" "version = \"1.0-1\"" "uid = 50103" "name = \"Echo\"" "ports.web.port = 3103" "signIn.callbacks = [\"/back\"]" "public = { paths = [\"/cgi-bin/\", \"/big\"], except = [\"/cgi-bin/closed\"] }" > $app/app.toml
+printf "%s\n" "manifestVersion = 1" "version = \"1.0-1\"" "uid = 50103" "name = \"Echo\"" "ports.web.port = 3103" "signIn.callbacks = [\"/back\"]" "public = { paths = [\"/cgi-bin/\", \"/big\"], except = [\"/cgi-bin/closed\"], signIn = [\"/cgi-bin/enter\"] }" > $app/app.toml
 cat > $app/compose.yml <<YML
 name: echo
 services:
@@ -60,7 +61,7 @@ services:
     image: $(image busybox)
     init: true
     environment: ["AT=\${APP_URL}", "SIGN_IN=\${SIGN_IN_URL}", "PUBLIC=\${PUBLIC_URL}"]
-    command: ["sh", "-c", "mkdir -p /www/cgi-bin; printf '#!/bin/sh\\\\necho; env\\\\n' > /www/cgi-bin/env; chmod +x /www/cgi-bin/env; cp /www/cgi-bin/env /www/cgi-bin/closed; dd if=/dev/zero of=/www/big bs=1M count=200 2>/dev/null; echo hi > /www/index.html; exec httpd -f -p 3103 -h /www"]
+    command: ["sh", "-c", "mkdir -p /www/cgi-bin; printf '#!/bin/sh\\\\necho; env\\\\n' > /www/cgi-bin/env; chmod +x /www/cgi-bin/env; cp /www/cgi-bin/env /www/cgi-bin/closed; cp /www/cgi-bin/env /www/cgi-bin/enter; dd if=/dev/zero of=/www/big bs=1M count=200 2>/dev/null; echo hi > /www/index.html; exec httpd -f -p 3103 -h /www"]
     ports: ["3103:3103"]
 YML
 # One that has the box's sign-in in front.
@@ -161,9 +162,9 @@ did "opens an app with the box's sign-in in front, and nobody else does"
 
 open=echo-lab.brabo.test
 # As cloudflared does it: only root and the tunnel get to that socket.
-stranger() { curl -s -m 60 --unix-socket /run/erf-public/caddy.sock -H "Host: ${host-$open}" -H "CF-Connecting-IP: 203.0.113.9" "$@"; }
+stranger() { curl -s -m 60 --unix-socket /run/erf-public/caddy.sock -H "Host: ${host-$open}" -H "CF-Connecting-IP: ${ip-203.0.113.9}" "$@"; }
 stranger_code() { stranger -o /dev/null -w "%{http_code}" --path-as-is "$@"; }
-lets() { confirms; does apps/echo/network "{\"ingress\":{\"from\":\"$1\"}}"; }
+lets() { confirms; does apps/echo/network "{\"ingress\":{\"from\":\"$1\"${2:-}}}"; }
 names() { jq -c "map(select(.type == \"CNAME\") | .name)" /tmp/https/records.json; }
 sees apps/echo ".network.publicNeeds == \"tunnel\" and (.network.exposures | index(\"public\") == null)" || fail "it can open without a tunnel: $(jq -c .network /tmp/body)"
 confirms; does address/tunnel "{\"key\":\"$key\"}"; [ "$(jq -r .problem /tmp/body)" = key-cant-tunnel ] || fail "a key that can not make a tunnel: $(cat /tmp/body)"
@@ -186,7 +187,7 @@ jq -e "map(select(.type == \"CNAME\"))[0] | .proxied and (.content | endswith(\"
 until_true eval 'stranger http://x/cgi-bin/env | grep -qx "PUBLIC=https://$open"' || fail "the app does not know where it is open: $(stranger http://x/cgi-bin/env)"
 stranger -H "X-Forwarded-For: 10.0.0.1" -H "X-Forwarded-Proto: http" http://x/cgi-bin/env > /tmp/https/env
 grep -qx "HTTP_X_FORWARDED_FOR=203.0.113.9" /tmp/https/env && grep -qx "HTTP_X_FORWARDED_PROTO=https" /tmp/https/env || fail "who it is, for the app: $(grep -i forwarded /tmp/https/env)"
-for path in / /index.html /cgi-bin/closed /CGI-BIN/CLOSED /cgi-bin//closed /cgi-bin/./closed /cgi-bin/x/../closed /cgi-bin/%2e%2e/index.html /cgi-bin/x%2f..%2fclosed /cgi-bin/%63losed "/cgi-bin/..\\index.html" /big/../index.html; do
+for path in / /index.html /cgi-bin/closed /CGI-BIN/CLOSED /cgi-bin//closed /cgi-bin/./closed /cgi-bin/x/../closed /cgi-bin/%2e%2e/index.html /cgi-bin/x%2f..%2fclosed /cgi-bin/%63losed /cgi-bin/env%2fx "/cgi-bin/..\\index.html" /big/../index.html; do
   [ "$(stranger_code "http://x$path")" = 404 ] || fail "strangers get $path: $(stranger_code "http://x$path")"
 done
 for host in lab.brabo.test echo.lab.brabo.test other-lab.brabo.test localhost ""; do [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] && [ "$(stranger_code http://x/api/session)" != 200 ] || fail "strangers get $host"; done; unset host
@@ -196,6 +197,45 @@ tried=$(journalctl -u erf-tunnel -o cat --no-pager | grep "^tried: " | tail -n 1
 [ "$tried" = "tried: 000 000 000 000 000 000 000 200" ] || fail "what the tunnel gets to: $tried"
 until_true sees history "any(.lines[]; .from == \"public\")"
 did "opens the links of her app to everyone, and nothing else"
+
+if [ -n "$quick" ]; then
+  # A tunnel for trying out, which takes no account: who it is, as Cloudflare really says it.
+  systemd-run -q --collect --unit=check-socket "$(nix build --no-link --print-out-paths nixpkgs#socat)/bin/socat" TCP-LISTEN:5210,bind=127.0.0.1,fork UNIX-CONNECT:/run/erf-public/caddy.sock
+  systemd-run -q --collect --unit=check-quick -E HOME=/root "$(nix build --no-link --print-out-paths nixpkgs#cloudflared)/bin/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:5210 --http-host-header $open
+  until_true eval 'journalctl -u check-quick -o cat --no-pager | grep -q "Registered tunnel connection"'
+  quick=$(journalctl -u check-quick -o cat --no-pager | grep -oE "https://[a-z0-9-]+[.]trycloudflare[.]com" | head -n 1)
+  # Not the name server on the way, which can remember for long that there was no such name yet.
+  outside() { curl -s -m 20 --doh-url https://1.1.1.1/dns-query "$@"; }
+  until_true outside -f -o /tmp/https/env -H "X-Forwarded-For: 10.0.0.1" $quick/cgi-bin/env
+  me_outside=$(outside $quick/cdn-cgi/trace | sed -n "s/^ip=//p")
+  grep -qx "HTTP_X_FORWARDED_FOR=$me_outside" /tmp/https/env || fail "not who Cloudflare says it is, $me_outside: $(grep -i forwarded /tmp/https/env)"
+  [ "$(outside -o /dev/null -w "%{http_code}" -H "CF-Connecting-IP: 10.0.0.1" $quick/cgi-bin/env)" = 403 ] || fail "Cloudflare lets a visitor say who they are"
+  [ "$(outside -o /dev/null -w "%{http_code}" $quick/index.html)" = 404 ] || fail "through Cloudflare strangers get more"
+  systemctl stop check-quick check-socket
+  did "gets there through Cloudflare"
+fi
+
+sees apps/front ".network.opens == [\"public\"]" || fail "all of an app with the sign-in of the box in front: $(jq -c .network /tmp/body)"
+[ "$(stranger_code http://x/index.html)" = 404 ] || fail "control: it is open as a whole already"
+lets public ",\"whole\":true"; until_true eval '[ "$(stranger http://x/)" = hi ]'
+[ "$(stranger_code http://x/cgi-bin/env%2fx) $(host=lab.brabo.test stranger_code http://x/) $(host=front-lab.brabo.test stranger_code http://x/)" = "404 404 404" ] || fail "strangers get more than the app"
+# tries_from <address> [curl's]: a wrong password
+tries_from() { ip=$1 stranger_code -d "x=y" "${@:2}"; }
+many() { for i in $(seq $1); do "${@:2}"; echo; done | sort | uniq -c | xargs; }
+[ "$(many 13 tries_from 203.0.113.20 http://x/cgi-bin/enter)" = "10 200 3 429" ] || fail "one address can go on guessing"
+for path in enter/ ENTER %65nter "enter?a=b"; do [ "$(tries_from 203.0.113.20 -H "X-Forwarded-For: 1.2.3.4" "http://x/cgi-bin/$path")" = 429 ] || fail "$path is no sign-in"; done
+[ "$(ip=203.0.113.20 stranger_code http://x/cgi-bin/enter)" = 200 ] || fail "it can't even see the page"
+for i in $(seq 12); do tries_from 2001:db8:1:1::$i http://x/cgi-bin/enter; echo; done | sort | uniq -c | xargs | grep -qx "10 200 2 429" || fail "one line has many addresses"
+for i in $(seq 250); do tries_from 198.51.100.$i http://x/cgi-bin/enter; done > /dev/null & guessing=$!
+[ "$(many 5 tries_from 203.0.113.21 http://x/cgi-bin/enter)" = "5 200" ] || fail "Ann can't sign in while others guess"
+wait $guessing; [ "$(tries_from 203.0.113.22 http://x/cgi-bin/enter)" = 200 ] || fail "nor after it"
+[ "$(for i in $(seq 15); do ip=203.0.113.23 stranger_code -u a:b http://x/cgi-bin/env; echo; done | sort | uniq -c | xargs)" = "15 200" ] || fail "a password that goes along every time counts every time"
+[ "$(for i in $(seq 15); do ip=203.0.113.23 stranger_code -u a:$i http://x/cgi-bin/env; echo; done | sort | uniq -c | xargs)" = "9 200 6 429" ] || fail "guessing in the header"
+[ "$(ip=203.0.113.24 stranger_code http://x/.env) $(many 4 tries_from 203.0.113.24 http://x/cgi-bin/enter)" = "404 2 200 2 429" ] || fail "no less for a bot"
+until_true sees apps "any(.notices[]; .kind == \"guessing\" and .app == \"echo\")"
+until_true sees history "any(.lines[]; .from == \"whole\")"
+lets public; until_true eval '[ "$(stranger_code http://x/index.html)" = 404 ]'
+did "opens all of her app, and nobody can go on guessing or keep her out"
 
 stranger --limit-rate 100k -o /dev/null http://x/big & slow=$!; sleep 2
 lets lan; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tunnel-up ]

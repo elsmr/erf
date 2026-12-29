@@ -8,6 +8,8 @@ import {
   type NetworkChange,
   networkAfter,
   type NetworkHint,
+  type Openness,
+  opennessOf,
   type Reasons,
 } from "../../../server/request.ts"
 import { t } from "./text.ts"
@@ -19,12 +21,12 @@ export type Part = (typeof REACH)[number] | "exposure"
 export const isPart = (text: string): text is Part => text === "exposure" || (REACH as readonly string[]).includes(text)
 
 /** The same as AppNetwork, by part. */
-export type Parts = Egress & { exposure: Exposure }
-export const partsOf = ({ ingress, egress }: AppNetwork): Parts => ({ ...egress, exposure: ingress.from })
+export type Parts = Egress & { exposure: Openness }
+export const partsOf = ({ ingress, egress }: AppNetwork): Parts => ({ ...egress, exposure: opennessOf(ingress) })
 
 export function changeOf<P extends Part>(part: P, value: Parts[P] | null): NetworkChange {
   if (part !== "exposure") return { egress: { [part]: value } }
-  return { ingress: value === null ? null : { from: value as Exposure } }
+  return { ingress: value === null ? null : value === "whole" ? { from: "public", whole: true } : { from: value as Exposure } }
 }
 
 /** The second one goes over the first. */

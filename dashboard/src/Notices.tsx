@@ -32,6 +32,8 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
       return { title: t("notice.https", names), text: t("notice.https.text") }
     case "tunnel-down":
       return { title: t("notice.tunnel"), text: t("notice.tunnel.text") }
+    case "guessing":
+      return { title: t("notice.guessing", { app: nameOf(box, notice.app) }), text: t("notice.guessing.text", { app: nameOf(box, notice.app) }) }
     case "remote-ends":
       return { title: t("notice.remote"), text: t("notice.remote.text", names) }
     case "ssh-key":
@@ -64,6 +66,8 @@ function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } 
     case "app-down":
     case "change-failed":
       return { link: links.app(notice.app), label: t("notice.look", { app: nameOf(box, notice.app) }) }
+    case "guessing":
+      return { link: links.appNetwork(notice.app, "exposure"), label: t("notice.guessing.look") }
     case "box-full":
       return { link: links.overview, label: t("notice.full.look") }
     case "address-taken":

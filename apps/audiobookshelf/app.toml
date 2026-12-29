@@ -20,6 +20,10 @@ compose = "https://github.com/audiobookshelf/audiobookshelf/blob/master/docker-c
 memory = "500M"
 disk = "1G"
 
+# It answers at both.
+[public]
+signIn = ["/login", "/audiobookshelf/login"]
+
 [secrets]
 PASSWORD = "${password:20}"
 

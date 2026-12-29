@@ -85,6 +85,11 @@ let
             "public"
           ];
         };
+        ingress.whole = mkOption {
+          type = types.nullOr (types.enum [ true ]);
+          default = null;
+          description = "While it is public: all of it, not only the links that people share.";
+        };
         ingress.name = mkOption {
           type = types.nullOr types.str;
           default = null;
@@ -139,6 +144,13 @@ let
           # Not for one that takes a name in a header yet: another app that may reach it could say any name.
           default = cfg.address != null && config.signIn.door or false && config.signIn.header == null;
           description = "Whether the box's sign-in is in front of it, at its https address, and its port is closed.";
+        };
+        canOpenWhole = mkOption {
+          type = types.bool;
+          readOnly = true;
+          # With the box's sign-in in front its own can be off, and the box's only works at home.
+          default = config.public.signIn or [ ] != [ ] && !config.hasDoor;
+          description = "Whether all of it can be open to everyone: the box knows where to limit guessing.";
         };
         target = mkOption {
           type = types.str;

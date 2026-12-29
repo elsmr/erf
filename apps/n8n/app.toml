@@ -40,6 +40,7 @@ echo "{\"emailOrLdapLoginId\":\"$email\",\"password\":\"$PASSWORD\"}" | post log
 
 [public]
 paths = ["/webhook/", "/webhook-waiting/", "/form/", "/form-waiting/"]
+signIn = ["/rest/login", "/rest/forgot-password", "/rest/change-password"]
 
 [limits]
 memory = "2G"

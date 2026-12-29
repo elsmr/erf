@@ -16,11 +16,12 @@ import {
   type AppNetworkInfo,
   type BoxInfo,
   DOMAIN,
-  type Exposure,
   MOST,
   namesOver,
   type NetworkChange,
   type NetworkHint,
+  type Openness,
+  opennessOf,
   type Reasons,
   type SeenDevice,
 } from "../../server/request.ts"
@@ -397,10 +398,12 @@ function OtherApps({ id, app, info, reasons, box, value, set }: EditProps<"apps"
 }
 
 function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure">) {
-  const [isAsking, setIsAsking] = useState(false)
+  const [asked, setAsked] = useState<"public" | "whole">()
   // Who may not open it to everyone may still leave it that way.
-  const mayPublish = may(box, "apps.public") || info.now.ingress.from === "public"
-  const can = (exposure: Exposure) => info.exposures.includes(exposure) && (exposure !== "public" || mayPublish)
+  const mayPublish = (openness: Openness) => may(box, "apps.public") || (info.now.ingress.from === "public" && openness !== "whole") || opennessOf(info.now.ingress) === "whole"
+  const can = (openness: Openness) => info.exposures.includes(openness) && (openness === "lan" || openness === "private" || mayPublish(openness))
+  const opens = info.opens.length > 0 ? info.opens : (["public"] as const)
+  const first = opens.find(can)
   const isAway = value !== "lan"
   return (
     <>
@@ -409,10 +412,10 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
         <Choice
           group="where"
           title={t("exposure.away")}
-          text={t(can("private") || can("public") ? "exposure.away.text" : info.exposures.includes("public") ? "exposure.public.ask" : "exposure.away.not")}
+          text={t(can("private") || first ? "exposure.away.text" : info.exposures.includes(opens[0]!) ? "exposure.public.ask" : "exposure.away.not")}
           isChosen={isAway}
-          isDisabled={!can("private") && !can("public")}
-          onChoose={() => (can("private") ? set("private") : setIsAsking(true))}
+          isDisabled={!can("private") && !first}
+          onChoose={() => (can("private") ? set("private") : setAsked(first))}
         />
       </div>
       {isAway && (
@@ -426,26 +429,30 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
               isDisabled={!can("private")}
               onChoose={() => set("private")}
             />
-            <Choice
-              group="how"
-              title={t("exposure.public")}
-              text={t(!mayPublish ? "exposure.public.ask" : info.publicNeeds ? `exposure.public.${info.publicNeeds}` : "exposure.public.text", { box: boxName, app: app.name })}
-              isChosen={value === "public"}
-              isDisabled={!can("public")}
-              onChoose={() => value !== "public" && setIsAsking(true)}
-            />
+            {opens.map((one) => (
+              <Choice
+                key={one}
+                group="how"
+                title={t(`exposure.${one}`)}
+                text={t(!mayPublish(one) ? "exposure.public.ask" : info.publicNeeds ? `exposure.public.${info.publicNeeds}` : `exposure.${one}.text`, { box: boxName, app: app.name })}
+                isChosen={value === one}
+                isDisabled={!can(one)}
+                onChoose={() => value !== one && setAsked(one)}
+              />
+            ))}
           </div>
         </Section>
       )}
       <OpenToAll
-        isOpen={isAsking}
+        asked={asked}
         app={app}
-        reachesHome={info.now.egress.lan.mode !== "none"}
+        boxName={boxName}
+        info={info}
         canPrivate={can("private")}
-        onClose={() => setIsAsking(false)}
-        choose={(exposure) => {
-          set(exposure)
-          setIsAsking(false)
+        onClose={() => setAsked(undefined)}
+        choose={(openness) => {
+          set(openness)
+          setAsked(undefined)
         }}
       />
     </>

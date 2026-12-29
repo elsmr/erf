@@ -34,6 +34,9 @@ account="{\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}"
 echo "$account" | post login
 ''']
 
+[public]
+signIn = ["/api/Account/"]
+
 [folders.books]
 kind = "media"
 name = "Books"

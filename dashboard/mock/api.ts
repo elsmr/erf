@@ -27,7 +27,7 @@ import {
   type ConnectedApp,
   type ConsentRequest,
   type DeviceInfo,
-  type Exposure,
+  type Openness,
   type HistoryLine,
   type HistoryPage,
   idIn,
@@ -37,6 +37,7 @@ import {
   type Me,
   type NetworkChange,
   networkAfter,
+  opennessOf,
   type NetworkHint,
   type NewPerson,
   type Notice,
@@ -64,7 +65,7 @@ import { connections, destinations, live, log, metrics, traffic } from "./histor
 import { connectingPage, pickPage } from "../../server/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Exposure[]; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -302,7 +303,7 @@ const fine: Scenario = {
     { id: "s1", person: null, name: "noor@laptop", added: null },
     { id: "s2", person: "p3", name: "sam@desk", added: ago(24 * 2) },
   ],
-  exposures: ["lan", "private", "public"],
+  exposures: ["lan", "private", "public", "whole"],
   people: [
     { id: "p1", name: "Noor", role: "admin", expiresAt: null, isSupport: false, isMe: true, hasPassword: true, hasPasskey: true, invite: null },
     { id: "p2", name: "Mum", role: "member", expiresAt: null, isSupport: false, isMe: false, hasPassword: true, hasPasskey: false, invite: null },
@@ -547,6 +548,8 @@ const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInf
         : [],
     used: destinations(id).flatMap(({ to, id: place, isAllowed }) => (to === "internet" && isAllowed ? [place] : [])),
     exposures,
+    opens: ["public", "whole"],
+    ...(id === "jellyfin" && { hasVideo: true as const, isUnclaimed: true as const }),
     ...(!exposures.includes("public") && { publicNeeds: "tunnel" as const }),
     link: chosen.ingress.from === "public" ? `https://${id}-maple.example.com` : null,
   }
@@ -1066,7 +1069,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       const chosen = networkAfter(before, standard, change)
       const set = (now: AppNetwork, isChanging: boolean) => save({ networks: { ...(states.get(name) ?? state).networks, [id]: { now, isChanging } } })
       set(chosen, true)
-      saveApp(id, { exposure: chosen.ingress.from })
+      saveApp(id, { exposure: opennessOf(chosen.ingress) })
       // By then there can be a newer choice.
       setTimeout(() => set(networkOf(id, states.get(name) ?? state).now, false), 3000)
     }

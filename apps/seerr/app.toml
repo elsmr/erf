@@ -20,6 +20,9 @@ source = "https://github.com/seerr-team/seerr"
 releases = "https://github.com/seerr-team/seerr/releases"
 compose = "https://docs.seerr.dev/getting-started/docker"
 
+[public]
+signIn = ["/api/v1/auth/"]
+
 [folders.config]
 kind = "data"
 name = "Accounts, requests and settings"

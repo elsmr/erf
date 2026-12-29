@@ -248,11 +248,11 @@ function readRequest(path: string, id: string, state: State, earlier: Claimed[])
   const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
   // Or it would be open again as soon as someone installs it once more.
   const closed = enabled === false && state.apps[app]?.ingress?.from === "public" && { ingress: null };
-  const opened = request.ingress?.from === "public" && { ingress: { from: "public" as const, name: publicName(app, tunnelNow()!) } };
+  const opened = request.ingress?.from === "public" && { ingress: { ...request.ingress, name: publicName(app, tunnelNow()!) } };
   return { id, app, patch: { ...withoutValues(request), ...signIn, ...closed, ...opened }, by: userName(uid), ...(line && { line }) };
 }
 
-type Running = { name: string; enabled: boolean; sharesLinks?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
+type Running = { name: string; enabled: boolean; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
 /** As the running system has it. */
 const boxNow = () => readJson<{ dataDir: string; apps: Record<string, Running> }>("/etc/erf/apps.json");
 const appsNow = () => boxNow().apps;
@@ -289,7 +289,8 @@ function tunnelNow() {
 function publicProblem({ app, ingress }: AppRequest, state: State): string | null {
   if (ingress?.from !== "public") return null;
   if (!state.apps[app]?.enabled) return "the app is not installed";
-  if (!appsNow()[app]?.sharesLinks) return "the app doesn't say what strangers need of it";
+  const { sharesLinks, canOpenWhole } = appsNow()[app] ?? {};
+  if (!(ingress.whole ? canOpenWhole : sharesLinks)) return "the app doesn't say what strangers need of it";
   return state.address && tunnelNow() ? null : "the box has no tunnel for that yet";
 }
 

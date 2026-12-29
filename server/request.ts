@@ -98,7 +98,7 @@ export type Change =
       app: string;
       more?: Destination[];
       less?: Destination[];
-      from?: Exposure;
+      from?: Openness;
       inputs?: string[];
       folders?: AccessChange[];
     }
@@ -148,7 +148,7 @@ export type AppInfo = {
   port: number;
   path: string;
   /** Who can open it. */
-  exposure?: Exposure;
+  exposure?: Openness;
   /** For finding it among many. */
   category?: Category;
   /** Bytes, about: in ordinary use, without people's own files. Without what its app.toml doesn't say. */
@@ -358,6 +358,8 @@ export type Notice = {
   | { kind: "address-ends" }
   /** What is open to everyone can't be reached. */
   | { kind: "tunnel-down" }
+  /** Strangers keep trying passwords of an app that is open to everyone. */
+  | { kind: "guessing"; app: string }
   | { kind: "app-down"; app: string }
   | { kind: "update-available"; version: string }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
@@ -371,6 +373,7 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "address-ends": "network.manage",
   "address-taken": "network.manage",
   "tunnel-down": "network.manage",
+  guessing: "apps.public",
   "app-down": "apps.restart",
   "backup-code-unseen": "backups.code",
   "backup-late": "backups.manage",
@@ -665,6 +668,9 @@ export type ConnectionPage = { connections: Connection[]; hasOlder: boolean };
 
 /** `lan`: on the home network. `private`: also for the devices in the Tailscale that the box is in. `public`: for all. */
 export type Exposure = "lan" | "private" | "public";
+/** As people choose it. `public`: only the links that they share; `whole`: all of the app. */
+export type Openness = Exposure | "whole";
+export const opennessOf = ({ from, whole }: AppNetwork["ingress"]): Openness => (from === "public" && whole ? "whole" : from);
 /** On the home network. `id`: what the box knows it by, or an IP address that someone typed. */
 export type HomeDevice = { id: string; name: string };
 /**
@@ -673,8 +679,8 @@ export type HomeDevice = { id: string; name: string };
  * can still improve the rest. On screen they are "Who can open it" and "What it can reach", never by these names.
  */
 export type AppNetwork = {
-  /** `name`: where it is for everyone, while it is `public`. The box chooses that. */
-  ingress: { from: Exposure; name?: string };
+  /** `whole`: `public` is all of the app, not only links. `name`: where it is for everyone, then. The box chooses that. */
+  ingress: { from: Exposure; whole?: true; name?: string };
   egress: Egress;
 };
 export type Egress = {
@@ -730,8 +736,13 @@ export type AppNetworkInfo = {
   /** Websites it looked up and was allowed to, the last one first; missing where `blocked` is empty for the same reason. */
   used?: string[];
   /** What this box can do; `private` takes Tailscale, `public` a tunnel. */
-  exposures: Exposure[];
-  /** What it takes before it can be `public`: HTTPS, a tunnel, or a version of the app that says what strangers need. */
+  exposures: Openness[];
+  /** What of it can be open to everyone, on a box that can do that. */
+  opens: ("public" | "whole")[];
+  /** The box made no account in it: whoever is first does. */
+  isUnclaimed?: true;
+  hasVideo?: true;
+  /** What it takes before that: HTTPS, a tunnel, or a version of the app that says what strangers need. */
   publicNeeds?: "address" | "tunnel" | "links";
   /** Where it answers from outside, null when it does not. */
   link: string | null;
@@ -750,6 +761,10 @@ export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, e
     },
   };
 }
+const isIngress = (value: unknown) =>
+  hasOnly(value, ["from", "whole"]) &&
+  ["lan", "private", "public"].includes(value.from as string) &&
+  (value.whole === undefined || (value.whole === true && value.from === "public"));
 /** Of state.json: as after a restore, or without an address. */
 export const withoutPublic = <T extends object>(apps: Record<string, T>): Record<string, T> =>
   Object.fromEntries(
@@ -1362,8 +1377,8 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     throw new Error("enabled and running must be booleans");
   }
   if (backup !== undefined && !isChoice(backup)) throw new Error("backup must be folders with booleans");
-  if (ingress !== undefined && ingress !== null && !(hasOnly(ingress, ["from"]) && ["lan", "private", "public"].includes(ingress.from as string))) {
-    throw new Error("ingress must be lan, private or public");
+  if (ingress !== undefined && ingress !== null && !isIngress(ingress)) {
+    throw new Error("ingress must be lan, private or public, and whole only goes with public");
   }
   if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
   if (folders !== undefined && !isFolders(folders)) throw new Error("folders must be folders of the app, each with a shared folder and read or change, or null");

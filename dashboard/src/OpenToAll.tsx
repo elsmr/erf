@@ -9,27 +9,40 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { t } from "@/lib/text"
-import type { AppInfo, Exposure } from "../../server/request.ts"
+import type { AppInfo, AppNetworkInfo, Openness } from "../../server/request.ts"
 
-type Props = { isOpen: boolean; app: AppInfo; reachesHome: boolean; canPrivate: boolean; onClose: () => void; choose: (exposure: Exposure) => void }
+type Props = {
+  asked: "public" | "whole" | undefined
+  app: AppInfo
+  boxName: string
+  info: AppNetworkInfo
+  canPrivate: boolean
+  onClose: () => void
+  choose: (openness: Openness) => void
+}
 
 /** The one choice that lets strangers in: it takes a tick. */
-export function OpenToAll({ isOpen, app, reachesHome, canPrivate, onClose, choose }: Props) {
+export function OpenToAll({ asked, app, boxName, info, canPrivate, onClose, choose }: Props) {
   const [isUnderstood, setIsUnderstood] = useState(false)
   const close = () => {
     setIsUnderstood(false)
     onClose()
   }
-  const names = { app: app.name }
+  const names = { app: app.name, box: boxName }
+  const isWhole = asked === "whole"
   return (
-    <AlertDialog open={isOpen} onOpenChange={(open) => !open && close()}>
+    <AlertDialog open={asked !== undefined} onOpenChange={(open) => !open && close()}>
       <AlertDialogContent>
-        <AlertDialogTitle>{t("toAll.title", names)}</AlertDialogTitle>
+        <AlertDialogTitle>{t(isWhole ? "toAll.whole" : "toAll.title", names)}</AlertDialogTitle>
         <AlertDialogDescription>{t("toAll.text")}</AlertDialogDescription>
         <ul className="list-disc space-y-1.5 pl-5 text-muted-foreground">
-          <li>{t("toAll.find")}</li>
+          {!isWhole && <li>{t("toAll.find")}</li>}
+          {isWhole && <li>{t("toAll.passwords")}</li>}
+          {isWhole && info.isUnclaimed && <li>{t("toAll.first", names)}</li>}
+          {isWhole && app.signIn && <li>{t("toAll.box", names)}</li>}
+          {isWhole && info.hasVideo && <li>{t("toAll.video")}</li>}
           <li>{t("toAll.hole", names)}</li>
-          {reachesHome && <li>{t("toAll.lan", names)}</li>}
+          {info.now.egress.lan.mode !== "none" && <li>{t("toAll.lan", names)}</li>}
         </ul>
         <label className="flex cursor-pointer gap-3 pt-1">
           <input
@@ -47,7 +60,7 @@ export function OpenToAll({ isOpen, app, reachesHome, canPrivate, onClose, choos
             disabled={!isUnderstood}
             onClick={() => {
               setIsUnderstood(false)
-              choose("public")
+              choose(asked ?? "lan")
             }}
           >
             {t("toAll.yes")}

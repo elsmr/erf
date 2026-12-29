@@ -76,7 +76,7 @@ export function Home({ box, boxName, notices, needsAdmin, isOffline, dismiss, ad
   const here = all.filter(([, app]) => isHere(app))
   const needs = notices.filter(({ level }) => level !== "info").length
   const isFirst = here.length === 0
-  const isPublic = here.filter(([, app]) => app.exposure === "public")
+  const isPublic = here.filter(([, app]) => app.exposure === "public" || app.exposure === "whole")
   const canInstall = may(box, "apps.install")
   const heading = () => {
     if (needs > 0) return t("home.needs", { box: boxName, count: needs })
@@ -99,7 +99,7 @@ export function Home({ box, boxName, notices, needsAdmin, isOffline, dismiss, ad
               <p className="text-muted-foreground">
                 {isPublic.map(([id, app]) => (
                   <a key={id} href={links.app(id)} className="mr-3 underline decoration-input underline-offset-3 hover:decoration-current">
-                    {t("home.public", { app: app.name })}
+                    {t(app.exposure === "whole" ? "home.whole" : "home.public", { app: app.name })}
                   </a>
                 ))}
               </p>

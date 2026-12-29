@@ -57,27 +57,76 @@ let
     app:
     let
       under = lib.concatMapStringsSep " " (path: if lib.hasSuffix "/" path then "${path}*" else path);
-    in
-    ''
-      # Ways to write a path that an app may read as another one than Caddy does.
-      @odd expression `{http.request.uri}.matches("^[^?]*(?i:%2e|%2f|%5c|\\\\|//|/\\.\\.?([/?]|$))")`
-      respond @odd 404
-      @open {
-        path ${under app.public.paths}
-        ${lib.optionalString (app.public.except != [ ]) "not path ${under app.public.except}"}
-      }
-      # Or Cloudflare keeps copies of people's pictures.
-      header CDN-Cache-Control no-store
-      handle @open {
+      # Many apps take /login/ for /login.
+      signIn = under (lib.concatMap (path: [ path ] ++ lib.optional (!lib.hasSuffix "/" path) "${path}/") app.public.signIn);
+      # Cloudflare says who it is, and replaces what a visitor put there.
+      visitor = "header_up X-Forwarded-For {header.CF-Connecting-IP}";
+      toApp = ''
         reverse_proxy 127.0.0.1:${toString app.ports.web.port} {
-          # Cloudflare says who it is, and replaces what a visitor put there.
-          header_up X-Forwarded-For {header.CF-Connecting-IP}
+          ${visitor}
           header_up X-Forwarded-Proto https
           header_up -Cf-*
         }
+      '';
+      # See server/strangers.ts.
+      ask = what: ''
+        forward_auth ${socket} {
+          uri ${what}
+          ${visitor}
+        }
+      '';
+      links = lib.optionalString (app.public.paths != [ ]) ''
+        @open {
+          path ${under app.public.paths}
+          ${lib.optionalString (app.public.except != [ ]) "not path ${under app.public.except}"}
+        }
+        handle @open {
+          ${toApp}
+        }
+      '';
+      whole = ''
+        @trap path ${toString (lib.subtractLists app.public.signIn traps)}
+        handle @trap {
+          ${ask "/trap"}
+        }
+        @password {
+          not method GET HEAD OPTIONS
+          path ${signIn}
+        }
+        handle @password {
+          ${ask "/try"}
+          ${toApp}
+        }
+        @basic header_regexp Authorization (?i)^\s*basic
+        handle @basic {
+          ${ask "/basic"}
+          ${toApp}
+        }
+        handle {
+          ${toApp}
+        }
+      '';
+    in
+    # In this order; Caddy would put `respond` last.
+    ''
+      route {
+        # Ways to write a path that an app may read as another one than Caddy does.
+        @odd expression `{http.request.uri}.matches("^[^?]*(?i:%2e|%2f|%5c|\\\\|//|/\\.\\.?([/?]|$))")`
+        respond @odd 404
+        # Or Cloudflare keeps copies of people's pictures.
+        header CDN-Cache-Control no-store
+        ${if app.ingress.whole == true && app.canOpenWhole then whole else links}
+        respond 404
       }
-      respond 404
     '';
+  # Only bots ask for these.
+  traps = [
+    "/wp-login.php"
+    "/xmlrpc.php"
+    "/.env"
+    "/.git/config"
+    "/phpmyadmin/"
+  ];
   socket = "unix//run/erf-https/dashboard.sock";
   dashboard = "reverse_proxy ${socket}";
   # With `door` the box's sign-in is in front, but for the paths in `open`; see server/door.ts.
