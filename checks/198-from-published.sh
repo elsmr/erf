@@ -11,8 +11,9 @@ made=/root/made S=/var/lib/erf/secrets
 of() { jq -r .$1 $made/version.json; }
 git() { command git -C /etc/nixos -c user.name=erf -c user.email=erf@localhost "$@"; }
 runs() { jq -r .version /run/current-system/etc/erf/apply.json; }
-# norish <sign-up|sign-in> [JSON]
-norish() { ann apps > /dev/null; curl -s -m 30 -o /tmp/body -w "%{http_code}" -H "Origin: $(jq -r ".apps.norish.url // \"http://erf.local:3000\"" /tmp/body)" -H "Content-Type: application/json" -d "{${2-}\"email\":\"ann@example.com\",\"password\":\"correct horse battery\"}" localhost:3000/api/auth/$1/email; }
+# norish <SQL>: in its database. Who signs in to it does that through the box, which checks/209 tries.
+norish() { d norish exec norish-db-1 psql -U postgres -d norish -v ON_ERROR_STOP=1 -tAc "$1"; }
+has_recipe() { [ "$(norish "select name from check_recipe")" = soup ]; }
 # jackett [JSON]: its settings, or changes them.
 jackett() {
   curl -sL -m 30 -o /dev/null -b /tmp/jackett -c /tmp/jackett "localhost:9117/UI/Login?cookiesChecked=1"
@@ -125,7 +126,7 @@ switch
 does apps/norish/install "{}"; does apps/jackett/install "{}"; acts photos install
 in_app photos sh -c "echo buy milk > /data/note; echo beach > /library/beach"
 for app in jackett norish; do until_true sees apps ".apps.$app | .busy == null and .healthy"; sees apps ".apps.$app.failure == null" || fail "$(jq -c .apps.$app /tmp/body)"; done
-[ "$(norish sign-up '"name":"Ann",')" = 200 ] || fail "norish makes no account: $(cat /tmp/body)"
+norish "create table check_recipe as select 'soup' as name" > /dev/null; has_recipe || fail "control: norish keeps nothing"
 until_true eval 'jackett | jq -e .port > /dev/null'; jackett "$(jackett | jq '.cache_ttl = 1234')" > /dev/null
 did "has two apps and one of her own on $(of version)"
 
@@ -150,7 +151,7 @@ did "gets a version that can't start, and is back on $(of version) with all of i
 gets $(cat $made/new); [ "$(runs)" = "$(cat $made/new)" ] || fail "runs $(runs)"
 until_true sees apps ".updates | .installing == null and .available == null and .last.version == \"$(runs)\" and .last.failure == null"
 has_all
-acts norish start; until_true sees apps '.apps.norish.healthy'; [ "$(norish sign-in)" = 200 ] || fail "she can not sign in to norish: $(cat /tmp/body)"; acts norish stop
+acts norish start; until_true sees apps '.apps.norish.healthy'; has_recipe || fail "norish lost its recipe"; acts norish stop
 did "has $(runs), with all of it"
 
 backs_up; in_app photos rm /data/note
@@ -200,7 +201,7 @@ until_true healthy; sees apps "$is_quiet" || fail "the dashboard says: $(jq -c '
 has_data
 # The first time it has to be downloaded, which the dashboard says.
 ann apps/norish/start "{}" > /dev/null; for _ in $(seq 60); do ! sees apps '.apps.norish.healthy' || break; sleep 5; sees apps '.apps.norish | .running or .busy != null' || ann apps/norish/start "{}" > /dev/null; done
-[ "$(norish sign-in)" = 200 ] || fail "she can not sign in to norish: $(cat /tmp/body)"
+has_recipe || fail "norish lost its recipe"
 did "has all of it on an empty box, with the address"
 cp /tmp/https/resolv.conf /etc/resolv.conf
 EOF

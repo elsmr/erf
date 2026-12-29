@@ -411,7 +411,7 @@ is '[.places[] | .checked != null and .warning == null] | all'
 r s3 check --read-data --quiet || fail "damaged backups after a power cut"
 systemctl start erf-backup
 # As if the power went out between the two renames.
-mkdir -p /data/.backup/restore/jackett
+mkdir -p /data/.backup/restore/jackett /data/.backup/replaced
 echo '{"app":"jackett","moves":[["/data/apps/jackett","/data/.backup/replaced/jackett-1"],["/data/.backup/restore/jackett/next","/data/apps/jackett"]]}' > /var/lib/erf/backup/moving.json
 systemctl stop erf-app-jackett.target user@39117
 btrfs subvolume create /data/.backup/restore/jackett/next; mv /data/apps/jackett /data/.backup/replaced/jackett-1; sync
