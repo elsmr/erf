@@ -1,0 +1,66 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": [
+    "packages/tsconfig.json"
+  ],
+  "tasks": {
+    "check": {
+      "dependsOn": [
+        "^check"
+      ]
+    },
+    "lint": {},
+    "build": {
+      "outputs": [
+        "dist/**"
+      ]
+    }
+  },
+  "boundaries": {
+    "tags": {
+      "contract": {
+        "dependencies": {
+          "allow": []
+        }
+      },
+      "common": {
+        "dependencies": {
+          "allow": [
+            "contract"
+          ]
+        }
+      },
+      "box": {
+        "dependencies": {
+          "allow": [
+            "contract",
+            "common"
+          ]
+        }
+      },
+      "server": {
+        "dependencies": {
+          "allow": [
+            "contract",
+            "common"
+          ]
+        }
+      },
+      "dashboard": {
+        "dependencies": {
+          "allow": [
+            "contract"
+          ]
+        }
+      },
+      "cli": {
+        "dependencies": {
+          "allow": [
+            "contract",
+            "common"
+          ]
+        }
+      }
+    }
+  }
+}

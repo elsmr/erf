@@ -20,7 +20,7 @@ version() {
   echo "{ environment.etc.check-version.text = \"$1\"; }" > $dir/modules/check.nix
   echo $1 > $dir/VERSION
   # Only the text of compose.ts, not what it makes. A release has api.ts built.
-  [ $1 != 0.2.1 ] || for file in api.ts built/api.js compose.ts; do [ ! -e $dir/server/$file ] || echo "// $1" >> $dir/server/$file; done
+  [ $1 != 0.2.1 ] || for file in server/api.ts server/built/api.js box/compose.ts; do [ ! -e $dir/packages/$file ] || echo "// $1" >> $dir/packages/$file; done
   sed -i "s|^    ./apply.nix|&\n    ./check.nix|" $dir/modules/erf.nix
   nix hash path $dir > $made/$1.hash; tar -czf $made/$1.tar.gz -C /tmp erf-$1; rm -r $dir; sync
 }

@@ -18,7 +18,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: node cli/release.ts check "$SINCE"
+      # Node doesn't find our own packages by name, and Bun is not on this machine.
+      - run: mkdir node_modules && ln -s ../packages node_modules/@erf && node packages/cli/release.ts check "$SINCE"
         env:
           SINCE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
@@ -32,19 +33,20 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Tools, as nixpkgs has them in this version
-        run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#{bun,nodejs,pnpm,docker-compose} | sed 's|$|/bin|' >> "$GITHUB_PATH"
+        run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#{bun,nodejs,pnpm,turbo,docker-compose} | sed 's|$|/bin|' >> "$GITHUB_PATH"
       - name: Can the apps that changed be published like this?
         if: github.event_name == 'pull_request'
-        run: bun cli/apps.ts check "$SINCE"
+        run: bun packages/cli/apps.ts check "$SINCE"
         env:
           SINCE: ${{ github.event.pull_request.base.sha }}
-      - run: npm ci --ignore-scripts
-        working-directory: server
       - run: pnpm install --frozen-lockfile --ignore-scripts
-        working-directory: dashboard
-      - run: dashboard/node_modules/.bin/tsc -p server
-      - run: pnpm exec tsc -b && pnpm lint
-        working-directory: dashboard
+      - run: turbo run check lint
+      - name: Does each package only use what it may? See packages/README.md.
+        run: |
+          turbo boundaries
+          for part in contract common box cli; do
+            jq -e --arg part $part '[.dependencies // {} | keys[] | select(startswith("@erf/") | not)] | . == [] or error("\($part) uses \(.) from npm")' packages/$part/package.json
+          done
       - run: for check in checks/*.ts; do echo "$check"; bun "$check"; done
       - name: Pull and deploy, on a disk where names that differ only in capitals are one file, as on the admin's Mac
         run: |

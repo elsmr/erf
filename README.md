@@ -16,10 +16,10 @@ of this repo and an SSH key in `~/.ssh/erf_admin`.
 
 ```sh
 export ERF_FLEET=~/fleet     # the settings of your boxes: a git repo, made by the next command
-bun cli/erf.ts new home
-bun cli/erf.ts iso           # needs a Linux machine with Nix: ERF_LAB=root@<its address>
+bun packages/cli/erf.ts new home
+bun packages/cli/erf.ts iso           # needs a Linux machine with Nix: ERF_LAB=root@<its address>
 # Start the computer from the USB stick, then:
-bun cli/erf.ts install home --target erf-installer.local --version 0.2.0
+bun packages/cli/erf.ts install home --target erf-installer.local --version 0.2.0
 ```
 
 Then open `http://home.local`. The screen of the box shows a code: with that you choose your username and password.
@@ -30,4 +30,5 @@ New versions are in the dashboard, under Settings, Updates, and in [Releases](ht
 
 - [Your boxes in git, own apps and backups](templates/fleet/README.md)
 - [Adding an app to the catalog](apps/README.md)
+- [Packages](packages/README.md)
 - [Checks](checks/README.md)

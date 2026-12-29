@@ -52,7 +52,7 @@ jobs:
         run: |
           mkdir out
           if git fetch -q --depth 1 origin refs/heads/releases:refs/index; then git show refs/index:index.json > out/current.json; fi
-          bun cli/release.ts plan out "$VERSION"
+          bun packages/cli/release.ts plan out "$VERSION"
           jq . out/plan.json
 
       - name: Build
@@ -62,7 +62,7 @@ jobs:
           mkdir "$root"
           git archive HEAD | tar -x -C "$root"
           echo "$version" > "$root/VERSION"
-          for part in dashboard server; do
+          for part in packages/dashboard packages/server; do
             built=$(PART=$part nix build --impure --no-link --print-out-paths --expr '
               let pkgs = (builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux;
               in pkgs.callPackage (./. + "/${builtins.getEnv "PART"}") { }')
@@ -157,9 +157,9 @@ jobs:
             echo "::error::there are releases, but the branch with their index is gone"
             exit 1
           fi
-          bun cli/release.ts publish out "$ACTION" "$VERSION"
+          bun packages/cli/release.ts publish out "$ACTION" "$VERSION"
           if [ "$DRY" = true ]; then export ERF_SIGNER=$GITHUB_REF; fi
-          bun cli/release.ts verify out
+          bun packages/cli/release.ts verify out
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -172,7 +172,7 @@ jobs:
         shell: bash
         run: |
           {
-            bun cli/release.ts page out
+            bun packages/cli/release.ts page out
             echo
             echo "Tried on test boxes before it was published ([log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)):"
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \

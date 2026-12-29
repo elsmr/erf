@@ -1,9 +1,10 @@
 # The box's own address with HTTPS, and one below it for each app: https://<address> and https://<app>.<address>. Caddy
-# answers there; the ports stay open beside it. server/address.ts gets the certificate and sets `address` in state.json.
+# answers there; the ports stay open beside it. packages/box/address.ts gets the certificate and sets `address` in state.json.
 {
   config,
   lib,
   pkgs,
+  programs,
   ...
 }:
 let
@@ -37,7 +38,7 @@ let
   ++ lib.concatLists (
     lib.mapAttrsToList (id: app: [
       # Or each change to another app would end what people are watching. With the box's sign-in in front it has to: see
-      # endStreams in server/address.ts.
+      # endStreams in packages/server/address.ts.
       (site "${id}.${address}" (proxied app (lib.optionalString (!app.hasDoor) "stream_close_delay 24h")))
       (site "${id}.${address}:${toString outsidePort}" (
         if app.ingress.from != "lan" then proxied app "" else onlyAtHome app
@@ -68,7 +69,7 @@ let
           header_up -Cf-*
         }
       '';
-      # See server/strangers.ts.
+      # See packages/server/strangers.ts.
       ask = what: ''
         forward_auth ${socket} {
           uri ${what}
@@ -129,7 +130,7 @@ let
   ];
   socket = "unix//run/erf-https/dashboard.sock";
   dashboard = "reverse_proxy ${socket}";
-  # With `door` the box's sign-in is in front, but for the paths in `open`; see server/door.ts.
+  # With `door` the box's sign-in is in front, but for the paths in `open`; see packages/server/door.ts.
   proxied =
     app: options:
     let
@@ -197,7 +198,7 @@ let
     ingress = [ { service = "unix:${publicSocket}"; } ];
   };
 
-  bun = "${lib.getExe pkgs.bun} --no-install ${../server}/address.ts";
+  bun = "${lib.getExe pkgs.bun} --no-install ${programs.box}/address.ts";
   # The unit's, which a check can change.
   environment.LEGO_DNS_RESOLVERS = "1.1.1.1:53";
 in

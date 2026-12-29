@@ -9,7 +9,7 @@ const playwright = createRequire(join(process.env.PLAYWRIGHT, "/"))("playwright-
 const { URL } = process.env;
 const PASSWORD = "correct horse battery";
 
-const root = (...args) => execFileSync("bun", [join(process.env.SERVER, "server/erf.ts"), ...args]).toString();
+const root = (...args) => execFileSync("bun", [join(process.env.SERVER, "packages/box/erf.ts"), ...args]).toString();
 const expect = (isTrue, what) => {
   if (!isTrue) throw new Error(what);
 };

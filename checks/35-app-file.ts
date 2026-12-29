@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { check, checkAll, BOX_PORTS, withUids, wishIn } from "../server/app-file.ts";
+import { check, checkAll, BOX_PORTS, withUids, wishIn } from "@erf/common/app-file.ts";
 
 const root = join(import.meta.dirname, "..");
 const schemaFile = join(root, "apps/manifest-1.schema.json");
@@ -201,7 +201,7 @@ const found = checkAll({
 const uidsOf = (apps: Record<string, unknown>, given = {}, taken: number[] = []) => {
   const [asked, out] = [join(dir, "asked"), join(dir, "out")];
   fs.writeFileSync(asked, JSON.stringify({ schema: schemaFile, ports: BOX_PORTS, apps, given, taken }));
-  const { status } = spawnSync(process.execPath, [join(root, "server/app-file.ts"), "all", asked], { env: { ...process.env, out }, stdio: "inherit" });
+  const { status } = spawnSync(process.execPath, [join(root, "packages/common/app-file.ts"), "all", asked], { env: { ...process.env, out }, stdio: "inherit" });
   return status === 0 && Object.values(JSON.parse(fs.readFileSync(out, "utf8")) as Record<string, { uid?: number }>).map(({ uid }) => uid ?? null);
 };
 const asks = put("asks", file("uid = 50001"));

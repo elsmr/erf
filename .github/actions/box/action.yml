@@ -25,7 +25,7 @@ runs:
         lookup-only: ${{ inputs.only-image }}
         # First what checks/01 can't bring up to date, or would take long to; also in boxes.yml. Then the code: of another
         # one the newest will do, as 01 does the rest in each job.
-        key: box-${{ hashFiles('flake.lock', 'modules/disk.nix', 'modules/machine.nix', 'dev/test-vm.nix', 'dev/test-registry.nix', 'dev/lab-vm.sh', '.github/actions/box/action.yml') }}-${{ hashFiles('server/**', 'dashboard/**', 'modules/**', 'lib/**', 'apps/**') }}
+        key: box-${{ hashFiles('flake.lock', 'modules/disk.nix', 'modules/machine.nix', 'dev/test-vm.nix', 'dev/test-registry.nix', 'dev/lab-vm.sh', '.github/actions/box/action.yml') }}-${{ hashFiles('packages/**', 'pnpm-lock.yaml', 'modules/**', 'lib/**', 'apps/**') }}
         restore-keys: box-${{ hashFiles('flake.lock', 'modules/disk.nix', 'modules/machine.nix', 'dev/test-vm.nix', 'dev/test-registry.nix', 'dev/lab-vm.sh', '.github/actions/box/action.yml') }}-
     - name: Whether to make one
       id: make

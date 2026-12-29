@@ -1,0 +1,22 @@
+{
+  // Bun reads `paths` too: what root runs on a box, and `erf` on a computer, find each other by name with nothing installed.
+  "compilerOptions": {
+    "paths": { "@erf/*": ["./*"] },
+    "target": "es2024",
+    "lib": ["ESNext", "DOM"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "typeRoots": ["../node_modules/@types"],
+    "types": ["bun"],
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  }
+}

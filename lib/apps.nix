@@ -43,7 +43,7 @@ in
       )
     );
 
-  # What server/app-file.ts makes of a box's own apps; see Checked there. While evaluating, so whatever changed a file, it is
+  # What packages/common/app-file.ts makes of a box's own apps; see Checked there. While evaluating, so whatever changed a file, it is
   # looked at, and by the version of erf that is going to run. Only takes Bun, which a box always has, also without internet.
   # `known`: instead, for a computer that can't build for the box.
   own =
@@ -61,7 +61,7 @@ in
         builder = lib.getExe pkgs.bun;
         args = [
           "--no-install"
-          "${../server/app-file.ts}"
+          "${(import ./packages.nix { inherit lib pkgs; }).appFile}"
           "all"
           (builtins.toFile "erf-own-apps-asked.json" (
             builtins.toJSON (

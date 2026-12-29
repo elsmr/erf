@@ -1,0 +1,12 @@
+{
+  "name": "@erf/box",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc"
+  },
+  "dependencies": {
+    "@erf/common": "workspace:*",
+    "@erf/contract": "workspace:*"
+  }
+}

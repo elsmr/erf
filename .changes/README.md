@@ -1,7 +1,7 @@
 # Change notes
 
-Every change to `server/`, `dashboard/`, `modules/`, `lib/`, `apps/`, `flake.nix` or `flake.lock` brings one file here,
-`<a-few-words>.md`. The next release collects them, shows them on the dashboard as they are, and deletes them.
+Every change to `packages/` (but not `packages/cli/`), `modules/`, `lib/`, `apps/`, `pnpm-lock.yaml`, `flake.nix` or
+`flake.lock` brings one file here, `<a-few-words>.md`. The next release collects them, shows them on the dashboard as they are, and deletes them.
 
 ```md
 ---

@@ -93,7 +93,7 @@ let
         ingress.name = mkOption {
           type = types.nullOr types.str;
           default = null;
-          description = "Where it is for everyone, while it is public; see server/address.ts.";
+          description = "Where it is for everyone, while it is public; see packages/box/address.ts.";
         };
         publicName = mkOption {
           type = types.nullOr types.str;
@@ -134,7 +134,7 @@ let
         signsIn = mkOption {
           type = types.bool;
           readOnly = true;
-          # server/apply.ts turns it on, for an app without accounts of its own.
+          # packages/box/apply.ts turns it on, for an app without accounts of its own.
           default = config.signIn.callbacks or [ ] != [ ] && cfg.state.apps.${name}.signIn or false;
           description = "Whether people sign in to it with their account of the box.";
         };
@@ -219,7 +219,7 @@ in
       internal = true;
       type = types.nullOr types.raw;
       default = null;
-      description = "What server/app-file.ts makes of `ownApps`, when it was asked already; see planOf in cli/erf.ts.";
+      description = "What packages/common/app-file.ts makes of `ownApps`, when it was asked already; see planOf in packages/cli/erf.ts.";
     };
     broken = mkOption {
       internal = true;

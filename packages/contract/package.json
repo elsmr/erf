@@ -1,0 +1,8 @@
+{
+  "name": "@erf/contract",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc"
+  }
+}

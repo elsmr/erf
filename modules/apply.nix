@@ -1,9 +1,10 @@
-# The only way desired state changes at runtime: requests in a spool, applied by root (see server/apply.ts).
+# The only way desired state changes at runtime: requests in a spool, applied by root (see packages/box/apply.ts).
 {
   config,
   lib,
   pkgs,
   utils,
+  programs,
   ...
 }:
 let
@@ -59,7 +60,7 @@ in
     # Hashes of what apps show when people sign in to them; see makeSecrets in realms.nix.
     "d /run/erf/sign-in 0750 root erf"
     "d /var/lib/erf/apply 0750 root erf"
-    # Who changed what: see server/changes.ts.
+    # Who changed what: see packages/common/changes.ts.
     "d /var/lib/erf/history 0750 root erf"
     "d /var/lib/erf/secrets 0700 root root"
     "d /var/lib/erf/stopped 0755 root root"
@@ -93,7 +94,7 @@ in
     environment.HOME = "/root";
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = "${lib.getExe pkgs.bun} ${../server}/apply.ts ${conf}";
+      ExecStart = "${lib.getExe pkgs.bun} ${programs.box}/apply.ts ${conf}";
       Restart = "on-failure";
       # A rollback that keeps failing is a full switch every time.
       RestartSec = 30;
@@ -140,7 +141,7 @@ in
     script = ''
       IFS=' ' read -r -t 10 -n 2000 asked what || exit 0
       case "$asked" in
-        start | stop | inputs | account | note) exec ${lib.getExe pkgs.bun} --no-install ${../server}/apply.ts ${conf} "$asked" "$what" ;;
+        start | stop | inputs | account | note) exec ${lib.getExe pkgs.bun} --no-install ${programs.box}/apply.ts ${conf} "$asked" "$what" ;;
       esac
     '';
     serviceConfig = {
@@ -155,7 +156,7 @@ in
   systemd.services.erf-hold = {
     description = "Hold apps whose data is of a newer version, or whose shared folder was taken away";
     wantedBy = [ "multi-user.target" ];
-    # The second starts containers by itself, and mounts shared folders: see keepTaken in server/apply.ts.
+    # The second starts containers by itself, and mounts shared folders: see keepTaken in packages/box/apply.ts.
     before = lib.concatLists (
       lib.mapAttrsToList (id: app: [
         "erf-app-${id}.service"
@@ -173,7 +174,7 @@ in
       Type = "oneshot";
       RemainAfterExit = true;
       TimeoutStartSec = 60;
-      ExecStart = "${lib.getExe pkgs.bun} ${../server}/apply.ts ${conf} hold";
+      ExecStart = "${lib.getExe pkgs.bun} ${programs.box}/apply.ts ${conf} hold";
     };
   };
 
@@ -260,7 +261,7 @@ in
     };
   };
 
-  # Looks for a new version, and hands it to erf-apply when someone asked for that; see server/updates.ts.
+  # Looks for a new version, and hands it to erf-apply when someone asked for that; see packages/box/updates.ts.
   systemd.services.erf-updates = {
     description = "Look for a new version of erf";
     # Every request is a start, as with erf-apply.
@@ -268,7 +269,7 @@ in
     path = [ pkgs.cosign ];
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = "${lib.getExe pkgs.bun} --no-install ${../server}/updates.ts";
+      ExecStart = "${lib.getExe pkgs.bun} --no-install ${programs.box}/updates.ts";
       # The list is from the internet: only what this needs, though it is root.
       CapabilityBoundingSet = "";
       NoNewPrivileges = true;

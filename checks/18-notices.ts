@@ -1,7 +1,7 @@
 // bun checks/18-notices.ts   What people get to hear about their box, and what they are not bothered with.
 import assert from "node:assert/strict";
-import { aboutBackups, type Conf, type Report, type Situation } from "../server/backup-api.ts";
-import { type AppInfo, type Backup, noticesOf, recall, remember } from "../server/request.ts";
+import { aboutBackups, type Conf, type Report, type Situation } from "@erf/common/backup-api.ts";
+import { type AppInfo, type Backup, noticesOf, recall, remember } from "@erf/contract/request.ts";
 
 const app = { running: true, healthy: true, busy: null, failure: null } as AppInfo;
 const failure = { action: "start", reason: "", reverted: false, time: 7 } as const;

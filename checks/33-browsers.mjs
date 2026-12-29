@@ -73,7 +73,7 @@ async function checkSignOut(browser) {
 }
 
 async function check(browser) {
-  const code = run("bun", join(process.env.SERVER, "server/erf.ts"), "claim-code").match(/[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/)[0];
+  const code = run("bun", join(process.env.SERVER, "packages/box/erf.ts"), "claim-code").match(/[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/)[0];
   const page = await (await browser.newContext()).newPage();
   await page.goto(BOX);
   await page.getByLabel("Code", { exact: true }).fill(code);

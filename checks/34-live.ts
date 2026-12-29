@@ -1,12 +1,12 @@
-// bun checks/34-live.ts   What a page gets sent as it happens: server/live.ts, with a made-up journalctl. No line twice, none
-// missing, also after a connection that broke; and nothing goes on when nobody looks. Needs `npm ci` in server/.
+// bun checks/34-live.ts   What a page gets sent as it happens: packages/server/live.ts, with a made-up journalctl. No line twice, none
+// missing, also after a connection that broke; and nothing goes on when nobody looks. Needs `pnpm install`.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withPoint } from "../dashboard/src/lib/metrics.ts";
-import type { Metering } from "../server/metrics.ts";
-import type { LiveEvents, LogLine, Metrics } from "../server/request.ts";
+import { withPoint } from "@erf/dashboard/src/lib/metrics.ts";
+import type { Metering } from "@erf/server/metrics.ts";
+import type { LiveEvents, LogLine, Metrics } from "@erf/contract/request.ts";
 
 const dir = fs.mkdtempSync(join(tmpdir(), "erf-34-"));
 process.on("exit", () => fs.rmSync(dir, { recursive: true }));
@@ -26,7 +26,7 @@ if [ -n "$after" ]; then tail -n +$((after + 1)) ${journal} | head -n 200; else 
 );
 process.env.PATH = `${dir}:${process.env.PATH}`;
 process.env.STATE_DIRECTORY = dir;
-const { openLive } = await import("../server/live.ts");
+const { openLive } = await import("@erf/server/live.ts");
 
 const written = { count: 0 };
 const write = (count: number, text = "line") => {

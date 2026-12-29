@@ -10,7 +10,7 @@ let
     max = 59999;
   };
   # Where the servers of apps that people sign in to with the box find it: `port` is on the box's loopback, `address` what
-  # their containers think it is, one that is for examples and leads nowhere. See egress.nix and server/oauth.ts.
+  # their containers think it is, one that is for examples and leads nowhere. See egress.nix and packages/server/oauth.ts.
   # `httpsPort`: the same with HTTPS, when the box has an address for that; see address.nix.
   signInDoor = {
     port = 65080;
@@ -59,7 +59,7 @@ let
       substSubModules = modules: named names (type.substSubModules modules);
     };
   words.pattern = "[a-z][a-z0-9-]*";
-  # They end up in restic's patterns, and in tags that are separated by commas. server/app-file.ts also refuses `..`, and one
+  # They end up in restic's patterns, and in tags that are separated by commas. packages/common/app-file.ts also refuses `..`, and one
   # inside another.
   plainPaths.pattern = "[A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*";
   # They are also in the environment of what starts the app, for some of which that would mean something.
@@ -558,7 +558,7 @@ let
     };
 
   about.options.manifestVersion = mkOption {
-    # As NEWEST in server/app-file.ts.
+    # As NEWEST in packages/common/app-file.ts.
     type = types.enum [ 1 ];
     description = "The version of the manifest that the file is written in.";
   };
@@ -663,7 +663,7 @@ in
     in
     builtins.deepSeq (removeAttrs app.config [ "_module" ]) (removeAttrs content [ "manifestVersion" ]);
 
-  # For server/app-file.ts and editors, as JSON Schema.
+  # For packages/common/app-file.ts and editors, as JSON Schema.
   schema =
     lib.recursiveUpdate
       (objectOf

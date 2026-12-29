@@ -1,15 +1,15 @@
-// bun checks/12-release.ts [dir]   Change notes, version numbers and the index of releases: cli/release.ts.
+// bun checks/12-release.ts [dir]   Change notes, version numbers and the index of releases: packages/cli/release.ts.
 // With the files of a dry run (gh run download <run> -n signed -D dir) also what a box refuses, with the real signature
-// on them: server/release.ts. That needs cosign 3, and ERF_SIGNER=refs/heads/<branch of the dry run>. With ERF_TARGET it
+// on them: packages/common/release.ts. That needs cosign 3, and ERF_SIGNER=refs/heads/<branch of the dry run>. With ERF_TARGET it
 // runs on that box, with what erf-apply has there.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asPage, checkSchemas, type Note, parseNote, planVersion, promote, release, signer as signerOf, withdraw } from "../cli/release.ts";
-import { newest } from "../server/versions.ts";
-import { APPS, checkFile, offered, openIndex, Refused, RELEASE, type SignedIndex, type Version } from "../server/release.ts";
+import { asPage, checkSchemas, type Note, parseNote, planVersion, promote, release, signer as signerOf, withdraw } from "@erf/cli/release.ts";
+import { newest } from "@erf/common/versions.ts";
+import { APPS, checkFile, offered, openIndex, Refused, RELEASE, type SignedIndex, type Version } from "@erf/common/release.ts";
 
 const note = (kind: string, text = "It works.", more = "") => parseNote(`---\nkind: ${kind}\n${more}---\n${text}\n`);
 assert.deepEqual(note("fixes", "{box} is\nfaster.", "restart: true\n"), { kind: "fixes", restart: true, text: "{box} is faster." });

@@ -1,9 +1,10 @@
-# Encrypted backups of the box in other places, made by restic; see server/backup.ts. The box itself (settings, secrets,
+# Encrypted backups of the box in other places, made by restic; see packages/box/backup.ts. The box itself (settings, secrets,
 # which apps it has) is copied after every change, the apps' data every night.
 {
   config,
   lib,
   pkgs,
+  programs,
   ...
 }:
 let
@@ -32,7 +33,7 @@ let
     }
     // app.folders;
   # What is in state.json, perhaps written by hand, must not keep the whole box from changes: see sharedProblems in
-  # server/compose.ts for what else is not a folder.
+  # packages/box/compose.ts for what else is not a folder.
   sharedFolders = lib.filterAttrs (id: _: builtins.match "[a-z0-9]{4,32}" id != null) (
     let
       inherit (cfg.state) folders;
@@ -113,7 +114,7 @@ let
       # bun runs what a bunfig.toml in the current folder tells it to, and an app can write one in its own.
       cd /
       export RESTIC_CACHE_DIR=/var/cache/erf-backup RESTIC_HOST=${hostName} SSH_ASKPASS=${askpass}
-      run() { exec bun --no-install ${../server}/backup.ts "$@"; }
+      run() { exec bun --no-install ${programs.box}/backup.ts "$@"; }
       case "''${1:-}" in
         data | check) exec 9>/run/erf-backup.lock; flock 9 ;;
         # Whoever has it does this first anyway.
@@ -222,7 +223,7 @@ in
         message = "erf: backup place '${name}' must be sftp://…, s3:… or a disk";
       }) places;
 
-    # What server/backup.ts and the dashboard know about it.
+    # What packages/box/backup.ts and the dashboard know about it.
     environment.etc."erf/backup.json".text = builtins.toJSON {
       inherit (cfg) dataDir;
       inherit hostName;
@@ -245,7 +246,7 @@ in
           secretsFile
           ;
         inherit (app.ports.web) port path;
-        # Unless someone stopped it; see readConf in server/backup-api.ts.
+        # Unless someone stopped it; see readConf in packages/common/backup-api.ts.
         shouldRun = app.enable;
         folders = lib.mapAttrs (
           folder:

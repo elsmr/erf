@@ -4,6 +4,7 @@
   options,
   lib,
   pkgs,
+  programs,
   ...
 }:
 let
@@ -11,7 +12,7 @@ let
     # Bun runs what a bunfig.toml in the current folder says, and an app can write one in its own.
     cd /
     PATH=$PATH:${lib.makeBinPath [ pkgs.cosign ]}
-    exec ${lib.getExe pkgs.bun} --no-install ${../server}/erf.ts "$@"
+    exec ${lib.getExe pkgs.bun} --no-install ${programs.box}/erf.ts "$@"
   '';
 
   # agetty passes on what was typed as the user name.

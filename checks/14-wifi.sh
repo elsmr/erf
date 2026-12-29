@@ -84,7 +84,7 @@ echo "erf.local,erf.internal $(box <<<'cut -d" " -f1,2 /etc/ssh/ssh_host_ed25519
 # Typed in, the first time; from a file after that.
 wifi() {
   [ -n "${3:-}" ] || printf '%s\n' "$2" > "$work/secrets/wifi-$1"
-  echo "${3:-}" | ERF_FLEET=$work/fleet ERF_SECRETS=$work/secrets "$repo/cli/erf.ts" wifi erf "$1" --target "$address"
+  echo "${3:-}" | ERF_FLEET=$work/fleet ERF_SECRETS=$work/secrets "$repo/packages/cli/erf.ts" wifi erf "$1" --target "$address"
 }
 # A quote and a backslash: neither may end or escape anything.
 password='it"s a \secret 14'

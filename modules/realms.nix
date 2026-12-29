@@ -8,6 +8,7 @@
   config,
   lib,
   pkgs,
+  programs,
   ...
 }:
 let
@@ -20,7 +21,7 @@ let
 
   attrsOrNone = value: if lib.isAttrs value then value else { };
 
-  # compose.yml checked and resolved, once, at build time; see server/compose.ts. For an app that is refused only `refused`,
+  # compose.yml checked and resolved, once, at build time; see packages/box/compose.ts. For an app that is refused only `refused`,
   # with the reason: that must not keep the box and its other apps from changes and updates.
   resolve =
     id: app:
@@ -82,7 +83,7 @@ let
         resolved ${app.source}/compose.yml
         export HOME=$TMPDIR
         if [ $code = 1 ] && grep -q 'must be a' log; then
-          bun ${../server/compose.ts} --without-empty ${app.source}/compose.yml > compose.yml
+          bun ${programs.compose} --without-empty ${app.source}/compose.yml > compose.yml
           resolved compose.yml
         fi
         if [ $code = 1 ]; then
@@ -90,7 +91,7 @@ let
         elif [ $code != 0 ]; then
           # Killed or crashed, which says nothing about compose.yml. As a refusal it would stay: Nix builds this only once.
           cat log >&2; exit 1
-        elif ! bun ${../server/compose.ts} compose.json "$policy" $out 2> log; then
+        elif ! bun ${programs.compose} compose.json "$policy" $out 2> log; then
           # Anything else is a mistake of ours.
           sed -n 's/^erf: //p' log > $out/refused; [ -s $out/refused ] || { cat log >&2; exit 1; }
         fi
@@ -137,7 +138,7 @@ let
       dns = [ "10.0.2.3" ];
       # Visitors keep their address.
       userland-proxy = false;
-      # Only for the parts of an app that use a shared folder; see server/compose.ts.
+      # Only for the parts of an app that use a shared folder; see packages/box/compose.ts.
       runtimes.erf.path = "${cfg.folderTools.runtime}";
     }
   );
@@ -166,7 +167,7 @@ let
         chmod 0700 $dir
         # Not yet the case after restoring a backup.
         btrfs qgroup assign 0/$(btrfs inspect-internal rootid $dir) $group ${cfg.dataDir} 2>/dev/null || true
-        # When it was last used; see clearUnused in server/apply.ts.
+        # When it was last used; see clearUnused in packages/box/apply.ts.
         touch $dir
       done
       limit=${app.limits.disk}
@@ -179,10 +180,10 @@ let
       }
     '';
 
-  # What people entered is in the same file; see server/inputs.ts.
+  # What people entered is in the same file; see packages/box/inputs.ts.
   hasSecrets = app: app.secrets != { } || app.inputs != { } || app.signsIn;
 
-  # Someone stopped it: see STOPPED_APPS in server/lib.ts.
+  # Someone stopped it: see STOPPED_APPS in packages/common/lib.ts.
   stopped = id: "/var/lib/erf/stopped/${id}";
 
   mayStart = id: [
@@ -227,7 +228,7 @@ let
         '') (app.secrets // lib.optionalAttrs app.signsIn { SIGN_IN_SECRET = "\${hex:32}"; })
       )}
       ${lib.optionalString (app.account != null) ''
-        # Whoever asked is in there already (server/apply.ts). In an app with data people have made an account themselves,
+        # Whoever asked is in there already (packages/box/apply.ts). In an app with data people have made an account themselves,
         # and a password without a name is one that someone made up.
         [[ -n $(ls -A ${app.dataDir}) || $existing = *$'\n'@(ACCOUNT_NAME|${app.account.password})=* ]] || echo ACCOUNT_NAME=admin >> ${app.secretsFile}
       ''}
@@ -529,7 +530,7 @@ in
           ];
           unitConfig = {
             RequiresMountsFor = cfg.dataDir;
-            # Its Docker starts containers by itself. The second is startEngine in server/realm.ts, which may.
+            # Its Docker starts containers by itself. The second is startEngine in packages/box/realm.ts, which may.
             ConditionPathExists = [
               "|!${stopped id}"
               "|/run/erf/engine-${toString app.uid}"

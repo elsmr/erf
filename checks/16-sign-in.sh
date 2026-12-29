@@ -3,7 +3,7 @@
 # link or password. Runs the server on this Mac first, then the same steps plus what needs a real box (apps, the console,
 # file modes) on ERF_TARGET.
 # LOCAL=1 stops after the Mac; KEEP=1 with it leaves the server running and says where. PLAYWRIGHT=<node_modules
-# that have playwright-core> also goes through the UI in three browsers (16-browsers.mjs). Needs `npm ci` in server/.
+# that have playwright-core> also goes through the UI in three browsers (16-browsers.mjs). Needs `pnpm install`.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 

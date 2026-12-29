@@ -1,10 +1,11 @@
 # Who gets in over SSH, as `admin`: the installer's keys, from host.nix, and those that Admins add for people, which only
-# server/ssh.ts writes. It is the only way in for repairs, so whatever is wrong with the files in /var/lib/erf/ssh, a key of
+# packages/box/ssh.ts writes. It is the only way in for repairs, so whatever is wrong with the files in /var/lib/erf/ssh, a key of
 # the installer that nobody removed has to work.
 {
   config,
   lib,
   pkgs,
+  programs,
   ...
 }:
 let
@@ -86,7 +87,7 @@ in
         IFS= read -r -t 10 -n 8000 asked || exit 0
         # One after the other.
         exec 9> /run/erf-ssh-ask.lock; flock 9
-        exec ${lib.getExe pkgs.bun} --no-install ${../server}/ssh.ts ssh-ask "$asked"
+        exec ${lib.getExe pkgs.bun} --no-install ${programs.box}/ssh.ts ssh-ask "$asked"
       '';
       serviceConfig = {
         StandardInput = "socket";

@@ -4,7 +4,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(cd "$(mktemp -d)" && pwd -P)
-cli=$root/cli/.box-first-$$.ts
+cli=$root/packages/cli/.box-first-$$.ts
 trap 'rm -rf "$work" "$cli"' EXIT
 only=${1:-}
 failed=0
@@ -40,7 +40,7 @@ SH
 chmod +x "$work/bin/"*
 sed -e "s|PATH: \`/usr/bin:|PATH: \`$work/bin:/usr/bin:|" \
   -e 's|^  await tryOut(box, target, direct);$|  must("git", ["-C", `${process.env.BOX}/etc/nixos`, "pull", "-q", "--ff-only", `${process.env.BOX}/var/lib/erf/deploy`, "HEAD"]);|' \
-  "$root/cli/erf.ts" > "$cli"
+  "$root/packages/cli/erf.ts" > "$cli"
 grep -q "$work/bin" "$cli" && grep -q 'process.env.BOX' "$cli" || { echo "FAIL: erf.ts changed, the stand-ins do not fit any more" >&2; exit 1; }
 
 erf() { bun "$cli" "$1" b --target box "${@:2}" < /dev/null > "$work/out" 2>&1; }

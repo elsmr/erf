@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openCounts, reader, startNetworkLog } from "../server/network-log.ts";
-import { isOpenTo, SOME_PLACES, withPlace } from "../server/request.ts";
+import { openCounts, reader, startNetworkLog } from "@erf/server/network-log.ts";
+import { isOpenTo, SOME_PLACES, withPlace } from "@erf/contract/request.ts";
 
 const start = 1_798_100_000;
 const count = { lines: 0 };

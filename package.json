@@ -1,0 +1,14 @@
+{
+  "name": "erf",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.5.1",
+  "scripts": {
+    "check": "turbo run check lint",
+    "rules": "turbo boundaries"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "typescript": "~7.0.2"
+  }
+}

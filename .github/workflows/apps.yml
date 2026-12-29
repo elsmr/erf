@@ -76,7 +76,7 @@ jobs:
           fi
           mkdir out
           code=0
-          bun cli/apps.ts plan out "$WITHDRAW" || code=$?
+          bun packages/cli/apps.ts plan out "$WITHDRAW" || code=$?
           if [ -e out/next.json ]; then
             { echo "sha256=$(sha256sum < out/next.json | cut -d ' ' -f 1)"; echo "parent=$(git rev-parse refs/remotes/origin/releases)"; } >> "$GITHUB_OUTPUT"
             { echo '```json'; jq '.apps |= .[:20]' out/next.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -132,9 +132,9 @@ jobs:
       - name: Sign the next list
         run: |
           sha256sum -c <<< "$SHA256  out/next.json"
-          bun cli/apps.ts publish out
+          bun packages/cli/apps.ts publish out
           if [ "$REAL" != true ]; then export ERF_SIGNER=$GITHUB_REF; fi
-          bun cli/apps.ts verify out
+          bun packages/cli/apps.ts verify out
         env:
           SHA256: ${{ needs.plan.outputs.sha256 }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,0 +1,4 @@
+packages:
+  - packages/*
+# Which pnpm there is, Nix says.
+pmOnFail: ignore

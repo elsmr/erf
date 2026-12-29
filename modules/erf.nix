@@ -2,14 +2,13 @@
   config,
   lib,
   pkgs,
+  programs,
   ...
 }:
 let
   cfg = config.erf;
 
   inherit (import ../lib/app-file.nix { inherit lib; }) signInDoor inAppNetwork;
-  # A release brings them built: nothing from npm on the box.
-  built = dir: if builtins.pathExists (dir + "/built") then dir + "/built" else pkgs.callPackage dir { };
 
   # What app.toml says, without what host.nix and people changed.
   networkInFile =
@@ -91,7 +90,7 @@ let
   site = pkgs.symlinkJoin {
     name = "erf-site";
     paths = [
-      (built ../dashboard)
+      programs.dashboard
       (pkgs.linkFarm "erf-icons" (
         lib.mapAttrsToList (id: app: {
           name = icon id app;
@@ -162,6 +161,8 @@ in
   };
 
   config = {
+    _module.args.programs = import ../lib/packages.nix { inherit lib pkgs; };
+
     assertions = [
       {
         assertion = config.fileSystems ? ${cfg.dataDir};
@@ -186,7 +187,7 @@ in
       };
     };
 
-    # What the dashboard knows about the box; see server/api.ts.
+    # What the dashboard knows about the box; see packages/server/api.ts.
     environment.etc."erf/apps.json".text = builtins.toJSON {
       inherit (cfg.state) version;
       inherit (config.networking) hostName;
@@ -249,7 +250,7 @@ in
         User = "erf";
         Group = "erf";
         # Bun would otherwise download a package it can't find, while it runs.
-        ExecStart = "${lib.getExe pkgs.bun} --no-install ${built ../server}/api.js ${toString cfg.dashboardPort} ${site}";
+        ExecStart = "${lib.getExe pkgs.bun} --no-install ${programs.server} ${toString cfg.dashboardPort} ${site}";
         Restart = "always";
         RestartSec = 3;
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
@@ -262,7 +263,7 @@ in
         # The history of the graphs: nothing to back up.
         CacheDirectory = "erf/metrics";
         CacheDirectoryMode = "0700";
-        # The socket for root; see ADMIN_SOCKET in server/lib.ts.
+        # The socket for root; see ADMIN_SOCKET in packages/common/lib.ts.
         RuntimeDirectory = "erf-dashboard";
         RuntimeDirectoryMode = "0700";
         NoNewPrivileges = true;

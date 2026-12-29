@@ -214,7 +214,7 @@ asks ann apps/checkshelf/start '{}'
 ok "giving one and taking another in one go, and it fails: the history has what did happen"
 
 cat > /tmp/as-now.ts <<'TS'
-import { foldersAsNow } from "/var/lib/erf-src/server/request.ts";
+import { foldersAsNow } from "/var/lib/erf-src/packages/contract/request.ts";
 const [films, kids] = [{ use: "k3f9", can: "change" }, { use: "k3f9/Kids", can: "read" }];
 const old = { apps: { a: { enabled: true, folders: { x: films, y: films } }, b: { enabled: true, folders: { x: films } } }, folders: { k3f9: { name: "Films" }, gone: {} } };
 const now = { apps: { a: { enabled: true, folders: { x: kids } }, b: { enabled: false, folders: { x: films } } }, folders: { k3f9: { name: "Films" }, made: {} } };

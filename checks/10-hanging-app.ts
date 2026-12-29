@@ -1,19 +1,21 @@
 // bun checks/10-hanging-app.ts   Apps that hang or are slow, as `GET /api/apps` tells it: the list comes quickly, and an app
-// is down when it is, not before. The dashboard's server with its paths moved, no box. Needs `npm ci` in server/.
+// is down when it is, not before. The dashboard's server with its paths moved, no box. Needs `pnpm install`.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BoxInfo } from "../server/request.ts";
+import type { BoxInfo } from "@erf/contract/request.ts";
 
 const dir = fs.mkdtempSync(join(tmpdir(), "erf-10-"));
-for (const name of ["etc", "run/erf/requests", "lib/apply", "site", "server"]) fs.mkdirSync(join(dir, name), { recursive: true });
-const source = join(import.meta.dir, "../server");
-for (const name of fs.readdirSync(source).filter((name) => /\.(ts|json)$/.test(name))) {
+for (const name of ["etc", "run/erf/requests", "lib/apply", "site"]) fs.mkdirSync(join(dir, name), { recursive: true });
+const source = join(import.meta.dir, "../packages");
+const isSource = (name: string) => /^(contract|common|server)\/[^/]*\.(ts|json)$|^tsconfig\.json$/.test(name);
+for (const name of fs.readdirSync(source, { recursive: true, encoding: "utf8" }).filter(isSource)) {
   const text = fs.readFileSync(join(source, name), "utf8");
-  fs.writeFileSync(join(dir, "server", name), text.replaceAll('"/etc/erf/', `"${dir}/etc/`).replaceAll('"/run/', `"${dir}/run/`).replaceAll('"/var/lib/erf/', `"${dir}/lib/`));
+  fs.mkdirSync(join(dir, "packages", name, ".."), { recursive: true });
+  fs.writeFileSync(join(dir, "packages", name), text.replaceAll('"/etc/erf/', `"${dir}/etc/`).replaceAll('"/run/', `"${dir}/run/`).replaceAll('"/var/lib/erf/', `"${dir}/lib/`));
 }
-fs.symlinkSync(join(source, "node_modules"), join(dir, "server/node_modules"));
+fs.symlinkSync(join(source, "server/node_modules"), join(dir, "packages/server/node_modules"));
 
 type Mode = "works" | "slow" | "hangs" | "broken";
 const modes: Record<string, Mode> = { a: "works", b: "hangs" };
@@ -33,7 +35,7 @@ const network = { ingress: { from: "lan" }, egress: { internet: { mode: "none", 
 const apps = Object.keys(modes).map((id, i) => [id, { name: id, port: servers[i]!.port, path: "/", enabled: true, running: true, target: "", slice: "", uid: 1, network, standard: network }]);
 fs.writeFileSync(join(dir, "etc/apps.json"), JSON.stringify({ version: 1, hostName: "box", names: ["box"], apps: Object.fromEntries(apps) }));
 
-const box = Bun.spawn(["bun", "--no-install", join(dir, "server/api.ts"), "0", join(dir, "site")], {
+const box = Bun.spawn(["bun", "--no-install", join(dir, "packages/server/api.ts"), "0", join(dir, "site")], {
   env: { PATH: process.env.PATH, STATE_DIRECTORY: dir, CACHE_DIRECTORY: dir, RUNTIME_DIRECTORY: dir },
   stdout: "ignore",
   stderr: "inherit",

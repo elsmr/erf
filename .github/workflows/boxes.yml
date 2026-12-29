@@ -15,8 +15,7 @@ on:
   push:
     branches: [master]
     paths:
-      - server/package-lock.json
-      - dashboard/pnpm-lock.yaml
+      - pnpm-lock.yaml
       - flake.lock
       - modules/disk.nix
       - modules/machine.nix
@@ -138,8 +137,7 @@ jobs:
         if: matrix.check == '16-sign-in' || matrix.check == '33-oauth'
         run: |
           PATH=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#{nodejs,pnpm} | sed 's|$|/bin|' | paste -sd:):$PATH
-          (cd server && npm ci --ignore-scripts)
-          cd dashboard && pnpm install --frozen-lockfile --ignore-scripts && pnpm build
+          pnpm install --frozen-lockfile --ignore-scripts && pnpm --filter=@erf/dashboard build
       - name: What drives the browser of this machine
         if: matrix.check == '198-first-day' || matrix.check == '103-https'
         run: |

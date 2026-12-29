@@ -85,6 +85,6 @@ nobody's access can be found by using it.
 - `24-restore.test.mts` needs no box, and runs for each pull request. On a Mac it needs GNU's cp and du: `brew install coreutils`.
 - `checks/19` brings its own Headscale and cuts the box's power. Not on a Lima box.
 - `checks/13` makes its own VM on lab, from the installer, and destroys it. It ignores `ERF_TARGET`.
-- `checks/37-compose.ts` takes Compose files through `server/compose.ts`: no box, a second. With `ERF_SAMPLES` also those of 20 apps
+- `checks/37-compose.ts` takes Compose files through `packages/box/compose.ts`: no box, a second. With `ERF_SAMPLES` also those of 20 apps
   as their makers published them, which are not in this repo.
 - `checks/13-box-first.sh` tries pull and deploy between two git repos on the Mac: no box, takes seconds. Run it after every change to them.

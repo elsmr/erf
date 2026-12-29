@@ -744,7 +744,7 @@ step("after a restore, without the box's secret, it makes new keys", async () =>
 });
 
 step("the backup knows every table", async () => {
-  const backup = await Bun.file(`${process.env.checks}/../server/backup.ts`).text();
+  const backup = await Bun.file(`${process.env.checks}/../packages/box/backup.ts`).text();
   const known = [...backup.matchAll(/^const (?:PEOPLE|EMPTY)_TABLES = (\[.*\]);$/gm)].flatMap(([, list]) => JSON.parse(list!));
   const tables = sql<{ name: string }>("select name from sqlite_master where type = 'table' and name not like 'sqlite_%'").map(({ name }) => name);
   same(tables.filter((table) => !known.includes(table)), [], "left out");

@@ -115,7 +115,7 @@ for link in link inside up; do for user in 0 1000; do cannot player $user "cat /
 for user in 0 911 1234; do for what in "mv Films F2" "mv Films /files/F2" "rmdir Films" "chmod 700 Films" "chown 911 Films" "mkdir -p evil && mv -T evil Films"; do cannot loader $user "cd /files; $what"; done; done
 cannot loader 0 "mv /own/drop /own/x"; cannot loader 0 "umount /files"
 [ "$(stat -c '%u %a' /data/folders/k3f9 $films | sort -u)" = "524287 1777" ] || fail "loader changed the folder itself"
-# With a list as server/compose.ts makes it.
+# With a list as packages/box/compose.ts makes it.
 place=$(grep -oh '/nix/store/[^ ]*-erf-folders place' $(systemctl cat user@50021 | sed -n 's/^ExecStartPre=+//p') | cut -d' ' -f1)
 for use in k3f9/out k3f9/out/loader k3f9/pipe k3f9/file; do
   printf '%s\tdata\trw\t300M\tb:0:0:1\n' $use > /tmp/list

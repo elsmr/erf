@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the OpenID Foundation's conformance suite against the box's sign-in for apps: before each new version of Better Auth,
-# and after changes to server/oauth*.ts. PLAN=<name> runs one of the plans in 33-conformance.mjs.
+# and after changes to packages/server/oauth*.ts. PLAN=<name> runs one of the plans in 33-conformance.mjs.
 #   ERF_TARGET=lab:<vm> PLAYWRIGHT=<node_modules that have playwright-core> checks/33-conformance.sh
 # The suite and a server of this worktree run on that box, next to its own dashboard; the browser runs here. The standard
 # asks for HTTPS, so that server gets a certificate made up for this. Results go to $OUT, by default a new directory.
@@ -13,10 +13,9 @@ dir=/var/tmp/erf-33
 work=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 
 # As local-box.sh does, but for over there.
-cp -R "$repo/server" "$work/server"
-perl -pi -e "s#\"/etc/erf/#\"$dir/etc/#; s#\"/run/#\"$dir/run/#; s#\"/var/lib/erf/#\"$dir/lib/#" "$work"/server/*.ts
-bun build "$work/server/api.ts" --target=bun --outfile="$work/server/api.js" >/dev/null; rm -r "$work/server/node_modules"
-mkdir -p "$work"/{etc,run/erf/requests,run/erf-dashboard,state,cache,lib/apply}; cp -R "$repo/dashboard/dist" "$work/site"
+. "$repo/checks/local-box.sh"
+move_paths "$work" "$dir"; bundle "$work"
+mkdir -p "$work"/{etc,run/erf/requests,run/erf-dashboard,state,cache,lib/apply}; cp -R "$repo/packages/dashboard/dist" "$work/site"
 echo '{ "version": 1, "hostName": "box", "names": ["box.test"], "apps": {}, "oauth": { "address": "https://box.test:9443" } }' > "$work/etc/apps.json"
 # The server itself knows nothing of this: whatever is in front of it will do the encryption.
 echo 'const { serve } = Bun; const read = (name: string) => Bun.file(`${import.meta.dir}/${name}`);
@@ -49,7 +48,7 @@ systemd-run -q --collect --unit erf-33 -p WorkingDirectory=/ -E STATE_DIRECTORY=
   $bun --no-install --preload $dir/tls.ts $dir/server/api.js 9443 $dir/site
 box() { curl -sk --resolve box.test:9443:127.0.0.1 "$@"; }
 box --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null https://box.test:9443/api/session
-code=$(cd /; $bun --no-install $dir/server/erf.ts claim-code | grep -oE '[0-9A-Z]{4,5}-[0-9A-Z]{4,5}')
+code=$(cd /; $bun --no-install $dir/packages/box/erf.ts claim-code | grep -oE '[0-9A-Z]{4,5}-[0-9A-Z]{4,5}')
 box -f -o /dev/null -H "Origin: https://box.test:9443" -H "X-Erf: 1" -H "Content-Type: application/json" \
   -d "{\"code\":\"$code\",\"password\":\"correct horse battery\",\"name\":\"Ann Smith\",\"device\":\"x\"}" https://box.test:9443/api/codes/use
 cat > $dir/clients.ts <<'TS'

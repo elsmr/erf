@@ -1,13 +1,13 @@
-// bun checks/185-app-versions.ts   What gets into the signed list of apps, and what doesn't: cli/apps.ts. In a repo of its
+// bun checks/185-app-versions.ts   What gets into the signed list of apps, and what doesn't: packages/cli/apps.ts. In a repo of its
 // own, without network: cosign, docker-compose and the registries are stand-ins.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type Ask, catalog, current, judgeAll, withdraw } from "../cli/apps.ts";
-import { sign, signer } from "../cli/release.ts";
-import { type AppIndex, APPS, OldList, openIndex, Refused, RELEASE, REPO, type Signer } from "../server/release.ts";
+import { type Ask, catalog, current, judgeAll, withdraw } from "@erf/cli/apps.ts";
+import { sign, signer } from "@erf/cli/release.ts";
+import { type AppIndex, APPS, OldList, openIndex, Refused, RELEASE, REPO, type Signer } from "@erf/common/release.ts";
 
 const repo = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "erf-app-versions-")));
 process.on("exit", () => fs.rmSync(repo, { recursive: true }));
@@ -197,7 +197,7 @@ assert.throws(() => openIndex(signed(first!, signer(APPS)), 0, APPS), Refused, "
 const base = commit();
 app("a\n::add-mask::x", { uid: 40000 });
 commit();
-const shown = spawnSync(process.execPath, [join(import.meta.dirname, "../cli/apps.ts"), "check", base], { encoding: "utf8" });
+const shown = spawnSync(process.execPath, [join(import.meta.dirname, "../packages/cli/apps.ts"), "check", base], { encoding: "utf8" });
 assert.equal(shown.status, 1);
 assert.match(shown.stdout, /^::error::a ::add-mask::x: its folder has a name/);
 assert.doesNotMatch(shown.stdout, /^::add-mask/m, "no commands to GitHub in a name");

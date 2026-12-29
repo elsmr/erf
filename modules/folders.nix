@@ -1,5 +1,5 @@
 # Shared folders: /data/folders/<id>, of the box and not of an app. An app that was given one, or a folder inside it, gets
-# it mounted in /data/given/<app>, from where server/compose.ts puts it in the place of the app's own folder. Being mounted
+# it mounted in /data/given/<app>, from where packages/box/compose.ts puts it in the place of the app's own folder. Being mounted
 # there is the access: nothing else of an app can reach a shared folder.
 #
 # "folders": { "k3f9": { "name": "Films", "kind": "media", "limit": "500G" } } in state.json, and in an app there
@@ -17,7 +17,7 @@ let
   inherit (lib) mkOption types;
   givenDir = "${cfg.dataDir}/given";
 
-  # As root, while nothing of the app runs. Its list is from server/compose.ts; the one it was called with last stays in
+  # As root, while nothing of the app runs. Its list is from packages/box/compose.ts; the one it was called with last stays in
   # /run, for as long as the mounts do.
   place = pkgs.writeShellScript "erf-folders" ''
     set -euo pipefail
@@ -33,7 +33,7 @@ let
       ]
     }
     app=$2 given=${givenDir}/$2 placed=/run/erf-folders/$2
-    # The owner of what apps may not move, replace or delete: BOX_ON_DISK in server/compose.ts.
+    # The owner of what apps may not move, replace or delete: BOX_ON_DISK in packages/box/compose.ts.
     box=524287
 
     # Two apps can start at once.
@@ -48,7 +48,7 @@ let
     fi
     [ ! -d $given ] || find $given -xdev -mindepth 1 -type d -empty -delete
     [ "$1" = place ] || exit 0
-    # A system from before it was taken away; see TAKEN in server/apply.ts.
+    # A system from before it was taken away; see TAKEN in packages/box/apply.ts.
     ! cmp -s "$3" /var/lib/erf/taken/$app || { echo "$app: a shared folder was taken away" >&2; exit 1; }
 
     # Makes it the box's own, with files in it that stay with who made them (sticky), and that every app with access can
@@ -65,7 +65,7 @@ let
     }
 
     # With an empty one, the app could forget all that it knew was in there. So it waits until someone restores the folder, or
-    # says that it can be empty; see WAITING in server/backup-api.ts.
+    # says that it can be empty; see WAITING in packages/common/backup-api.ts.
     await() {
       local dir=/var/lib/erf/backup own=
       if ! jq -e --arg entry "$1" 'index($entry)' $dir/waiting.json >/dev/null 2>&1; then
@@ -162,7 +162,7 @@ in
           {
             options = {
               sharedFolders = mkOption {
-                # As someone wrote it: server/compose.ts refuses mistakes, or one would keep the whole box from changes.
+                # As someone wrote it: packages/box/compose.ts refuses mistakes, or one would keep the whole box from changes.
                 type = types.raw;
                 readOnly = true;
                 default = if config.enable then cfg.state.apps.${name}.folders or { } else { };

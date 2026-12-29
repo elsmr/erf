@@ -1,14 +1,15 @@
-# Access from outside, see server/remote.ts: the box joins the Tailscale of an Admin, or lets devices in with WireGuard. One
+# Access from outside, see packages/box/remote.ts: the box joins the Tailscale of an Admin, or lets devices in with WireGuard. One
 # of the two, so both call their interface erf-remote. What the devices there can open is up to network.nix, whatever a
 # Tailscale account allows, and apps can't reach them (egress.nix).
 {
   config,
   lib,
   pkgs,
+  programs,
   ...
 }:
 let
-  remote = "${lib.getExe pkgs.bun} --no-install ${../server}/remote.ts";
+  remote = "${lib.getExe pkgs.bun} --no-install ${programs.box}/remote.ts";
   user = "erf-remote";
   inherit (config.networking) hostName;
   cfg = config.erf.remote;

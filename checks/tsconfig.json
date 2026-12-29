@@ -1,0 +1,1 @@
+{ "extends": "../packages/tsconfig.json", "compilerOptions": { "paths": { "@erf/*": ["../packages/*"] } } }

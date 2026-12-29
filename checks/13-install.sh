@@ -56,7 +56,7 @@ box=$ERF_FLEET/boxes/testbox
 at="--target 127.0.0.1:$port"
 out=$work/out
 nix() { PATH=$PATH:/nix/var/nix/profiles/default/bin command nix "$@"; }
-erf() { local command=$1; shift; "$repo/cli/erf.ts" $command testbox "$@"; }
+erf() { local command=$1; shift; "$repo/packages/cli/erf.ts" $command testbox "$@"; }
 ssh_to() { /usr/bin/ssh -F none -i "$key" -p "$port" -o IdentityAgent=none -o IdentitiesOnly=yes -o LogLevel=ERROR "$@"; }
 installer() { ssh_to -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@127.0.0.1 "$@"; }
 root() { ssh_to -o UserKnownHostsFile="$ERF_FLEET/known_hosts" -o HostKeyAlias=testbox.internal admin@127.0.0.1 sudo "$@"; }
@@ -129,7 +129,7 @@ edit 's|networking.hostName = .*|networking = { hostName = "home-13"; };|'
 cp "$work/host.nix" "$box/host.nix"
 [ "$(lab du -k "$on_lab/disk.qcow2" | cut -f1)" -lt 10000 ] || fail "wrote to the disk before confirmation"
 # Ctrl-C at the question, from a terminal.
-python3 - "$repo/cli/erf.ts" "127.0.0.1:$port" <<'PY' || fail "Ctrl-C does not end the install"
+python3 - "$repo/packages/cli/erf.ts" "127.0.0.1:$port" <<'PY' || fail "Ctrl-C does not end the install"
 import os, pty, sys
 pid, terminal = pty.fork()
 if pid == 0:
@@ -151,7 +151,7 @@ ok "nothing happens without confirmation"
 done) &
 mkdir "$work/wifi"; echo "wifi password 13" > "$work/wifi/wifi-Home 13"; [ -z "$with_skoop" ] || cp "$token" "$work/wifi/skoop"; chmod 600 "$work/wifi/"*
 # This computer goes away once it runs: with Ctrl-C, from a terminal. Then it comes back, and finds it still going.
-ERF_SECRETS=$work/wifi python3 - "$repo/cli/erf.ts" "127.0.0.1:$port" > "$work/install.log" 2>&1 <<'PY' || { touch "$work/done"; tail -n 20 "$work/install.log"; fail "Ctrl-C does not end the watching"; }
+ERF_SECRETS=$work/wifi python3 - "$repo/packages/cli/erf.ts" "127.0.0.1:$port" > "$work/install.log" 2>&1 <<'PY' || { touch "$work/done"; tail -n 20 "$work/install.log"; fail "Ctrl-C does not end the watching"; }
 import os, pty, sys, time
 pid, terminal = pty.fork()
 if pid == 0:

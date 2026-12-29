@@ -64,7 +64,7 @@ $(cat <<'BOX'
 rm -rf $made; mkdir $made
 bun=$(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun
 PATH=$PATH:$(nix build --no-link --print-out-paths nixpkgs#cosign)/bin $bun -e '
-  import { INDEX_URL, openIndex } from "/var/lib/erf-src/server/release.ts";
+  import { INDEX_URL, openIndex } from "/var/lib/erf-src/packages/common/release.ts";
   const { versions } = openIndex(await (await fetch(INDEX_URL)).text()).erf;
   console.log(JSON.stringify(versions.find(({ withdrawn }) => !withdrawn)));' > $made/version.json
 curl -sfL -o $made/published.tar.gz "$(of url)"
@@ -187,7 +187,7 @@ serves_names; echo "nameserver 127.0.0.2" > /etc/resolv.conf
 claims "another horse battery"; confirms() { does password/confirm '{"password":"another horse battery"}'; proof=$(jq -r .proof /tmp/body); }
 chooses_place; settled
 erf-backup restore-config < /root/paper > /tmp/out 2>&1 || { cat /tmp/out; fail "does not restore the settings"; }
-# As tryOut in cli/erf.ts.
+# As tryOut in packages/cli/erf.ts.
 $(realpath /var/lib/erf/deploy-system)/bin/switch-to-configuration test > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "the settings do not start"; }
 git pull -q --ff-only /var/lib/erf/deploy HEAD
 erf-backup finish-restore; settled

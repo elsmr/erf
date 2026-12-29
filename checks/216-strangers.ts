@@ -1,6 +1,6 @@
-// bun checks/216-strangers.ts   Guessing passwords of an app that is open to everyone: server/strangers.ts.
+// bun checks/216-strangers.ts   Guessing passwords of an app that is open to everyone: packages/server/strangers.ts.
 import assert from "node:assert/strict";
-import { answerStranger, placeOf, strangerNotices } from "../server/strangers.ts";
+import { answerStranger, placeOf, strangerNotices } from "@erf/server/strangers.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

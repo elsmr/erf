@@ -1,9 +1,9 @@
-// bun checks/34-history.ts   What the graphs are made of: server/history.ts and the counting in server/metrics.ts.
+// bun checks/34-history.ts   What the graphs are made of: packages/server/history.ts and the counting in packages/server/metrics.ts.
 import assert from "node:assert/strict";
-import { reachChanged } from "../server/changes.ts";
-import { emptyHistory, metricsOf, type Numbers, pack, record, unpack } from "../server/history.ts";
-import { numbersOf, pathOfSlice } from "../server/metrics.ts";
-import { type Exposure, publicName, withoutPublic } from "../server/request.ts";
+import { reachChanged } from "@erf/common/changes.ts";
+import { emptyHistory, metricsOf, type Numbers, pack, record, unpack } from "@erf/server/history.ts";
+import { numbersOf, pathOfSlice } from "@erf/server/metrics.ts";
+import { type Exposure, publicName, withoutPublic } from "@erf/contract/request.ts";
 
 const numbers = (cpu: number | null): Numbers => ({ cpu, memory: 1000, received: null, sent: 5, read: 0, written: 0 });
 const T = 1_800_000_000;

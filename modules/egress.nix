@@ -3,7 +3,7 @@
 # a published port or a bridge container is `pasta` as the app's user, a container on the box's network can be any of it.
 #
 # The box itself is closed as well, the dashboard above all: an app gets to see the cookie of a signed-in device that opens
-# it (see server/people.ts), and must not control the others with that.
+# it (see packages/server/people.ts), and must not control the others with that.
 {
   config,
   lib,
@@ -444,7 +444,7 @@ in
       MaxFileSec=1day
       SystemMaxUse=500M
     '';
-    # The dashboard shows it; see server/network-log.ts.
+    # The dashboard shows it; see packages/server/network-log.ts.
     systemd.tmpfiles.rules = [
       "d /var/log/journal/%m.erf-names 2755 root systemd-journal -"
       # Also what is there from before.

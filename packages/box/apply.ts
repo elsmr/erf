@@ -1,0 +1,1591 @@
+// Applies queued app changes: patch state.json, commit, build, switch, check health, revert what fails.
+//
+// INFLIGHT is on disk before anything changes and goes away last, and every step can be repeated. A crash or reboot at
+// any point therefore ends with the same requests being processed again (erf-apply.path starts this while it exists).
+//
+// Apart from requests, it goes to the version of the platform that UPDATE names, the same way, and restarts the box when
+// that has another kernel. It also downloads what the running apps are missing: at boot and every 10 minutes
+// (erf-apply.timer).
+//
+// The dashboard starts and stops apps through this too, in a process of its own: see `startOrStop`.
+//
+// Before all of that it looks whether the box started an older system by itself, and then makes that the one in git.
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+import {
+  ADMIN_SOCKET,
+  answers,
+  Failed,
+  INFLIGHT,
+  isStopped,
+  jsonFiles,
+  ownFolders,
+  PATIENCE,
+  readJson,
+  readSpooled,
+  REQUESTS,
+  run,
+  setStopped,
+  STATUS,
+  stepFailed,
+  syncDir,
+  UPDATE,
+  wait,
+  write,
+} from "@erf/common/lib.ts";
+import { isClockSet, KEEP_REPLACED_DAYS, waitingList, whyWaiting } from "@erf/common/backup-api.ts";
+import { drop, forgetRestores, isBeingRestored, leaveLimit, move, type Move, WORK } from "./backup.ts";
+import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "@erf/common/changes.ts";
+import { accountIn, askedBy, enter, enteredIn, forgetAsked, keepAsked, nameAccount, takeBack } from "./inputs.ts";
+import { isUid, ownApps, type Uids, uidsIn, withUids } from "@erf/common/app-file.ts";
+import { type App, clear, digestsOf, download, forget, halt, leave, missingImages, pinsOf, prune, refusal, restarts, TROUBLE } from "./realm.ts";
+import type { Version } from "@erf/common/release.ts";
+import {
+  accessAfter,
+  type AccessChange,
+  accessIn,
+  accessProblem,
+  ACTIONS,
+  type AppNetwork,
+  type AppPatch,
+  type AppRequest,
+  type ApplyStatus,
+  type By,
+  type Change as Told,
+  foldersIn,
+  foldersInBoth,
+  idIn,
+  inputProblem,
+  type InputValues,
+  PLACE,
+  type PlaceSetting,
+  isAboutNetwork,
+  isSetting,
+  mergePatch,
+  nameIn,
+  OWN_ADDRESS,
+  publicName,
+  withoutPublic,
+  type AddressInfo,
+  networkAfter,
+  parseRequest,
+  REQUEST_ID,
+  SHARED_FOLDER,
+  type SharedFolderSetting,
+  staysStopped,
+  takenAway,
+  withoutValues,
+} from "@erf/contract/request.ts";
+
+type Conf = {
+  dashboardPort: number;
+  /** Unit that must be active -> what to tell the user when it is not. */
+  platformUnits: Record<string, string>;
+  /** Own apps that are off because of a mistake, with what it is. Not all of them are in `apps`. */
+  broken: Record<string, string>;
+  apps: Record<string, App>;
+};
+type Entry = AppPatch | undefined;
+type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string; /** Of own apps; see giveUids. */ uids?: Uids };
+type Claimed = { id: string; app: string; patch: AppPatch; by: string; /** For the history, once it is known how it went. */ line?: Told & { by: By } };
+/** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
+type Wanted = { version: string; source: string; /** Who asked for it. */ by?: By };
+type Update = Wanted & { id: string; /** The apps that worked before it. */ healthy: string[] };
+type Copy = { app: string; data: string; copy: string; /** When it was made, in Unix seconds. */ time: number; /** Of what the app was then, see idOf. */ madeBy: string };
+/** Of an update that worked, beside its copies: the box can still go back from it by itself. `commit`: the last one before it. */
+type Kept = { commit: string; copies: Copy[] };
+/** On disk across a restart into another version, which has to understand it: only add to this. */
+type Job = {
+  attempt: number;
+  commit: string;
+  system: string;
+  requests: Claimed[];
+  /** The apps that were stopped before it. */
+  stopped?: string[];
+  /** Whether the version in git has started well before. If not, the start menu keeps counting its starts. */
+  hasStarted?: boolean;
+  /** Before the requests, which are then those that were waiting when the box had to restart. */
+  update?: Update;
+  /** The box restarts to run this system's kernel; `boot` is the start before that. */
+  restarting?: { system: string; boot: string };
+  /** The data of apps from just before the switch to `update`. Not here: not complete, and the switch has not begun. */
+  copies?: Copy[];
+  /** The apps have those copies as their data again. Only counts when the version from before runs: the other one can have changed it since. */
+  isDataBack?: boolean;
+  /** Why the change is being undone: from then on only that is retried. `isStuck`: undoing it failed too, see api.ts. */
+  undoing?: { reason: string; log: string; isStuck: boolean };
+  /** The box started `system` by itself, which is of `commit`. What people changed in apps since then is in neither. */
+  wentBack?: boolean;
+};
+
+const CONF = readJson<Conf>(process.argv[2]!);
+const REPO = "/etc/nixos";
+const LOCK = "flake.lock";
+const STATE = "state.json";
+const NEXT = "/var/lib/erf/next";
+const CURRENT = "/run/current-system";
+const BOOTED = "/run/booted-system";
+const PROFILES = "/nix/var/nix/profiles";
+/** Has its own line in the start menu, which NixOS makes at each switch, next to the last ten systems. */
+const BEFORE_UPDATE = join(PROFILES, "system-profiles/before-update");
+/** What a power cut can leave when it comes while NixOS writes the menu, or Nix cleans up. With either, NixOS never writes it again. */
+const LEFTOVERS = ["/boot/loader/loader.tmp", `${BEFORE_UPDATE}.lock`];
+/** The lines of the start menu. `+3` in a name: systemd-boot tries it that often, then takes an older one. `+0-3`: used up. */
+const ENTRIES = "/boot/loader/entries";
+/** `{ system, reason }`, of erf-started in modules/apply.nix. Only when that ended the start: a kernel that stops says nothing. */
+const FAILED_START = "/var/lib/erf/failed-start.json";
+const EGRESS = "erf-egress.service";
+const COPIES = join(WORK, "before-update");
+/**
+ * The list of shared folders that an app had when one was taken away, for as long as the system that runs still has it: with
+ * that list modules/folders.nix doesn't let the app start.
+ */
+const TAKEN = "/var/lib/erf/taken";
+/** The names of the apps that have to wait, see erf-app-<id> in modules/realms.nix. */
+const HELD = "/run/erf-held";
+/** With less than this free on the data disk, copies go before their time. */
+const MIN_FREE = 5 * 2 ** 30;
+
+const PLATFORM_TIMEOUT = 90 * PATIENCE;
+const APP_TIMEOUT = 180 * PATIENCE;
+/** An app can be silent for a while, during its backup or right after it started, without being broken. */
+const BUSY_TIMEOUT = 60 * PATIENCE;
+// Docker waits longer and longer before it starts a container again: this many take half a minute. Fewer are normal for an
+// app that comes up before its database.
+const HOPELESS_RESTARTS = 8;
+const NOT_STARTED = "the box didn't start with this version";
+const CHANGES_DROPPED = "box: changes to apps undone, which the version from before can't have";
+const UIDS_GIVEN = "box: users for apps";
+const NO_RULES = "the rules for what apps can reach do not load";
+const RESTORING_APP = "the app is being put back from a backup; try again after that";
+const ATTEMPTS = 2;
+const KEEP_STATUS = 100;
+
+/**
+ * Nix unpacks a file before it compares the hash, and holds or caches all of it meanwhile. With the cache in memory, one
+ * limit is for both, and nothing stays behind. A version needs about 130 MB.
+ */
+const LIMITED = [
+  ..."--unit=erf-download --collect --wait --pipe --service-type=exec -E HOME -E PATH".split(" "),
+  "--property=BindsTo=erf-apply.service",
+  "--property=MemoryMax=512M",
+  "--property=MemorySwapMax=0",
+  "--property=RuntimeMaxSec=10min",
+  // Not smaller than the memory: a full one looks like a full disk.
+  "--property=TemporaryFileSystem=/root/.cache:size=100%",
+];
+/** The first puts it in the store, or the build would download it without these limits. The second doesn't look there, and downloads it again. */
+const LOCK_SOURCE = 'nix flake prefetch "$0" && nix flake lock --override-input erf "$0" "$1"';
+const DOWNLOAD_FAILURES: [sign: RegExp, reason: (version: string) => string][] = [
+  [/hash mismatch/i, (version) => `version ${version} is not the one that was published`],
+  [/result: oom-kill/, (version) => `version ${version} is far larger than it should be`],
+  [/result: timeout/, (version) => `downloading version ${version} took too long`],
+];
+
+const now = () => Math.floor(Date.now() / 1000);
+const unique = <T>(values: T[]) => [...new Set(values)];
+const specOf = (app: string, conf = CONF) => conf.apps[app]!;
+
+const output = (command: string, ...args: string[]) =>
+  execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 2 ** 28 }).trim();
+
+const git = (...args: string[]) =>
+  // Git does not fsync loose objects by default; a power cut could leave HEAD pointing at an empty file.
+  output("git", "-C", REPO, "-c", "core.fsync=all", "-c", "user.name=erf", "-c", "user.email=erf@localhost", ...args);
+
+const unitProperty = (unit: string, name: string) => output("systemctl", "show", "-p", name, "--value", unit);
+const unitState = (unit: string) => unitProperty(unit, "ActiveState");
+
+// --- requests ---
+
+function userName(uid: number) {
+  try {
+    return output("id", "-nu", String(uid));
+  } catch {
+    return String(uid);
+  }
+}
+
+/**
+ * People have accounts in what is there of it, and would get an empty one besides. Not when it was made with those of the box:
+ * then it has a secret for that, also after an install that failed.
+ */
+const hasOwnAccounts = ({ dataDir, secretsFile }: App) =>
+  fs.existsSync(dataDir) && !(fs.existsSync(secretsFile) && /^SIGN_IN_SECRET=/m.test(fs.readFileSync(secretsFile, "utf8")));
+
+/** Null when it can't be now, which shows with the app. `state`: with what was asked before it, in `earlier`. */
+function readRequest(path: string, id: string, state: State, earlier: Claimed[]): Claimed | null {
+  // A hundred websites, or what people enter, can be more than the usual limit.
+  const { text, uid } = readSpooled(path, 2 ** 16);
+  const request = parseRequest(text, (id) => Object.hasOwn(CONF.apps, id));
+  const { app, inputs = {}, enabled } = request;
+  const { by } = JSON.parse(text) as { by?: unknown };
+  // Of root itself it says so only when someone asked root for it.
+  const asked = claimedBy(by) ?? (uid === 0 ? "root" : null);
+  const line = lineOf(app, withoutValues(request), asked, state);
+  const refuse = (reason: string) => {
+    setStatus({ id, app, patch: withoutValues(request), by: userName(uid), state: "failed", reason });
+    if (line) record({ ...line, failure: { reason, reverted: false } });
+    return null;
+  };
+  const cant = dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state);
+  if (cant) return refuse(cant);
+  if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
+  if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
+    const there = enteredIn(specOf(app));
+    const problem = inputProblem(specOf(app).inputs, inputs, (name) => !enabled || Object.hasOwn(there, name));
+    if (problem) throw new Error(problem);
+    if (request.inputs && isBeingRestored(app)) {
+      return refuse("the app is being put back from a backup; enter it again after that");
+    }
+  }
+  if (request.inputs) keepAsked(id, inputs);
+  if (enabled && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app), by);
+  const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
+  // Or it would be open again as soon as someone installs it once more.
+  const closed = enabled === false && state.apps[app]?.ingress?.from === "public" && { ingress: null };
+  const opened = request.ingress?.from === "public" && { ingress: { ...request.ingress, name: publicName(app, tunnelNow()!) } };
+  return { id, app, patch: { ...withoutValues(request), ...signIn, ...closed, ...opened }, by: userName(uid), ...(line && { line }) };
+}
+
+type Running = { name: string; enabled: boolean; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
+/** As the running system has it. */
+const boxNow = () => readJson<{ dataDir: string; apps: Record<string, Running> }>("/etc/erf/apps.json");
+const appsNow = () => boxNow().apps;
+/** What an app can do in shared folders now, whatever state.json says. */
+const accessNow = (app: string) => foldersIn(appsNow()[app]?.access);
+const accessOf = (entry: Entry) => foldersIn(entry?.enabled ? entry.folders : undefined);
+
+const folderPath = (id: string) => join(boxNow().dataDir, "folders", id);
+/** The names of the apps that can use a shared folder, or still could a moment ago. */
+const usersOf = (id: string, state: State) =>
+  Object.keys(CONF.apps)
+    .filter((app) => [accessNow(app), accessOf(state.apps[app])].flatMap((folders) => Object.values(folders)).some((value) => accessIn(value) && idIn(accessIn(value)!) === id))
+    .map((app) => appsNow()[app]?.name ?? app);
+
+function dataProblem({ app, enabled, deleteData }: AppRequest, state: State, earlier: Claimed[]): string | null {
+  // All that is asked at once becomes one change, which deletes last: also what an install after it would make.
+  if (earlier.some((one) => one.app === app && one.patch.deleteData)) return "its data is being deleted; try again after that";
+  if (!deleteData) return null;
+  if (isBeingRestored(app)) return RESTORING_APP;
+  if (enabled === false) return null;
+  if (state.apps[app]?.enabled) return "first remove the app";
+  const { dataDir, secretsFile } = specOf(app);
+  return [dataDir, secretsFile].some((path) => fs.existsSync(path)) ? null : "the app has no data here";
+}
+
+/** null: there is no way for strangers. */
+function tunnelNow() {
+  const file = "/var/lib/erf/address-now.json";
+  const info = fs.existsSync(file) && readJson<AddressInfo>(file);
+  return info && info.state === "on" && info.hasTunnel ? info : null;
+}
+
+/** The dashboard said it already, as for the ones below. */
+function publicProblem({ app, ingress }: AppRequest, state: State): string | null {
+  if (ingress?.from !== "public") return null;
+  if (!state.apps[app]?.enabled) return "the app is not installed";
+  const { sharesLinks, canOpenWhole } = appsNow()[app] ?? {};
+  if (!(ingress.whole ? canOpenWhole : sharesLinks)) return "the app doesn't say what strangers need of it";
+  return state.address && tunnelNow() ? null : "the box has no tunnel for that yet";
+}
+
+/** What the dashboard said already, unless something changed since; and it can't be trusted. */
+function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequest, state: State): string | null {
+  const shared = foldersIn(state.folders);
+  const isBusy = (id: string) => isBeingRestored(`${SHARED_FOLDER}${id}`);
+  const RESTORING = "that shared folder is being put back from a backup; try again after that";
+  if (app.startsWith(SHARED_FOLDER)) {
+    const id = app.slice(SHARED_FOLDER.length);
+    if (sharedFolder && !("name" in sharedFolder)) return Object.hasOwn(shared, id) ? null : "that shared folder is not there";
+    // Files that stayed behind are not for who makes a folder with that id.
+    if (sharedFolder) return Object.hasOwn(shared, id) || fs.existsSync(folderPath(id)) ? "that shared folder is there already" : null;
+    if (!Object.hasOwn(shared, id) && !fs.existsSync(folderPath(id))) return "that shared folder is not there";
+    if (isBusy(id)) return RESTORING;
+    const users = usersOf(id, state);
+    return users.length > 0 ? `first take it away from ${users.join(", ")}` : null;
+  }
+  // Everyone can read this one.
+  const why = running && !app.startsWith(PLACE) ? whyWaiting(app, false) : null;
+  if (why) return `the app ${why}`;
+  if (!folders) return null;
+  const ids = Object.values(folders).flatMap((access) => access ? [idIn(access)] : []);
+  if (ids.some(isBusy)) return RESTORING;
+  if (ids.some((id) => waitingList().includes(`${SHARED_FOLDER}${id}`))) return "the files of that shared folder are not back from the backups yet";
+  if (!(enabled ?? state.apps[app]?.enabled)) return "the app is not installed";
+  return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared);
+}
+
+/** Nothing when nothing changes, and for a backup place: backup.ts asks for that, and knows more about it. */
+function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["line"] {
+  if (app.startsWith(PLACE)) return undefined;
+  if (app === OWN_ADDRESS) return patch.address ? { what: "address-on", address: patch.address, by } : { what: "address-off", address: state.address ?? "", by };
+  const shared = foldersIn(state.folders);
+  if (app.startsWith(SHARED_FOLDER)) {
+    const id = app.slice(SHARED_FOLDER.length);
+    const { sharedFolder } = patch;
+    if (sharedFolder && "name" in sharedFolder) return { what: "folder-add", folder: sharedFolder.name, by };
+    const name = nameIn({ use: id, can: "read" }, shared);
+    return sharedFolder ? { what: "backup", app: name, by } : { what: "folder-remove", folder: name, by };
+  }
+  const apps = appsNow();
+  const { name, network, standard } = apps[app]!;
+  const { enabled, running, inputs, backup, deleteData } = patch;
+  if (deleteData && enabled === undefined) return { what: "delete-data", app: name, by };
+  const reach = isAboutNetwork(patch) ? reachChanged(network, networkAfter(network, standard, patch), (id) => apps[id]?.name ?? id) : {};
+  // What the box could not take away before is only in the running system.
+  const unfinished = Object.entries(accessNow(app)).filter(([folder]) => patch.folders?.[folder] === null);
+  const before = { enabled: state.apps[app]?.enabled ?? false, folders: { ...Object.fromEntries(unfinished), ...accessOf(state.apps[app]) } };
+  const folders = accessChanged(before.folders, accessAfter(before, patch).folders, shared, (folder) => apps[app]!.folders[folder] ?? folder);
+  const more = { app: name, by, ...reach, ...(folders.length > 0 && { folders }), ...(inputs && { inputs: inputs.map((id) => specOf(app).inputs[id]?.name ?? id) }) };
+  if (enabled !== undefined) return { what: enabled ? "install" : "remove", ...more };
+  if (running !== undefined) return { what: running ? "start" : "stop", ...more };
+  if (inputs) return { what: "inputs", ...more };
+  if (backup) return { what: "backup", ...more };
+  if (folders.length > 0) return { what: "folders", ...more };
+  return Object.keys(reach).length > 0 ? { what: "network", ...more } : undefined;
+}
+
+const setStatus = (status: Omit<ApplyStatus, "time">) =>
+  write(join(STATUS, `${status.id}.json`), { ...status, time: now() } satisfies ApplyStatus);
+
+/** What runs now, unless that is a deploy still being tried out: going back to it would make it permanent. */
+function keptSystem() {
+  const links = fs.readdirSync(PROFILES).filter((name) => /^system-\d+-link$/.test(name));
+  const generations = [...links.map((name) => join(PROFILES, name)), BEFORE_UPDATE].filter((path) => fs.existsSync(path)).map((path) => fs.realpathSync(path));
+  const current = fs.realpathSync(CURRENT);
+  return generations.includes(current)
+    ? current
+    : fs.realpathSync(join(PROFILES, "system"));
+}
+
+const entries = () =>
+  (fs.existsSync(ENTRIES) ? fs.readdirSync(ENTRIES) : []).map((name) => ({ name, text: fs.readFileSync(join(ENTRIES, name), "utf8") }));
+
+/** One system can have several lines: the same version again gets a new one, with new tries. */
+function isUsedUp(system: string) {
+  const lines = entries().filter(({ text }) => text.includes(`init=${system}/init`));
+  return lines.length > 0 && lines.every(({ name }) => name.includes("+0-"));
+}
+
+const systemOf = (text: string) => /init=(\S+)\/init/.exec(text)?.[1] ?? "";
+
+/** Only a good start takes the count off a line, and stopCounting for what comes after that. */
+const startedSystems = () => entries().filter(({ name }) => !name.includes("+")).map(({ text }) => systemOf(text));
+const hasStarted = (system: string) => startedSystems().includes(system);
+
+/** Otherwise three power cuts in a row, each during a good start, would bring back an older system. */
+function stopCounting(systems: string[]) {
+  try {
+    for (const { name, text } of entries()) {
+      if (!systems.includes(systemOf(text)) || !/\+[1-9]/.test(name)) continue;
+      const uncounted = join(ENTRIES, name.replace(/\+.*/, ".conf"));
+      fs.renameSync(join(ENTRIES, name), uncounted);
+      // The file as well as its directory: on FAT a renamed file is an empty one until then, and the box starts an older system.
+      syncDir(uncounted);
+    }
+    syncDir(ENTRIES);
+  } catch (error) {
+    // Not worth undoing a change that works.
+    console.log(`the start menu still counts: ${error}`);
+  }
+}
+
+/** With what was added to it since it was claimed. */
+const latest = () => readJson<Job>(INFLIGHT);
+
+const newJob = (requests: Claimed[]): Job => ({
+  attempt: 0,
+  commit: git("rev-parse", "HEAD"),
+  system: keptSystem(),
+  // Not of what runs: that is an older one when the version in git did not start.
+  hasStarted: hasStarted(fs.realpathSync(join(PROFILES, "system"))),
+  requests,
+  stopped: Object.keys(CONF.apps).filter(isStopped),
+});
+
+/** Null without a hash: Nix would then install whatever is there. */
+function readWanted(): Wanted | null {
+  try {
+    const { version, url, narHash, by = null } = readJson<Pick<Version, "version" | "url" | "narHash"> & { by?: By }>(UPDATE);
+    const source = new URL(url);
+    source.searchParams.set("narHash", narHash);
+    const isNamed = typeof version === "string" && /^[\w.-]+$/.test(version);
+    return isNamed && /^sha256-[\w+/]{43}=$/.test(narHash) ? { version, source: source.href, by } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function claimUpdate(): Promise<Job | null> {
+  if (!fs.existsSync(UPDATE)) return null;
+  const { apps } = stateAt("HEAD");
+  const silence = async ({ port, path }: App) => ((await answers(port, path)) ? null : "it doesn't answer");
+  const works = async ([app, spec]: [string, App]) => shouldRun(app, apps[app]) && !(await wait(() => silence(spec), BUSY_TIMEOUT)) && (await restarts(spec)) < HOPELESS_RESTARTS;
+  const all = Object.entries(CONF.apps);
+  const working = await Promise.all(all.map(works));
+  const healthy = all.filter((_, index) => working[index]).map(([app]) => app);
+  // One can have begun while the apps had their time.
+  if (await isRestoring()) return null;
+  // Only now: another one can come in while the apps answer.
+  const id = `update-${now()}`;
+  const wanted = readWanted();
+  if (!wanted) {
+    setStatus({ id, state: "rejected", reason: "this doesn't say which version to install" });
+    fs.rmSync(UPDATE);
+    return null;
+  }
+  const job = { ...newJob([]), update: { id, healthy, ...wanted } };
+  write(INFLIGHT, job);
+  fs.rmSync(UPDATE);
+  return job;
+}
+
+/** Moves everything queued into INFLIGHT, as part of the job that `jobOf` makes; null if there is nothing valid to do. */
+function claim(jobOf = newJob): Job | null {
+  const files = jsonFiles(REQUESTS);
+  const requests = files.reduce<Claimed[]>((earlier, path) => {
+    const id = basename(path, ".json");
+    if (!REQUEST_ID.test(id)) {
+      console.log(`ignoring request with invalid id ${JSON.stringify(id)}`);
+      return earlier;
+    }
+    try {
+      const state = earlier.reduce((state, { app, patch }) => withEntry(state, app, entryAfter(entryOf(state, app), patch)), stateAt("HEAD"));
+      const request = readRequest(path, id, state, earlier);
+      return request ? [...earlier, request] : earlier;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.log(`rejecting request ${id}: ${reason}`);
+      setStatus({ id, state: "rejected", reason });
+      return earlier;
+    }
+  }, []);
+  const job = jobOf(requests);
+  if (requests.length > 0) {
+    write(INFLIGHT, job);
+    for (const request of requests) setStatus({ ...request, state: "applying" });
+  }
+  // Anything left behind would make erf-apply.path start this unit forever.
+  for (const path of files) fs.rmSync(path, { recursive: true, force: true });
+  return requests.length > 0 ? job : null;
+}
+
+// --- desired state ---
+
+const stateAt = (commit: string): State => JSON.parse(git("show", `${commit}:state.json`));
+
+/** `app` can also be PLACE and a name, SHARED_FOLDER and an id, or OWN_ADDRESS: these have their own part of the state. */
+function entryOf(state: State, app: string): Entry {
+  if (app === OWN_ADDRESS) return state.address ? { address: state.address } : undefined;
+  if (app.startsWith(SHARED_FOLDER)) {
+    const sharedFolder = state.folders?.[app.slice(SHARED_FOLDER.length)];
+    return sharedFolder && { sharedFolder };
+  }
+  if (!app.startsWith(PLACE)) return state.apps[app];
+  const place = state.backup?.places?.[app.slice(PLACE.length)];
+  return place && { place };
+}
+function withEntry(state: State, app: string, entry: Entry): State {
+  if (app === OWN_ADDRESS) {
+    const { address: _, ...others } = state;
+    return entry?.address ? { ...others, address: entry.address } : { ...others, apps: withoutPublic(state.apps) };
+  }
+  if (app.startsWith(SHARED_FOLDER)) {
+    const id = app.slice(SHARED_FOLDER.length);
+    const { [id]: _, ...others } = foldersIn(state.folders) as NonNullable<State["folders"]>;
+    return { ...state, folders: entry?.sharedFolder ? { ...others, [id]: entry.sharedFolder as SharedFolderSetting } : others };
+  }
+  if (!app.startsWith(PLACE)) {
+    const { [app]: _, ...others } = state.apps;
+    return { ...state, apps: entry && Object.keys(entry).length > 0 ? { ...others, [app]: entry } : others };
+  }
+  const name = app.slice(PLACE.length);
+  const { [name]: _, ...others } = state.backup?.places ?? {};
+  const { place } = entry ?? {};
+  return { ...state, backup: { ...state.backup, places: place ? { ...others, [name]: place } : others } };
+}
+
+/** HEAD is the truth, not the working tree: a crash may have left state.json written but not committed. */
+function commit(app: string, entry: Entry, message: string) {
+  const state = stateAt("HEAD");
+  const next = withEntry(state, app, entry);
+  if (isDeepStrictEqual(next, state)) {
+    git("checkout", "-q", "HEAD", "--", "state.json");
+    return;
+  }
+  write(join(REPO, "state.json"), next);
+  git("commit", "-q", "-m", message, "--", "state.json");
+}
+
+/**
+ * For an own app whose compose.yml only has a tag: which exact image that is now. From the next build on it stays that one,
+ * also after a restore, until someone empties its line in the file. What runs then has the same images, but is not made of
+ * the newest commit: beforeUpdate knows that. A build and a switch here could fail, for a difference that nobody sees.
+ */
+async function writeDown(app: string, spec: App) {
+  const { pins } = spec;
+  // `erf deploy` can't go on from a commit that comes in between.
+  if (!pins || !fs.existsSync(dirname(pins)) || unitState("erf-deploy-undo.timer") === "active") return;
+  const before = pinsOf(spec);
+  const next = { ...before, ...Object.fromEntries(Object.entries(await digestsOf(spec)).filter(([image]) => !before[image])) };
+  if (!isDeepStrictEqual(next, before)) write(pins, next);
+  if (Object.keys(next).length === 0 || git("status", "--porcelain", "--", pins) === "") return;
+  git("add", "--", pins);
+  git("commit", "-q", "-m", `box: the exact images of ${app}`, "--", pins);
+}
+
+/** Not worth stopping a change or an update of the box. The next time it is tried again. */
+const tryWriteDown = (app: string, spec: App) => writeDown(app, spec).catch((error: unknown) => console.log(`the exact images of ${app} are not written down: ${error}`));
+
+/** For the box's own apps, before a build: without one an app has no user, so the box doesn't have it. */
+function giveUids() {
+  // As in writeDown.
+  if (unitState("erf-deploy-undo.timer") === "active") return;
+  const state = stateAt("HEAD");
+  const given = uidsIn(state);
+  const { dataDir } = boxNow();
+  const apps = ownApps(REPO).map(({ app, wish }) => {
+    const owner = fs.statSync(join(dataDir, "apps", app), { throwIfNoEntry: false })?.uid;
+    return { app, wish: isUid(owner) ? owner : wish, hasData: isUid(owner) };
+  });
+  const taken = Object.entries(CONF.apps).flatMap(([app, { uid, pins }]) => (!pins && state.apps[app]?.enabled && !apps.some((own) => own.app === app) ? [uid] : []));
+  const uids = withUids(given, apps.toSorted((a, b) => Number(b.hasData) - Number(a.hasData)), taken);
+  if (isDeepStrictEqual(uids, given)) return;
+  write(join(REPO, STATE), { ...state, uids });
+  git("commit", "-q", "-m", UIDS_GIVEN, "--", STATE);
+}
+
+/** Resolves to why it did not work. */
+async function getImages(app: string, spec: App) {
+  const failure = await download(spec);
+  if (!failure) await tryWriteDown(app, spec);
+  return failure;
+}
+
+/** Without what goes back to how the catalog has it: state.json does not have that. */
+function withoutNulls({ ingress, egress, ...rest }: AppPatch): AppPatch {
+  const parts = Object.entries(egress ?? {}).filter(([, part]) => part !== null);
+  return { ...rest, ...(ingress && { ingress }), ...(parts.length > 0 && { egress: Object.fromEntries(parts) }) };
+}
+
+const withFolders = ({ folders: _, ...entry }: AppPatch, folders: Record<string, unknown>): AppPatch => ({
+  ...entry,
+  ...(Object.keys(folders).length > 0 && { folders: folders as AppPatch["folders"] }),
+});
+
+function entryAfter(before: Entry, { running: _, inputs: __, deleteData, ...patch }: AppPatch): NonNullable<Entry> {
+  if (deleteData) return {};
+  const { folders } = accessAfter({ enabled: before?.enabled ?? false, folders: accessOf(before) }, patch);
+  return withFolders(withoutNulls(mergePatch(before ?? {}, patch)), folders);
+}
+
+const shouldRun = (app: string, entry: Entry) => (entry?.enabled ?? false) && !isStopped(app);
+
+/** Makes start and stop take effect now instead of after the build; units of a new app don't exist yet. */
+async function setRuntime(app: string, entry: Entry) {
+  if (!shouldRun(app, entry)) await run("systemctl", "stop", specOf(app).target);
+  // Not `else`: someone can have started it in the meantime. One that was stopped in the meantime, systemd doesn't start.
+  if (shouldRun(app, entry)) await run("systemctl", "start", "--no-block", specOf(app).target);
+}
+
+// --- system ---
+
+async function build(commit = "HEAD") {
+  // By commit, so what runs is always something git has; a dirty tree never leaks in.
+  const source = `git+file://${REPO}?rev=${git("rev-parse", commit)}`;
+  const attribute = "nixosConfigurations.box.config.system.build.toplevel";
+  const { ok, log } = await run("nix", "build", "--out-link", NEXT, `${source}#${attribute}`);
+  if (!ok) throw stepFailed(TROUBLE, log);
+  return fs.realpathSync(NEXT);
+}
+
+const runningConf = () => readJson<Conf>(join(CURRENT, "etc/erf/apply.json"));
+
+async function platformProblem() {
+  // Not CONF: another version can have other units.
+  const { platformUnits, dashboardPort } = runningConf();
+  const down = Object.entries(platformUnits).find(([unit]) => unitState(unit) !== "active");
+  if (down) return down[1];
+  // Always: when a reload fails systemd keeps it active, with the old rules, and a next switch forgets that it failed.
+  if (!(await run("systemctl", "reload", EGRESS)).ok) return NO_RULES;
+  // Over the network everything but this needs someone who is signed in.
+  const reachable = await answers(dashboardPort, "/api/session");
+  const works = reachable && (await answers(dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
+  return works ? null : "the dashboard stopped answering";
+}
+
+async function switchTo(system: string, isCounted: boolean) {
+  for (const path of LEFTOVERS) fs.rmSync(path, { force: true });
+  // A line has the date of its system, which changes when Nix saves space there. NixOS then makes it again, with new tries.
+  const started = startedSystems();
+  const profile = await run("nix-env", "-p", "/nix/var/nix/profiles/system", "--set", system);
+  if (!profile.ok) throw stepFailed(TROUBLE, profile.log);
+  // Its own unit, logging to the journal instead of a pipe to us: it must finish even if this process dies.
+  const options = "--unit=erf-switch --collect --quiet --service-type=exec --wait --verbose --output=cat";
+  const { log } = await run(
+    "systemd-run",
+    ...options.split(" "),
+    "--property=RuntimeMaxSec=45min",
+    `${system}/bin/switch-to-configuration`,
+    "switch",
+  );
+  stopCounting(isCounted ? started.filter((one) => one !== system) : [...started, system]);
+  // Not the exit code: it is non-zero when any app fails and zero when a failed app is being restarted.
+  if (fs.realpathSync(CURRENT) !== system) throw stepFailed(TROUBLE, log);
+  const problem = await wait(platformProblem, PLATFORM_TIMEOUT);
+  if (problem) throw stepFailed(problem, log);
+}
+
+const switchBack = (job: Job) => switchTo(job.system, !job.hasStarted && !hasStarted(job.system));
+
+/** The menu has this line from the next switch on. Until then the system is one of the last ten. */
+async function keepBeforeUpdate(system: string) {
+  fs.mkdirSync(dirname(BEFORE_UPDATE), { recursive: true });
+  // Without the second, the menu has ten of these as well.
+  for (const args of [["--set", system], ["--delete-generations", "old"]]) {
+    const { ok, log } = await run("nix-env", "-p", BEFORE_UPDATE, ...args);
+    // Not worth undoing an update that works.
+    if (!ok) return console.log(`the start menu does not keep the system from before the update: ${log}`);
+  }
+}
+
+const serviceOf = ({ target }: App) => target.replace(/target$/, "service");
+
+/** `docker compose up` said since then that a part is not healthy. The service would try again, for as long as it takes. */
+function hasFailed(app: App, since: number) {
+  const service = serviceOf(app);
+  const ended = output("systemctl", "show", "-p", "InactiveEnterTimestamp", "--timestamp=unix", "--value", service);
+  return ["auto-restart", "failed"].includes(unitProperty(service, "SubState")) && Number(ended.slice(1)) >= since;
+}
+
+const isUp = async (app: App) => unitState(serviceOf(app)) === "active" && (await answers(app.port, app.path));
+
+/** At the box itself: what the router and others know of the name is not up to this. */
+async function addressFailure(address: string) {
+  const isThere = async () => (await run("curl", "-sSf", "-m", "10", "-o", "/dev/null", "--resolve", `${address}:443:127.0.0.1`, `https://${address}/`)).ok;
+  return (await wait(async () => ((await isThere()) ? null : "no answer"), 60)) ? new Failed("the box doesn't answer at its new address") : null;
+}
+
+async function appFailure(id: string, app: App, entry: Entry, since: number): Promise<Failed | null> {
+  const { target, slice } = app;
+  const failure = (reason: string) =>
+    new Failed(reason, output("journalctl", "--namespace=+erf-apps", "-q", "-n", "40", "-o", "cat", `--since=@${since}`, `_SYSTEMD_SLICE=${slice}`));
+  if (!shouldRun(id, entry)) {
+    await run("systemctl", "stop", target);
+    const problem = await wait(async () => (unitState(target) === "active" ? "active" : null), APP_TIMEOUT);
+    return problem ? failure("the app didn't stop") : null;
+  }
+  // Until its service is done, which has a time limit of its own.
+  if (!hasFailed(app, since)) await run("systemctl", "start", target, serviceOf(app));
+  const isHopeless = async () => hasFailed(app, since) || (await restarts(app)) >= HOPELESS_RESTARTS;
+  await wait(async () => (isStopped(id) || (await isUp(app)) || (await isHopeless()) ? null : "unhealthy"), APP_TIMEOUT);
+  // Someone who stops it meanwhile must not undo an update with that.
+  if (isStopped(id) || (await isUp(app))) return null;
+  if ((await missingImages(app)).length > 0) return failure("the app needs to be downloaded again; stop it, then start it");
+  const isCrashing = unitState(serviceOf(app)) !== "active" || (await restarts(app)) > 1;
+  return failure(isCrashing ? "the app keeps crashing" : "the app started but doesn't respond");
+}
+
+type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** What it can reach, or who can open it. */ network: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean; /** The shared folders in which it can do less, by name. */ taken: string[]; /** Never to be logged, or written anywhere but by inputs.ts. */ inputs?: InputValues; /** Nothing else changes, so there is nothing to build. */ inputsOnly: boolean };
+
+/** The app gets what someone entered when it starts. One that is being installed starts after the build. */
+async function startAgain(app: string, before: Entry) {
+  if (shouldRun(app, before)) await run("systemctl", "restart", "--no-block", serviceOf(specOf(app)));
+}
+
+/**
+ * Ends all of an app: a program with a file open would go on writing in it. And it stays off for as long as the system that
+ * runs would give it back what was taken away, also when that system starts again.
+ */
+async function cutOff(app: string, folders: Record<string, unknown>) {
+  if (!hasMore(app, folders)) return halt(specOf(app));
+  keepOff(app);
+  // Those too: apps that share a folder can hand each other files that they have open.
+  const others = sharingWith(app);
+  const failures = await Promise.all([app, ...others].map((one) => halt(specOf(one)).then(() => null, asFailed)));
+  for (const one of others) if (!fs.existsSync(join(TAKEN, one)) && !isBeingRestored(one)) await setRuntime(one, { enabled: true });
+  const failure = failures.find((failure) => failure !== null);
+  if (failure) throw failure;
+}
+/** The other apps that share a folder with it in the system that runs, or with one that does. */
+function sharingWith(app: string): string[] {
+  const apps = appsNow();
+  const idsOf = (one: string) => Object.values(foldersIn(apps[one]?.access)).flatMap((value) => (accessIn(value) ? [idIn(accessIn(value)!)] : []));
+  const more = (found: string[]): string[] => {
+    const ids = found.flatMap(idsOf);
+    const all = [...found, ...Object.keys(CONF.apps).filter((one) => !found.includes(one) && idsOf(one).some((id) => ids.includes(id)))];
+    return all.length > found.length ? more(all) : all;
+  };
+  return more([app]).slice(1);
+}
+/** Whether the system that runs gives it more than this. */
+const hasMore = (app: string, folders: Record<string, unknown>) => takenAway(accessNow(app), folders).length > 0;
+function keepOff(app: string) {
+  const list = join(specOf(app, runningConf()).compose, "folders");
+  if (!fs.existsSync(list)) return;
+  fs.mkdirSync(TAKEN, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(join(TAKEN, app), fs.readFileSync(list), { flush: true });
+  syncDir(TAKEN);
+}
+
+/** Right after the start, before any app: an older system can still have what was taken away since. */
+function keepTaken() {
+  dropTaken();
+  const using = Object.entries(appsNow()).flatMap(([app, { access }]) => (Object.keys(foldersIn(access)).length > 0 ? [app] : []));
+  if (using.length === 0) return;
+  const { apps } = stateAt("HEAD");
+  for (const app of using) if (hasMore(app, accessOf(apps[app]))) keepOff(app);
+}
+
+/** Once another system runs, that has another list. */
+function dropTaken() {
+  const { apps } = runningConf();
+  for (const app of fs.existsSync(TAKEN) ? fs.readdirSync(TAKEN) : []) {
+    const [taken, list] = [join(TAKEN, app), join(apps[app]?.compose ?? "", "folders")];
+    if (!fs.existsSync(list) || !fs.readFileSync(list).equals(fs.readFileSync(taken))) fs.rmSync(taken);
+  }
+}
+
+/** Its access once the change is undone. */
+const leftOf = ({ before, wanted, taken }: Change) => (taken.length > 0 ? foldersInBoth(accessOf(before), accessOf(wanted)) : accessOf(before));
+
+async function undo(changes: Change[], failures: Map<string, Failed>) {
+  for (const change of changes) {
+    const { app, before, message, settingOnly, running, wasStopped, taken, inputs } = change;
+    const failure = failures.get(app);
+    if (!failure) continue;
+    // What was taken away stays away, and so the app stays off: it doesn't work like that, or the box couldn't do it.
+    const left = leftOf(change);
+    commit(app, taken.length > 0 ? withFolders(before ?? {}, left) : before, `Revert "${message}"\n\n${failure.message}`);
+    if (taken.length > 0) setStopped(app, true);
+    else if (running !== undefined && before?.enabled) setStopped(app, wasStopped);
+    if (inputs) takeBack(app, specOf(app));
+    // Also when giving it back failed: until the switch, the system can still have it from before it was taken away.
+    if (taken.length > 0 || hasMore(app, left)) await cutOff(app, left).catch((error: unknown) => console.log(`${app} may still run: ${error}`));
+    else if (!settingOnly) await setRuntime(app, before);
+    if (inputs) await startAgain(app, before);
+  }
+}
+
+const asFailed = (error: unknown) => {
+  if (error instanceof Failed) return error;
+  throw error;
+};
+
+const failuresOf = async (changes: Change[], check: (change: Change) => Promise<Failed | null>) => {
+  const checked = await Promise.all(changes.map(async (change) => [change.app, await check(change).catch(asFailed)] as const));
+  return new Map(checked.flatMap(([app, failure]) => (failure ? [[app, failure] as const] : [])));
+};
+
+/** Resolves to the apps whose change did not survive. */
+async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> {
+  if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
+  // Not after the downloads: stopping an app, or taking a folder away, should not wait for another one's.
+  for (const { app, wanted, taken } of changes) {
+    if (taken.length > 0) await cutOff(app, accessOf(wanted));
+    // It gets back what was taken away, and its Docker has to start for the download.
+    else fs.rmSync(join(TAKEN, app), { force: true });
+  }
+  for (const { app, wanted, settingOnly } of changes) if (!settingOnly && !shouldRun(app, wanted)) await setRuntime(app, wanted);
+
+  const missing = await failuresOf(changes, async ({ app, wanted, settingOnly, taken }) =>
+    shouldRun(app, wanted) && !settingOnly && taken.length === 0 ? getImages(app, specOf(app)) : null,
+  );
+  const ready = changes.filter(({ app }) => !missing.has(app));
+  // Only an interrupted attempt has anything to undo here.
+  await undo(changes, missing);
+  if (ready.length === 0 && git("rev-parse", "HEAD") === job.commit) return missing;
+
+  // From here on: an app that waited for its image may have failed during the download.
+  const since = now();
+  for (const { app, wanted, message, settingOnly, taken, inputs } of ready) {
+    if (inputs) enter(app, specOf(app), inputs);
+    commit(app, wanted, message);
+    // After the switch, which takes the folder out.
+    if (!settingOnly && taken.length === 0) await setRuntime(app, wanted);
+  }
+  // One that didn't work before may need what it gets now, and more time than this.
+  const working = await Promise.all(ready.map(async ({ app, network }) => network && (await isUp(specOf(app)))));
+  const isSameSystem = changes.every(({ inputsOnly }) => inputsOnly);
+  if (!isSameSystem) await switchTo(await build(), !job.hasStarted);
+  // Not sooner: it can need what it may reach from now on to start with what someone entered.
+  for (const { app, before, inputs } of ready) if (inputs) await startAgain(app, before);
+  const unhealthy = await failuresOf(ready, async (change) =>
+    change.wanted.address
+      ? addressFailure(change.wanted.address)
+      : change.settingOnly && !working[ready.indexOf(change)]
+      ? null
+      : // With another shared folder it can be refused.
+        ((shouldRun(change.app, change.wanted) && refusal(specOf(change.app, runningConf()))) || appFailure(change.app, specOf(change.app), change.wanted, since)),
+  );
+  if (unhealthy.size > 0) {
+    await undo(changes, unhealthy);
+    if (!isSameSystem) await switchTo(await build(), !job.hasStarted);
+    // What exited because it could not reach something does not always come back by itself.
+    for (const { app, before, network } of ready) if (network && unhealthy.has(app)) await startAgain(app, before);
+  }
+  return new Map([...missing, ...unhealthy]);
+}
+
+/** Back to the system from before the job. Throws, leaving INFLIGHT, when that fails: the service tries again. */
+async function rollBack(changes: Change[], job: Job, cause: Failed): Promise<Map<string, Failed>> {
+  const failures = new Map(changes.map(({ app }) => [app, cause]));
+  await undo(changes, failures)
+    .then(() => switchBack(job))
+    .then(async () => {
+      // That system can have it too, from before it was taken away.
+      for (const change of changes) if (change.taken.length > 0 || hasMore(change.app, leftOf(change))) await cutOff(change.app, leftOf(change));
+    })
+    .catch((error: unknown) => {
+      write(INFLIGHT, { ...job, undoing: { reason: cause.message, log: cause.log, isStuck: true } });
+      const reason = `${cause.message}. Undoing it didn't work either: switch the box off and on again`;
+      for (const request of job.requests) setStatus({ ...request, state: "failed", reason, log: cause.log });
+      throw error;
+    });
+  return failures;
+}
+
+async function recover() {
+  console.log("resuming an interrupted apply");
+  const running = ["active", "activating", "deactivating"];
+  await wait(async () => (running.includes(unitState("erf-switch.service")) ? "still switching" : null), Infinity);
+  for (const name of fs.readdirSync(join(REPO, ".git"), { recursive: true, encoding: "utf8" })) {
+    if (name.endsWith(".lock")) fs.rmSync(join(REPO, ".git", name));
+  }
+}
+
+const subjectOf = (version: string) => `box: erf ${version}`;
+/** Not just whether there is a new commit: the admin can make one as well. */
+const isCommitted = ({ commit }: Job, { version }: Wanted) =>
+  git("log", "--format=%s", `${commit}..HEAD`).split("\n").includes(subjectOf(version));
+
+const subjectAt = (commit: string) => git("log", "-1", "--format=%s", commit);
+
+const filesIn = (commit: string) => git("show", "-m", "--first-parent", "--format=", "--name-only", commit).split("\n").filter(Boolean);
+/** See writeDown and giveUids: what runs then is not made of the newest commit. */
+const isOnlyNoted = (commit: string) => subjectAt(commit) === UIDS_GIVEN || filesIn(commit).every(isImages);
+const isImages = (file: string) => /^apps\/[a-z0-9]+\/images\.json$/.test(file);
+
+/** An update, one that was undone, or a change to an app. */
+const isOwnCommit = (commit: string) =>
+  filesIn(commit).every((file) => file === STATE || isImages(file) || (file === LOCK && /^(Revert ")?box: erf /.test(subjectAt(commit))));
+
+/**
+ * The commit that `system` was made of, and the version that came after it. Null when that is not all that came after it:
+ * then someone changed the box itself, and has to decide about that.
+ */
+async function beforeUpdate(system: string): Promise<{ commit: string; version: string } | null> {
+  const erfAt = (commit: string): string => {
+    const { nodes, root } = JSON.parse(git("show", `${commit}:${LOCK}`));
+    return nodes[nodes[root].inputs.erf].locked.narHash;
+  };
+  // A system keeps the sources that it was made of; see flake.nix.
+  const kept = fs.readFileSync(join(system, "extra-dependencies"), "utf8").split(/\s+/).filter(Boolean);
+  const sources = output("nix", "path-info", "--json", ...kept);
+  const latest = erfAt("HEAD");
+  if (sources.includes(latest)) return null;
+  const commits = git("rev-list", "--first-parent", "HEAD").split("\n");
+  // One by one: the first commits of a box have no version at all.
+  const end = commits.findIndex((commit) => !isOwnCommit(commit) || sources.includes(erfAt(commit)));
+  if (end < 0 || !sources.includes(erfAt(commits[end]!))) return null;
+  const update = commits.slice(0, end).find((after) => subjectAt(after).startsWith(subjectOf("")) && erfAt(after) === latest);
+  if (!update) return null;
+  // What runs can be of before the box wrote something down. Mostly it is, and a build takes long: so that one first.
+  const others = commits.slice(end);
+  const possible = others.slice(0, others.findIndex((commit) => !isOnlyNoted(commit)) + 1).toReversed();
+  // Someone can have changed the box itself before the update, and the box went back over that too.
+  for (const commit of possible) if ((await build(commit).catch(asFailed)) === system) return { commit, version: subjectAt(update).slice(subjectOf("").length) };
+  return null;
+}
+
+/** Whether the version in git used up its tries and the box started an older system. */
+function hasGoneBack() {
+  const [wanted, ...running] = [join(PROFILES, "system"), CURRENT, BOOTED].map((path) => fs.realpathSync(path)) as [string, string, string];
+  return !running.includes(wanted) && isUsedUp(wanted);
+}
+
+/**
+ * When the version in git used up its tries and the box started an older system: the job that makes that one the box's
+ * own again. It takes the place of `job`, whose requests it makes after that.
+ */
+async function goingBack(job: Job | null): Promise<Job | null> {
+  if (job?.wentBack || !hasGoneBack()) return null;
+  const [wanted, system] = [join(PROFILES, "system"), CURRENT].map((path) => fs.realpathSync(path)) as [string, string];
+  // Told once for each start.
+  const told = `update-${bootId()}`;
+  if (fs.existsSync(join(STATUS, `${told}.json`))) return null;
+
+  const failed = fs.existsSync(FAILED_START) ? readJson<{ system: string; reason: string }>(FAILED_START) : null;
+  const reason = failed?.system === wanted ? `${NOT_STARTED}: ${failed.reason}` : NOT_STARTED;
+  console.log(`${reason} (${wanted}), so it went back to ${system}`);
+  const before = await beforeUpdate(system);
+  if (!before) {
+    // Else it says so itself, when it is undone.
+    if (!job?.update) {
+      const version = readJson<{ version?: string | null }>(join(wanted, "etc/erf/apply.json")).version ?? undefined;
+      setStatus({ id: told, state: "reverted", version, reason });
+      fs.rmSync(FAILED_START, { force: true });
+    }
+    return null;
+  }
+
+  const { commit: base, version } = before;
+  const { update, requests = [] } = job ?? {};
+  const isSame = update?.version === version;
+  if (job) await recover();
+  if (update && !isSame) {
+    const why = job!.undoing?.reason ?? "the box didn't start with the version that it had";
+    setStatus({ id: update.id, version: update.version, state: isCommitted(job!, update) ? "reverted" : "failed", reason: why });
+  }
+  // They are made again, and what is in git has to be how it was before them.
+  if (job && !update) for (const { app } of requests) commit(app, entryOf(stateAt(job.commit), app), `${app}: undone, to be tried again on the version from before`);
+  const next: Job = {
+    ...newJob(requests),
+    commit: base,
+    system,
+    hasStarted: true,
+    update: { id: isSame ? update.id : told, version, source: "", by: isSame ? update.by : "box", healthy: update?.healthy ?? [] },
+    copies: oldestOf([...keptSince(base).flatMap(({ copies }) => copies), ...(job?.copies ?? [])]),
+    undoing: { reason, log: "", isStuck: false },
+    wentBack: true,
+  };
+  write(INFLIGHT, next);
+  return next;
+}
+
+/** The version of what runs, with what people changed in apps since. If that doesn't work: what runs, and nothing else. */
+async function catchUp({ commit, system, attempt }: Job) {
+  // Nor does what was taken away come back with an older system.
+  const { apps, folders } = stateAt("HEAD");
+  const lostSome = Object.keys(CONF.apps).filter((app) => hasMore(app, accessOf(apps[app])));
+  for (const app of lostSome) await cutOff(app, accessOf(apps[app]));
+  const withChanges = async () => {
+    if (attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
+    await switchTo(await build(), false);
+  };
+  const failure = await withChanges().then(() => null, asFailed);
+  if (!failure) return;
+  console.log(`not with what changed in apps since: ${failure.message}\n${failure.log}`);
+  // First: when this fails as well, for instance without the data disk, the changes are not why.
+  await switchTo(system, false);
+  const then = stateAt(commit);
+  const { folders: _, ...rest } = then;
+  const kept = Object.entries(then.apps).map(([app, entry]) => [app, entry.enabled ? withFolders(entry, foldersInBoth(accessOf(entry), accessOf(apps[app]))) : entry]);
+  // Of the shared folders there are now: one without its line is lost to people, with all files in it.
+  const next = { ...rest, ...(folders && { folders }), apps: Object.fromEntries(kept) };
+  // Also the images, or git would have something else than what runs, below a commit that is about more than images.
+  const images = git("diff", "--no-renames", "--name-only", commit, "HEAD").split("\n").filter(isImages);
+  if (images.length > 0) git("restore", "-q", "-s", commit, "-SW", "--", ...images);
+  write(join(REPO, STATE), next);
+  const files = [STATE, ...images];
+  if (git("status", "--porcelain", "--", ...files) !== "") git("commit", "-q", "-m", `${CHANGES_DROPPED}\n\n${failure.message}`, "--", ...files);
+  if (isDeepStrictEqual(next, then)) return;
+  // What runs still has it, so those apps would stay off. When this doesn't work they do.
+  const problem = await build().then((made) => switchTo(made, false)).then(() => null, asFailed);
+  if (problem) console.log(`apps from which a folder was taken away stay off: ${problem.message}\n${problem.log}`);
+}
+
+/** Those that `conf` has, without what it refuses and so leaves off: a security update must not wait for them. */
+const accepted = (apps: string[], conf: Conf) => apps.filter((app) => Object.hasOwn(conf.apps, app) && !refusal(specOf(app, conf)));
+
+async function checkAll(apps: string[], failureOf: (app: string) => Promise<Failed | null>) {
+  const failures = await Promise.all(apps.map((app) => failureOf(app).catch(asFailed)));
+  const index = failures.findIndex(Boolean);
+  if (index >= 0) throw new Failed(`${apps[index]}: ${failures[index]!.message}`, failures[index]!.log);
+}
+
+/** What it runs, and how: settings can make an app change its data too. */
+const partsOf = (app: App) => (refusal(app) ? null : fs.readFileSync(join(app.compose, "compose.json"), "utf8"));
+const idOf = (app: App) => createHash("sha256").update(String(partsOf(app))).digest("hex");
+const copiesOf = ({ id }: Update) => join(COPIES, id);
+const keptPaths = () => (fs.existsSync(COPIES) ? jsonFiles(COPIES) : []);
+
+/** Of the updates since `commit`, oldest first. */
+function keptSince(commit: string) {
+  const commits = [commit, ...git("rev-list", `${commit}..HEAD`).split("\n")];
+  return keptPaths()
+    .map((path) => ({ path, ...readJson<Kept>(path) }))
+    .filter((kept) => commits.includes(kept.commit));
+}
+
+/**
+ * What each app had before the first of the updates that the box went back over. When that copy is gone, for instance
+ * after a restore, one of a later update is no good: its data is of a version between the two.
+ */
+const oldestOf = (copies: Copy[]) =>
+  copies
+    .filter(({ app, copy, madeBy }) => Object.hasOwn(CONF.apps, app) && madeBy === idOf(specOf(app)) && fs.existsSync(copy))
+    .filter(({ app }, index, all) => all.findIndex((other) => other.app === app) === index);
+
+async function dropCopies(dir: string) {
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) await drop(join(dir, name));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/** Never those of `job`. Without a file beside them, copies are of an update that was undone or cut off. */
+async function tidyCopies(job?: Job) {
+  const inUse = [...(job?.copies ?? []).map(({ copy }) => dirname(copy)), ...(job?.update ? [copiesOf(job.update)] : [])];
+  const isFree = (dir: string) => !inUse.includes(dir);
+  const dropLoose = async () => {
+    const dirs = fs.existsSync(COPIES) ? fs.readdirSync(COPIES, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];
+    const loose = dirs.map(({ name }) => join(COPIES, name)).filter((dir) => isFree(dir) && !fs.existsSync(`${dir}.json`));
+    for (const dir of loose) await dropCopies(dir);
+  };
+  const isOld = (path: string) => isClockSet() && Number(/(\d+)\.json$/.exec(path)?.[1]) < now() - KEEP_REPLACED_DAYS * 86_400;
+  const isFull = () => {
+    const { bavail, bsize } = fs.statfsSync(COPIES);
+    return bavail * bsize < MIN_FREE;
+  };
+  const kept = keptPaths().filter((path) => isFree(path.replace(/\.json$/, "")));
+  for (const path of kept.filter(isOld)) fs.rmSync(path);
+  await dropLoose();
+  for (const path of kept.filter((path) => !isOld(path))) {
+    if (!isFull()) return;
+    console.log(`the data disk is almost full: without the copies of ${basename(path, ".json")}, undoing that update leaves the data of apps as it is`);
+    fs.rmSync(path);
+    await dropLoose();
+    // Or the second waits half a minute before anything is freed.
+    await run("btrfs", "filesystem", "sync", COPIES);
+    await run("btrfs", "subvolume", "sync", COPIES);
+  }
+}
+const tryTidyCopies = (job?: Job) => tidyCopies(job).catch((error: unknown) => console.log(`old copies of apps' data are still there: ${error}`));
+
+/**
+ * Right after the start, before any app: when the box went back, the old version of an app must not touch what the new one
+ * made of its data. Whether that has to make way is for goingBack to find out, which takes longer.
+ */
+function hold() {
+  const job = fs.existsSync(INFLIGHT) ? latest() : null;
+  if (!hasGoneBack() || (job?.wentBack && job.isDataBack)) return;
+  const kept = keptPaths().flatMap((path) => readJson<Kept>(path).copies);
+  fs.mkdirSync(HELD, { recursive: true });
+  for (const { app } of oldestOf([...kept, ...(job?.copies ?? [])])) fs.writeFileSync(join(HELD, app), "");
+}
+
+async function release() {
+  if (!fs.existsSync(HELD)) return;
+  fs.rmSync(HELD, { recursive: true });
+  await run("systemctl", "start", "--no-block", "multi-user.target");
+}
+
+async function snapshot(from: string, to: string, ...options: string[]) {
+  const { ok, log } = await run("btrfs", "subvolume", "snapshot", ...options, from, to);
+  if (!ok) throw stepFailed(TROUBLE, log);
+}
+
+/**
+ * A new version of an app can change its data in a way that the old one can't read. Also of apps that are stopped, as
+ * they may be started before the box goes back. Only once: after this the new versions may have run.
+ */
+async function copyData(job: Job, wanted: Update, next: Conf) {
+  if (job.copies) return;
+  await tryTidyCopies(job);
+  await dropCopies(copiesOf(wanted));
+  // Not those that the new version refuses: they don't run there.
+  const isOther = (app: string) => accepted([app], next).length > 0 && partsOf(specOf(app)) !== partsOf(specOf(app, next));
+  const apps = Object.keys(CONF.apps).filter((app) => isOther(app) && fs.existsSync(specOf(app).dataDir));
+  if (apps.length === 0) return;
+  const copies = apps.map((app): Copy => ({ app, data: specOf(app).dataDir, copy: join(copiesOf(wanted), app), time: now(), madeBy: idOf(specOf(app)) }));
+  fs.mkdirSync(copiesOf(wanted), { recursive: true, mode: 0o700 });
+  await checkAll(apps, async (app) => {
+    await halt(specOf(app));
+    await snapshot(specOf(app).dataDir, join(copiesOf(wanted), app), "-r");
+    return null;
+  });
+  write(INFLIGHT, { ...job, copies });
+}
+
+/** The copy stays, so this can always be done again. What the app has now is kept for a week, see dropOldWork in backup.ts. */
+async function putBack({ app, data, copy, time }: Copy) {
+  // Or it makes new containers at its next try.
+  await run("systemctl", "stop", serviceOf(specOf(app)));
+  await forget(specOf(app));
+  const next = `${copy}.next`;
+  await drop(next);
+  await snapshot(copy, next);
+  const replaced = join(WORK, "replaced", `${app}-${now()}`);
+  fs.mkdirSync(dirname(replaced), { recursive: true });
+  move([...(fs.existsSync(data) ? [[data, replaced] satisfies Move] : []), [next, data]]);
+  // An app that failed because its limit was reached could not write in the old version either.
+  if (fs.existsSync(replaced)) await leaveLimit(replaced, specOf(app).uid);
+  console.log(`${app} has its data of ${new Date(time * 1000).toISOString()} again. What it had until now is in ${replaced} for ${KEEP_REPLACED_DAYS} days`);
+}
+
+/** All or nothing: a version of the platform has one version of every app. */
+async function update(job: Job, wanted: Update) {
+  const { version, source, healthy } = wanted;
+  // Nix doesn't write it in one go, so a power cut can leave half of it.
+  git("checkout", "-q", "HEAD", "--", LOCK);
+  if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
+  if (!isCommitted(job, wanted)) {
+    const { ok, log } = await run("systemd-run", ...LIMITED, "/bin/sh", "-c", LOCK_SOURCE, source, REPO);
+    if (!ok) throw stepFailed(DOWNLOAD_FAILURES.find(([sign]) => sign.test(log))?.[1](version) ?? `couldn't download version ${version}`, log);
+    if (git("status", "--porcelain", "--", LOCK) === "") return;
+    git("commit", "-q", "-m", subjectOf(version), "--", LOCK);
+  }
+  const system = await build();
+  const next = readJson<Conf>(join(system, "etc/erf/apply.json"));
+  const apps = accepted(healthy, next);
+  await checkAll(apps, (app) => getImages(app, specOf(app, next)));
+  await copyData(job, wanted, next);
+  const since = now();
+  await switchTo(system, true);
+  await checkAll(apps, (app) => appFailure(app, specOf(app, next), ACTIONS.install, since));
+}
+
+const bootId = () => fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+
+/** Whether the box started with another kernel, or drivers for it, than the running system has. */
+const needsRestart = () =>
+  ["kernel", "initrd", "kernel-modules"].some((part) => {
+    const [booted, current] = [BOOTED, CURRENT].map((system) => fs.realpathSync(join(system, part)));
+    return booted !== current;
+  });
+
+/** The job goes on in afterRestart, or with undoing it. */
+async function restart(job: Job) {
+  // Requests are in memory, so from here on nobody can make another one.
+  await run("systemctl", "stop", "erf-dashboard.service");
+  try {
+    // Not an interruption, so the attempts start again.
+    const next = { ...job, attempt: 0, restarting: { system: fs.realpathSync(CURRENT), boot: bootId() } };
+    if (!claim((requests) => ({ ...next, requests: [...job.requests, ...requests] }))) write(INFLIGHT, next);
+    const { ok, log } = await run("systemctl", "reboot");
+    if (!ok) throw new Error(`the box does not restart: ${log}`);
+  } catch (error) {
+    // Tried again by systemd, with pauses. Meanwhile people need the dashboard.
+    await run("systemctl", "start", "--no-block", "erf-dashboard.service");
+    throw error;
+  }
+}
+
+async function afterRestart({ attempt }: Job, system: string, healthy: string[]) {
+  if (attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
+  // It used up its tries, or someone chose another one in the start menu.
+  if (fs.realpathSync(BOOTED) !== system) throw new Failed(NOT_STARTED);
+  const problem = await wait(platformProblem, PLATFORM_TIMEOUT);
+  if (problem) throw new Failed(problem);
+  const apps = accepted(healthy, CONF);
+  // They all start at once, without the order that Compose keeps, so on a slow box some need a few tries of their own.
+  await wait(async () => ((await Promise.all(apps.map((app) => isStopped(app) || isUp(specOf(app))))).every(Boolean) ? null : "starting"), APP_TIMEOUT);
+  const since = now();
+  await checkAll(apps, (app) => appFailure(app, specOf(app), ACTIONS.install, since));
+}
+
+/** Shows with the app. Returns whether there was something to tell. */
+const tellRefusal = (app: string, spec: App) => tellReason(app, refusal(spec)?.message, ACTIONS.start);
+
+function tellReason(app: string, reason: string | undefined, patch: AppPatch) {
+  const id = `refused-${app}`;
+  const file = join(STATUS, `${id}.json`);
+  const isTold = fs.existsSync(file) && readJson<ApplyStatus>(file).reason === reason;
+  if (reason && !isTold) setStatus({ id, state: "failed", app, patch, reason });
+  if (!reason) fs.rmSync(file, { force: true });
+  return reason !== undefined;
+}
+
+async function undoUpdate(job: Job, { version, healthy }: Update, { message }: Failed) {
+  // Their next try would come in between, and Compose does not like being interrupted.
+  const running = healthy.filter((app) => Object.hasOwn(CONF.apps, app));
+  const failing = running.map((app) => serviceOf(specOf(app))).filter((unit) => unitState(unit) !== "active");
+  if (failing.length > 0) await run("systemctl", "stop", ...failing);
+  git("checkout", "-q", job.commit, "--", LOCK);
+  if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "${subjectOf(version)}"\n\n${message}`, "--", LOCK);
+  // A switch can fail after it set the profile, which is where `erf deploy` goes back to.
+  const isBack = [CURRENT, join(PROFILES, "system")].every((path) => fs.realpathSync(path) === job.system);
+  // Before the switch, or the old version would start on the new data. After a power cut in between, the new one can have
+  // started on the old data.
+  if (!job.isDataBack || !(isBack || job.wentBack)) {
+    await tryTidyCopies(job);
+    for (const copy of job.copies ?? []) await putBack(copy);
+  }
+  // Before the rest, which can fail and be tried again while people use the apps: what they enter then has to stay.
+  if (job.copies) write(INFLIGHT, { ...latest(), isDataBack: true });
+  fs.rmSync(HELD, { recursive: true, force: true });
+  if (job.wentBack) {
+    // The version from before runs already, and a switch that fails doesn't start what putBack stopped.
+    await run("systemctl", "start", "--no-block", "multi-user.target");
+    return catchUp(job);
+  }
+  if (!isBack || (await platformProblem())) await switchBack(job);
+  // Without a switch, nothing else starts what copyData or putBack stopped.
+  await run("systemctl", "start", "--no-block", "multi-user.target");
+  // After a restart CONF is that of the version that is being undone.
+  const conf = runningConf();
+  // The images can be gone too, see forget in realm.ts.
+  const check = async (app: string, spec: App) => (await getImages(app, spec)) ?? appFailure(app, spec, ACTIONS.install, now());
+  const failures = await Promise.all(healthy.filter((app) => !isStopped(app)).map((app) => check(app, specOf(app, conf)).catch(asFailed)));
+  for (const failure of failures) if (failure) console.log(`after undoing the update: ${failure.message}`);
+}
+
+async function processUpdate(job: Job, wanted: Update) {
+  const { id, version, healthy } = wanted;
+  setStatus({ id, version, state: "applying" });
+  const { undoing, restarting } = job;
+  // Started again while the box restarts, or because that failed.
+  if (restarting?.boot === bootId()) return restart(job);
+  const attempt = async () => {
+    if (undoing) throw new Failed(undoing.reason, undoing.log);
+    await (restarting ? afterRestart(job, restarting.system, healthy) : update(job, wanted));
+  };
+  const failure = await attempt().then(() => null, asFailed);
+  const hasChanged = isCommitted(job, wanted);
+  const why = failure && hasChanged ? (undoing ?? { reason: failure.message, log: failure.log, isStuck: false }) : undefined;
+  if (failure && why) {
+    // First: once git has the old version again, an interrupted undo looks like an update that worked.
+    write(INFLIGHT, { ...latest(), undoing: why });
+    await undoUpdate(latest(), wanted, failure).catch((error: unknown) => {
+      // Only interruptions count against what changed in apps, see catchUp.
+      write(INFLIGHT, { ...latest(), attempt: job.wentBack ? 0 : job.attempt, undoing: { ...why, isStuck: true } });
+      throw error;
+    });
+  }
+  // Only once for the same system: when the box starts another one, trying again would go on for ever.
+  if (hasChanged && needsRestart() && restarting?.system !== fs.realpathSync(CURRENT)) return restart({ ...latest(), ...(why && { undoing: why }) });
+  if (!failure) {
+    // Not sooner: when this update is undone, the way back is still the system from before the last one.
+    if (hasChanged && hasStarted(job.system)) await keepBeforeUpdate(job.system);
+    // Not before the restart: undoing the update takes the images of before.
+    const conf = runningConf();
+    for (const app of accepted(healthy, conf)) await prune(specOf(app, conf));
+    for (const app of healthy) if (Object.hasOwn(conf.apps, app)) tellRefusal(app, specOf(app, conf));
+  }
+  dropTaken();
+  const isDropped = job.wentBack && git("log", "--format=%s", `${job.commit}..HEAD`).split("\n").includes(CHANGES_DROPPED);
+  const more = isDropped ? ". What was changed in apps after that update is undone too: it didn't work with the version from before" : "";
+  if (job.wentBack) fs.rmSync(FAILED_START, { force: true });
+  const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message + more, log: failure.log } as const);
+  const { copies = [] } = latest();
+  const dataFrom = Object.fromEntries(copies.map(({ app, time }) => [app, time]));
+  setStatus({ id, version, ...(result ? { ...result, ...(copies.length > 0 && { dataFrom }) } : { state: "applied" }) });
+  record({ what: "update", version, by: wanted.by ?? null, ...(result && { failure: { reason: result.reason, reverted: hasChanged } }) });
+  if (failure) for (const { path } of keptSince(job.commit)) fs.rmSync(path);
+  else if (copies.length > 0) {
+    try {
+      write(`${copiesOf(wanted)}.json`, { commit: job.commit, copies } satisfies Kept);
+    } catch (error) {
+      // Not worth undoing an update that works, which is what trying again ends in.
+      console.log(`going back from this update later leaves the data of apps as it is: ${error}`);
+    }
+  }
+  if (job.requests.length > 0) write(INFLIGHT, newJob(job.requests));
+  else {
+    fs.rmSync(INFLIGHT);
+    syncDir(dirname(INFLIGHT));
+  }
+  // Not sooner: until then the undo can start again, and needs them.
+  await tryTidyCopies();
+}
+
+/** Null when it is gone, also after a power cut. */
+async function deleteSubvolume(path: string): Promise<Failed | null> {
+  // Recursive: an app can make subvolumes in it.
+  const { ok, log } = fs.existsSync(path) ? await run("btrfs", "subvolume", "delete", "--commit-after", "--recursive", path) : { ok: true, log: "" };
+  return ok ? null : new Failed(`its files could not be deleted; the person who set up the box can do that, in ${path}`, log);
+}
+
+/** Null when all of it is gone, but its backups. */
+async function deleteData(app: string): Promise<Failed | null> {
+  const { dataDir, realmDir, secretsFile } = specOf(app);
+  if (isBeingRestored(app)) return new Failed(RESTORING_APP);
+  await halt(specOf(app));
+  const inside = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).map((name) => join(dir, name)) : []);
+  // Or undoing an update would bring it back, without its passwords.
+  const copies = inside(COPIES).map((dir) => join(dir, app));
+  const replaced = inside(join(WORK, "replaced")).filter((path) => basename(path).replace(/-\d+$/, "") === app);
+  for (const path of [dataDir, realmDir, ...copies, ...replaced]) {
+    const failure = await deleteSubvolume(path);
+    if (failure) return failure;
+  }
+  forgetRestores(app);
+  // Last: without them, data that is still there can't be used.
+  if (fs.existsSync(secretsFile)) {
+    fs.rmSync(secretsFile);
+    syncDir(dirname(secretsFile));
+  }
+  return null;
+}
+
+/** Null when it is gone. */
+async function deleteFolder(id: string): Promise<Failed | null> {
+  const users = usersOf(id, stateAt("HEAD"));
+  if (users.length > 0) return new Failed(`its files stay: ${users.join(", ")} can still use it`);
+  return deleteSubvolume(folderPath(id));
+}
+
+async function tidy(id: string, app: App, entry: Entry, hasBeenUndone: boolean) {
+  if (!entry?.enabled) await (hasBeenUndone ? leave(app, true) : clear(app));
+  else if (isStopped(id)) await leave(app, false);
+  else if (!hasBeenUndone) await prune(app);
+}
+
+/** What of a line about shared folders did happen, although the change failed: taking away is not undone. */
+function doneOf(line: Told, change: Change): AccessChange[] {
+  if (line.what !== "folders" || change.taken.length === 0 || hasMore(change.app, leftOf(change))) return [];
+  const { folders } = appsNow()[change.app]!;
+  const left = accessChanged({}, leftOf(change), foldersIn(stateAt("HEAD").folders), (folder) => folders[folder] ?? folder);
+  // From a whole folder to one inside it is two changes, and the app keeps the second.
+  return line.folders!.filter((one) => (one.before === null ? left.some((kept) => isDeepStrictEqual(kept, one)) : one.after !== "change"));
+}
+
+async function processJob(claimed: Job) {
+  const job = { ...claimed, attempt: claimed.attempt + 1 };
+  // Only at the first attempt: after that it can be what someone chose since.
+  if (!job.update && claimed.attempt === 0) for (const { app, patch } of job.requests) if (patch.running !== undefined && Object.hasOwn(CONF.apps, app)) setStopped(app, !patch.running);
+  write(INFLIGHT, job);
+  if (job.attempt > 1) await recover();
+  if (job.update) return processUpdate(job, job.update);
+
+  // They can be from before a restart into a version without that app.
+  const isKnown = ({ app }: Claimed) => app === OWN_ADDRESS || app.startsWith(PLACE) || app.startsWith(SHARED_FOLDER) || Object.hasOwn(CONF.apps, app);
+  for (const { id } of job.requests.filter((request) => !isKnown(request))) setStatus({ id, state: "rejected", reason: "unknown app" });
+  const known = job.requests.filter(isKnown);
+
+  const state = stateAt(job.commit);
+  const changes = unique(known.map(({ app }) => app)).map((app): Change => {
+    const requests = known.filter((request) => request.app === app);
+    const patch = requests.map((request) => request.patch).reduce(mergePatch);
+    const { running, inputs } = patch;
+    const before = entryOf(state, app);
+    // One by one: an app that is removed and installed again must not keep its access.
+    const wanted = requests.reduce((entry, request) => entryAfter(entry, request.patch), before) ?? {};
+    // Also what the running system gives: taking that away may have failed before.
+    const taken = [accessNow(app), accessOf(before)].flatMap((had) => takenAway(had, accessOf(wanted)));
+    const what = Object.entries(patch).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
+    const by = unique(requests.map((request) => request.by));
+    return {
+      app,
+      before,
+      wanted,
+      // Linux takes at most 128 KB for one argument, and undoing this has to fit too.
+      message: `${app}: ${what.join(", ").slice(0, 2000)} (by ${by.join(", ")})`,
+      settingOnly: isSetting(patch) && taken.length === 0,
+      network: isAboutNetwork(patch),
+      running,
+      wasStopped: job.stopped?.includes(app) ?? false,
+      taken: unique(taken.map((access) => nameIn(access, foldersIn(state.folders)))),
+      ...(inputs && { inputs: askedBy(requests.map(({ id }) => id)) }),
+      inputsOnly: isDeepStrictEqual(Object.keys(patch), ["inputs"]) && taken.length === 0,
+    };
+  });
+
+  const { undoing } = job;
+  const attempt = undoing ? Promise.reject(new Failed(undoing.reason, undoing.log)) : apply(changes, job);
+  const failures = await attempt.catch((error: unknown) => rollBack(changes, job, asFailed(error)));
+
+  for (const { app, before, wanted, settingOnly } of changes) {
+    if (settingOnly) continue;
+    await tidy(app, specOf(app), failures.has(app) ? before : wanted, failures.has(app)).catch((error: unknown) => {
+      // Not worth holding up every other change; clearUnused tries again.
+      console.log(`tidying up ${app}: ${asFailed(error).message}`);
+    });
+  }
+  dropTaken();
+  // Last: this can't be undone.
+  const gone = changes.filter(({ app, wanted }) => app.startsWith(SHARED_FOLDER) && !wanted.sharedFolder && !failures.has(app));
+  const emptied = changes.filter(({ app }) => !failures.has(app) && known.some((request) => request.app === app && request.patch.deleteData));
+  const left = await failuresOf([...gone, ...emptied], ({ app }) => (app.startsWith(SHARED_FOLDER) ? deleteFolder(app.slice(SHARED_FOLDER.length)) : deleteData(app)));
+  for (const claimed of known) {
+    const { patch, line: asked } = claimed;
+    // Removing the app worked, whatever came of its data: that is told by itself.
+    const isRemoved = patch.enabled === false && patch.deleteData && !failures.has(claimed.app);
+    if (isRemoved && asked) record(asked);
+    const request: Claimed = isRemoved ? { ...claimed, patch: { deleteData: true }, ...(asked?.what === "remove" && { line: { what: "delete-data", app: asked.app, by: asked.by } }) } : claimed;
+    const failure = failures.get(request.app) ?? left.get(request.app);
+    const change = changes.find(({ app }) => app === request.app)!;
+    if (failure) {
+      const taken = isRemoved ? [] : change.taken;
+      const isSame = !change.inputs && isDeepStrictEqual(change.wanted, change.before) && change.running !== change.wasStopped;
+      const state = isSame || taken.length > 0 || left.has(request.app) ? "failed" : "reverted";
+      setStatus({ ...request, state, reason: failure.message, log: failure.log, ...(taken.length > 0 && { taken }) });
+      const { line } = request;
+      if (!line) continue;
+      const reason = taken.length > 0 ? `${failure.message}. ${staysStopped(taken)}` : failure.message;
+      const done = doneOf(line, change);
+      if (line.what !== "folders" || done.length === 0) {
+        record({ ...line, failure: { reason, reverted: state === "reverted" } });
+        continue;
+      }
+      record({ ...line, folders: done });
+      const rest = line.folders!.filter((one) => !done.includes(one));
+      if (rest.length > 0) record({ ...line, folders: rest, failure: { reason, reverted: true } });
+      record({ what: "stop", app: line.app, by: "box" });
+    } else {
+      setStatus({ ...request, state: "applied" });
+      if (request.line) record(request.line);
+    }
+  }
+  fs.rmSync(INFLIGHT);
+  syncDir(dirname(INFLIGHT));
+  for (const path of jsonFiles(STATUS).slice(0, -KEEP_STATUS)) fs.rmSync(path);
+}
+
+/** After booting an older system, restoring a box or rebuilding by hand, an app can lack its image; units don't pull. */
+async function downloadMissing() {
+  // Of the running system, which is not always the one HEAD describes.
+  const { apps } = readJson<State>("/etc/erf/apps.json");
+  for (const [app, spec] of Object.entries(CONF.apps)) {
+    // One that runs anyway, for instance because a stop was cut off: the dashboard doesn't show that.
+    if (apps[app]?.enabled && isStopped(app)) await setRuntime(app, apps[app]);
+    // An engine that does not start shows as an app that is down; here it must not stop the other apps.
+    if (!shouldRun(app, apps[app]) || isBeingRestored(app) || tellRefusal(app, spec)) continue;
+    if ((await missingImages(spec).catch(() => [])).length === 0) {
+      await tryWriteDown(app, spec);
+      continue;
+    }
+    // Not `applying`, which would lock the app's controls for good if the power went out now.
+    const status = { id: `download-${app}`, state: "failed", app, patch: ACTIONS.start } as const;
+    setStatus({ ...status, reason: "it has to be downloaded again, which is happening now" });
+    const failure = await getImages(app, spec).catch(asFailed);
+    // Which ends its download.
+    if (isStopped(app)) continue;
+    if (failure) setStatus({ ...status, reason: failure.message, log: failure.log });
+    else {
+      fs.rmSync(join(STATUS, `${status.id}.json`), { force: true });
+      // It may be waiting for its next try.
+      await run("systemctl", "restart", "--no-block", serviceOf(spec));
+    }
+  }
+}
+
+/** Also of apps that are not installed, or that the box doesn't have as long as they have no uid. */
+function tellBroken() {
+  const { apps } = readJson<State>("/etc/erf/apps.json");
+  // Not a folder with a name that is too long for one of a status.
+  for (const [app, reason] of Object.entries(CONF.broken)) if (app.length < 200) tellReason(app, reason, apps[app]?.enabled ? ACTIONS.start : ACTIONS.install);
+  // The others are told while looking for their images.
+  const told = jsonFiles(STATUS).flatMap((path) => /^refused-(.*)\.json$/.exec(basename(path))?.[1] ?? []);
+  for (const app of told) if (!Object.hasOwn(CONF.broken, app) && !apps[app]?.enabled) tellReason(app, undefined, {});
+}
+
+/** Images of apps that were removed another way than here, or whose install failed and was not tried again for a day. */
+async function clearUnused() {
+  const { apps } = readJson<State>("/etc/erf/apps.json");
+  for (const [app, spec] of Object.entries(CONF.apps)) {
+    const used = fs.statSync(spec.realmDir, { throwIfNoEntry: false })?.mtimeMs;
+    if (!apps[app]?.enabled && used !== undefined && Date.now() - used > 86_400_000) await clear(spec);
+  }
+}
+
+/** What someone chose for an app while it was being changed counts from now on. */
+async function settle() {
+  const { apps } = readJson<State>("/etc/erf/apps.json");
+  for (const app of Object.keys(CONF.apps)) if (apps[app]?.enabled && !isBeingRestored(app)) await setRuntime(app, apps[app]);
+}
+
+function isBeingChanged(app: string) {
+  try {
+    const { update, requests } = latest();
+    if (update || requests.some((request) => request.app === app && !isSetting(request.patch))) return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return isBeingRestored(app);
+}
+
+/** For the dashboard, see erf-run in modules/apply.nix. Beside whatever else is going on, so it builds and downloads nothing. */
+async function startOrStop(action: string, asked: string) {
+  const [app, by] = withBy(asked);
+  const apps = appsNow();
+  if (!Object.hasOwn(CONF.apps, app) || !apps[app]?.enabled) throw new Error("no such app here");
+  const patch = action === "start" ? ACTIONS.start : ACTIONS.stop;
+  const waits = patch.running ? whyWaiting(app, false) : null;
+  // Before looking what else is going on: whatever that is reads this when it is done.
+  if (!waits) setStopped(app, !patch.running);
+  console.log(`${app}: running=${patch.running} (by erf)`);
+  const isChanging = isBeingChanged(app);
+  if (!isChanging) dropTaken();
+  const isCutOff = !isChanging && fs.existsSync(join(TAKEN, app));
+  const reason = waits ? `the app ${waits}` : patch.running ? (refusal(specOf(app))?.message ?? (isCutOff ? "the box could not finish taking a shared folder away from it; take it away once more" : undefined)) : undefined;
+  if (!isChanging) {
+    if (!waits) await setRuntime(app, { enabled: true });
+    try {
+      setStatus({ id: `run-${app}`, app, patch, by: "erf", ...(reason ? { state: "failed", reason } : { state: "applied" }) });
+    } catch (error) {
+      // On a full disk, or when two people do this at once.
+      console.log(`${app}: not written down: ${error}`);
+    }
+    // Its image can be gone.
+    if (patch.running && !waits) await run("systemctl", "start", "--no-block", "erf-apply.service");
+  }
+  record({ what: patch.running ? "start" : "stop", app: apps[app].name, by, ...(reason && { failure: { reason, reverted: false } }) });
+  // The socket: what goes to stdout is in the journal.
+  fs.writeSync(0, "done");
+}
+
+function tellInputs(app: string) {
+  if (!Object.hasOwn(CONF.apps, app)) throw new Error("no such app here");
+  // The socket: what goes to stdout is in the journal.
+  fs.writeSync(0, JSON.stringify(enteredIn(specOf(app))));
+}
+
+function tellAccount(app: string) {
+  if (!Object.hasOwn(CONF.apps, app)) throw new Error("no such app here");
+  // As above.
+  fs.writeSync(0, JSON.stringify(accountIn(specOf(app))));
+}
+
+const isRestoring = async () => !(await run("flock", "-n", "/run/erf-restore.lock", "true")).ok;
+
+if (process.argv[3] === "hold") {
+  hold();
+  try {
+    keepTaken();
+  } catch (error) {
+    // Apps matter more than this: it only says something once the box started an older system.
+    console.log(`not known whether apps have shared folders that were taken away: ${error}`);
+  }
+  process.exit();
+}
+if (process.argv[3] === "start" || process.argv[3] === "stop") {
+  await startOrStop(process.argv[3], process.argv[4] ?? "");
+  process.exit();
+}
+if (process.argv[3] === "inputs") {
+  tellInputs(process.argv[4] ?? "");
+  process.exit();
+}
+if (process.argv[3] === "account") {
+  tellAccount(process.argv[4] ?? "");
+  process.exit();
+}
+if (process.argv[3] === "note") {
+  recordNoted(process.argv[4] ?? "");
+  process.exit();
+}
+// Left behind by a crash, one lets the Docker of a stopped app start: see startEngine in realm.ts.
+for (const name of fs.readdirSync("/run/erf")) if (name.startsWith("engine-")) fs.rmSync(join("/run/erf", name));
+for (;;) {
+  // The update first: app changes come from the dashboard, and one that was broken into could keep them coming.
+  const inflight = fs.existsSync(INFLIGHT) ? readJson<Job>(INFLIGHT) : null;
+  if (!inflight) forgetAsked();
+  const back = await goingBack(inflight).catch(async (error: unknown) => {
+    await release();
+    throw error;
+  });
+  if (!(back ?? inflight)?.wentBack) await release();
+  if (!back && !inflight && !(await isRestoring())) giveUids();
+  const job = back ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? claim();
+  // It waits for a restore, but app changes don't: the restore ends with one.
+  if (!job && fs.existsSync(UPDATE)) {
+    await sleep(5000);
+    continue;
+  }
+  if (!job) break;
+  await processJob(job);
+  if (!fs.existsSync(INFLIGHT)) await settle();
+  // CONF is of the previous version. erf-apply.path starts the new one if there is more to do. Not after going back:
+  // then it is of this one, whose images the update removed.
+  if (job.update && !job.wentBack) process.exit();
+}
+tellBroken();
+await downloadMissing();
+await clearUnused();
+await tryTidyCopies();

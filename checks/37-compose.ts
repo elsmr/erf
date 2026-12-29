@@ -7,12 +7,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { policyOf } from "../cli/apps.ts";
-import { write } from "../server/lib.ts";
-import { type App, pinsOf } from "../server/realm.ts";
+import { policyOf } from "@erf/cli/apps.ts";
+import { write } from "@erf/common/lib.ts";
+import { type App, pinsOf } from "@erf/box/realm.ts";
 
 const SAMPLES = process.env.ERF_SAMPLES;
-const SCRIPT = join(import.meta.dirname, "../server/compose.ts");
+const SCRIPT = join(import.meta.dirname, "../packages/box/compose.ts");
 const tmp = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "erf-compose-")));
 process.on("exit", () => fs.rmSync(tmp, { recursive: true }));
 

@@ -1,6 +1,6 @@
-// bun checks/34-journal.ts   Lines of the journal for the dashboard: server/journal.ts, without a journal.
+// bun checks/34-journal.ts   Lines of the journal for the dashboard: packages/server/journal.ts, without a journal.
 import assert from "node:assert/strict";
-import { argumentsFor, lineOf } from "../server/journal.ts";
+import { argumentsFor, lineOf } from "@erf/server/journal.ts";
 
 const entry = (more: object) => JSON.stringify({ __CURSOR: "s=1;i=2", __REALTIME_TIMESTAMP: "1798064875784645", MESSAGE: "hello", CONTAINER_NAME: "skoop", ...more });
 const [line] = lineOf("skoop", entry({}));

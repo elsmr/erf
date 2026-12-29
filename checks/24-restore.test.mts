@@ -1,4 +1,4 @@
-// Restoring an app, killed before every change it makes to files. The real server/backup.ts on
+// Restoring an app, killed before every change it makes to files. The real packages/box/backup.ts on
 // this computer: paths moved into a temporary directory; btrfs, systemctl and restic faked. Needs GNU's cp and du (on a
 // Mac coreutils from Homebrew), and RESTIC_BIN, the directory with restic.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join } from "node:path";
 
-const SERVER = join(import.meta.dir, "../server");
+const PACKAGES = join(import.meta.dir, "../packages");
 const TMP = fs.realpathSync("/tmp");
 const GNU = process.platform === "darwin" ? "g" : "/usr/bin/";
 const boxes: string[] = [];
@@ -32,21 +32,22 @@ export const fs: typeof real = { ...real, ...Object.fromEntries(changing.map((na
 `;
 
 const APP_TIMEOUT = "const APP_TIMEOUT = 180 * PATIENCE;";
-if (!fs.readFileSync(join(SERVER, "backup.ts"), "utf8").includes(APP_TIMEOUT)) throw new Error(`backup.ts has no ${APP_TIMEOUT}`);
+if (!fs.readFileSync(join(PACKAGES, "box/backup.ts"), "utf8").includes(APP_TIMEOUT)) throw new Error(`backup.ts has no ${APP_TIMEOUT}`);
 
 function makeBox({ port = web.port, folders = { ".": true, cache: false } as Record<string, boolean>, restic = "", others = false } = {}) {
   const T = fs.mkdtempSync(`${TMP}/erf-24.`);
   boxes.push(T);
   const at = (path: string) => join(T, path);
   const put = (path: string, text: string, mode = 0o644) => { fs.mkdirSync(join(at(path), ".."), { recursive: true }); fs.writeFileSync(at(path), text, { mode }); };
-  for (const file of fs.readdirSync(SERVER).filter((name) => name.endsWith(".ts"))) {
-    put(`server/${file}`, fs.readFileSync(join(SERVER, file), "utf8")
+  put("packages/tsconfig.json", fs.readFileSync(join(PACKAGES, "tsconfig.json"), "utf8"));
+  for (const file of ["contract", "common", "box"].flatMap((dir) => fs.readdirSync(join(PACKAGES, dir)).filter((name) => name.endsWith(".ts")).map((name) => `${dir}/${name}`))) {
+    put(`packages/${file}`, fs.readFileSync(join(PACKAGES, file), "utf8")
       .replace(/(["`])(?=\/(var\/lib\/erf|etc\/nixos|etc\/erf|run\/erf|sys\/fs))/g, `$1${T}`)
-      .replace('import * as fs from "node:fs";', file === "backup.ts" || file === "lib.ts" ? 'import { fs } from "./crashfs.ts";' : 'import * as fs from "node:fs";')
+      .replace('import * as fs from "node:fs";', file === "box/backup.ts" || file === "common/lib.ts" ? 'import { fs } from "@erf/common/crashfs.ts";' : 'import * as fs from "node:fs";')
       .replace(APP_TIMEOUT, "const APP_TIMEOUT = 1;")
       .replace("const FROZEN_AT_MOST = 20_000;", "const FROZEN_AT_MOST = 1_000;"));
   }
-  put("server/crashfs.ts", CRASH_FS);
+  put("packages/common/crashfs.ts", CRASH_FS);
   const app = { name: "App", port, path: "/", target: "erf-app-app.target", slice: "user-39025.slice", uid: 39025, dataDir: at("data/apps/app"),
     secretsFile: at("var/lib/erf/secrets/apps/app.env"), shouldRun: true,
     folders: Object.fromEntries(Object.entries(folders).map(([name, on]) => [name, { name: null, policy: "optional", on }])), shared: {} };
@@ -71,7 +72,7 @@ function makeBox({ port = web.port, folders = { ".": true, cache: false } as Rec
   bin("unshare", `next=$6; shift 6; exec "\${@/#--target=\\/tmp/--target=$next}"`);
   if (!restic) bin("restic", `case " $* " in *" snapshots "*incomplete*) echo '[]' ;; *" snapshots "*) echo '[{"id":"abc","time":"2026-01-01T00:00:00Z","tags":["data","secrets","app=app","path=.","without=cache"]}]' ;;
  *" restore "*) to=$(printf '%s\\n' "$@" | sed -n 's/^--target=//p'); ${GNU}cp -a $T/backup/data/. $to/ ;; *" dump "*) cat $T/backup/secrets.env; exit \${DUMP_EXIT:-0} ;; esac`);
-  const run = (args: string[], env: Record<string, string> = {}) => spawnSync("bun", ["--no-install", at("server/backup.ts"), ...args],
+  const run = (args: string[], env: Record<string, string> = {}) => spawnSync("bun", ["--no-install", at("packages/box/backup.ts"), ...args],
     { cwd: "/", encoding: "utf8", env: { ...process.env, PATH: `${T}/bin:${restic ? `${restic}:` : ""}${process.env.PATH}`, OPS: at("ops"), RESTIC_CACHE_DIR: at("rcache"), RESTIC_HOST: "t", ...env } });
   const read = (path: string) => (fs.existsSync(at(path)) ? fs.readFileSync(at(path), "utf8").trim() : null);
   const start = () => spawnSync(at("bin/systemctl"), ["start", "erf-app-app.target"]);
@@ -169,7 +170,7 @@ test("passwords are not printed when reading them from the backup fails", () => 
 
 test("an app does not stand still for as long as a slow snapshot takes", async () => {
   const box = makeBox(); const freeze = "sys/fs/cgroup/user.slice/user-39025.slice/cgroup.freeze";
-  const child = Bun.spawn(["bun", "--no-install", box.at("server/backup.ts"), "data"], { cwd: "/", stdout: "ignore", stderr: "ignore",
+  const child = Bun.spawn(["bun", "--no-install", box.at("packages/box/backup.ts"), "data"], { cwd: "/", stdout: "ignore", stderr: "ignore",
     env: { ...process.env, PATH: `${box.T}/bin:${process.env.PATH}`, OPS: box.at("ops"), SNAPSHOT_TAKES: "5" } });
   for (let i = 0; i < 100 && box.read(freeze) !== "1"; i++) await Bun.sleep(20);
   expect(box.read(freeze)).toBe("1"); await Bun.sleep(3000);

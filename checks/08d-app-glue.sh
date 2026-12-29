@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the catalog and compose.yml of an app may say (modules/apps.nix, modules/egress.nix, server/compose.ts), with
+# What the catalog and compose.yml of an app may say (modules/apps.nix, modules/egress.nix, packages/box/compose.ts), with
 # changed copies of the platform that are only evaluated, never run.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -70,7 +70,7 @@ image=busybox@sha256:$(printf '%064d' 0) none='{}'
 # resolve <service as JSON> [policy] [rest of compose.yml]
 resolve() {
   jq -n --argjson service "$1" --argjson rest "${3:-$none}" --arg image $image '{ name: "x", services: { part: ({ image: $image } + $service) } } + $rest' > $out/in.json
-  $bun /var/lib/erf-src/server/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", source: "/nonexistent", hostNetwork: false, devices: [], ports: ["9000/tcp", "53/udp"], entered: ["KEY"] } + $more')" $out 2>&1
+  $bun /var/lib/erf-src/packages/box/compose.ts $out/in.json "$(jq -n --argjson more "${2:-$none}" '{ id: "x", dataDir: "/data/apps/x", source: "/nonexistent", hostNetwork: false, devices: [], ports: ["9000/tcp", "53/udp"], entered: ["KEY"] } + $more')" $out 2>&1
 }
 # refused <words> <service> [policy] [rest]
 refused() {
@@ -85,7 +85,7 @@ accepted "$(volume /data/apps/x/db)"
 refused "(docker.sock)" "$(volume /var/run/docker.sock)"
 accepted '{"ports":[{"target":80,"published":"9000"}],"cap_add":["CHOWN"],"security_opt":["no-new-privileges:true"],"x-note":1,"networks":{"default":null}}' "$none" '{"networks":{"default":{"name":"x_default"}},"x-note":1}'
 for nothing in '{"name":"x"}' '{"name":"x","services":{}}'; do
-  echo "$nothing" > $out/in.json; ! text=$($bun /var/lib/erf-src/server/compose.ts $out/in.json '{"id":"x"}' $out 2>&1) && [[ $text == "erf: x can't be installed:"*"nothing to run"* ]] || { echo "FAIL: $nothing: $text"; exit 1; }
+  echo "$nothing" > $out/in.json; ! text=$($bun /var/lib/erf-src/packages/box/compose.ts $out/in.json '{"id":"x"}' $out 2>&1) && [[ $text == "erf: x can't be installed:"*"nothing to run"* ]] || { echo "FAIL: $nothing: $text"; exit 1; }
 done
 refused "port 9117" '{"ports":[{"target":80,"published":"9117"}]}'
 accepted '{"ports":[{"target":53,"published":"53","protocol":"udp"}]}'

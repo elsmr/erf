@@ -1,6 +1,6 @@
-// bun checks/18-look.ts   Whatever colour someone picks, buttons can be seen and read: server/look.ts.
+// bun checks/18-look.ts   Whatever colour someone picks, buttons can be seen and read: packages/contract/look.ts.
 import assert from "node:assert/strict";
-import { contrast, primaryFor, themeCss } from "../server/look.ts";
+import { contrast, primaryFor, themeCss } from "@erf/contract/look.ts";
 
 const steps = Array.from({ length: 16 }, (_, i) => (i * 17).toString(16).padStart(2, "0"));
 const colors = steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => `#${r}${g}${b}`)));

@@ -4,6 +4,7 @@
   config,
   lib,
   pkgs,
+  programs,
   ...
 }:
 {
@@ -41,7 +42,7 @@
     ];
     serviceConfig = {
       # On no network for 3 minutes before it opens its own, then 5 minutes between looks around.
-      ExecStart = "${lib.getExe pkgs.bun} --no-install ${../server}/wifi-service.ts ${config.networking.hostName} 180 300";
+      ExecStart = "${lib.getExe pkgs.bun} --no-install ${programs.box}/wifi-service.ts ${config.networking.hostName} 180 300";
       Restart = "always";
       RestartSec = 10;
       RuntimeDirectory = "erf-wifi";
