@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ann has photos and films in shared folders. The photos are saved by themselves; she throws some away, deletes the whole
 # folder, loses its disk and then the box, and gets them back each time, as they were. 14 minutes, so not for each pull request.
-# Needs a box that checks/01 has been on. Backups of apps: the story backup, and checks/24.
+# Needs a box that checks/01 has been on. Backups of apps: the story backup, and packages/checks/backups.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"

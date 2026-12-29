@@ -39,7 +39,20 @@ In `packages/checks/stories`, with `bun test`; so will be the others, one by one
 ERF_TARGET=lab:mybranch bun test --bail ./packages/checks/stories/backup.test.ts     # after checks/01-skeleton.sh
 ```
 
-Still in shell:
+## Backups
+
+In `packages/checks/backups`, each on a box that `checks/01` just was on, with an SFTP server, an S3 server and a disk on the box
+itself. 5 to 8 minutes each, so before a release, and by hand after a change to that part:
+
+- `settings`: what is saved, the recovery code in the dashboard, and which folders go along.
+- `places`: adding, changing and removing one, and that the box signs in nowhere else with what it keeps.
+- `restore`: the data of apps, with their passwords; and a backup that is killed.
+- `cuts`: the power goes off during a backup and a restore.
+- `failing`: places that are away or empty, old backups, and a new recovery code at the command line.
+- `new-box`: the machine is replaced.
+
+## Still in shell
+
 
 - `198-folder-backup.sh`: the same for shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 14 minutes, so not for each pull request but before a release, and by hand after a change to backups or shared folders.
 - `198-from-published.sh`: a box with the newest published version gets one that can't start and then the new one, keeps everything both times, gets an address, and comes back on an empty box. 15 minutes, so before a release, and by hand after a change to updates.
@@ -52,7 +65,7 @@ Still in shell:
 ## On GitHub
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
-more than texts; those, `198-folder-backup`, `198-from-published`, `08`, `09`, `12`, `24` and `32` before a release, side by side,
+more than texts; those, `198-folder-backup`, `198-from-published`, `backups`, `08`, `09`, `12` and `32` before a release, side by side,
 on its own file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`, `208`,
 `188`, `212` and `182`, that one for each app in `apps/` but Norish: hours of work, so not without a reason. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
@@ -60,6 +73,7 @@ the older:
 
 ```sh
 gh workflow run boxes.yml --ref mybranch -f check=09-apply
+gh workflow run boxes.yml --ref mybranch -f check=backups/restore       # backups: all six
 gh workflow run boxes.yml --ref mybranch -f check="182-catalog immich"   # without an app: all of them
 ```
 

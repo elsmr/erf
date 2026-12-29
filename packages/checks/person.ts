@@ -2,9 +2,9 @@
 import type { BackupInfo, BoxInfo } from "@erf/contract/request.ts";
 import { dashboard, onBox, until } from "./box.ts";
 
-const PASSWORD = "correct horse battery";
+export const PASSWORD = "correct horse battery";
 
-type Answer = { status: number; body: any };
+type Answer = { status: number; body: any; headers: Headers };
 export type Person = Awaited<ReturnType<typeof claims>>;
 
 /** The first one on a box without people. */
@@ -12,8 +12,9 @@ export async function claims(name: string) {
   const browser = { cookies: new Map<string, string>(), proof: "" };
 
   /** `proof`: whether to say that they just typed their password; see `confirms`. */
-  async function ask(path: string, body?: unknown, { proof = true } = {}): Promise<Answer> {
+  async function ask(path: string, body?: unknown, { proof = true, signal }: { proof?: boolean; signal?: AbortSignal } = {}): Promise<Answer> {
     const answer = await fetch(`${await dashboard()}/api/${path}`, {
+      signal,
       method: body === undefined ? "GET" : "POST",
       body: body === undefined ? undefined : JSON.stringify(body),
       headers: {
@@ -29,7 +30,7 @@ export async function claims(name: string) {
       const [, key, value] = /^([^=]+)=([^;]*)/.exec(cookie)!;
       browser.cookies.set(key!, value!);
     }
-    return { status: answer.status, body: await answer.json().catch(() => null) };
+    return { status: answer.status, headers: answer.headers, body: await answer.json().catch(() => null) };
   }
   /** What has to work. */
   async function does(path: string, body: unknown = {}) {

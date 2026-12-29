@@ -33,7 +33,7 @@ case $target in
   lab:*)
     host_config=dev/test-vm.nix
     target_host=127.0.0.1
-    target_port=$(lab cat "/var/lib/erf-test/$target_name.port") || { echo "no test VM $target_name on lab; see dev/lab-vm.sh" >&2; exit 1; }
+    target_port=$(lab cat "/var/lib/erf-test/$target_name.port" </dev/null) || { echo "no test VM $target_name on lab; see dev/lab-vm.sh" >&2; exit 1; }
     # Every VM has a new host key; the way there is through lab, whose key is known.
     target_ssh=(-p "$target_port")
     [ "$lab_host" = localhost ] ||
