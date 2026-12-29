@@ -1,5 +1,5 @@
 // Someone makes backups, loses something and gets it back, first on the same box and then on one that has lost all its data.
-// Needs a box that checks/01 has been on. More kinds of places, and what can go wrong with them: checks/24.
+// Needs a box that checks/01 has been on. More kinds of places, and what can go wrong with them: packages/checks/backups.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, until } from "../box.ts";
 import { note, SERVE, writeNote } from "../notes.ts";

@@ -33,7 +33,7 @@ case $target in
   lab:*)
     host_config=dev/test-vm.nix
     target_host=127.0.0.1
-    target_port=$(lab cat "/var/lib/erf-test/$target_name.port") || { echo "no test VM $target_name on lab; see dev/lab-vm.sh" >&2; exit 1; }
+    target_port=$(lab cat "/var/lib/erf-test/$target_name.port" </dev/null) || { echo "no test VM $target_name on lab; see dev/lab-vm.sh" >&2; exit 1; }
     # Every VM has a new host key; the way there is through lab, whose key is known.
     target_ssh=(-p "$target_port")
     [ "$lab_host" = localhost ] ||
@@ -184,7 +184,12 @@ since=$SECONDS
 # did <what>: since the last one
 did() { echo "ok: Ann $1 ($((SECONDS - since)) s)"; since=$SECONDS; }
 until_true() { for _ in $(seq 900); do ! "$@" || return 0; sleep 0.2; done; fail "never: $*"; }
-settled() { while [ -e /var/lib/erf/inflight.json ] || [ -e /var/lib/erf/update ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 0.2; done; }
+settled() {
+  local end=$((SECONDS + 900))
+  while [ -e /var/lib/erf/inflight.json ] || [ -e /var/lib/erf/update ] || [ -n "$(ls /run/erf/requests)" ]; do
+    [ $SECONDS -lt $end ] || fail "erf-apply does not finish"; sleep 0.2
+  done
+}
 # ann <path> [JSON]: prints the status code; the answer is in /tmp/body.
 ann() { curl -s -m 30 -o /tmp/body -w "%{http_code}" -b /root/ann -c /root/ann -H "Origin: http://localhost" -H "X-Erf: 1" -H "X-Erf-Proof: ${proof-}" -H "Content-Type: application/json" ${2:+-d "$2"} "localhost/api/$1"; }
 # does <path> [JSON]
