@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "2.5.13-2"
+version = "2.5.13-1"
 name = "Uptime Kuma"
 description = "Tells you when a website or device stops working"
 # Its user on the box; never changes.

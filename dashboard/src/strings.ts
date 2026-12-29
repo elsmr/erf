@@ -206,7 +206,7 @@ export const en = {
   "exposure.lan.text": "Only devices on your home network can open it.",
   "exposure.away": "From anywhere",
   "exposure.away.text": "Also away from home. You choose how",
-  "exposure.away.not": "First turn on Remote access of {box}, in Settings",
+  "exposure.away.not": "First turn on Remote access, or “Open to everyone” under Address, in Settings",
   "exposure.how": "How?",
   "exposure.private": "Only my devices",
   "exposure.private.text": "Phones and computers in the same Tailscale, also away from home",

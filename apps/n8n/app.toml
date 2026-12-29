@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "3.7.6-2"
+version = "3.7.6-1"
 name = "n8n"
 description = "Lets your apps and services do things by themselves"
 # Its user on the box; never changes.
