@@ -1,0 +1,70 @@
+// Someone who uses the dashboard, as their browser asks it.
+import type { BackupInfo, BoxInfo } from "@erf/contract/request.ts";
+import { dashboard, onBox, until } from "./box.ts";
+
+const PASSWORD = "correct horse battery";
+
+type Answer = { status: number; body: any };
+export type Person = Awaited<ReturnType<typeof claims>>;
+
+/** The first one on a box without people. */
+export async function claims(name: string) {
+  const browser = { cookies: new Map<string, string>(), proof: "" };
+
+  /** `proof`: whether to say that they just typed their password; see `confirms`. */
+  async function ask(path: string, body?: unknown, { proof = true } = {}): Promise<Answer> {
+    const answer = await fetch(`${await dashboard()}/api/${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: {
+        host: "localhost",
+        origin: "http://localhost",
+        "x-erf": "1",
+        "x-erf-proof": proof ? browser.proof : "",
+        "content-type": "application/json",
+        cookie: [...browser.cookies].map(([key, value]) => `${key}=${value}`).join("; "),
+      },
+    });
+    for (const cookie of answer.headers.getSetCookie()) {
+      const [, key, value] = /^([^=]+)=([^;]*)/.exec(cookie)!;
+      browser.cookies.set(key!, value!);
+    }
+    return { status: answer.status, body: await answer.json().catch(() => null) };
+  }
+  /** What has to work. */
+  async function does(path: string, body: unknown = {}) {
+    const answer = await ask(path, body);
+    if (![200, 202].includes(answer.status)) throw new Error(`${path} returned ${answer.status}: ${JSON.stringify(answer.body)}`);
+    return answer.body;
+  }
+  async function sees(path: string) {
+    const answer = await ask(path);
+    if (answer.status !== 200) throw new Error(`${path} returned ${answer.status}: ${JSON.stringify(answer.body)}`);
+    return answer.body;
+  }
+  const seesBox = () => sees("apps") as Promise<BoxInfo>;
+  /** Until nothing happens to the app any more. */
+  const app = (id: string) => until(`${id} is no longer busy`, async () => {
+    const found = (await seesBox()).apps[id];
+    return found?.busy === null && found;
+  });
+
+  const code = /[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/.exec(await onBox("erf people remove --all; erf claim-code"))![0];
+  await does("codes/use", { code, password: PASSWORD, name, device: "laptop" });
+
+  return {
+    ask,
+    does,
+    sees,
+    seesBox,
+    seesBackups: () => sees("backups") as Promise<BackupInfo>,
+    app,
+    /** Types the password once more, which some changes ask for. */
+    confirms: async () => void (browser.proof = (await does("password/confirm", { password: PASSWORD })).proof),
+    async installs(id: string) {
+      await does(`apps/${id}/install`);
+      const { failure } = await app(id);
+      if (failure) throw new Error(`installing ${id}: ${JSON.stringify(failure)}`);
+    },
+  };
+}

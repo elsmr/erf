@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The box's own address with HTTPS: what is wrong with a key or a name, setting it up, an app at its own name, a failing
 # renewal, and removing it. With a Cloudflare and DNS of our own (103-names.mts) and Pebble as Let's Encrypt. Needs a box that
-# checks/01 has been on. With PLAYWRIGHT, as for 198-first-day.mjs, also passkeys.
+# checks/01 has been on. With PLAYWRIGHT, as for the story first-day, also passkeys.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"

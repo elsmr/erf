@@ -64,7 +64,9 @@ runs:
         mkdir -p $dir/box/image
         sudo "$base/qemu/bin/qemu-img" convert -W -m 8 -O qcow2 /var/lib/erf-test/make/disk.qcow2 $dir/box/image/main.qcow2
         cp -P "$base/qemu" "$base/firmware" $dir/box/
-        tar -cPf $dir/qemu.tar $(nix-store -qR "$(readlink -f "$base/qemu")" "$(readlink -f "$base/firmware")")
+        # And what runs the tests, for jobs without Nix.
+        bun=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#bun); ln -s "$bun" $dir/bun
+        tar -cPf $dir/tools.tar $(nix-store -qR "$(readlink -f "$base/qemu")" "$(readlink -f "$base/firmware")" "$bun")
         basename /var/lib/erf-test/.base-* > $dir/name
         dev/lab-vm.sh destroy make
         ls -lR $dir; df -h $dir
@@ -82,7 +84,8 @@ runs:
         # The VM has a user of its own. Installing Nix does this too, but that is skipped with an image from the cache.
         sudo chmod 666 /dev/kvm
         dir=/var/lib/erf-base
-        sudo tar -xPf $dir/qemu.tar --skip-old-files
+        sudo tar -xPf $dir/tools.tar --skip-old-files
+        echo $dir/bun/bin >> "$GITHUB_PATH"
         sudo mkdir -p /var/lib/erf-test
         sudo ln -sfn $dir/box "/var/lib/erf-test/$(cat $dir/name)"
         dev/lab-vm.sh create ci

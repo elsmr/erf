@@ -67,10 +67,11 @@ jobs:
         run: |
           # From the folders, so that a new app can't be forgotten. These two are in the other checks.
           mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vx norish | sed 's/^/182-catalog /')
+          stories=(stories/{first-day,update-good,update-bad,backup,apart})
           case $CHECK in
-            stories) checks=(198-first-day "198-update good" "198-update bad" 198-backup 198-apart) ;;
+            stories) checks=("${stories[@]}") ;;
             # Side by side, each at most a quarter of an hour; the parts of one check that share nothing are jobs of their own.
-            release) checks=(198-first-day 198-update 198-backup 198-apart 198-folder-backup 198-from-published 08-apps 09-apply
+            release) checks=("${stories[@]}" 198-folder-backup 198-from-published 08-apps 09-apply
               "12-update versions" "12-update list menu" "12-update cuts restart" "12-update data" "12-update starts" "12-update stuck"
               "24-backups settings places" "24-backups restore" "24-backups cuts" "24-backups failing newbox"
               "32-realms isolation tricks names limits updates" "32-realms cuts") ;;
@@ -112,8 +113,8 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         # The stories need no Nix, so that they start sooner.
-        if: matrix.check != '01-skeleton' && !startsWith(matrix.check, '198-')
-      - if: matrix.check != '01-skeleton' && !startsWith(matrix.check, '198-')
+        if: matrix.check != '01-skeleton' && !startsWith(matrix.check, 'stories/') && !startsWith(matrix.check, '198-')
+      - if: matrix.check != '01-skeleton' && !startsWith(matrix.check, 'stories/') && !startsWith(matrix.check, '198-')
         run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#bun | sed 's|$|/bin|' >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.files
@@ -139,35 +140,43 @@ jobs:
           PATH=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#{nodejs,pnpm} | sed 's|$|/bin|' | paste -sd:):$PATH
           pnpm install --frozen-lockfile --ignore-scripts && pnpm --filter=@erf/dashboard build
       - name: What drives the browser of this machine
-        if: matrix.check == '198-first-day' || matrix.check == '103-https'
+        if: matrix.check == 'stories/first-day' || matrix.check == '103-https'
         run: |
-          npm install --silent --ignore-scripts --prefix "$RUNNER_TEMP/browser" playwright-core@1.66.1
+          npm install --silent --ignore-scripts --prefix "$RUNNER_TEMP/browser" "playwright-core@$(jq -r '.devDependencies["playwright-core"]' packages/checks/package.json)"
           echo "PLAYWRIGHT=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
       - uses: ./.github/actions/box
         # That one installs its own.
         if: matrix.check != '13-install'
       - name: Check
+        env:
+          TRACES: ${{ runner.temp }}/traces
         # The others need a box that 01 has been on.
         run: |
           read -r script app <<< "$CHECK"
-          [ -e "checks/$script.sh" ] && script+=.sh || script+=.mjs
+          test=packages/checks/$script.test.ts
+          if [ -e "$test" ]; then run=(bun test --bail "./$test"); else run=("checks/$script.sh" $app); fi
           {
             [ "$CHECK" = 13-install ] || checks/01-skeleton.sh
             # Only a release has a number.
             [ -z "${ERF_FILE:-}" ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
-            [ "$CHECK" = 01-skeleton ] || "checks/$script" $app
+            [ "$CHECK" = 01-skeleton ] || "${run[@]}"
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
       - name: What went wrong
         if: failure()
         run: |
           log=$RUNNER_TEMP/check.log
           [ -s "$log" ] || echo "the VM does not start: see the log of this job" > "$log"
-          echo "::error title=$CHECK::$(grep -m 1 FAIL "$log" || tail -n 1 "$log")"
+          echo "::error title=$CHECK::$(grep -m 1 -E "FAIL|^error: " "$log" || tail -n 1 "$log")"
           { echo "### $CHECK"; echo '```'; tail -n 60 "$log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           [ "$CHECK" != 13-install ] || { sudo journalctl -u erf-test-check-13 -o cat --no-pager | tail -n 150; exit; }
           . checks/target.sh
           on_box bash -c 'systemctl --failed --no-pager; df -h / /data; free -m; journalctl -b -p warning --no-pager | tail -n 60; journalctl -u erf-apply -o cat --no-pager | tail -n 60' ||
             sudo journalctl -u erf-test-ci -o cat --no-pager | tail -n 150
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && matrix.check == 'stories/first-day'
+        with:
+          name: traces
+          path: ${{ runner.temp }}/traces
       - name: What the apps and backups say
         if: failure() && matrix.check != '13-install'
         run: |

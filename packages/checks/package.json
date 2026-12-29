@@ -1,0 +1,14 @@
+{
+  "name": "@erf/checks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc"
+  },
+  "dependencies": {
+    "@erf/contract": "workspace:*"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

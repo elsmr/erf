@@ -2,4 +2,5 @@
 /.changes export-ignore
 /.github export-ignore
 /checks export-ignore
+/packages/checks export-ignore
 /dev export-ignore

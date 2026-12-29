@@ -67,6 +67,12 @@ wait_for_box() {
   echo "FAIL: $target does not come back" >&2; return 1
 }
 
+# tunnel <port here> <port on the box>: until it is killed, or the box goes away.
+tunnel() {
+  exec "${ssh_keyed[@]}" "${target_ssh[@]}" -N -L "127.0.0.1:$1:localhost:$2" -o ExitOnForwardFailure=yes -o ConnectTimeout=10 \
+    -o ServerAliveInterval=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@$target_host"
+}
+
 reboot_box() {
   local before
   case $target in
@@ -159,7 +165,7 @@ image() {
       jackett) from=ghcr.io/$(sed -n "s/.*image: lscr.io.\([^:]*\):[^@]*\(@.*\)/\1\2/p" /var/lib/erf-src/apps/jackett/compose.yml) ;;
     esac
     skopeo=$(nix build --no-link --print-out-paths nixpkgs#skopeo.out)/bin/skopeo
-    $skopeo --insecure-policy --command-timeout 5m copy -q --all --dest-tls-verify=false docker://$from $copy >&2 || return
+    $skopeo --insecure-policy --command-timeout 5m copy -q --all --retry-times 5 --dest-tls-verify=false docker://$from $copy >&2 || return
     mkdir -p ${digest%/*}
     # Of the list with every architecture, which is what an app refers to.
     $skopeo inspect --raw --tls-verify=false $copy > $digest.raw || return
@@ -169,7 +175,7 @@ image() {
 }
 '
 
-# For the stories, 198-*.sh, after realm_lib: what someone does in the dashboard, asked as a browser does.
+# For the stories, after realm_lib: what someone does in the dashboard, asked as a browser does.
 story_lib='
 set -Eeuo pipefail
 trap "echo \"FAIL: line \$LINENO: \$BASH_COMMAND\"" ERR

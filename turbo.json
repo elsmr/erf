@@ -60,6 +60,13 @@
             "common"
           ]
         }
+      },
+      "checks": {
+        "dependencies": {
+          "allow": [
+            "contract"
+          ]
+        }
       }
     }
   }

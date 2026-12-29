@@ -24,6 +24,16 @@ importers:
         specifier: workspace:*
         version: link:../contract
 
+  packages/checks:
+    dependencies:
+      '@erf/contract':
+        specifier: workspace:*
+        version: link:../contract
+    devDependencies:
+      playwright-core:
+        specifier: 1.66.1
+        version: 1.66.1
+
   packages/cli:
     dependencies:
       '@erf/common':
@@ -2459,6 +2469,11 @@ packages:
   pkg-up@3.1.0:
     resolution: {integrity: sha512-nDywThFk1i4BQK4twPQ6TA4RT8bDY96yeuCVBWL3ePARCiEKDRSrNGbFIgUJpLp+XeIR65v8ra7WuJOFUBtkMA==}
     engines: {node: '>=8'}
+
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   postcss-selector-parser@7.2.1:
     resolution: {integrity: sha512-GwxlMgTTXwIom+ebC7an3k6RaJDwklRQQnfiXsLPGicu8FYV/k/+1/9YY2OU2+r938H2t4X0TDxoif+HP2rjzQ==}
@@ -4955,6 +4970,8 @@ snapshots:
   pkg-up@3.1.0:
     dependencies:
       find-up: 3.0.0
+
+  playwright-core@1.66.1: {}
 
   postcss-selector-parser@7.2.1:
     dependencies:
