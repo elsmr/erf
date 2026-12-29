@@ -211,7 +211,8 @@ export async function prune(app: App) {
 
 /** A removed app keeps its data, not its images. */
 export async function clear(app: App) {
-  if (!(await run("systemctl", "stop", engineOf(app))).ok) return;
+  // A virtual machine that is not installed has no unit to stop.
+  if (!(await run("systemctl", "stop", engineOf(app))).ok && !app.vm) return;
   // Recursive: an app can make subvolumes itself.
   if (fs.existsSync(app.realmDir)) await run("btrfs", "subvolume", "delete", "--recursive", app.realmDir);
 }
