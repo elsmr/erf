@@ -8,7 +8,7 @@ import { lookup } from "node:dns/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ownApps, readSmall, uidsIn, wishIn, withUids } from "../server/app-file.ts";
+import { BOX_PORTS, type Checked, checkAll, ownApps, readSmall, uidsIn, wishIn, withUids } from "../server/app-file.ts";
 
 const USAGE = `erf new <box> [--apps a,b]              add a box to the fleet; --name <name> gives it another name in its own
                                         home than here. More than one box can be called "home" there
@@ -326,10 +326,34 @@ function describe(disk: Block) {
   return text.replace(/[^\x20-\x7e]/g, "?");
 }
 
-/** What disko and the box will really use, whichever way host.nix says it. Fails when the configuration does not evaluate. */
-const planOf = (dir: string): Plan & { system: string } =>
-  JSON.parse(
-    nix(["eval", "--json", `path:${dir}#nixosConfigurations.box.config`, "--apply", `config: {
+/** The box's own apps, as it will see them. Stops when one has a mistake. */
+function checkedApps(dir: string): Record<string, Checked> {
+  const apps = join(dir, "apps");
+  const folders = fs.existsSync(apps) ? fs.readdirSync(apps, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];
+  const isFile = (path: string) => fs.lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  const asked = folders.map(({ name }) => {
+    const file = join(apps, name, "app.toml");
+    return [name, { file: isFile(file) ? file : null, hasCompose: isFile(join(apps, name, "compose.yml")) }];
+  });
+  const checked = checkAll({ schema: join(ERF, "apps/manifest-1.schema.json"), ports: BOX_PORTS, apps: Object.fromEntries(asked) });
+  const mistakes = Object.entries(checked).flatMap(([app, { mistake }]) => (mistake ? [`${app} can't run: ${mistake}`] : []));
+  if (mistakes.length > 0) stop(`${plain(mistakes.join("\n"))}\nNothing was changed on the box`);
+  return checked;
+}
+
+/**
+ * What disko and the box will really use, whichever way host.nix says it. Fails when the configuration does not evaluate.
+ * With its own apps as this computer sees them: it can be a Mac, which can't build what the box looks at them with.
+ */
+function planOf(dir: string): Plan & { system: string } {
+  const uids = uidsIn(JSON.parse(fs.readFileSync(join(dir, "state.json"), "utf8")));
+  const checked = Object.fromEntries(Object.entries(checkedApps(dir)).map(([app, one]) => [app, { ...one, uid: uids[app] }]));
+  const known = `builtins.fromJSON "${JSON.stringify(checked).replace(/[\\"$]/g, "\\$&")}"`;
+  return JSON.parse(
+    nix(["eval", "--json", `path:${dir}#nixosConfigurations.box`, "--apply", `box: let
+      # An older erf doesn't know this.
+      config = (if box.options.erf ? checkedApps then box.extendModules { modules = [ { erf.checkedApps = ${known}; } ]; } else box).config;
+    in {
       inherit (config.networking) hostName;
       disks = map (disk: { inherit (disk) device destroy; }) (builtins.attrValues config.disko.devices.disk);
       secrets = builtins.mapAttrs (_: app: { inherit (app) enable; secret = app.login.secret or null; }) config.erf.apps
@@ -341,6 +365,7 @@ const planOf = (dir: string): Plan & { system: string } =>
       system = config.system.build.toplevel.drvPath;
     }`]),
   );
+}
 
 /** Sign-ins for the backups, and the tokens of every app that needs one: the box's people can install it later, without this computer. */
 const tokensFor = (box: string, { hostName, secrets }: Plan) =>
@@ -754,6 +779,7 @@ async function deploy(box: string, target: Target, direct: boolean, version?: st
   if (undecided.length > 0) stop(`${plain(undecided.join(", "))} still has both versions in it; choose first`);
   // Not every conflict leaves marks: a file that one side removed, or that is not text.
   if (git(FLEET, "status", "--porcelain", "--", join(dir, PULLED))) stop(`what came from ${box} is not committed in the fleet repo yet; look at it and commit it first`);
+  checkedApps(dir);
   commitFleet(`${box}: changes to deploy`, dir, ...(fs.existsSync(KNOWN_HOSTS) ? [KNOWN_HOSTS] : []));
   pull(box, target);
   nix(["flake", "lock", `path:${dir}`, ...overrideFor(version)]);

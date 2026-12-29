@@ -85,6 +85,8 @@ type Conf = {
   dashboardPort: number;
   /** Unit that must be active -> what to tell the user when it is not. */
   platformUnits: Record<string, string>;
+  /** Own apps that are off because of a mistake, with what it is. Not all of them are in `apps`. */
+  broken: Record<string, string>;
   apps: Record<string, App>;
 };
 type Entry = AppPatch | undefined;
@@ -1175,13 +1177,14 @@ async function afterRestart({ attempt }: Job, system: string, healthy: string[])
   await checkAll(apps, (app) => appFailure(app, specOf(app), ACTIONS.install, since));
 }
 
-/** Shows with the app. Resolves to whether there was something to tell. */
-function tellRefusal(app: string, spec: App) {
-  const reason = refusal(spec)?.message;
+/** Shows with the app. Returns whether there was something to tell. */
+const tellRefusal = (app: string, spec: App) => tellReason(app, refusal(spec)?.message, ACTIONS.start);
+
+function tellReason(app: string, reason: string | undefined, patch: AppPatch) {
   const id = `refused-${app}`;
   const file = join(STATUS, `${id}.json`);
   const isTold = fs.existsSync(file) && readJson<ApplyStatus>(file).reason === reason;
-  if (reason && !isTold) setStatus({ id, state: "failed", app, patch: ACTIONS.start, reason });
+  if (reason && !isTold) setStatus({ id, state: "failed", app, patch, reason });
   if (!reason) fs.rmSync(file, { force: true });
   return reason !== undefined;
 }
@@ -1449,6 +1452,16 @@ async function downloadMissing() {
   }
 }
 
+/** Also of apps that are not installed, or that the box doesn't have as long as they have no uid. */
+function tellBroken() {
+  const { apps } = readJson<State>("/etc/erf/apps.json");
+  // Not a folder with a name that is too long for one of a status.
+  for (const [app, reason] of Object.entries(CONF.broken)) if (app.length < 200) tellReason(app, reason, apps[app]?.enabled ? ACTIONS.start : ACTIONS.install);
+  // The others are told while looking for their images.
+  const told = jsonFiles(STATUS).flatMap((path) => /^refused-(.*)\.json$/.exec(basename(path))?.[1] ?? []);
+  for (const app of told) if (!Object.hasOwn(CONF.broken, app) && !apps[app]?.enabled) tellReason(app, undefined, {});
+}
+
 /** Images of apps that were removed another way than here, or whose install failed and was not tried again for a day. */
 async function clearUnused() {
   const { apps } = readJson<State>("/etc/erf/apps.json");
@@ -1569,6 +1582,7 @@ for (;;) {
   // then it is of this one, whose images the update removed.
   if (job.update && !job.wentBack) process.exit();
 }
+tellBroken();
 await downloadMissing();
 await clearUnused();
 await tryTidyCopies();

@@ -52,6 +52,38 @@ let
       inherit (app) hostNetwork;
     };
 
+  # Own apps that the box has no user for, only to say why they are off.
+  leftOut = lib.mapAttrs (id: { name, why }: {
+    inherit name;
+    refused = why;
+    description = "";
+    target = "erf-app-${id}.target";
+    slice = "erf-app-${id}.slice";
+    dataDir = "${cfg.dataDir}/apps/${id}";
+    compose = "/var/empty";
+    folders = { };
+    port = 0;
+    path = "/";
+    network = standard;
+    inherit standard;
+    enabled = cfg.state.apps.${id}.enabled or false;
+    isOwn = true;
+  }) (removeAttrs cfg.broken (lib.attrNames cfg.apps));
+  standard = {
+    ingress.from = "lan";
+    egress = {
+      internet = {
+        mode = "none";
+        names = [ ];
+      };
+      lan = {
+        mode = "none";
+        devices = [ ];
+      };
+      apps = [ ];
+    };
+  };
+
   icon = id: app: "apps/${id}/${app.icon}";
   withIcon = lib.filterAttrs (_: app: app.icon != null) cfg.apps;
 
@@ -175,7 +207,7 @@ in
         ++ lib.optional (cfg.address != null) cfg.address
         ++ cfg.extraNames
       );
-      apps = lib.mapAttrs (id: app: {
+      apps = leftOut // lib.mapAttrs (id: app: {
         inherit (app)
           name
           description

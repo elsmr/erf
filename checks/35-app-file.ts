@@ -1,0 +1,209 @@
+// What an app.toml can and can't say, what is wrong then and on which line. No box, a second.
+
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { check, checkAll, BOX_PORTS, withUids, wishIn } from "../server/app-file.ts";
+
+const root = join(import.meta.dirname, "..");
+const schemaFile = join(root, "apps/manifest-1.schema.json");
+const schema = JSON.parse(fs.readFileSync(schemaFile, "utf8"));
+const failed: string[] = [];
+const expect = (what: string, found: unknown, wanted: unknown) => {
+  if (JSON.stringify(found) !== JSON.stringify(wanted)) failed.push(`${what}: ${JSON.stringify(found)}, not ${JSON.stringify(wanted)}`);
+};
+
+const BASE = ["manifestVersion = 1", 'version = "1.0-1"', 'name = "Own"', "ports.web.port = 3100"];
+/** `first` instead of the line with the same key. */
+const file = (first: string, last = "") => [first, ...BASE.filter((line) => line.split(" ")[0] !== first.split(" ")[0]), last].join("\n");
+const without = (key: string) => BASE.filter((line) => !line.startsWith(key)).join("\n");
+const right = (what: string, text: string) => expect(what, check(schema, "own", text).mistake ?? "right", "right");
+const wrong = (text: string, says: string) => {
+  const { app, mistake = "right" } = check(schema, "own", text);
+  if (app || !mistake.includes(says)) failed.push(`${JSON.stringify(text.slice(0, 120))}: ${mistake}, not ${says}`);
+};
+const first = (line: string, says: string) => wrong(file(line), says);
+const last = (lines: string, says: string) => wrong(file("", lines), says);
+
+for (const id of fs.readdirSync(join(root, "apps"))) {
+  const path = join(root, "apps", id, "app.toml");
+  if (fs.existsSync(path)) expect(id, check(schema, id, fs.readFileSync(path, "utf8")).mistake ?? "right", "right");
+}
+
+for (const line of [
+  'limits.memory = "50%"',
+  'needs.memory = "2G"\nneeds.disk = "500M"',
+  'version = "0.25.232-ls73-2"',
+  "startTimeout = 3600",
+  `description = "${"é".repeat(160)}"`,
+  'signIn.callbacks = ["/auth/login", "app.immich:///oauth-callback"]',
+  'signIn.door = true\nsignIn.header = "Remote-User"\nsignIn.open = ["/rest/"]',
+  'signIn.callbacks = ["/login"]\nsignIn.part = "web"\nsignIn.command = ["sh", "-c", "tell $SIGN_IN_ID"]',
+  'public = { paths = ["/share/", "/api/"], except = ["/api/auth/"], signIn = ["/api/auth/login"] }',
+  'secrets.P = "${password:20}"\nsecrets.K = "${hex:16}"\naccount = { password = "P", key = "K", part = "web", command = ["sh", "-c", "make $P"] }',
+  'secrets.P = "${password:20}"\naccount.password = "P"',
+  "secrets.TOKEN = '${base64:999}'",
+  'devices."/dev/dri".reason = "To play films."',
+  'login = { registry = "docker.io", username = "x", secret = "own" }',
+  'egress.apps.gone.reason = "To search with it."',
+  'inputs.KEY = { kind = "secret", name = "Key", link = "https://example.com" }',
+  'folders.a = { kind = "data", share = "risky", writes = false, reason = "To show it." }',
+  'folders."." = { kind = "data" }',
+]) right(line, file(line));
+right("no version", without("version"));
+
+const PASSWORD = 'secrets.P = "${password:20}"\n';
+for (const [line, says] of [
+  ['limits.memory = "25%\\nTasksMax=infinity\\n[Unit]"', 'line 1: limits.memory: it can\'t be "25%\\nTasksMax=infinity\\n[Unit]"'],
+  ['needs.memory = "50%"', "needs.memory: it can't be"],
+  ['color = "red"', "apps/own/app.toml, line 1: color: there is no such field"],
+  ['ports.web.port = "3100"', 'line 1: ports.web.port: it has to be a number, without quotes, not "3100"'],
+  ["ports.web.port = 70000", "it can't be 70000, only from 0 to 65535"],
+  ["ports.web.port = 80", "ports.web: 80 is a port of the box itself"],
+  ['ports.more = { port = 5353, protocol = "udp" }', "line 1: ports.more: 5353 is a port of the box itself"],
+  ["ports.more.port = 3100", "ports: it has a port twice"],
+  ['ports.web.path = "@example.org/"', "ports.web.path: it can't be \"@example.org/\""],
+  ['uid = "50001"', 'uid: it has to be a number, without quotes, not "50001"'],
+  ["uid = 62400", "uid: it can't be 62400, only from 31000 to 59999"],
+  ['version = "4.0.1"', "version: it can't be \"4.0.1\""],
+  ["startTimeout = 3601", "startTimeout: it can't be 3601, only from 1 to 3600"],
+  ["startTimeout = 1.5", "startTimeout: it can't be 1.5"],
+  [`name = "${"a".repeat(41)}"`, "line 1: name: it is too long, at most 40 characters"],
+  ['name = "Own\\nBox"', "name: it can't be"],
+  ['name = "Im\\u200bmich"', "name: it can't be"],
+  ['name = "\\u202ehcimmI"', "name: it can't be"],
+  ['egress.internet = { mode = "open", reason = "Two\\nlines" }', "line 1: egress.internet.reason: it can't be"],
+  [`settings.X = "${"x".repeat(2001)}"`, "settings.X: it is too long"],
+  ["format = 1", "format: there is no such field"],
+  ['ingress.from = "private"', "ingress.from: it has to be \"lan\", not \"private\""],
+  ['folders.a.kind = "films"', 'folders.a.kind: it has to be "settings" or "data" or "media" or "cache", not "films"'],
+  ['folders."../norish".kind = "data"', "folders.\"../norish\": this can't be a name here"],
+  ['folders."a/..".kind = "data"', "this can't be a name here"],
+  ['folders = { a = { kind = "data" }, "a/b" = { kind = "cache" } }', "folders: one of these is inside another one"],
+  ['folders.a = { kind = "data", share = "yes" }', 'folders.a.share: it has to be "useful" or "risky", not "yes"'],
+  ["folders.a = {}", "folders.a: it has no `kind`"],
+  ['egress.apps."80 } accept" = {}', "egress.apps.\"80 } accept\": this can't be a name here"],
+  ['devices."/dev/null ]; id; [ -e /dev/null" = {}', "this can't be a name here"],
+  ['login = { registry = "registry.example", username = "x", secret = "recovery-code" }', "login.secret: it can only be the app's id"],
+  ['login = { registry = "docker.io", username = "x", secret = "own", passwordFile = "/x" }', "login.passwordFile: there is no such field"],
+  ['inputs.KEY = { kind = "secret", name = "Key", default = "x" }', "a default that it can't have"],
+  ['inputs.A = { kind = "choices", name = "A", options = { x = "X", y = "Y" }, default = "x z" }', "a default that it can't have"],
+  ['inputs.A = { kind = "choice", name = "A" }', "has no options"],
+  [`${PASSWORD}inputs.P = { kind = "text", name = "A" }`, "line 2: inputs.P: it has the name of a secret"],
+  ['inputs.PATH = { kind = "text", name = "A" }', "inputs.PATH: this can't be a name here"],
+  ['settings.PUBLIC_URL = "x"', "settings.PUBLIC_URL: this can't be a name here"],
+  ['settings.SIGN_IN_ID = "x"', "this can't be a name here"],
+  ["secrets.ACCOUNT_NAME = '${hex:16}'", "this can't be a name here"],
+  ['signIn.callbacks = ["javascript:/x"]', "signIn.callbacks: it can't be"],
+  ['signIn.callbacks = ["https://example.org/"]', "signIn.callbacks: it can't be"],
+  ['signIn.callbacks = ["/login"]\nsignIn.command = ["true"]', "a command without a part"],
+  ['signIn.header = "Remote-User"', "neither callbacks nor a door"],
+  ['signIn.door = true\nsignIn.header = "Cookie"', "line 2: signIn.header: it can't be"],
+  ['signIn.door = true\nsignIn.open = ["/"]', "signIn.open: it can't be"],
+  ['public.paths = ["/a b/*"]', "public.paths: it can't be"],
+  ['public = { paths = ["/share"], except = ["/share/x"] }', "not under one of public.paths"],
+  ['account.password = "P"', "account.password: it is not a password under [secrets]"],
+  [`${PASSWORD}account = { password = "P", key = "K" }`, "account.key: it is not under [secrets]"],
+  [`${PASSWORD}account = { password = "P", command = ["true"] }`, "a command without a part"],
+  ...["http://example.org", "javascript:alert(1)", "https://example.org@evil", "https://example.org/ x", "https://localhost"].map((link) => [`links.docs = "${link}"`, "links.docs: it can't be"]),
+  ...["hex", "password:32", "${password:4}", "${jwt:32}", "${password:32} x", "${password}"].map((value) => [`secrets.TOKEN = '${value}'`, "secrets.TOKEN: it can't be"]),
+  ...["A; touch x", "1A", "LD_PRELOAD", "BASH_ENV", "PATH", "_type", "__proto__"].map((name) => [`secrets."${name}" = '\${hex:32}'`, "this can't be a name here"]),
+  // What the box computes or finds, or an app could say that it is somewhere else.
+  ...['icon = "../../x"', 'source = "/etc"', 'dataDir = "/data/apps/norish"', "isOwn = false", "enable = true", 'constructor = "x"'].map((line) => [line, `${line.split(" ")[0]}: there is no such field`]),
+] as [string, string][]) first(line, says);
+
+wrong(file("manifestVersion = 2", 'color = "red"'), "it needs a newer version");
+wrong(without("manifestVersion"), "it has no `manifestVersion`");
+wrong(without("ports"), "it has no `ports`");
+wrong(`${without("ports")}\nports.other.port = 3100`, "ports: it has no `web`");
+wrong(`${without("ports")}\nports.web = { port = 3100, protocol = "udp" }`, "ports.web: it is not tcp");
+
+// The file has 6 lines when `last` begins.
+last('description = "Own', "line 6: ");
+last("[links]\n<<<<<<< HEAD", "line 7: ");
+last('leaveOut = [\n  "a"\n  "b",\n]', "line 6: ");
+last("[ports.more]\nport = 3200\n[ports.more]\nport = 3300", "line 8: ");
+last('[ports.more]\nname = "More"', "line 6: ports.more: it has no `port`");
+last('signIn = { callbacks = ["/x"], part = "web", command = ["""\n[links]\ndocs = 1\n"""] }\ncolor = 1', "line 10: color");
+// Where it wants a table, Nix takes a text with a / for a file with settings, and would run that.
+for (const field of ["folders", "folders.a", "limits", "egress", "egress.internet", "egress.apps.a", "hostNetwork", "inputs.A", "login", "ports.a", 'devices."/dev/dri"', "links", "signIn", "account", "public"]) {
+  last(`${field} = "/etc/hostname"`, `line 6: ${field}: it has to be a table, not "/etc/hostname"`);
+}
+last('inputs.A = { kind = "choice", name = "A", options = "/etc/hostname" }', 'inputs.A.options: it has to be a table, not "/etc/hostname"');
+last('egress.lan.devices = ["/etc/hostname"]', 'egress.lan.devices: it has to be a table, not "/etc/hostname"');
+last('mounts = { _type = "override", priority = 1, content = "/etc/hostname" }', "mounts._type: this can't be a name here");
+wrong(file('color\u202e = "red"'), "line 1: ");
+
+// Off, with what its data hangs on.
+const { mistake: _, ...rest } = check(schema, "own", file('color = "red"', 'folders.films.kind = "media"'));
+expect("what is left of a wrong file", rest, { name: "Own", folders: { films: { kind: "media" } }, port: 3100 });
+
+// Of 0.1.0, from before manifestVersion: people have files like this one.
+const old = `format = 1
+uid = 35700
+name = "Own"
+description = "Movies\\nand ${"x".repeat(200)}"
+port = 5700
+path = "/web"
+ports = [5701, 5353]
+devices = ["/dev/dri"]
+hostNetwork = true
+secrets = { KEY = "base64", TOKEN = "hex" }
+limits.memory = "50%"
+startTimeout = 7200
+[egress]
+internet.mode = "open"
+apps = ["jackett"]
+[folders]
+media = { kind = "media", name = "Movies and shows" }`;
+expect("a file of 0.1.0", check(schema, "own", old), {
+  app: {
+    name: "Own",
+    description: `Movies and ${"x".repeat(149)}`,
+    devices: { "/dev/dri": {} },
+    secrets: { KEY: "${base64:32}", TOKEN: "${hex:32}" },
+    limits: { memory: "50%" },
+    startTimeout: 3600,
+    egress: { internet: { mode: "open" }, apps: { jackett: {} } },
+    folders: { media: { kind: "media", name: "Movies and shows" } },
+    ports: { "tcp-5701": { port: 5701, protocol: "tcp" }, "tcp-5353": { port: 5353, protocol: "tcp" }, "udp-5701": { port: 5701, protocol: "udp" }, web: { port: 5700, path: "/web" } },
+    hostNetwork: {},
+  },
+});
+wrong(old.replace("[5701, 5353]", '["5701"]'), "ports: it has to be a table, not a list");
+
+// As a box asks it, with files that try to break what reads them.
+const dir = fs.mkdtempSync(join(tmpdir(), "erf-35-"));
+const put = (name: string, content: string | Buffer) => {
+  fs.writeFileSync(join(dir, name), content);
+  return { file: join(dir, name), hasCompose: true };
+};
+const found = checkAll({
+  schema: schemaFile,
+  ports: BOX_PORTS,
+  apps: {
+    fine: put("fine", file("")),
+    deep: put("deep", `a = ${"[".repeat(30_000)}${"]".repeat(30_000)}`),
+    tables: put("tables", `[${"a.".repeat(30_000)}a]`),
+    huge: put("huge", `# ${"x".repeat(2 ** 17)}`),
+    latin: put("latin", Buffer.from('name = "caf\xe9"', "latin1")),
+    nul: put("nul", 'name = "\0"'),
+    slow: put("slow", file("", `egress.internet.names = ["${"a.".repeat(900)}!"]`)),
+    empty: put("empty", ""),
+    alone: { ...put("alone", file("")), hasCompose: false },
+    gone: { file: null, hasCompose: true },
+    "my-app": put("dash", file("")),
+    realms: put("realms", file("")),
+  },
+});
+fs.rmSync(dir, { recursive: true });
+expect("only the right one runs", Object.keys(found).filter((id) => found[id]!.app), ["fine"]);
+for (const [id, says] of Object.entries({ huge: "at most 64 KB", latin: "saved as UTF-8", alone: "no compose.yml", gone: "no app.toml", "my-app": "can only have a-z and 0-9", realms: "not be realms" })) {
+  if (!found[id]!.mistake?.includes(says)) failed.push(`${id}: ${found[id]!.mistake}, not ${says}`);
+}
+
+expect("a uid in the file", [wishIn('name = "x"\nuid = 50001 # x\r\n[a]\nuid = 50002'), wishIn("[a]\nuid = 50002"), wishIn("uid = 0"), wishIn("uid = 50001x")], [50001, undefined, undefined, undefined]);
+expect("uids", withUids({ gone: 55000 }, [{ app: "a", wish: 50001 }, { app: "b", wish: 50001 }, { app: "c" }, { app: "d", wish: 39117 }, { app: "e", wish: 55000 }], [39117]), { gone: 55000, a: 50001, b: 55001, c: 55002, d: 55003, e: 55004 });
+
+console.log(failed.length ? failed.map((one) => `FAIL: ${one}`).join("\n") : "ok: app.toml");
+process.exit(failed.length ? 1 : 0);

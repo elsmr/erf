@@ -92,8 +92,22 @@ t_both_sides_merge() {
   grep -q fleet "$BOX/etc/nixos/host.nix" && grep -q box "$BOX/etc/nixos/host.nix" || no "a change got lost"
   grep -q '"x"' "$BOX/etc/nixos/state.json" && grep -q '"x"' "$dir/state.json" || no "the box's apps got lost"
 }
+own_app() { mkdir -p "$dir/apps/$1"; printf '%s\n' 'manifestVersion = 1' "name = \"$1\"" 'ports.web.port = 3100' "${2:-}" > "$dir/apps/$1/app.toml"; echo 'services: {}' > "$dir/apps/$1/compose.yml"; }
+t_an_app_with_a_mistake_is_refused() {
+  own_app own 'color = "red"'; own_app other 'name = "Other'; own_app slash 'folders.x = "/etc/hostname"'; own_app my-app
+  local before; before=$(on_box rev-parse HEAD; in_fleet rev-parse HEAD)
+  for _ in first second; do
+    ! erf deploy || no "deployed it"
+    for words in "own can't run: apps/own/app.toml, line 4: color: there is no such field" "apps/other/app.toml, line 4: " 'apps/slash/app.toml, line 4: folders.x: it has to be a table, not "/etc/hostname"' "apps/my-app: the name of this folder" "Nothing was changed on the box"; do
+      grep -qF "$words" "$work/out" || no "does not say: $words"
+    done
+    [ "$(on_box rev-parse HEAD; in_fleet rev-parse HEAD)" = "$before" ] && [ -z "$(on_box status --short)" ] && [ ! -e "$BOX/var/lib/erf/deploy" ] || no "got something onto the box"
+  done
+  own_app own; rm -r "$dir/apps/"{other,slash,my-app}; erf deploy || no "refuses it when it is right"
+  [ -e "$BOX/etc/nixos/apps/own/app.toml" ] || no "did not deploy it"
+}
 t_own_apps_get_a_uid() {
-  mkdir -p "$dir/apps/own" "$dir/apps/wish"; echo 'name = "Own"' > "$dir/apps/own/app.toml"; echo 'uid = 50001' > "$dir/apps/wish/app.toml"
+  own_app own; own_app wish "uid = 50001"
   echo '{"version":1,"apps":{"x":{"enabled":true}},"uids":{"gone":55000}}' > "$BOX/etc/nixos/state.json"; box_commit
   erf deploy || no "deploy failed"
   [ "$(bun -p 'const { apps, uids } = require(process.argv[1]); JSON.stringify([apps, uids])' "$BOX/etc/nixos/state.json")" = '[{"x":{"enabled":true}},{"gone":55000,"own":55001,"wish":50001}]' ] || no "the box has $(cat "$BOX/etc/nixos/state.json")"

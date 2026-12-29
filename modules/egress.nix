@@ -272,7 +272,11 @@ in
     assertions =
       let
         # Not all there are: a new one in the catalog must not get in the way of an own app.
-        used = protocol: lib.concatMap (portsOf protocol) (lib.filter (app: app.enable) (lib.attrValues apps));
+        used =
+          protocol:
+          lib.concatMap (portsOf protocol) (
+            lib.filter (app: app.enable && app.mistake == null) (lib.attrValues apps)
+          );
       in
       [
         {

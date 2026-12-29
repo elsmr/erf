@@ -39,36 +39,38 @@ let
   website = types.strMatching domain;
   address = types.strMatching "((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])";
 
-  # A set with only names that `isRight` takes, given all of them.
+  # A set with only names that fit `pattern`, and not `except`.
   named =
-    isRight: type:
-    types.addCheck (types.attrsOf type) (value: lib.isAttrs value && isRight (lib.attrNames value))
+    names@{
+      pattern,
+      except ? "",
+    }:
+    type:
+    types.addCheck (types.attrsOf type) (
+      value:
+      lib.isAttrs value
+      && lib.all (name: builtins.match pattern name != null && builtins.match except name == null) (
+        lib.attrNames value
+      )
+    )
     // {
+      inherit names;
       # Nix makes the type of an option with submodules again, and would leave out the check.
-      substSubModules = modules: named isRight (type.substSubModules modules);
+      substSubModules = modules: named names (type.substSubModules modules);
     };
-  words = lib.all (name: builtins.match "[a-z][a-z0-9-]*" name != null);
-  # They end up in restic's patterns, and in tags that are separated by commas.
-  plainPaths =
-    paths:
-    lib.all (
-      path:
-      path == "."
-      ||
-        builtins.match "[A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*" path != null
-        && !lib.any (part: part == "." || part == "..") (lib.splitString "/" path)
-    ) paths
-    && !lib.any (path: lib.any (other: lib.hasPrefix "${path}/" other) paths) paths;
+  words.pattern = "[a-z][a-z0-9-]*";
+  # They end up in restic's patterns, and in tags that are separated by commas. server/app-file.ts also refuses `..`, and one
+  # inside another.
+  plainPaths.pattern = "[A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*";
   # They are also in the environment of what starts the app, for some of which that would mean something.
-  secretNames = lib.all (
-    name:
-    builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null
-    &&
-      builtins.match "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*" name
-      == null
-  );
+  secretNames = {
+    pattern = "[A-Za-z_][A-Za-z0-9_]*";
+    except = "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*";
+  };
   # Nor one of the variables of erf-up in modules/realms.nix.
-  inputNames = names: secretNames names && lib.all (name: lib.toUpper name == name) names;
+  inputNames = secretNames // {
+    pattern = "[A-Z_][A-Z0-9_]*";
+  };
   # On the app's own address. For the proxy, which would do more with other signs.
   path = types.strMatching "/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?";
   line = types.strMatching "[^\n]+";
@@ -170,7 +172,7 @@ let
           description = "Who the app runs as in its containers, for when it changes that itself after the start. In a shared folder, other apps can then also open what it keeps to itself. `user` in compose.yml goes first.";
         };
         devices = mkOption {
-          type = named (lib.all (name: builtins.match "/dev/[A-Za-z0-9/_:-]+" name != null)) (
+          type = named { pattern = "/dev/[A-Za-z0-9/_:-]+"; } (
             types.submodule { options = { inherit reason; }; }
           );
           default = { };
@@ -252,7 +254,7 @@ let
                   description = "Without it, or a default, the app can't be installed.";
                 };
                 options = mkOption {
-                  type = named (lib.all (value: builtins.match "[A-Za-z0-9._:/+-]+" value != null)) (textLine 60);
+                  type = named { pattern = "[A-Za-z0-9._:/+-]+"; } (textLine 60);
                   default = { };
                   example = {
                     nld = "Dutch";
@@ -542,7 +544,7 @@ let
           };
           apps = mkOption {
             # Also one that is gone: an update that drops an app must not break boxes where another one may use it.
-            type = named (lib.all (id: builtins.match "[a-z0-9]+" id != null)) (
+            type = named { pattern = "[a-z0-9]+"; } (
               types.submodule { options = { inherit reason; }; }
             );
             default = { };
@@ -555,136 +557,11 @@ let
       };
     };
 
-  # The newest version of the manifest that this erf knows.
-  newest = 1;
   about.options.manifestVersion = mkOption {
-    type = types.enum (lib.range 1 newest);
+    # As NEWEST in server/app-file.ts.
+    type = types.enum [ 1 ];
     description = "The version of the manifest that the file is written in.";
   };
-
-  # What the types above can't say, with what is wrong as the name.
-  rulesOf =
-    {
-      ports,
-      secrets,
-      inputs,
-      settings,
-      signIn,
-      public,
-      account,
-      ...
-    }:
-    let
-      isRightDefault =
-        {
-          kind,
-          options,
-          default,
-          ...
-        }:
-        default == null
-        || {
-          secret = false;
-          text = true;
-          choice = options ? ${default};
-          choices = lib.all (one: options ? ${one}) (lib.splitString " " default);
-          yes-no = default == "true" || default == "false";
-        }
-        .${kind};
-      runsSomewhere = one: one == null || (one.command == [ ]) == (one.part == null);
-      hasOptions = { kind, options, ... }: (options != { }) == (kind == "choice" || kind == "choices");
-    in
-    {
-      "it has an input with the name of a secret" = lib.intersectAttrs secrets inputs == { };
-      "it has a setting with the name of a secret or an input" =
-        lib.intersectAttrs settings (secrets // inputs) == { };
-      "an input has a default that it can't have" = lib.all isRightDefault (lib.attrValues inputs);
-      "an input to choose has no options, or another one has them" = lib.all hasOptions (
-        lib.attrValues inputs
-      );
-      "account.password is not a password under [secrets]" =
-        account == null || lib.hasPrefix "\${password:" (secrets.${account.password} or "");
-      "account.key is not under [secrets]" =
-        account == null || account.key == null || secrets ? ${account.key};
-      "account has a command without a part, or a part without a command" = runsSomewhere account;
-      "signIn has a command without a part, or a part without a command" = runsSomewhere signIn;
-      "it has no [ports.web], the page that Open uses" = ports ? web;
-      "ports.web is not tcp" = ports.web.protocol or "tcp" == "tcp";
-      "signIn has neither callbacks nor a door" =
-        signIn == null || signIn.callbacks != [ ] || signIn.door;
-      "signIn has a header or open paths, but no door" =
-        signIn == null || signIn.door || (signIn.header == null && signIn.open == [ ]);
-      "public.except has a path that is not under one of public.paths" =
-        public == null
-        || lib.all (
-          closed: lib.any (open: lib.hasSuffix "/" open && lib.hasPrefix open closed) public.paths
-        ) public.except;
-      "it has a port twice" = lib.allUnique (
-        lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") ports
-      );
-    };
-
-  # 0.1.0 has `format = 1` instead, from before the manifest had a version. What is no list or text there stays as it is,
-  # for the types above to refuse. It didn't look at the protocol of a port, nor at the box's own ones, which never worked:
-  # without those here, or they would stop the update.
-  upgraded =
-    old:
-    let
-      isTexts = value: lib.isList value && lib.all lib.isString value;
-      asSet = value: if isTexts value then lib.genAttrs value (_: { }) else value;
-      more = old.ports or [ ];
-    in
-    if old.format or null != 1 || old ? manifestVersion then
-      old
-    else
-      removeAttrs old [
-        "format"
-        "port"
-        "path"
-        "hostNetwork"
-      ]
-      // {
-        manifestVersion = 1;
-        version = "0-1";
-        ports =
-          if lib.isList more && lib.all lib.isInt more then
-            lib.listToAttrs (
-              lib.concatMap
-                (
-                  protocol:
-                  map (port: {
-                    name = "${protocol}-${toString port}";
-                    value = { inherit port protocol; };
-                  }) (lib.subtractLists boxPorts.${protocol} more)
-                )
-                [
-                  "tcp"
-                  "udp"
-                ]
-            )
-            // {
-              web = lib.filterAttrs (_: value: value != null) {
-                port = old.port or null;
-                path = old.path or null;
-              };
-            }
-          else
-            more;
-      }
-      // lib.optionalAttrs (old.hostNetwork or false != false) {
-        hostNetwork = if old.hostNetwork == true then { } else old.hostNetwork;
-      }
-      // lib.optionalAttrs (old ? devices) { devices = asSet old.devices; }
-      // lib.optionalAttrs (lib.isAttrs (old.secrets or null)) {
-        secrets = lib.mapAttrs (
-          _: form: if form == "hex" || form == "base64" then "\${${form}:32}" else form
-        ) old.secrets;
-      }
-      // lib.optionalAttrs (lib.isAttrs (old.egress or null) && old.egress ? apps) {
-        egress = old.egress // {
-          apps = asSet old.egress.apps;
-        };
-      };
 
   schemaOf =
     type:
@@ -724,6 +601,12 @@ let
         attrsOf = {
           type = "object";
           additionalProperties = schemaOf type.nestedTypes.elemType;
+        }
+        // lib.optionalAttrs (type ? names) {
+          propertyNames = {
+            pattern = "^(${type.names.pattern})$";
+          }
+          // lib.optionalAttrs (type.names ? except) { not.pattern = "^(${type.names.except})$"; };
         };
         submodule = objectOf (type.getSubOptions [ ]);
       }
@@ -759,38 +642,28 @@ in
     appNetwork
     inAppNetwork
     fields
-    newest
-    upgraded
     ;
 
-  # What the file says, without the fields it leaves out. Fails for one that is not entirely as above.
+  # What the file of a published app says, without the fields it leaves out. Fails for one with a field that is not as above;
+  # checks/35-app-file.ts looks at the rest.
   read =
     file:
     let
-      content = {
-        _file = toString file;
-        config = upgraded (lib.importTOML file);
+      content = lib.importTOML file;
+      app = lib.evalModules {
+        modules = [
+          fields
+          about
+          {
+            _file = toString file;
+            config = content;
+          }
+        ];
       };
-      checked =
-        modules: removeAttrs (lib.evalModules { modules = modules ++ [ content ]; }).config [ "_module" ];
-      # In another version, other fields are to be expected.
-      isKnown = checked [
-        about
-        { _module.check = false; }
-      ];
-      app = checked [
-        fields
-        about
-      ];
-      broken = lib.attrNames (lib.filterAttrs (_: isRight: !isRight) (rulesOf app));
     in
-    builtins.deepSeq [
-      isKnown
-      app
-      (lib.throwIf (broken != [ ]) "${toString file}: ${lib.concatStringsSep "; " broken}" null)
-    ] (removeAttrs content.config [ "manifestVersion" ]);
+    builtins.deepSeq (removeAttrs app.config [ "_module" ]) (removeAttrs content [ "manifestVersion" ]);
 
-  # For editors, as JSON Schema.
+  # For server/app-file.ts and editors, as JSON Schema.
   schema =
     lib.recursiveUpdate
       (objectOf

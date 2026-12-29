@@ -20,6 +20,7 @@ let
       # Only a release has a number.
       version = if builtins.pathExists ../VERSION then lib.fileContents ../VERSION else null;
       inherit platformUnits;
+      broken = lib.mapAttrs (_: app: app.why) cfg.broken;
       apps = lib.mapAttrs (id: app: {
         inherit (app)
           target

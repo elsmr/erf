@@ -15,44 +15,51 @@ let
   cfg = config.erf;
   inherit (lib) mkOption types;
 
-  inherit (import ../lib/app-file.nix { inherit lib; }) fields;
-  published = import ../lib/apps.nix { inherit lib; } ../apps;
-  # See giveUids in server/apply.ts.
-  given = lib.filterAttrs (_: uid: lib.isInt uid && uid >= 31000 && uid <= 59999) (
-    cfg.state.uids or { }
-  );
-  inOwnRepo = lib.mapAttrs (
-    id: app:
-    let
-      wish = app.uid or null;
-      isFree = !lib.elem wish (lib.attrValues given);
-      uid = given.${id} or (if isFree then wish else null);
-    in
-    removeAttrs app [ "uid" ]
-    // lib.optionalAttrs (uid != null) {
-      inherit uid;
-      ports = app.ports or { web.port = uid; };
-    }
-  ) found;
+  inherit (import ../lib/app-file.nix { inherit lib; }) fields boxPorts;
+  apps = import ../lib/apps.nix { inherit lib; };
+  published = apps.published ../apps;
+  isOn = id: cfg.state.apps.${id}.enabled or false;
   found = lib.optionalAttrs (cfg.ownApps != null) (
-    import ../lib/apps.nix {
-      inherit lib;
-      mayBreak = true;
+    apps.own {
+      inherit pkgs;
+      known = cfg.checkedApps;
+      asked = {
+        given = cfg.state.uids or { };
+        taken = lib.mapAttrsToList (_: app: app.uid) (
+          lib.filterAttrs (id: _: isOn id && !builtins.pathExists (cfg.ownApps + "/${id}")) published
+        );
+        ports = {
+          tcp = boxPorts.tcp ++ [ cfg.dashboardPort ] ++ config.services.openssh.ports;
+          inherit (boxPorts) udp;
+        };
+      };
     } cfg.ownApps
   );
-  broken = lib.filterAttrs (_: app: app.isBroken or false) inOwnRepo;
-  # Not with a uid of ours: NixOS never changes that of a user, so it would keep it.
-  leftOut = lib.filterAttrs (_: app: !(app ? uid)) inOwnRepo;
-  own = removeAttrs inOwnRepo (lib.attrNames leftOut);
+  # Without a uid the box doesn't have it: NixOS never changes that of a user, so one of ours would stay.
+  leftOut = lib.filterAttrs (_: app: !(app ? uid)) found;
+  own = lib.mapAttrs (
+    id: checked:
+    {
+      inherit (checked) uid;
+    }
+    // checked.files
+    // checked.app or {
+      name = checked.name or id;
+      folders = checked.folders or { };
+      # Or something no other app has.
+      ports.web.port = checked.port or checked.uid;
+      mistake = whyOff id checked;
+    }
+  ) (removeAttrs found (lib.attrNames leftOut));
   whyOff =
-    id: app:
-    if !(app.isBroken or false) then
-      "${id} has no uid yet. Run `systemctl start erf-apply`, then build again"
-    else if app.needsNewer then
+    id: checked:
+    if checked.isNewer or false then
       "${id} needs a newer version of ${config.networking.hostName}"
     else
-      "${id} can't run: there is a mistake in its app.toml";
-  ownUids = lib.mapAttrsToList (_: app: app.uid or null) own;
+      "${id} can't run: ${
+        checked.mistake or "it has no uid yet. Run `systemctl start erf-apply`, then build again"
+      }";
+  ownUids = lib.mapAttrsToList (_: app: app.uid) own;
   inherit (cfg) catalog;
   # app.toml only says what an app starts with: host.nix can change every value, and state.json wins from both.
   # A port keeps its other fields when host.nix changes one; hostNetwork as a whole, for null to turn it off.
@@ -104,26 +111,20 @@ let
           default = own ? ${name};
           description = "From the box's own repo, not from the catalog.";
         };
-        isBroken = mkOption {
-          type = types.bool;
+        mistake = mkOption {
+          type = types.nullOr types.str;
           internal = true;
-          default = false;
-          description = "Its app.toml has a mistake: it stays off, with its data, and most of these options are not what the file says.";
-        };
-        needsNewer = mkOption {
-          type = types.bool;
-          internal = true;
-          default = false;
-          description = "It is broken because it is written in a newer version of the manifest.";
+          default = null;
+          description = "What is wrong in its folder: it stays off, with its data, and most of these options are not what the file says.";
         };
         # Made in realms.nix. As with a compose.yml that is refused: nothing of the app runs, and the dashboard says why.
         compose = mkOption {
-          apply = made: if config.isBroken then pkgs.writeTextDir "refused" (whyOff name config) else made;
+          apply = made: if config.mistake != null then pkgs.writeTextDir "refused" config.mistake else made;
         };
         enable = mkOption {
           type = types.bool;
           readOnly = true;
-          default = cfg.state.apps.${name}.enabled or false;
+          default = isOn name;
         };
         signsIn = mkOption {
           type = types.bool;
@@ -189,7 +190,7 @@ in
       # Also when it is left out, or the published one would run on its data.
       # One that isn't installed makes way for an own app with its uid, or a new one in the catalog would stop the update.
       default =
-        lib.filterAttrs (id: app: cfg.state.apps.${id}.enabled or false || !lib.elem app.uid ownUids) (
+        lib.filterAttrs (id: app: isOn id || !lib.elem app.uid ownUids) (
           removeAttrs published (lib.attrNames leftOut)
         )
         // own;
@@ -198,7 +199,25 @@ in
     apps = mkOption {
       type = types.attrsOf (types.submodule appOptions);
       default = { };
+      # What host.nix says about one that is left out would be all there is of it.
+      apply = apps: removeAttrs apps (lib.attrNames leftOut);
       description = "All apps that the box can have; `enable` comes from state.json.";
+    };
+    checkedApps = mkOption {
+      internal = true;
+      type = types.nullOr types.raw;
+      default = null;
+      description = "What server/app-file.ts makes of `ownApps`, when it was asked already; see planOf in cli/erf.ts.";
+    };
+    broken = mkOption {
+      internal = true;
+      readOnly = true;
+      type = types.attrsOf types.raw;
+      default = lib.mapAttrs (id: checked: {
+        name = checked.name or checked.app.name or id;
+        why = whyOff id checked;
+      }) (leftOut // lib.filterAttrs (_: checked: checked ? mistake) found);
+      description = "Own apps that are off because of a mistake, also those that are not in `apps`.";
     };
   };
 
@@ -269,6 +288,6 @@ in
           ) "erf: ignoring unknown app '${id}' in state.json"
         ) cfg.state.apps
       )
-      ++ lib.mapAttrsToList (id: app: "erf: app '${id}' is off: ${whyOff id app}") (leftOut // broken);
+      ++ lib.mapAttrsToList (_: app: "erf: ${app.why}") cfg.broken;
   };
 }

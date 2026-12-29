@@ -144,7 +144,10 @@ import { currentVersion, isNewer } from "./versions.ts";
 type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "url" | "hasDoor" | "enabled" | "running"> & {
   target: string;
   slice: string;
-  uid: number;
+  /** Missing for one that is `refused`. */
+  uid?: number;
+  /** Why the box doesn't have this own app as long as it has no uid, or its folder has a wrong name. */
+  refused?: string;
   /** Where other apps find it. Missing on a box that has not switched to this version yet. */
   address?: string;
   dataDir: string;
@@ -1358,6 +1361,8 @@ async function answerTo(
   if (found.route.isWork && caller !== "root" && !isAsked(request, url)) return json({ error: "not allowed" }, 403);
   if (found.route.asksPassword === "typed" && !isConfirmed(caller, request, undefined, true)) throw new Refused(403, "Type your password first", "password-typed");
   if (found.route.asksPassword) refuseUnconfirmed(caller, request, found.route.asksPassword === "now" ? JUST_NOW : undefined);
+  const refused = method === "POST" && url.pathname.startsWith("/api/apps/") && isKnown(found.id) && readBox().apps[found.id]!.refused;
+  if (refused) return json({ error: refused }, 409);
   const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body, request, keepOpen: client.keepOpen });
   return result instanceof Response ? result : json(result ?? {});
 }

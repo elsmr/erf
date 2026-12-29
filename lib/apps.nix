@@ -1,87 +1,25 @@
 # The apps in a folder, each <id>/ with app.toml (its fields: app-file.nix), compose.yml and maybe icon.svg or icon.png.
 # Data and no Nix: a folder that comes from someone else can't bring code into the box's build.
-#
-# `mayBreak`: an app.toml with a mistake gives `isBroken` instead of stopping the build, and `needsNewer` as well when it is
-# written in a newer version of the manifest. Nix keeps what the mistake is to itself then, and still stops at a file that
-# is no TOML.
-{
-  lib,
-  mayBreak ? false,
-}:
-dir:
+{ lib }:
 let
-  inherit (import ./app-file.nix { inherit lib; })
-    fields
-    newest
-    read
-    upgraded
-    ;
-  ids = lib.attrNames (lib.filterAttrs (_: type: type == "directory") (builtins.readDir dir));
-  # The value, or null if it is wrong.
-  attempt =
-    value:
+  inherit (import ./app-file.nix { inherit lib; }) read;
+  idsIn =
+    dir:
+    lib.optionals (builtins.pathExists dir) (
+      lib.attrNames (lib.filterAttrs (_: type: type == "directory") (builtins.readDir dir))
+    );
+  # Not a link, which could lead anywhere.
+  hasFile = folder: name: (builtins.readDir folder).${name} or null == "regular";
+  filesOf =
+    folder: id:
     let
-      tried = builtins.tryEval (builtins.deepSeq value value);
-    in
-    if tried.success then tried.value else null;
-  # What the data of a broken app hangs on, as far as each of these is right by itself.
-  remainsOf =
-    id: file:
-    let
-      content = upgraded (lib.importTOML file);
-      check =
-        name: value:
-        attempt
-          (lib.evalModules {
-            modules = [
-              fields
-              { config.${name} = value; }
-            ];
-          }).config.${name};
-      right = lib.filterAttrs (_: value: value != null) (
-        lib.mapAttrs check (
-          lib.intersectAttrs {
-            folders = null;
-            name = null;
-            uid = null;
-          } content
-        )
-      );
-      web = check "ports" { web.port = content.ports.web.port or null; };
-      version = content.manifestVersion or null;
-    in
-    {
-      isBroken = true;
-      needsNewer = lib.isInt version && version > newest;
-      name = id;
-      # Something no other app has.
-      ${if right ? uid then "ports" else null}.web.port = if web == null then right.uid else web.web.port;
-    }
-    // right;
-  readOwn =
-    id: file:
-    let
-      app = attempt (read file);
-    in
-    if app == null then remainsOf id file else app;
-  readPublished =
-    file:
-    let
-      app = read file;
-    in
-    lib.throwIfNot (app ? uid && app ? version) "${toString file}: it needs a uid and a version" app;
-  appIn =
-    id:
-    let
-      folder = dir + "/${id}";
-      # Not a link: the dashboard reads it, and would show whatever it leads to.
-      icons = lib.filter (name: (builtins.readDir folder).${name} or null == "regular") [
+      # The dashboard reads it.
+      icons = lib.filter (hasFile folder) [
         "icon.svg"
         "icon.png"
       ];
     in
-    (if mayBreak then readOwn id else readPublished) (folder + "/app.toml")
-    // {
+    {
       # A copy of only this folder: with the path into the box's repo, each change of state.json would make a new version of
       # the app.
       source = builtins.path {
@@ -91,4 +29,71 @@ let
     }
     // lib.optionalAttrs (icons != [ ]) { icon = lib.head icons; };
 in
-lib.optionalAttrs (builtins.pathExists dir) (lib.genAttrs ids appIn)
+{
+  published =
+    dir:
+    lib.genAttrs (idsIn dir) (
+      id:
+      let
+        folder = dir + "/${id}";
+        app = read (folder + "/app.toml");
+      in
+      lib.throwIfNot (app ? uid && app ? version) "${toString folder}/app.toml: it needs a uid and a version" (
+        app // filesOf folder id
+      )
+    );
+
+  # What server/app-file.ts makes of a box's own apps; see Checked there. While evaluating, so whatever changed a file, it is
+  # looked at, and by the version of erf that is going to run. Only takes Bun, which a box always has, also without internet.
+  # `known`: instead, for a computer that can't build for the box.
+  own =
+    {
+      pkgs,
+      asked,
+      known,
+    }:
+    dir:
+    let
+      ids = idsIn dir;
+      answer = derivation {
+        name = "erf-own-apps.json";
+        system = pkgs.stdenv.hostPlatform.system;
+        builder = lib.getExe pkgs.bun;
+        args = [
+          "--no-install"
+          "${../server/app-file.ts}"
+          "all"
+          (builtins.toFile "erf-own-apps-asked.json" (
+            builtins.toJSON (
+              asked
+              // {
+                schema = "${../apps/manifest-1.schema.json}";
+                apps = lib.genAttrs ids (id: {
+                  file =
+                    if hasFile (dir + "/${id}") "app.toml" then
+                      builtins.path {
+                        name = "app.toml";
+                        path = dir + "/${id}/app.toml";
+                      }
+                    else
+                      null;
+                  hasCompose = hasFile (dir + "/${id}") "compose.yml";
+                });
+              }
+            )
+          ))
+        ];
+        # Nobody else has it, so don't ask.
+        preferLocalBuild = true;
+        allowSubstitutes = false;
+      };
+      found =
+        if known != null then
+          known
+        else if ids == [ ] then
+          { }
+        else
+          builtins.fromJSON (builtins.unsafeDiscardStringContext (builtins.readFile answer));
+    in
+    lib.mapAttrs (id: checked: checked // { files = filesOf (dir + "/${id}") id; }) found;
+}

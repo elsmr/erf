@@ -60,6 +60,9 @@
         "type": "object"
       },
       "description": "Devices that compose.yml may ask for; left out on a box that doesn't have them.",
+      "propertyNames": {
+        "pattern": "^(/dev/[A-Za-z0-9/_:-]+)$"
+      },
       "type": "object"
     },
     "egress": {
@@ -80,6 +83,9 @@
             "type": "object"
           },
           "description": "Other apps by the name that this one calls them: http://jackett. A person says which app of the box that is.",
+          "propertyNames": {
+            "pattern": "^([a-z0-9]+)$"
+          },
           "type": "object"
         },
         "internet": {
@@ -201,6 +207,9 @@
         "type": "object"
       },
       "description": "Folders in the app's data that are not like the rest of it, which counts as data.",
+      "propertyNames": {
+        "pattern": "^([A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*)$"
+      },
       "type": "object"
     },
     "hostNetwork": {
@@ -273,6 +282,9 @@
               "type": "string"
             },
             "description": "What there is to choose from: as the app gets it, and what people see.",
+            "propertyNames": {
+              "pattern": "^([A-Za-z0-9._:/+-]+)$"
+            },
             "type": "object"
           },
           "required": {
@@ -287,6 +299,12 @@
         "type": "object"
       },
       "description": "What only the box's people know, asked when installing; compose.yml uses it as ${NAME}: choices with a space in between, yes-no as true or false, and empty when there is nothing. A secret one only in `environment`.",
+      "propertyNames": {
+        "not": {
+          "pattern": "^((LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*)$"
+        },
+        "pattern": "^([A-Z_][A-Z0-9_]*)$"
+      },
       "type": "object"
     },
     "leaveOut": {
@@ -441,6 +459,9 @@
         "type": "object"
       },
       "description": "Every port that compose.yml may publish. `web` is the page that Open uses, and port 80 for other apps.",
+      "propertyNames": {
+        "pattern": "^([a-z][a-z0-9-]*)$"
+      },
       "required": [
         "web"
       ],
@@ -484,6 +505,12 @@
         "type": "string"
       },
       "description": "Made once by the box, never asked or shown; compose.yml uses them as ${NAME}. ${password:N}: N letters and digits; ${hex:N} and ${base64:N}: N random bytes, written that way. N is 10 to 999.",
+      "propertyNames": {
+        "not": {
+          "pattern": "^((LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*)$"
+        },
+        "pattern": "^([A-Za-z_][A-Za-z0-9_]*)$"
+      },
       "type": "object"
     },
     "settings": {
@@ -492,6 +519,12 @@
         "type": "string"
       },
       "description": "Values for ${NAME} in compose.yml, and of the .env that it reads. Everyone with the box's settings can see them: what is secret goes under `secrets` or `inputs`.",
+      "propertyNames": {
+        "not": {
+          "pattern": "^((LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*)$"
+        },
+        "pattern": "^([A-Za-z_][A-Za-z0-9_]*)$"
+      },
       "type": "object"
     },
     "signIn": {

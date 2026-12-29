@@ -463,7 +463,8 @@ export type AppDetail = {
   /** Its maker's, all https. */
   links?: { website?: string; docs?: string };
   dataDir: string;
-  uid: number;
+  /** Missing for an own app that has none yet. */
+  uid?: number;
   /** The containers it consists of. `image` as in compose.yml, with its digest. */
   parts: { name: string; image: string }[];
   /** What its compose.yml asks for and it doesn't get, and what is written in another way there; missing for most apps. */

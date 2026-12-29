@@ -1,5 +1,10 @@
-// app.toml of the box's own apps, which can be from anyone: only ever data here.
+// app.toml of the box's own apps, which can be from anyone. Nix never reads it, as that would take a text with a path for a
+// file of settings: lib/apps.nix gets what this makes of it. `erf` looks with it before anything gets on a box.
+//
+// Usage: bun app-file.ts all <a file with Asked, as JSON>   writes to $out
+//        bun app-file.ts one <One, as JSON>
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join } from "node:path";
 
@@ -49,4 +54,281 @@ export function withUids(given: Uids, apps: Asks[], taken: number[]): Uids {
     const uid = wish !== undefined && !used.includes(wish) ? wish : free();
     return uid === undefined ? uids : { ...uids, [app]: uid };
   }, given);
+}
+
+// --- what is in it ---
+
+type Table = Record<string, unknown>;
+type Path = string[];
+type Mistake = { path: Path; text: string };
+/** As lib/app-file.nix makes it: only what is in there. */
+type Schema = {
+  type?: "object" | "array" | "string" | "integer" | "boolean";
+  enum?: string[] | number[];
+  pattern?: string;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
+  items?: Schema;
+  properties?: Record<string, Schema>;
+  required?: string[];
+  propertyNames?: { pattern: string; not?: { pattern: string } };
+  additionalProperties?: false | Schema;
+};
+/** `folders` and `port`: of a file with a mistake, what the app's data hangs on, as far as that is right. */
+export type Checked = { app?: Table; mistake?: string; isNewer?: true; name?: string; folders?: Table; port?: number };
+/** Those of the box itself. */
+type Ports = Record<"tcp" | "udp", number[]>;
+type Asked = {
+  schema: string;
+  ports: Ports;
+  apps: Record<string, { /** null when it isn't there. */ file: string | null; hasCompose: boolean }>;
+  /** Of state.json, and of the catalog's apps that are installed. */
+  given: unknown;
+  taken: number[];
+};
+type One = Pick<Asked, "schema" | "ports"> & { file: string; id: string };
+
+const NEWEST = 1;
+/** Nix looks at the same texts again, and its patterns crash on very long ones. */
+const MAX_TEXT = 2000;
+const ODD = /[\p{C}\u2028\u2029]/gu;
+
+const isTable = (value: unknown): value is Table => typeof value === "object" && value !== null && !Array.isArray(value);
+const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === "string");
+const fits = (pattern: string, text: string) => new RegExp(pattern).test(text);
+const mapValues = <T, U>(table: Record<string, T>, change: (value: T, name: string) => U) => Object.fromEntries(Object.entries(table).map(([name, value]) => [name, change(value, name)]));
+
+function shown(value: unknown) {
+  if (isTable(value)) return "a table";
+  if (Array.isArray(value)) return "a list";
+  return typeof value === "string" && value.length > 60 ? "this text" : (JSON.stringify(value) ?? "this");
+}
+
+function wrongIn(schema: Schema, value: unknown, path: Path): Mistake[] {
+  const no = (text: string): Mistake[] => [{ path, text }];
+  const hasToBe = (what: string) => no(`it has to be ${what}, not ${shown(value)}`);
+  if (schema.enum) return (schema.enum as unknown[]).includes(value) ? [] : hasToBe(schema.enum.map((one) => JSON.stringify(one)).join(" or "));
+  if (schema.type === "boolean") return typeof value === "boolean" ? [] : hasToBe("true or false");
+  if (schema.type === "integer") {
+    if (typeof value !== "number") return hasToBe("a number, without quotes");
+    const { minimum = -Infinity, maximum = Infinity } = schema;
+    return Number.isInteger(value) && value >= minimum && value <= maximum ? [] : no(`it can't be ${shown(value)}, only from ${minimum} to ${maximum}`);
+  }
+  if (schema.type === "string") {
+    if (typeof value !== "string") return hasToBe("a text, in quotes");
+    const max = schema.maxLength ?? (schema.pattern ? MAX_TEXT : Infinity);
+    if ([...value].length > max) return no(`it is too long, at most ${max} characters`);
+    return schema.pattern && !fits(schema.pattern, value) ? no(`it can't be ${shown(value)}`) : [];
+  }
+  if (schema.type === "array") return Array.isArray(value) ? value.flatMap((one) => wrongIn(schema.items!, one, path)) : hasToBe("a list, between [ and ]");
+  if (!isTable(value)) return hasToBe("a table");
+  const { properties = {}, required = [], propertyNames, additionalProperties } = schema;
+  return [
+    ...required.filter((name) => !Object.hasOwn(value, name)).map((name) => ({ path, text: `it has no \`${name}\`` })),
+    ...Object.entries(value).flatMap(([name, inner]): Mistake[] => {
+      const at = [...path, name];
+      if (Object.hasOwn(properties, name)) return wrongIn(properties[name]!, inner, at);
+      if (!additionalProperties) return [{ path: at, text: "there is no such field" }];
+      // `_type` means something to Nix, and the other to JavaScript.
+      const isRight = !["_type", "__proto__"].includes(name) && name.length <= 200 && (!propertyNames || (fits(propertyNames.pattern, name) && !(propertyNames.not && fits(propertyNames.not.pattern, name))));
+      return isRight ? wrongIn(additionalProperties, inner, at) : [{ path: at, text: "this can't be a name here" }];
+    }),
+  ];
+}
+
+type Input = { kind: string; options?: Record<string, string>; default?: string };
+type Runs = { command?: string[]; part?: string };
+/** What the schema can say nothing about; the file is right for that. */
+type Right = {
+  ports: Record<string, { port: number; protocol?: "tcp" | "udp" }>;
+  secrets?: Record<string, string>;
+  inputs?: Record<string, Input>;
+  settings?: Table;
+  folders?: Table;
+  login?: { secret: string };
+  signIn?: Runs & { callbacks?: string[]; door?: boolean; header?: string; open?: string[] };
+  account?: Runs & { password: string; key?: string };
+  public?: { paths?: string[]; except?: string[] };
+};
+
+function canBeDefault({ kind, options = {}, default: value }: Input) {
+  if (value === undefined) return true;
+  if (kind === "choice") return Object.hasOwn(options, value);
+  if (kind === "choices") return value.split(" ").every((one) => Object.hasOwn(options, one));
+  return kind === "text" || (kind === "yes-no" && ["true", "false"].includes(value));
+}
+
+function brokenRules(app: Right, id: string, own: Ports): Mistake[] {
+  const { ports, secrets = {}, inputs = {}, settings = {}, folders = {}, login, signIn, account } = app;
+  const { paths = [], except = [] } = app.public ?? {};
+  const rule = (isRight: boolean, path: Path, text: string): Mistake[] => (isRight ? [] : [{ path, text }]);
+  const runs = ({ command = [], part }: Runs = {}) => (command.length > 0) === (part !== undefined);
+  const parts = Object.keys(folders).map((folder) => folder.split("/"));
+  return [
+    ...Object.entries(inputs).flatMap(([name, input]) => [
+      ...rule(!Object.hasOwn(secrets, name), ["inputs", name], "it has the name of a secret"),
+      ...rule(canBeDefault(input), ["inputs", name], "it has a default that it can't have"),
+      ...rule(input.kind.startsWith("choice") === Object.keys(input.options ?? {}).length > 0, ["inputs", name], "it has no options to choose from, or it has them and is nothing to choose"),
+    ]),
+    ...Object.keys(settings).flatMap((name) => rule(!Object.hasOwn(secrets, name) && !Object.hasOwn(inputs, name), ["settings", name], "it has the name of a secret or an input")),
+    ...Object.keys(folders).flatMap((folder) => rule(folder === "." || !folder.split("/").some((part) => part === "." || part === ".."), ["folders", folder], "this can't be a name here")),
+    ...rule(!parts.some((one) => parts.some((other) => other.length < one.length && other.every((part, n) => part === one[n]))), ["folders"], "one of these is inside another one"),
+    ...rule(account === undefined || (Object.hasOwn(secrets, account.password) && secrets[account.password]!.startsWith("${password:")), ["account", "password"], "it is not a password under [secrets]"),
+    ...rule(account?.key === undefined || Object.hasOwn(secrets, account.key), ["account", "key"], "it is not under [secrets]"),
+    ...rule(runs(account), ["account"], "it has a command without a part, or a part without a command"),
+    ...rule(runs(signIn), ["signIn"], "it has a command without a part, or a part without a command"),
+    ...rule(!signIn || (signIn.callbacks ?? []).length > 0 || signIn.door === true, ["signIn"], "it has neither callbacks nor a door"),
+    ...rule(!signIn || signIn.door === true || (signIn.header === undefined && (signIn.open ?? []).length === 0), ["signIn"], "it has a header or open paths, but no door"),
+    ...rule(except.every((closed) => paths.some((open) => open.endsWith("/") && closed.startsWith(open))), ["public", "except"], "it has a path that is not under one of public.paths"),
+    ...Object.entries(ports).flatMap(([name, { port, protocol = "tcp" }]) => rule(!own[protocol].includes(port), ["ports", name], `${port} is a port of the box itself`)),
+    ...rule((ports.web?.protocol ?? "tcp") === "tcp", ["ports", "web"], "it is not tcp"),
+    ...rule(new Set(Object.values(ports).map(({ port, protocol = "tcp" }) => `${port}/${protocol}`)).size === Object.keys(ports).length, ["ports"], "it has a port twice"),
+    ...rule(login === undefined || login.secret === id, ["login", "secret"], `it can only be the app's id, ${JSON.stringify(id)}`),
+  ];
+}
+
+/** As every box has them; see boxPorts in lib/app-file.nix. */
+export const BOX_PORTS: Ports = { tcp: [22, 53, 80, 65080], udp: [53, 5353, 51820] };
+
+/**
+ * 0.1.0 has `format = 1` instead, from before the manifest had a version. What has another type stays as it is, for the
+ * schema to refuse. It didn't look at the protocol of a port, nor at the box's own ones, which never worked: without those
+ * here. Nor at how long a text is.
+ */
+function upgraded(old: Table): Table {
+  if (old.format !== 1 || Object.hasOwn(old, "manifestVersion")) return old;
+  const { format: _, port, path, hostNetwork, ports: more = [], ...rest } = old;
+  const asSet = (value: unknown) => (isTexts(value) ? Object.fromEntries(value.map((one) => [one, {}])) : value);
+  const short = (value: unknown, max: number) => (typeof value === "string" ? [...value.replace(ODD, " ")].slice(0, max).join("") : value);
+  const isPorts = Array.isArray(more) && more.every((one) => typeof one === "number");
+  const others = (["tcp", "udp"] as const).flatMap((protocol) => (isPorts ? more : []).filter((one) => !BOX_PORTS[protocol].includes(one)).map((one) => [`${protocol}-${one}`, { port: one, protocol }]));
+  const { devices, secrets, egress, folders, startTimeout } = rest;
+  return {
+    ...rest,
+    manifestVersion: 1,
+    name: short(rest.name, 40),
+    ports: isPorts ? { ...Object.fromEntries(others), web: { ...(port !== undefined && { port }), ...(path !== undefined && { path }) } } : more,
+    ...("description" in rest && { description: short(rest.description, 160) }),
+    ...(hostNetwork !== undefined && hostNetwork !== false && { hostNetwork: hostNetwork === true ? {} : hostNetwork }),
+    ...(devices !== undefined && { devices: asSet(devices) }),
+    ...(isTable(secrets) && { secrets: mapValues(secrets, (form) => (form === "hex" || form === "base64" ? `\${${form}:32}` : form)) }),
+    ...(isTable(egress) && Object.hasOwn(egress, "apps") && { egress: { ...egress, apps: asSet(egress.apps) } }),
+    ...(isTable(folders) && { folders: mapValues(folders, (folder) => (isTable(folder) && Object.hasOwn(folder, "name") ? { ...folder, name: short(folder.name, 60) } : folder)) }),
+    ...(typeof startTimeout === "number" && { startTimeout: Math.min(startTimeout, 3600) }),
+  };
+}
+
+// --- where it is ---
+
+const KEY = /\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*(\.)?/y;
+/** The keys at the start of a text: `a."b c" = 1`. */
+function keysIn(text: string): Path {
+  const next = (from: number): Path => {
+    KEY.lastIndex = from;
+    const [all, quoted, literal, bare, dot] = KEY.exec(text) ?? [];
+    return all === undefined ? [] : [quoted ?? literal ?? bare ?? "", ...(dot ? next(from + all.length) : [])];
+  };
+  return next(0);
+}
+
+/** Roughly, as the parser doesn't say. Undefined when it isn't in there. */
+export function lineOf(text: string, path: Path): number | undefined {
+  const { found } = text.split("\n").reduce<{ table: Path; isInText: boolean; found: { line: number; keys: Path }[] }>(
+    ({ table, isInText, found }, content, index) => {
+      const isOther = (content.match(/"""|'''/g) ?? []).length % 2 === 1;
+      const header = isInText ? null : /^\s*\[\[?(.*)/.exec(content);
+      const keys = isInText ? [] : header ? keysIn(header[1]!) : content.includes("=") ? keysIn(content) : [];
+      const at = header ? keys : [...table, ...keys];
+      return { table: header ? keys : table, isInText: isInText !== isOther, found: keys.length > 0 ? [...found, { line: index + 1, keys: at }] : found };
+    },
+    { table: [], isInText: false, found: [] },
+  );
+  const starts = (long: Path, short: Path) => short.every((key, n) => key === long[n]);
+  const above = found.filter(({ keys }) => starts(path, keys)).toSorted((a, b) => b.keys.length - a.keys.length);
+  return path.length === 0 ? undefined : (above[0] ?? found.find(({ keys }) => starts(keys, path)))?.line;
+}
+
+const parse = (text: string) => Bun.TOML.parse(text) as Table;
+function problemOf(text: string): string | null {
+  try {
+    parse(text);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message.replace(/^TOML Parse error: /, "") : "it is no TOML";
+  }
+}
+/** The first line with which it can't go on, whatever comes before it. */
+function brokenLine(text: string) {
+  const lines = text.split("\n");
+  return (lines.findLastIndex((_, n) => problemOf(lines.slice(0, n).join("\n")) === null)) + 1;
+}
+
+// --- all of it ---
+
+export const readable = (text: string) => [...text.replace(ODD, "?")].slice(0, 400).join("");
+
+/** `text`: null when the file can't be read as one. */
+export function check(schema: Schema, id: string, text: string | null, ports = BOX_PORTS): Checked {
+  const wrong = (line: number | undefined, what: string) => ({ mistake: readable(`apps/${id}/app.toml${line ? `, line ${line}` : ""}: ${what}`) });
+  if (text === null) return wrong(undefined, `it has to be a file of at most ${MAX_SIZE / 1024} KB, saved as UTF-8`);
+  const problem = problemOf(text);
+  if (problem !== null) return wrong(brokenLine(text), problem);
+  const content = upgraded(parse(text));
+  const { manifestVersion, uid: _, ...app } = content;
+  const right = Object.fromEntries(Object.entries(app).filter(([name, value]) => Object.hasOwn(schema.properties!, name) && wrongIn(schema.properties![name]!, value, [name]).length === 0)) as Partial<Right> & { name?: string };
+  const port = isTable(app.ports) && isTable(app.ports.web) ? app.ports.web.port : undefined;
+  const rest = {
+    ...(right.name && { name: right.name }),
+    ...(right.folders && brokenRules({ ports: {}, folders: right.folders }, id, ports).length === 0 && { folders: right.folders }),
+    ...(wrongIn({ type: "integer", minimum: 1, maximum: 65535 }, port, []).length === 0 && { port: port as number }),
+  };
+  // In a newer version, other fields are to be expected.
+  if (Number.isInteger(manifestVersion) && (manifestVersion as number) > NEWEST) return { ...rest, isNewer: true, mistake: "it needs a newer version" };
+  const found = wrongIn(schema, content, []);
+  const [first] = found.length > 0 ? found : brokenRules(app as Right, id, ports);
+  if (!first) return { app };
+  const { path, text: what } = first;
+  const name = path.map((key) => (/^[\w-]+$/.test(key) ? key : JSON.stringify(key))).join(".");
+  return { ...rest, ...wrong(lineOf(text, path), name ? `${name}: ${what}` : what) };
+}
+
+/** Each in a process of its own: whatever one does to the parser or a pattern, only that app is off. */
+export function checkAll({ schema, ports, apps }: Pick<Asked, "schema" | "ports" | "apps">): Record<string, Checked> {
+  return mapValues(apps, ({ file, hasCompose }, id): Checked => {
+    if (!isId(id)) return { mistake: readable(`apps/${id}: the name of this folder can only have a-z and 0-9, and not be realms`) };
+    if (file === null) return { mistake: `apps/${id}: there is no app.toml in this folder` };
+    const { status, stdout } = spawnSync(process.execPath, [import.meta.path, "one", JSON.stringify({ schema, ports, file, id } satisfies One)], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 2 ** 22, stdio: ["ignore", "pipe", "ignore"] });
+    if (status !== 0) return { mistake: `apps/${id}/app.toml: it can't be read` };
+    const checked = JSON.parse(stdout) as Checked;
+    return checked.app && !hasCompose ? { ...checked, app: undefined, mistake: `apps/${id}: there is no compose.yml in this folder` } : checked;
+  });
+}
+
+/** Only what state.json says, or what nobody else has: here nothing can be written down. */
+function uidOf(app: string, wishes: Record<string, number | undefined>, given: Uids, taken: number[]) {
+  const wish = wishes[app];
+  const others = [...Object.values(given), ...taken, ...Object.entries(wishes).flatMap(([other, one]) => (other === app ? [] : [one]))];
+  return given[app] ?? (others.includes(wish) ? undefined : wish);
+}
+
+const textOf = (path: string) => {
+  try {
+    return fs.lstatSync(path).isFile() && fs.statSync(path).size <= MAX_SIZE ? new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(path)) : null;
+  } catch {
+    return null;
+  }
+};
+
+if (import.meta.main) {
+  const [, , what, asked] = process.argv;
+  if (what === "one") {
+    const { schema, ports, file, id } = JSON.parse(asked!) as One;
+    fs.writeSync(1, JSON.stringify(check(JSON.parse(fs.readFileSync(schema, "utf8")) as Schema, id, textOf(file), ports)));
+  } else {
+    const { given, taken, ...rest } = JSON.parse(fs.readFileSync(asked!, "utf8")) as Asked;
+    const wishes = mapValues(rest.apps, ({ file }) => (file ? wishIn(readSmall(file) ?? "") : undefined));
+    const uids = uidsIn({ uids: given });
+    fs.writeFileSync(process.env.out!, JSON.stringify(mapValues(checkAll(rest), (checked, id) => ({ ...checked, uid: isId(id) ? uidOf(id, wishes, uids, taken) : undefined }))));
+  }
 }
