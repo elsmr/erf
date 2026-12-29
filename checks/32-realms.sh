@@ -366,9 +366,8 @@ choose '.apps.checkn.egress = { internet: { mode: "none" } }'
 systemctl start erf-app-checkn.service
 ! get http://example.com/ || fail "an app reaches what people took away"
 grep -q 'ip daddr { 10.66.0.2 }\|ip daddr 10.66.0.2' < <(nft list chain inet erf app_checkn) || fail "choosing one part changed another"
-jq '.apps.checkn.ingress = { from: "public" }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
-out=$(nixos-rebuild build --flake /etc/nixos#box 2>&1) && fail "an app is said to be public"
-grep -q 'ingress.from' <<<"$out" || fail "refused public with: $out"
+jq '.apps.checkn.ingress = { from: "public", name: "checkn.example.com" }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
+[ "$(nix eval --json /etc/nixos#nixosConfigurations.box.config.erf.apps.checkn.publicName 2>/dev/null)" = null ] || fail "open to everyone on a box without an address"
 git checkout -q state.json; choose 'del(.apps.checkn.egress)'
 systemctl start erf-app-checkn.service; get http://example.com/ || fail "the catalog's choice is not back"
 ok "choices in state.json"

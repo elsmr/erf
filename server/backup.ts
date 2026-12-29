@@ -513,6 +513,10 @@ async function setUp() {
       }
     };
     const request = read();
+    const report = (state: NonNullable<BackupInfo["setup"]>["state"], fingerprint: string | null, warning: BackupWarning | null = null) =>
+      request && write(SETUP, { name: request.name, time: now(), state, fingerprint, warning } satisfies BackupInfo["setup"]);
+    // Before the request goes, or the dashboard would show how the one before it ended.
+    report("checking", null);
     // It has a sign-in in it, and would start this again.
     fs.rmSync(path, { recursive: true, force: true });
     if (!request) continue;
@@ -525,9 +529,6 @@ async function setUp() {
       place: setting && !isRemoval ? placeOf(setting) : before ? placeOf(before.disk ? { disk: before.disk } : { repository: before.repository }) : null,
       by: claimedBy(request.by),
     } as const;
-    const report = (state: NonNullable<BackupInfo["setup"]>["state"], fingerprint: string | null, warning: BackupWarning | null = null) =>
-      write(SETUP, { name, time: now(), state, fingerprint, warning } satisfies BackupInfo["setup"]);
-    report("checking", null);
     try {
       report("done", isRemoval ? await removePlace(name) : await savePlace(request, (fingerprint) => report("saving", fingerprint)));
       record(line);
