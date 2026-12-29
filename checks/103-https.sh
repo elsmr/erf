@@ -200,7 +200,8 @@ did "opens the links of her app to everyone, and nothing else"
 
 if [ -n "$quick" ]; then
   # A tunnel for trying out, which takes no account: what Cloudflare really sends.
-  systemd-run -q --collect --unit=check-quick -E HOME=/root "$(nix build --no-link --print-out-paths nixpkgs#cloudflared)/bin/cloudflared" tunnel --no-autoupdate --unix-socket /run/erf-public/caddy.sock --http-host-header $open
+  systemd-run -q --collect --unit=check-socket "$(nix build --no-link --print-out-paths nixpkgs#socat)/bin/socat" TCP-LISTEN:5210,bind=127.0.0.1,fork UNIX-CONNECT:/run/erf-public/caddy.sock
+  systemd-run -q --collect --unit=check-quick -E HOME=/root "$(nix build --no-link --print-out-paths nixpkgs#cloudflared)/bin/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:5210 --http-host-header $open
   until_true eval 'journalctl -u check-quick -o cat --no-pager | grep -oE "https://[a-z0-9-]+[.]trycloudflare[.]com" | head -n 1 > /tmp/https/quick; [ -s /tmp/https/quick ]'
   quick=$(cat /tmp/https/quick); until_true eval 'curl -sf -m 10 -o /tmp/https/env -H "X-Forwarded-For: 10.0.0.1" -H "CF-Connecting-IP: 10.0.0.2" $quick/cgi-bin/env'
   me_outside=$(curl -s -m 10 $quick/cdn-cgi/trace | sed -n "s/^ip=//p")
@@ -208,7 +209,7 @@ if [ -n "$quick" ]; then
   [ "$(curl -s -m 10 -o /dev/null -w "%{http_code}" $quick/index.html)" = 404 ] || fail "through Cloudflare strangers get more"
   curl -sD - -m 60 -o /dev/null $quick/big | grep -i "^cf-cache-status: \(HIT\|MISS\)" && fail "Cloudflare keeps a copy"
   head -c 110000000 /dev/zero > /tmp/https/large; [ "$(curl -s -m 120 -o /dev/null -w "%{http_code}" --data-binary @/tmp/https/large $quick/cgi-bin/env)" = 413 ] || echo "note: Cloudflare takes more than 100 MB here"
-  systemctl stop check-quick; rm /tmp/https/large
+  systemctl stop check-quick check-socket; rm /tmp/https/large
   did "gets there through Cloudflare"
 fi
 
