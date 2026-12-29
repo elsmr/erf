@@ -1,10 +1,10 @@
-// A stand-in for GitHub and Sigstore, for checks/12-update.sh: what a box asks at their real addresses comes from here,
+// A stand-in for GitHub and Sigstore, for the tests of updates: what a box asks at their real addresses comes from here,
 // signed by a certificate like the release workflow's, from a root that only the real cosign in <dir>/bin trusts.
 //
-//   bun checks/12-github.mts make <dir>          the certificates, and <dir>/bin/cosign
-//   bun checks/12-github.mts sign <dir> <file>   <dir>/index.json: that index, signed; as someone else with REPO_NAME,
+//   bun packages/checks/updates/github.mts make <dir>          the certificates, and <dir>/bin/cosign
+//   bun packages/checks/updates/github.mts sign <dir> <file>   <dir>/index.json: that index, signed; as someone else with REPO_NAME,
 //                                                WORKFLOW or ENVIRONMENT
-//   bun checks/12-github.mts serve <dir>         on port 443. <dir>/mode is what goes wrong; files are <dir>/<version>.tar.gz
+//   bun packages/checks/updates/github.mts serve <dir>         on port 443. <dir>/mode is what goes wrong; files are <dir>/<version>.tar.gz
 import { execFileSync } from "node:child_process";
 import { createHash, createSign } from "node:crypto";
 import * as fs from "node:fs";

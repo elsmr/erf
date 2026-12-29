@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       check:
-        description: A test in packages/checks, such as backups/restore, or a script in checks/ without .sh, with or without its parts or an app; or stories, backups, release, or all
+        description: A test in packages/checks, such as backups/restore, or a script in checks/ without .sh, with or without its parts or an app; or stories, apps, backups, realms, updates, release, or all
         type: string
         default: all
   # By release.yml: on the file that boxes are going to download, instead of the code.
@@ -68,15 +68,13 @@ jobs:
           # From the folders, so that a new app can't be forgotten. These two are in the other checks.
           mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vx norish | sed 's/^/182-catalog /')
           stories=(stories/{first-day,update-good,update-bad,backup,apart})
-          backups=(backups/{settings,places,restore,cuts,failing,new-box})
+          # Each at most a quarter of an hour. Backwards by name begins with the longest: GitHub runs 20 at a time.
+          mapfile -t tests < <(ls -d packages/checks/*/*.test.ts | sed -E 's|^packages/checks/(.*)\.test\.ts$|\1|' | sort -r)
           case $CHECK in
             stories) checks=("${stories[@]}") ;;
-            backups) checks=("${backups[@]}") ;;
-            # Side by side, each at most a quarter of an hour; the parts of one check that share nothing are jobs of their own.
-            release) checks=("${stories[@]}" "${backups[@]}" 198-folder-backup 198-from-published 08-apps 09-apply
-              "12-update versions" "12-update list menu" "12-update cuts restart" "12-update data" "12-update starts" "12-update stuck"
-              "32-realms isolation tricks names limits updates" "32-realms cuts") ;;
-            all) checks=(08-apps 09-apply 10-api 107-history 12-update 13-install 14-wifi 16-sign-in 19-remote 208-ssh-keys "${backups[@]}" 32-realms 34-metrics 35-own-apps 148-reach 183-give 183-shared 188-inputs 198-folder-backup 198-from-published 212-wireguard "${catalog[@]}") ;;
+            apps | backups | realms | updates) mapfile -t checks < <(printf '%s\n' "${tests[@]}" | grep "^$CHECK/") ;;
+            release) checks=("${tests[@]}") ;;
+            all) checks=("${tests[@]}" 10-api 107-history 13-install 14-wifi 16-sign-in 19-remote 208-ssh-keys 34-metrics 35-own-apps 148-reach 183-give 183-shared 188-inputs 212-wireguard "${catalog[@]}") ;;
             182-catalog) checks=("${catalog[@]}") ;;
             *) checks=("$CHECK") ;;
           esac
@@ -114,8 +112,8 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         # Those in packages/checks need no Nix, so that they start sooner.
-        if: matrix.check != '01-skeleton' && !contains(matrix.check, '/') && !startsWith(matrix.check, '198-')
-      - if: matrix.check != '01-skeleton' && !contains(matrix.check, '/') && !startsWith(matrix.check, '198-')
+        if: matrix.check != '01-skeleton' && !contains(matrix.check, '/')
+      - if: matrix.check != '01-skeleton' && !contains(matrix.check, '/')
         run: nix build --no-link --print-out-paths --inputs-from . nixpkgs#bun | sed 's|$|/bin|' >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.files

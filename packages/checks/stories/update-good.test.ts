@@ -1,5 +1,5 @@
 // Someone's box gets new versions of erf: a good one, and one with only another dashboard. Needs a box that checks/01 has been
-// on. How it finds them on GitHub is in checks/12.
+// on. How it finds them on GitHub: packages/checks/updates/list.test.ts.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { dashboard, onBox } from "../box.ts";
 import { SERVE } from "../notes.ts";
@@ -10,7 +10,7 @@ setDefaultTimeout(240_000);
 const { runs, last } = await begin();
 await makeVersion("0.2.0", "older", SERVE);
 // Only the text of compose.ts, not what it makes. A release has api.ts built.
-await makeVersion("0.2.1", "older", SERVE, ["packages/server/api.ts", "packages/server/built/api.js", "packages/box/compose.ts"]);
+await makeVersion("0.2.1", "older", SERVE, { changed: ["packages/server/api.ts", "packages/server/built/api.js", "packages/box/compose.ts"] });
 
 const startOfDashboard = () => onBox("systemctl show -P InvocationID erf-dashboard");
 const startsOfApp = () => onBox('d notes inspect -f "{{.State.StartedAt}}" notes-web-1; systemctl show -P InvocationID user@$(id -u erf-notes)');

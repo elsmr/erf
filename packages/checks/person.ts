@@ -5,10 +5,10 @@ import { dashboard, onBox, until } from "./box.ts";
 export const PASSWORD = "correct horse battery";
 
 type Answer = { status: number; body: any; headers: Headers };
-export type Person = Awaited<ReturnType<typeof claims>>;
+export type Person = ReturnType<typeof visitor>;
 
-/** The first one on a box without people. */
-export async function claims(name: string) {
+/** Someone with a browser, who is not signed in yet. */
+export function visitor(password = PASSWORD) {
   const browser = { cookies: new Map<string, string>(), proof: "" };
 
   /** `proof`: whether to say that they just typed their password; see `confirms`. */
@@ -45,13 +45,10 @@ export async function claims(name: string) {
   }
   const seesBox = () => sees("apps") as Promise<BoxInfo>;
   /** Until nothing happens to the app any more. */
-  const app = (id: string) => until(`${id} is no longer busy`, async () => {
+  const app = (id: string, seconds?: number) => until(`${id} is no longer busy`, async () => {
     const found = (await seesBox()).apps[id];
     return found?.busy === null && found;
-  });
-
-  const code = /[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/.exec(await onBox("erf people remove --all; erf claim-code"))![0];
-  await does("codes/use", { code, password: PASSWORD, name, device: "laptop" });
+  }, seconds);
 
   return {
     ask,
@@ -61,11 +58,19 @@ export async function claims(name: string) {
     seesBackups: () => sees("backups") as Promise<BackupInfo>,
     app,
     /** Types the password once more, which some changes ask for. */
-    confirms: async () => void (browser.proof = (await does("password/confirm", { password: PASSWORD })).proof),
+    confirms: async () => void (browser.proof = (await does("password/confirm", { password })).proof),
     async installs(id: string) {
       await does(`apps/${id}/install`);
       const { failure } = await app(id);
       if (failure) throw new Error(`installing ${id}: ${JSON.stringify(failure)}`);
     },
   };
+}
+
+/** The first one on a box without people. */
+export async function claims(name: string, password = PASSWORD) {
+  const person = visitor(password);
+  const code = /[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/.exec(await onBox("erf people remove --all; erf claim-code"))![0];
+  await person.does("codes/use", { code, password, name, device: "laptop" });
+  return person;
 }

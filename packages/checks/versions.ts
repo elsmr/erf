@@ -1,20 +1,36 @@
 // Versions of erf that are made on the box, from its own copy, with Notes in their catalog.
 import { onBox } from "./box.ts";
 
-const MADE = "/var/lib/check-update";
+export const MADE = "/var/lib/check-update";
 export type Image = "busybox" | "older";
+export type More = {
+  /** Files that only get another text, so that what they make stays the same. */
+  changed?: string[];
+  /** Added to its NixOS module. No single quotes. */
+  nix?: string;
+  /** What Docker runs in Notes, instead of asking its port, to see whether it works. */
+  health?: string;
+  /** For the shell, in which $dir is that version. */
+  also?: string;
+};
 
-/** `serve`: the command of Notes in it. `changed`: files that only get another text, so that what they make stays the same. */
-export async function makeVersion(version: string, image: Image, serve: string, changed: string[] = []) {
+/** `serve`: the command of Notes in it. */
+export async function makeVersion(version: string, image: Image, serve: string, { changed = [], nix = "", health = "", also = "" }: More = {}) {
   await onBox(`dir=/tmp/erf-${version}; rm -rf $dir; cp -r /var/lib/erf-src $dir; mkdir -p ${MADE}
     write_app $dir/apps/notes 9991 $(image ${image}) "${serve}"
-    echo '{ environment.etc.check-version.text = "${version}"; }' > $dir/modules/check.nix
+    ${health && `sed -i 's#"CMD", "nc".*\\], int#"CMD-SHELL", "${health}"], int#' $dir/apps/notes/compose.yml; grep -qF '${health}' $dir/apps/notes/compose.yml`}
+    echo '{ lib, pkgs, ... }: { environment.etc.check-version.text = "${version}"; ${nix} }' > $dir/modules/check.nix
     echo ${version} > $dir/VERSION
+    ${also}
     for file in ${changed.join(" ")}; do [ ! -e $dir/$file ] || echo "// ${version}" >> $dir/$file; done
     sed -i "s|^    ./apply.nix|&\\n    ./check.nix|" $dir/modules/erf.nix
     nix hash path $dir > ${MADE}/${version}.hash; tar -czf ${MADE}/${version}.tar.gz -C /tmp erf-${version}; rm -r $dir; sync`);
 }
 
+export const hashOf = (version: string) => onBox(`cat ${MADE}/${version}.hash`);
+export const urlOf = (version: string) => `file://${MADE}/${version}.tar.gz`;
 /** For the shell: tells the box to go there, as it does itself once it found it in the list. Doesn't wait. */
-export const goTo = (version: string) => `settled; ask_update ${version} "file://${MADE}/${version}.tar.gz" "$(cat ${MADE}/${version}.hash)"`;
+export const ask = (version: string) => `ask_update ${version} "${urlOf(version)}" "$(cat ${MADE}/${version}.hash)"`;
+/** The same, once nothing else is going on. */
+export const goTo = (version: string) => `settled; ${ask(version)}`;
 export const update = (version: string) => onBox(`${goTo(version)}; settled`);

@@ -4,6 +4,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, until } from "../box.ts";
 import { note, SERVE, writeNote } from "../notes.ts";
 import { claims } from "../person.ts";
+import { choosesPlace } from "./place.ts";
 
 setDefaultTimeout(240_000);
 const SECRETS = "/var/lib/erf/secrets";
@@ -21,16 +22,7 @@ test("Ann has an app with a note in it", async () => {
   await writeNote("buy milk");
 });
 
-test("Ann chooses where backups go", async () => {
-  await onBox("serves_place");
-  await ann.confirms();
-  await ann.does("backups/places/away/save", { place: { kind: "s3", endpoint: "http://127.0.0.1:9024", bucket: "box" }, secret: "key:secret" });
-  const setup = await until("the place is set up", async () => {
-    const { setup } = await ann.seesBackups();
-    return setup && ["done", "failed"].includes(setup.state) && setup;
-  });
-  expect(setup).toMatchObject({ state: "done", warning: null });
-});
+test("Ann chooses where backups go", () => choosesPlace(ann));
 
 test("Ann makes a backup, and writes down the recovery code", async () => {
   await onBox("settled");
