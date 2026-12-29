@@ -132,6 +132,8 @@ let
         -device virtio-rng-pci,addr=0x6 -device virtio-balloon-pci,free-page-reporting=on,addr=0x7 \
         -device i6300esb,addr=0x8 -action watchdog=reset \
         -device qemu-xhci,id=xhci,addr=0x9 \
+        -device virtio-serial-pci,addr=0xa -chardev socket,id=agent,path=/run/erf-vm/${id}/agent,server=on,wait=off \
+        -device virtserialport,chardev=agent,name=org.qemu.guest_agent.0 \
         -chardev stdio,id=console,signal=off -serial chardev:console \
         -qmp unix:/run/erf-vm/${id}/qmp,server=on,wait=off
     '';
@@ -142,11 +144,15 @@ let
     id:
     script "erf-vm-power-off" ''
       [ -n "''${MAINPID:-}" ] || exit 0
+      tell() { socat -t 1 - UNIX-CONNECT:/run/erf-vm/${id}/$1 > /dev/null || true; }
       for ((left = ${toString patience}; left > 0; left--)); do
         kill -0 "$MAINPID" 2> /dev/null || exit 0
-        # Again after a while: it hears nothing while it starts.
-        [ $((left % 20)) != 0 ] || printf '%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"system_powerdown"}' |
-          socat -t 1 - UNIX-CONNECT:/run/erf-vm/${id}/qmp > /dev/null || true
+        # Again after a while: it hears nothing while it starts. Not every system listens to its power button; Home Assistant's
+        # has QEMU's agent for this.
+        if [ $((left % 20)) = 0 ]; then
+          echo '{"execute":"guest-shutdown"}' | tell agent
+          printf '%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"system_powerdown"}' | tell qmp
+        fi
         sleep 1
       done
       echo "it did not shut down, and is switched off"
