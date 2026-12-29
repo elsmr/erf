@@ -35,7 +35,9 @@ const each = (places: string[]) => places.map((place) => `"${place}"`).join(" ")
 const reaches = async (app: App, places: string[], options = "") =>
   linesOf(await onBox(`for to in ${each(places)}; do ! d ${app} exec ${options} ${app}-web-1 nc -w 3 $to < /dev/null > /dev/null 2>&1 || echo "$to"; done`));
 const finds = (app: App, host: string, server = "") => works(`in_app ${app} nslookup ${host} ${server}`);
-const gets = (app: App, url: string) => works(app === "jackett" ? `d jackett exec jackett-jackett-1 curl -s -m 10 -o /dev/null ${url}` : `in_app ${app} wget -T 8 -qO /dev/null ${url}`);
+/** "yes", or what its program says. */
+const gets = (app: App, url: string) =>
+  onBox(`{ ${app === "jackett" ? `d jackett exec jackett-jackett-1 curl -sS -m 10 -o /dev/null ${url}` : `in_app ${app} wget -T 8 -qO /dev/null ${url}`}; } 2>&1 && echo yes || true`);
 /** For a program of the box that runs as the app. */
 const AS = `as() { setpriv --reuid $(id -u erf-$1) --regid $(id -g erf-$1) --clear-groups bash -c "$2" 2> /dev/null; }`;
 /** The same as `reaches`. */
@@ -71,9 +73,9 @@ test("one that was granted a device and an app reaches those, and no others", as
 });
 
 test("one with all of the internet does not reach the box, nor a home network with unusual addresses", async () => {
-  expect(await gets("jackett", "http://example.org/")).toBe(true);
-  expect(await gets("jackett", `http://${ODD}/`)).toBe(false);
-  expect(await gets("jackett", `http://${me}/`)).toBe(false);
+  expect(await gets("jackett", "http://example.org/")).toBe("yes");
+  expect(await gets("jackett", `http://${ODD}/`)).not.toBe("yes");
+  expect(await gets("jackett", `http://${me}/`)).not.toBe("yes");
 });
 
 test("one with all of the home network does not reach the box itself, which is on it", async () => {
@@ -153,18 +155,18 @@ test("it is these rules that refuse", async () => {
 });
 
 test("rules of an older version, with a set that can't become what it is now, make way for the new ones", async () => {
-  expect(await gets("guest", "http://example.com/"), "control").toBe(true);
+  expect(await gets("guest", "http://example.com/"), "control").toBe("yes");
   await onBox("nft delete table inet erf; nft add table inet erf; nft 'add set inet erf home { type inet_service; }'; nft 'add element inet erf home { 80, 443 }'");
   await reloads();
   expect(await reaches("closed", [`${me} 9117`])).toEqual([]);
   expect(await reaches("guest", [`${TV} 80`])).toEqual([`${TV} 80`]);
-  expect(await gets("guest", "http://example.com/"), "a listed site").toBe(true);
+  expect(await gets("guest", "http://example.com/"), "a listed site").toBe("yes");
 });
 
 test("an app reaches the listed sites, whatever server it asks", async () => {
-  expect(await gets("guest", "http://example.com/")).toBe(true);
-  expect(await gets("guest", "http://www.example.com/"), "a name below it").toBe(true);
-  expect(await gets("guest", "http://example.org/")).toBe(false);
+  expect(await gets("guest", "http://example.com/")).toBe("yes");
+  expect(await gets("guest", "http://www.example.com/"), "a name below it").toBe("yes");
+  expect(await gets("guest", "http://example.org/")).not.toBe("yes");
   expect(await finds("guest", "example.org", "1.1.1.1"), "with another server").toBe(false);
   expect(await reaches("guest", ["1.1.1.1 80"]), "an address without a name").toEqual([]);
   const opened = () => onBox(`${NAMES}; nft list set inet erf $names`);
@@ -187,25 +189,25 @@ test("the names it asked for are in a log of their own, for 30 days", async () =
 
 test("a site that goes from the list closes at once, whatever the app still knows", async () => {
   await chooses({ internet: { mode: "listed", names: ["example.com", "example.org"] } });
-  expect(await gets("guest", "http://example.org/")).toBe(true);
+  expect(await gets("guest", "http://example.org/")).toBe("yes");
   const address = [...(await onBox("in_app guest nslookup example.org 2> /dev/null")).matchAll(/^Address: ([\d.]+)$/gm)].at(-1)![1]!;
   expect(await reaches("guest", [`${address} 80`])).toEqual([`${address} 80`]);
   await chooses(null);
   expect(await reaches("guest", [`${address} 80`])).toEqual([]);
-  expect(await gets("guest", "http://example.com/"), "the site that stayed").toBe(true);
+  expect(await gets("guest", "http://example.com/"), "the site that stayed").toBe("yes");
 });
 
 test("what people choose wins from the catalog, part by part", async () => {
   await chooses({ internet: { mode: "none" } });
   await onBox("systemctl start erf-app-guest");
-  expect(await gets("guest", "http://example.com/")).toBe(false);
+  expect(await gets("guest", "http://example.com/")).not.toBe("yes");
   expect(await onBox("nft list chain inet erf app_guest"), "another part").toMatch(new RegExp(`ip daddr (\\{ )?${TV.replaceAll(".", "\\.")}\\b`));
   await onBox(`jq '.apps.guest.ingress = { from: "public", name: "guest.example.com" }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json`);
   expect(await onBox("nix eval --json /etc/nixos#nixosConfigurations.box.config.erf.apps.guest.publicName 2> /dev/null"), "open to everyone on a box without an address").toBe("null");
   await onBox("git -C /etc/nixos checkout -q state.json");
   await chooses(null);
   await onBox("systemctl start erf-app-guest");
-  expect(await gets("guest", "http://example.com/"), "the catalog's choice again").toBe(true);
+  expect(await gets("guest", "http://example.com/"), "the catalog's choice again").toBe("yes");
 });
 
 test("only Docker gets out during a download", async () => {
