@@ -41,6 +41,7 @@ assert_up
 # A stopped app keeps its image, so it starts without network.
 box "
 systemctl stop erf-app-jackett.target
+for _ in \$(seq 60); do systemctl is-active -q user@39117 || break; sleep 0.5; done
 ! systemctl is-active -q user@39117 || { echo 'FAIL: the Docker of a stopped app still runs'; exit 1; }
 uplink=\$(ip route show default | awk '{print \$5; exit}')
 iptables -I OUTPUT -o \$uplink -m conntrack --ctstate NEW -j DROP
