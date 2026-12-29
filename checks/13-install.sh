@@ -381,8 +381,9 @@ mkdir -p /data/.backup/replaced
 btrfs -q subvolume snapshot -r /data/apps/jackett /data/.backup/replaced/jackett-1
 sync
 BOX
-{ echo "$mark"; root cat /var/lib/erf/secrets/recovery-code /var/lib/erf/setup-code; root cat /var/lib/erf/secrets/apps/jackett.env | cut -d= -f2; root git -C /etc/nixos rev-parse HEAD; } > "$work/marks"
-[ "$(grep -c ...... "$work/marks")" = 5 ] || fail "nothing to look for: $(cat "$work/marks")"
+# Not a short one, such as the account name admin: that is in every image.
+{ echo "$mark"; root cat /var/lib/erf/secrets/recovery-code /var/lib/erf/setup-code; root cat /var/lib/erf/secrets/apps/jackett.env | cut -d= -f2; root git -C /etc/nixos rev-parse HEAD; } | grep ...... > "$work/marks"
+[ "$(wc -l < "$work/marks")" -eq 7 ] || fail "nothing to look for: $(cat "$work/marks")"
 # Where any of these is on the box. They go in by stdin, as sudo writes its arguments to the log.
 left() {
   on_box <<BOX
