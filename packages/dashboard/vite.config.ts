@@ -35,6 +35,8 @@ const target = process.env.ERF_SERVER
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), ...(target ? [] : [mockApi])],
+  // Of its own, so that it can run next to `pnpm dev`.
+  cacheDir: target ? 'node_modules/.vite-login' : undefined,
   server: target ? { proxy: { '^/(api|apps|auth|\\.well-known)/': { target } } } : {},
   // One file is fine: it comes from a box in the same house.
   build: { chunkSizeWarningLimit: 1000 },
