@@ -443,7 +443,7 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
       case "devices":
         return <DevicesSection id={id} app={app} boxName={boxName} send={send} />
       case "backup":
-        return <AppBackupSection id={id} name={app.name} boxName={boxName} backups={backups} load={loadBackups} sharing={detail?.sharing} shared={folders} send={send} />
+        return <AppBackupSection id={id} name={app.name} boxName={boxName} backups={backups} load={loadBackups} sharing={detail?.sharing} sharedFolders={folders} send={send} />
       case "updates":
         return detail?.update && <AppUpdates id={id} app={app} boxName={boxName} send={send} detail={detail} update={detail.update} load={load} />
       default:
