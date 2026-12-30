@@ -168,6 +168,8 @@ export type AppInfo = {
   isOwn?: boolean;
   /** People sign in with their account of the box, or will once it is installed. */
   signIn?: true;
+  /** The box makes the first account in it; AppDetail has the name, or none in an app from before that. Only with `apps.install`. */
+  account?: { hasName: boolean };
   /** With HTTPS, on a box that has an address for that. */
   url?: string;
   /** The box's sign-in is in front of it there, and its port is closed. */

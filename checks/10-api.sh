@@ -80,6 +80,8 @@ invite=$(root people/add '{"name":"Member","role":"member"}' | jq -r .code)
 curl -sf -o /dev/null -c /tmp/check-10-member -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$invite\",\"password\":\"correct horse battery\",\"device\":\"member\"}" localhost/api/codes/use || fail "the member cannot sign in"
 code=$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/check-10-member localhost/api/apps/jackett); [ $code = 403 ] || fail "a member's request for the details returned $code"
 code=$(curl -s -o /dev/null -w "%{http_code}" localhost/api/apps/jackett); [ $code = 401 ] || fail "the details without signing in returned $code"
+[ "$(app jackett '.account == {hasName: false}')" = true ] || fail "the list says of its account: $(app jackett .account)"
+[ "$(curl -s -b /tmp/check-10-member localhost/api/apps | jq '.apps | has("jackett") and all(has("account") | not)')" = true ] || fail "the list tells a member which apps have an account"
 echo "ok: details; $(detail /tmp/check-10 jackett '[.folders[] | "\(.path) \(.size)"] | join(", ")')"
 
 act jackett stop

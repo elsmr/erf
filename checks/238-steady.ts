@@ -18,8 +18,8 @@ const settings = (id: string, parts: string[]) => parts.map((part) => `#/apps/${
 /** Side by side, so that it doesn't take long. */
 const WALKS = [
   ["#/", "#/usage", "#/usage/disk/other-apps", "#/apps/immich", "#/apps/immich/log", "#/apps/immich/access", "#/apps/immich/settings", ...settings("immich", ["network", "folders", "backup", "updates"])],
-  // One with an account, one that is stopped, and one that is not installed.
-  ["#/apps/jellyfin", "#/apps/skoop", "#/apps/navidrome", "#/apps/immich/space", "#/apps/immich/space/disk/other-apps", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
+  // One with an account, one with only a password, one that is stopped, and one that is not installed.
+  ["#/apps/jellyfin", "#/apps/jackett", "#/apps/skoop", "#/apps/navidrome", "#/apps/immich/space", "#/apps/immich/space/disk/other-apps", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
 ];
 
 const dir = mkdtempSync(join(tmpdir(), "erf-238-"));
