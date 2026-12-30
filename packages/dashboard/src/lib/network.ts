@@ -50,22 +50,26 @@ export function isGiven(hint: NetworkHint, { internet, lan, apps }: Egress, box:
 const PART_OF = { internet: "internet", lan: "lan", app: "apps" } as const
 export const hintsFor = (part: Part, hints: NetworkHint[]) => hints.filter(({ to }) => PART_OF[to] === part)
 
-export const appNames = (ids: string[], box: BoxInfo) => ids.map((id) => box.apps[id]?.name ?? id).join(", ")
+export const appName = (id: string, box: BoxInfo) => box.apps[id]?.name ?? id
 
-/** One line for what is allowed. */
-export function summary(part: Part, network: Parts, box: BoxInfo) {
-  const { internet, lan, apps, exposure } = network
-  switch (part) {
-    case "internet":
-      if (internet.mode === "listed" && internet.names.length > 0) return internet.names.join(", ")
-      return t(internet.mode === "open" ? "internet.open" : "internet.none")
-    case "lan":
-      if (lan.mode === "listed" && lan.devices.length > 0) return lan.devices.map(({ name }) => name).join(", ")
-      return t(lan.mode === "all" ? "lan.all" : "lan.none")
-    case "apps":
-      return apps.length > 0 ? appNames(apps, box) : t("apps.none")
-    case "exposure":
-      return t(`exposure.${exposure}`)
+type Reach = { level: "all" | "some" | "none"; names: string[] }
+const some = (names: string[]): Reach => ({ level: names.length > 0 ? "some" : "none", names })
+
+/** What it can reach of one part; `names` only for `some`. */
+export function reachOf(part: (typeof REACH)[number], { internet, lan, apps }: Egress, box: BoxInfo): Reach {
+  if (part === "apps") return some(apps.map((id) => appName(id, box)))
+  if (part === "internet") return internet.mode === "open" ? { level: "all", names: [] } : some(internet.mode === "listed" ? internet.names : [])
+  return lan.mode === "all" ? { level: "all", names: [] } : some(lan.mode === "listed" ? lan.devices.map(({ name }) => name) : [])
+}
+
+/** What the catalog says that this part is for, as far as the app doesn't get it now. */
+export function offIn(part: Part, now: Parts, { hints, standard }: AppNetworkInfo, box: BoxInfo) {
+  const off = hintsFor(part, hints).filter((hint) => !isGiven(hint, now, box))
+  const wasOn = (hint: NetworkHint) => isGiven(hint, partsOf(standard), box)
+  return {
+    missing: off.filter(({ isNeeded }) => isNeeded),
+    turnedOff: off.filter((hint) => !hint.isNeeded && wasOn(hint)),
+    extra: off.filter((hint) => !hint.isNeeded && !wasOn(hint)),
   }
 }
 
@@ -76,13 +80,10 @@ const shortened = (reason: string) => {
 }
 export const reasonLine = (reason: string | null | undefined) => (reason ? shortened(reason) : null)
 
-/** What the app needs this part for: a line, or one for each other app. */
-export function reasonLines(part: Part, reasons: Reasons | undefined, box: BoxInfo) {
-  if (!reasons || part === "exposure") return []
-  if (part !== "apps") return [reasonLine(reasons[part])].filter((line) => line !== null)
-  return Object.entries(reasons.apps).flatMap(([id, reason]) =>
-    reason ? [t("reach.reasonApp", { app: appNames([id], box), reason: shortened(reason) })] : [],
-  )
+/** What the app needs it for, in the words of who made it: of other apps, each has its own. */
+export function reasonsFor(part: (typeof REACH)[number], reasons: Reasons | undefined, box: BoxInfo) {
+  const all = part === "apps" ? Object.entries(reasons?.apps ?? {}).map(([id, reason]) => ({ about: appName(id, box), reason })) : [{ about: t(`part.${part}`), reason: reasons?.[part] }]
+  return all.flatMap(({ about, reason }) => (reason ? [{ about, reason: shortened(reason) }] : []))
 }
 
 /** Whatever someone pastes: "https://www.Example.com/page" and "*.example.com" both mean a name. */

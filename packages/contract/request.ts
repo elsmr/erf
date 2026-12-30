@@ -703,7 +703,7 @@ export type HomeDevice = { id: string; name: string };
 /**
  * Who can open one app, and what it can reach; the box blocks the rest. The catalog only says what it starts with. In
  * state.json these are `ingress` and `egress` of the app, only where they differ from the catalog, so that the catalog
- * can still improve the rest. On screen they are "Access" and "Network", never by these names.
+ * can still improve the rest. On screen they are "Who can open it" and "What it can reach", never by these names.
  */
 export type AppNetwork = {
   /** `whole`: `public` is all of the app, not only links. `name`: where it is for everyone, then. The box chooses that. */
