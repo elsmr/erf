@@ -1,0 +1,53 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "29.0.0-1"
+name = "Gitea"
+description = "Your code and its history, with issues and reviews"
+# Its user on the box; never changes.
+uid = 33301
+
+[ports.web]
+port = 3301
+
+[ports.ssh]
+port = 2223
+name = "Git over SSH"
+
+[links]
+website = "https://about.gitea.com"
+docs = "https://docs.gitea.com"
+source = "https://github.com/go-gitea/gitea"
+releases = "https://github.com/go-gitea/gitea/releases"
+compose = "https://docs.gitea.com/installation/install-with-docker"
+
+[needs]
+memory = "1G"
+disk = "1G"
+
+[secrets]
+SECRET_KEY = "${hex:32}"
+PASSWORD = "${password:20}"
+
+# Not [signIn]: it sends no PKCE, which the box asks of every app. https://github.com/go-gitea/gitea/issues/21376
+[account]
+password = "PASSWORD"
+part = "server"
+command = ["sh", "-ec", '''
+admin() { su-exec git gitea admin user "$@"; }
+admin list --admin | awk -v name="$ACCOUNT_NAME" '$2 == name { found = 1 } END { exit !found }' ||
+  echo "$PASSWORD" | admin create --admin --username "$ACCOUNT_NAME" --email "$ACCOUNT_NAME@people.invalid" --password-file - --must-change-password=false > /dev/null
+echo "user = \"$ACCOUNT_NAME:$PASSWORD\"" | curl -fsS --max-time 30 -K - -o /dev/null http://localhost:3000/api/v1/user
+''']
+
+[limits]
+memory = "2G"
+
+[folders.data]
+kind = "data"
+name = "Code, accounts and settings"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["codeberg.org", "github.com", "githubusercontent.com", "gitlab.com"]
+reason = "To copy projects from there."
