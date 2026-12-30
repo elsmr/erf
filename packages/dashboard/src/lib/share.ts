@@ -138,6 +138,7 @@ export function shareOfFolders(id: string, app: AppInfo, { folders, sharing, par
   ].toSorted((a, b) => b.size - a.size)
   return { total: sum(all.map(({ size }) => size)), parts: all.map((part, i) => ({ ...part, fill: SERIES[i] ?? OTHER })) }
 }
+
 const hasParts = ({ parts }: Whole) => parts.filter(({ size }) => size > 0).length > 1
 
 /** From the address. An app without several folders goes to its own page instead. `own`: the app whose page this is, if it is one. */
