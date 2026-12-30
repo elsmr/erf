@@ -95,10 +95,10 @@ function Stack({ title, kind, range, metrics, layers, isPlain, lit }: StackProps
   const isEmpty = metrics && !layers.some(({ values }) => values.some((value) => value !== null))
   return (
     <figure className="min-w-0 rounded-lg border bg-card p-4">
-      <figcaption className="flex items-baseline justify-between gap-3">
-        <span className="flex min-h-7 items-baseline gap-1.5">
-          {metrics ? <span className="text-lg font-medium tabular-nums">{show(whole[moment])}</span> : <Waiting className="h-4 w-12 self-center" />}
-          <span className="text-xs text-muted-foreground">{t("stack.total")}</span>
+      <figcaption className="flex h-7 items-center justify-between gap-3">
+        <span className="flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">{t("stack.total")}</span>
+          {metrics ? <span className="text-lg font-medium tabular-nums">{show(whole[moment])}</span> : <Waiting className="h-4 w-12" />}
         </span>
         <span className="text-xs whitespace-nowrap text-muted-foreground">{at === undefined ? t("chart.now") : formatWhen(timeOf(at))}</span>
       </figcaption>
@@ -283,6 +283,8 @@ export function UsageGraph({ box, boxName, kind, range, setRange }: Props) {
         <div className="w-24 shrink-0 text-right text-sm tabular-nums">
           {app && !isOn(id) ? (
             <AppState app={app} />
+          ) : !app && ids.includes(id) ? (
+            <span className="text-muted-foreground">{t("app.notInstalled")}</span>
           ) : (
             <>
               {value === null ? "–" : format(value)}
