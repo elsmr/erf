@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "pnpm --filter @erf/dashboard dev",
     "check": "turbo run check lint",
-    "rules": "turbo boundaries"
+    "rules": "turbo boundaries",
+    "dev:login": "bun dev/login.ts"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
