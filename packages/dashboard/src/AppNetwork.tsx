@@ -25,15 +25,26 @@ import {
   type Reasons,
   type SeenDevice,
 } from "@erf/contract/request.ts"
+import { DesignBar, ReachSection, useDesign } from "./AppReach.tsx"
 import { OpenToAll } from "./OpenToAll.tsx"
 import { Back, Choice, Help, Rows, Section, Title } from "./parts.tsx"
 
-type SectionProps = { id: string; app: AppInfo; info: AppNetworkInfo; reasons?: Reasons; change: NetworkChange; box: BoxInfo; boxName: string }
+export type SectionProps = { id: string; app: AppInfo; info: AppNetworkInfo; reasons?: Reasons; change: NetworkChange; box: BoxInfo; boxName: string }
 
 const ICONS = { exposure: WhoIcon, internet: InternetIcon, lan: HomeIcon, apps: AppsIcon }
 
+export function NetworkSection(props: SectionProps) {
+  const design = useDesign()
+  return (
+    <>
+      {design === "now" ? <SectionNow {...props} /> : <ReachSection design={design} {...props} />}
+      <DesignBar design={design} />
+    </>
+  )
+}
+
 /** On an app's page, before and after installing. Each line leads to where it can be changed. */
-export function NetworkSection({ id, app, info, reasons, change, box, boxName }: SectionProps) {
+function SectionNow({ id, app, info, reasons, change, box, boxName }: SectionProps) {
   const network = withChange(info, change)
   const mayChange = info.canChange === true && may(box, "apps.network")
   const standard = partsOf(info.standard)
