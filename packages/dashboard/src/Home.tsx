@@ -68,8 +68,8 @@ function LauncherApp({ id, app, box }: CardProps) {
         <span className="line-clamp-2 max-w-full text-sm font-medium break-words sm:text-base">{app.name}</span>
       </a>
       <div className="text-xs">{!isReady(app) && <AppState app={app} />}</div>
-      <OpenToEveryone app={app} className="text-warning" />
-      <Manage id={id} app={app} box={box} className="rounded-md px-3 py-1.5 text-xs text-muted-foreground underline-offset-3 hover:text-foreground hover:underline" />
+      <OpenToEveryone app={app} className="text-warning [&>svg]:hidden" />
+      <Manage id={id} app={app} box={box} className="rounded-md px-3 py-2 text-xs text-muted-foreground underline-offset-3 hover:text-foreground hover:underline" />
     </li>
   )
 }
@@ -78,14 +78,14 @@ function LauncherApp({ id, app, box }: CardProps) {
 function CoverApp({ id, app, box }: CardProps) {
   return (
     <li className="relative flex flex-col overflow-hidden rounded-lg border bg-card hover:border-input">
-      <Picture app={app} className="h-24 sm:h-32" icon="size-14 rounded-lg bg-logo p-2 sm:size-17" glow="opacity-90" />
-      <OpenToEveryone app={app} className="absolute top-2 left-2 rounded-md bg-background px-1.5 py-0.5" />
+      <Picture app={app} className="h-24 bg-accent sm:h-32" icon="size-14 rounded-lg bg-logo p-2 sm:size-17" glow="opacity-90" />
       <div className="flex flex-1 flex-col gap-3 p-3 sm:p-4">
         <div className="flex-1">
           <p className="line-clamp-2 font-medium break-words">{app.name}</p>
           <div className="text-xs text-muted-foreground tabular-nums">
             {isReady(app) ? app.memory !== null && t("home.usesMemory", { size: formatBytes(app.memory) }) : <AppState app={app} />}
           </div>
+          <OpenToEveryone app={app} className="text-warning max-sm:[&>svg]:hidden" />
         </div>
         <div className="flex gap-1.5">
           {isReady(app) && (
@@ -96,7 +96,7 @@ function CoverApp({ id, app, box }: CardProps) {
               </a>
             </Button>
           )}
-          <Button variant={isReady(app) ? "ghost" : "outline"} className="relative min-w-0 flex-1 px-0" asChild>
+          <Button variant={isReady(app) ? "ghost" : "outline"} className={cn("min-w-0 flex-1 px-0", isReady(app) ? "relative" : "after:absolute after:inset-0")} asChild>
             <Manage id={id} app={app} box={box} />
           </Button>
         </div>
@@ -262,7 +262,7 @@ function NoApps({ apps, canInstall, boxName, add }: { apps: Entry[]; canInstall:
       {isChoice ? (
         <ul className="flex flex-wrap justify-center gap-x-4 gap-y-5 sm:gap-x-7">
           {apps.slice(0, 6).map(([id, app]) => (
-            <li key={id} className="w-22">
+            <li key={id} className="w-24">
               <a href={links.app(id)} className="group flex flex-col items-center gap-2 rounded-lg">
                 <Picture app={{ ...app, running: true }} className="size-18 rounded-xl transition-transform group-hover:scale-105" icon="size-11" glow="opacity-35" />
                 <span className="line-clamp-2 max-w-full text-xs break-words">{app.name}</span>
