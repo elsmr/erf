@@ -24,12 +24,16 @@ export function contrast(a: Rgb, b: Rgb) {
   return (light! + 0.05) / (dark! + 0.05);
 }
 
+const textOn = (color: Rgb) => (contrast(color, WHITE) >= contrast(color, BLACK) ? WHITE : BLACK);
+/** White is easier to see on it than black. */
+export const isDark = (hex: string) => textOn(parse(hex)) === WHITE;
+
 /** The chosen colour, moved no further than it takes to see a button and to read what is on it. */
 export function primaryFor(hex: string, mode: "light" | "dark") {
   const away = mode === "light" ? BLACK : WHITE;
   const steps = Array.from({ length: 21 }, (_, i) => mix(parse(hex), away, i / 20));
   const primary = steps.find((color) => contrast(color, SURFACE[mode]) >= 3) ?? away;
-  const text = contrast(primary, WHITE) >= contrast(primary, BLACK) ? WHITE : BLACK;
+  const text = textOn(primary);
   // Away from the text on it, so that stays readable.
   const hover = mix(primary, text === WHITE ? BLACK : WHITE, 0.15);
   return { primary, hover, text };

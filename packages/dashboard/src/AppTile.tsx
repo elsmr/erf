@@ -1,8 +1,10 @@
+import { Popover } from "radix-ui"
 import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { t } from "@/lib/text"
 import { type AppInfo, TILE_SIDE as SIDE, type TileChange, type TilePicture } from "@erf/contract/request.ts"
 import type { Send } from "./Devices.tsx"
+import type { IconPicker } from "./IconPicker.tsx"
 import { Colors } from "./LookPage.tsx"
 import { AppIcon, Section } from "./parts.tsx"
 
@@ -23,7 +25,7 @@ function hasOpaqueEdges({ data }: ImageData) {
 }
 
 /** A square PNG of whatever the browser can show. A photo loses what sticks out; anything else is in there whole. */
-async function pictureOf(file: File): Promise<TilePicture> {
+async function pictureOf(file: Blob): Promise<TilePicture> {
   const url = URL.createObjectURL(file)
   try {
     const image = await load(url)
@@ -42,6 +44,59 @@ async function pictureOf(file: File): Promise<TilePicture> {
   }
 }
 
+/** Black, as an SVG on its own has no colour to take over from a page. */
+async function linesOf(icon: SVGSVGElement): Promise<TilePicture> {
+  const { png } = await pictureOf(new Blob([new XMLSerializer().serializeToString(icon)], { type: "image/svg+xml" }))
+  return { png, shape: "lines" }
+}
+
+function PickIcon({ choose, fail }: { choose: (icon: SVGSVGElement) => void; fail: () => void }) {
+  const [isOpen, setIsOpen] = useState(false)
+  // All the icons take as much as the rest of the dashboard, so they come when someone wants to see them.
+  const [Picker, setPicker] = useState<typeof IconPicker>()
+  const open = async (isWanted: boolean) => {
+    setIsOpen(isWanted)
+    if (!isWanted || Picker) return
+    try {
+      const loaded = await import("./IconPicker.tsx")
+      setPicker(() => loaded.IconPicker)
+    } catch {
+      setIsOpen(false)
+      fail()
+    }
+  }
+  return (
+    <Popover.Root open={isOpen} onOpenChange={(isWanted) => void open(isWanted)}>
+      <Popover.Trigger asChild>
+        {/* Not disabled while saving: it gets the focus back. */}
+        <Button variant="outline">{t("tile.pick")}</Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          aria-label={t("tile.icons")}
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+          className="z-50 flex h-90 max-h-(--radix-popover-content-available-height) w-82 max-w-(--radix-popover-content-available-width) flex-col overflow-hidden rounded-lg border bg-popover shadow-lg outline-none"
+        >
+          {Picker ? (
+            <Picker
+              choose={(icon) => {
+                setIsOpen(false)
+                choose(icon)
+              }}
+            />
+          ) : (
+            <p className="m-auto text-sm text-muted-foreground" role="status">
+              {t("loading")}
+            </p>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
 /** Every change is saved at once. */
 export function TileSection({ id, app, boxName, send }: { id: string; app: AppInfo; boxName: string; send: Send }) {
   const [color, setColor] = useState<string | null>()
@@ -58,9 +113,8 @@ export function TileSection({ id, app, boxName, send }: { id: string; app: AppIn
     setColor(undefined)
     setIsSaving(false)
   }
-  const choose = async (file: File) => {
-    if (file.size > MAX_FILE) return setProblem(t("tile.large"))
-    const picture = await pictureOf(file).catch(() => null)
+  const choose = async (making: Promise<TilePicture>) => {
+    const picture = await making.catch(() => null)
     if (picture) await save({ picture })
     else setProblem(t("tile.noPicture"))
   }
@@ -80,12 +134,14 @@ export function TileSection({ id, app, boxName, send }: { id: string; app: AppIn
                 const [file] = e.target.files ?? []
                 // Or choosing the same one again would do nothing.
                 e.target.value = ""
-                if (file) void choose(file)
+                if (file && file.size > MAX_FILE) setProblem(t("tile.large"))
+                else if (file) void choose(pictureOf(file))
               }}
             />
             <Button variant="outline" disabled={isSaving} onClick={() => input.current?.click()}>
               {t("tile.choose")}
             </Button>
+            <PickIcon choose={(icon) => void choose(linesOf(icon))} fail={() => setProblem(t("tile.noIcons"))} />
             {app.tile && (
               <Button variant="ghost" disabled={isSaving} onClick={() => void save({ picture: null, color: null })}>
                 {t("tile.reset")}
