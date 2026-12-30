@@ -112,6 +112,19 @@ test("Ann closes the internet for it, while it runs", async () => {
   expect(await ann.sees(`apps/${APP}/destinations`)).toContainEqual(expect.objectContaining({ to: "internet", id: "1.1.1.1", isAllowed: false }));
 });
 
+test("Ann lets it use an app that is only for other apps, and her television can't", async () => {
+  await ann.does("apps/jackett/install", { network: { ingress: { from: "apps" } } });
+  expect((await ann.app("jackett", 300)).failure).toBeNull();
+  const places = [`${me}:9117`, "jackett:80", "jackett:9117"];
+  expect(await reaches(places)).toEqual([]);
+  await ann.does(`apps/${APP}/network`, { egress: { apps: ["jackett"] } });
+  await onBox("settled");
+  expect(await reaches(places)).toEqual(places);
+  expect(await onBox(`ip netns exec check-home curl -s -m 4 -o /dev/null http://${me}:9117/ && echo yes || echo no`)).toBe("no");
+  await ann.does("apps/jackett/remove");
+  await onBox("settled");
+});
+
 test("Ann restarts the box, and finds it as she left it", async () => {
   const start = await opens("cgi-bin/start");
   await restart();

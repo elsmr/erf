@@ -230,10 +230,24 @@
       "additionalProperties": false,
       "properties": {
         "from": {
-          "description": "Who can open it.",
+          "description": "Who can open it, until people choose something else. lan: devices at home. apps: only other apps that people let use it, for one without a sign-in. The second since manifestVersion 2.",
           "enum": [
+            "apps",
             "lan"
           ]
+        },
+        "ports": {
+          "additionalProperties": {
+            "enum": [
+              "apps",
+              "lan"
+            ]
+          },
+          "description": "The same for a port that differs, by its name. Not for its page, which is as `from` says. Since manifestVersion 2.",
+          "propertyNames": {
+            "pattern": "^([a-z][a-z0-9-]*)$"
+          },
+          "type": "object"
         }
       },
       "required": [],

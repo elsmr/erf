@@ -97,6 +97,20 @@ for (const [text, says] of [
   [`${NAMED}\n${MACHINE}`, 'ports: a virtual machine has to have a page, a port with type = "web": that is how the box sees that it works'],
 ] as [string, string][]) wrong(`${NO_PAGE}\n${text}`, says);
 first('ports.api = { port = 3101, type = "api" }', "ports.api.type: it needs manifestVersion = 2");
+
+right("only for other apps", `${NO_PAGE}\n${NAMED}\ningress.from = "apps"`);
+right("one port of it", file(V2, 'ports.telemetry.port = 4318\ningress.ports.telemetry = "apps"'));
+right("a port that is more open", file(V2, 'ports.game.port = 7777\ningress = { from = "apps", ports.game = "lan" }'));
+for (const [text, says] of [
+  ['ingress.from = "private"', 'ingress.from: it has to be "apps" or "lan", not "private"'],
+  ['ports.x.port = 3101\ningress.ports.x = "public"', 'ingress.ports.x: it has to be "apps" or "lan", not "public"'],
+  ['ingress.ports.x = "apps"', "ingress.ports.x: it has no port with that name"],
+  ['ingress.ports.web = "apps"', "ingress.ports.web: this port is its page, so say it in ingress.from"],
+  [`ingress.from = "apps"\n${MACHINE}`, "ingress.from: a virtual machine has an address of its own at home, which the box can't close"],
+  [`ports.x.port = 3101\ningress.ports.x = "apps"\n${MACHINE}`, "ingress.ports: a virtual machine has an address of its own at home, which the box can't close"],
+] as [string, string][]) wrong(file(V2, text), says);
+first('ingress.from = "apps"', "ingress.from: it needs manifestVersion = 2");
+last('ports.x.port = 3101\ningress.ports.x = "apps"', "ingress.ports: it needs manifestVersion = 2");
 for (const [text, says] of [
   ['runtime = "docker"', 'runtime: it has to be "compose" or "vm", not "docker"'],
   ['runtime = "vm"', "runtime: it is a virtual machine, and has no [vm] that says which"],
@@ -137,7 +151,7 @@ for (const [line, says] of [
   ['egress.internet = { mode = "open", reason = "Two\\nlines" }', "line 1: egress.internet.reason: it can't be"],
   [`settings.X = "${"x".repeat(2001)}"`, "settings.X: it is too long"],
   ["format = 1", "format: there is no such field"],
-  ['ingress.from = "private"', "ingress.from: it has to be \"lan\", not \"private\""],
+  ['ingress.from = "private"', 'ingress.from: it has to be "apps" or "lan", not "private"'],
   ['folders.a.kind = "films"', 'folders.a.kind: it has to be "settings" or "data" or "media" or "cache", not "films"'],
   ['folders."../norish".kind = "data"', "folders.\"../norish\": this can't be a name here"],
   ['folders."a/..".kind = "data"', "this can't be a name here"],

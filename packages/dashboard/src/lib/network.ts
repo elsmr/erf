@@ -4,12 +4,13 @@ import {
   type AppNetworkInfo,
   type BoxInfo,
   type Egress,
-  type Exposure,
   type NetworkChange,
   networkAfter,
   type NetworkHint,
   type Openness,
   opennessOf,
+  openTo,
+  type PortExposure,
   type Reasons,
 } from "@erf/contract/request.ts"
 import { t } from "./text.ts"
@@ -20,13 +21,28 @@ export const REACH = ["internet", "lan", "apps"] as const
 export type Part = (typeof REACH)[number] | "exposure"
 export const isPart = (text: string): text is Part => text === "exposure" || (REACH as readonly string[]).includes(text)
 
+/** Who can open it. `ports`: those that can differ, each with who gets to that now. */
+export type Opened = { to: Openness; ports: Record<string, PortExposure> }
 /** The same as AppNetwork, by part. */
-export type Parts = Egress & { exposure: Openness }
-export const partsOf = ({ ingress, egress }: AppNetwork): Parts => ({ ...egress, exposure: opennessOf(ingress) })
+export type Parts = Egress & { exposure: Opened }
+const partsOf = ({ ingress, egress }: AppNetwork, ports: AppNetworkInfo["ports"]): Parts => ({
+  ...egress,
+  exposure: { to: opennessOf(ingress), ports: Object.fromEntries(Object.keys(ports ?? {}).map((port) => [port, openTo(ingress, port)])) },
+})
+export const standardOf = ({ standard, ports }: AppNetworkInfo) => partsOf(standard, ports)
+/** What is not as the rest of the app. */
+export const differingIn = ({ to, ports }: Opened) => {
+  const others = openTo({ from: to === "whole" ? "public" : to }, "")
+  return Object.fromEntries(Object.entries(ports).filter(([, from]) => from !== others))
+}
 
 export function changeOf<P extends Part>(part: P, value: Parts[P] | null): NetworkChange {
   if (part !== "exposure") return { egress: { [part]: value } }
-  return { ingress: value === null ? null : value === "whole" ? { from: "public", whole: true } : { from: value as Exposure } }
+  if (value === null) return { ingress: null }
+  const { to, ports } = value as Opened
+  const from = to === "whole" ? ({ from: "public", whole: true } as const) : { from: to }
+  // Also those that are as the rest now: else a later change of that, somewhere else, would open them as well.
+  return { ingress: { ...from, ...(Object.keys(ports).length > 0 && { ports }) } }
 }
 
 /** The second one goes over the first. */
@@ -37,7 +53,7 @@ export const mergeChanges = (first: NetworkChange, second: NetworkChange): Netwo
 })
 
 /** With what someone chose before installing. */
-export const withChange = ({ now, standard }: AppNetworkInfo, change: NetworkChange): Parts => partsOf(networkAfter(now, standard, change))
+export const withChange = ({ now, standard, ports }: AppNetworkInfo, change: NetworkChange): Parts => partsOf(networkAfter(now, standard, change), ports)
 
 /** Whether the app gets what a line of the catalog is about. */
 export function isGiven(hint: NetworkHint, { internet, lan, apps }: Egress, box: BoxInfo) {
@@ -63,9 +79,10 @@ export function reachOf(part: (typeof REACH)[number], { internet, lan, apps }: E
 }
 
 /** What the catalog says that this part is for, as far as the app doesn't get it now. */
-export function offIn(part: Part, now: Parts, { hints, standard }: AppNetworkInfo, box: BoxInfo) {
+export function offIn(part: Part, now: Parts, info: AppNetworkInfo, box: BoxInfo) {
+  const { hints } = info
   const off = hintsFor(part, hints).filter((hint) => !isGiven(hint, now, box))
-  const wasOn = (hint: NetworkHint) => isGiven(hint, partsOf(standard), box)
+  const wasOn = (hint: NetworkHint) => isGiven(hint, standardOf(info), box)
   return {
     missing: off.filter(({ isNeeded }) => isNeeded),
     turnedOff: off.filter((hint) => !hint.isNeeded && wasOn(hint)),

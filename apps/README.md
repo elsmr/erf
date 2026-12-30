@@ -24,6 +24,8 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
      that Open uses. `type = "api"` is for programs, over http; without a type it is anything else, such as a game. People get
      the address of those to copy, under the `name` you give it, so for them.
    - An app can do without a page. The box then goes by the health checks in `compose.yml`, so give it one.
+   - `[ingress]` with `from = "apps"` for one without a sign-in that only other apps have to use: devices at home can't then.
+     `ingress.ports.<name>` for a single port that differs. People can change both, and still say which app may use it.
    - `[links]` to the maker: `website` and `docs` are for people, `source`, `releases` and `compose` for whoever updates the app.
    - Every folder of `compose.yml` with a name and a kind. `data` if it can't be had again: people's own photos too, however
      big. `media` for what can be downloaded again, `cache` for what the app makes again by itself.
@@ -66,6 +68,8 @@ is only for the install; after that the system updates itself, so a new version 
 - Whoever visits it through the box has the same address, that no home has: what a system only allows at home works at the
   machine's own address.
 - An own app can't be one yet.
+- It has to have a page: that is how the box sees that it works.
+- It can't be only for other apps: devices at home get to its own address.
 
 ## What to check
 

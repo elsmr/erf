@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { isClockSet } from "./backup-api.ts";
 import { answerOver, RUN_SOCKET } from "./lib.ts";
-import { type AccessChange, accessIn, type AppNetwork, type By, type Change, type Destination, type HistoryLine, type HistoryPage, nameIn, opennessOf } from "@erf/contract/request.ts";
+import { type AccessChange, accessIn, type AppNetwork, type By, type Change, type Destination, type HistoryLine, type HistoryPage, nameIn, opennessOf, openTo } from "@erf/contract/request.ts";
 
 /** A file for each month, as 2026-12.jsonl: what is too old goes without writing the rest again. */
 export const HISTORY = "/var/lib/erf/history";
@@ -89,13 +89,18 @@ function placesIn({ egress: { internet, lan, apps } }: AppNetwork, nameOf: (app:
   ];
 }
 
-export function reachChanged(before: AppNetwork, after: AppNetwork, nameOf: (app: string) => string) {
+/** `portName`: what a port of the app is for, by its name in app.toml. */
+export function reachChanged(before: AppNetwork, after: AppNetwork, nameOf: (app: string) => string, portName = (port: string) => port) {
   const [had, has] = [placesIn(before, nameOf), placesIn(after, nameOf)];
   const isIn = (places: Destination[], { to, id }: Destination, ids = [id]) => places.some((other) => other.to === to && ids.includes(other.id));
   const more = has.filter((place) => !isIn(had, place));
   const less = had.filter((place) => !isIn(has, place, [place.id, ALL]));
   const [was, from] = [opennessOf(before.ingress), opennessOf(after.ingress)];
-  return { ...(more.length > 0 && { more }), ...(less.length > 0 && { less }), ...(from !== was && { from }) };
+  const ports = [...new Set([before, after].flatMap(({ ingress }) => Object.keys(ingress.ports ?? {})))].flatMap((port) => {
+    const now = openTo(after.ingress, port);
+    return now === openTo(before.ingress, port) ? [] : [{ name: portName(port), from: now }];
+  });
+  return { ...(more.length > 0 && { more }), ...(less.length > 0 && { less }), ...(from !== was && { from }), ...(ports.length > 0 && { ports }) };
 }
 
 /** What an app can do in shared folders. `shared`: the folders, for their names; `nameOf`: of the app's own. */

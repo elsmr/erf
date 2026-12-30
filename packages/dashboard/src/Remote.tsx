@@ -27,17 +27,18 @@ const SignIn = ({ link }: { link: string }) => (
   </Button>
 )
 
+/** Not one that is only for other apps: turning it off again would open it at home. Unless a port of it is open away. */
 function Apps({ box, text, send }: { box: BoxInfo; text: string; send: Send }) {
-  const apps = Object.entries(box.apps).filter(([, { enabled }]) => enabled)
+  const apps = Object.entries(box.apps).filter(([, { enabled, exposure, isAway }]) => enabled && (exposure !== "apps" || isAway))
   if (apps.length === 0) return null
   return (
     <Section title={t("remote.apps")}>
       <Rows>
-        {apps.map(([id, { name, exposure }]) => (
+        {apps.map(([id, { name, exposure, isAway }]) => (
           <li key={id}>
             <label className="flex min-h-13 cursor-pointer items-center gap-4 py-3">
               <span className="min-w-0 flex-1 font-medium break-words">{name}</span>
-              <Switch checked={exposure !== "lan"} onChange={(e) => void send(`apps/${id}/network`, { ingress: { from: e.target.checked ? "private" : "lan" } }, t("cant.keep"))} />
+              <Switch checked={isAway === true} onChange={(e) => void send(`apps/${id}/network`, { ingress: { from: e.target.checked ? "private" : exposure === "apps" ? "apps" : "lan" } }, t("cant.keep"))} />
             </label>
           </li>
         ))}

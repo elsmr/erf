@@ -18,9 +18,10 @@ let
       protocol = "tcp";
       inherit port;
     }) ([ config.erf.dashboardPort ] ++ lib.optional (config.erf.address != null) config.erf.outsidePort ++ config.services.openssh.ports)
-    ++ lib.concatMap (app: lib.attrValues app.ports) (
-      lib.filter (app: app.enable && app.ingress.from != "lan") (lib.attrValues config.erf.apps)
-    );
+    ++ lib.filter (port: port.from == "private" || port.from == "public") ports;
+
+  installed = lib.filter (app: app.enable) (lib.attrValues config.erf.apps);
+  ports = lib.concatMap (app: lib.attrValues app.opens) installed;
 
   lanOnly =
     ranges:
@@ -28,6 +29,17 @@ let
       *filter
       :erf-lan - [0:0]
       -A erf-lan -i lo -j RETURN
+      # Of a virtual machine, judged in egress.nix like those of any app, which come over lo.
+      ${lib.concatMapStringsSep "\n" (app: "-A erf-lan -m mark --mark ${toString app.uid} -j RETURN") (
+        lib.filter (app: app.tap != null) installed
+      )}
+      # Before what is open already, so that closing one ends that. ORIGINAL: not an answer to the box itself.
+      ${lib.concatMapStringsSep "\n" (
+        { protocol, port, ... }:
+        "-A erf-lan -p ${protocol} --dport ${toString port} -m conntrack --ctdir ORIGINAL -j ${
+          if protocol == "tcp" then "REJECT --reject-with tcp-reset" else "DROP"
+        }"
+      ) (lib.filter (port: port.from == "apps") ports)}
       -A erf-lan ! -i erf-remote -m conntrack --ctstate ESTABLISHED,RELATED,UNTRACKED -j RETURN
       # From outside only answers to the box itself: closing an app there also ends what is open.
       -A erf-lan -i erf-remote -m conntrack --ctstate RELATED -j RETURN

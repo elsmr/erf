@@ -108,6 +108,8 @@ export type Change =
       more?: Destination[];
       less?: Destination[];
       from?: Openness;
+      /** The same of ports that differ; `name`: what they are for. */
+      ports?: { name: string; from: PortExposure }[];
       inputs?: string[];
       folders?: AccessChange[];
     }
@@ -164,6 +166,8 @@ export type AppInfo = {
   ports?: AppPort[];
   /** Who can open it. */
   exposure?: Openness;
+  /** It, or one of its ports, is open away from home. */
+  isAway?: true;
   /** For finding it among many. */
   category?: Category;
   /** Bytes, about: in ordinary use, without people's own files. Without what its app.toml doesn't say. */
@@ -585,7 +589,7 @@ export type AppSharing = {
   folders: { path: string; name: string | null; now: Access | null; share: "useful" | "risky" | null; writes: boolean }[];
 };
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 /** `path` is `folder`, or in it. */
 const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 
@@ -743,8 +747,10 @@ export type TrafficPage = { lines: TrafficLine[]; older: number | null; egress: 
 export type Connection = { time: number; port: number | null };
 export type ConnectionPage = { connections: Connection[]; hasOlder: boolean };
 
-/** `lan`: on the home network. `private`: also for the devices in the Tailscale that the box is in. `public`: for all. */
-export type Exposure = "lan" | "private" | "public";
+/** `apps`: only for other apps that may use it. `lan`: on the home network. `private`: also for the devices in the Tailscale that the box is in. `public`: for all. */
+export type Exposure = "apps" | "lan" | "private" | "public";
+/** Of a port that is not its page: only that can be open to everyone. */
+export type PortExposure = Exclude<Exposure, "public">;
 /** As people choose it. `public`: only the links that they share; `whole`: all of the app. */
 export type Openness = Exposure | "whole";
 export const opennessOf = ({ from, whole }: AppNetwork["ingress"]): Openness => (from === "public" && whole ? "whole" : from);
@@ -756,8 +762,12 @@ export type HomeDevice = { id: string; name: string };
  * can still improve the rest. On screen they are "Who can open it" and "What it can reach", never by these names.
  */
 export type AppNetwork = {
-  /** `whole`: `public` is all of the app, not only links. `name`: where it is for everyone, then. The box chooses that. */
-  ingress: { from: Exposure; whole?: true; name?: string };
+  /**
+   * `ports`: those that differ from `from`, by their name in app.toml; its page never does. A change without it leaves them as
+   * they are, but closes all of the app away from home when that is what `from` does. `whole`: `public` is all of the app, not
+   * only links. `name`: where it is for everyone, then. The box chooses that.
+   */
+  ingress: { from: Exposure; ports?: Record<string, PortExposure>; whole?: true; name?: string };
   egress: Egress;
 };
 export type Egress = {
@@ -812,8 +822,10 @@ export type AppNetworkInfo = {
   blocked: Blocked[];
   /** Websites it looked up and was allowed to, the last one first; missing where `blocked` is empty for the same reason. */
   used?: string[];
-  /** What this box can do; `private` takes Tailscale, `public` a tunnel. */
+  /** What this box can do; `private` takes Tailscale, `public` a tunnel, and `apps` no virtual machine. */
   exposures: Openness[];
+  /** What the ports are called that differ, or did as the app came: by their name in app.toml. */
+  ports?: Record<string, string>;
   /** What of it can be open to everyone, on a box that can do that. */
   opens: ("public" | "whole")[];
   /** The box made no account in it: whoever is first does. */
@@ -826,11 +838,30 @@ export type AppNetworkInfo = {
   /** Where other apps find it; missing when none may use it. */
   forApps?: string[];
 };
+/** Whether someone gets to any of it from away. */
+export const isAway = ({ from, ports = {} }: AppNetwork["ingress"]) => [from, ...Object.values(ports)].some((one) => one === "private" || one === "public");
+/** `ingress`, with what it doesn't say of ports. */
+export function withPorts<I extends AppNetwork["ingress"]>(now: Partial<I> | null | undefined, ingress: I): I {
+  if (!isObject(now?.ports)) return ingress;
+  const isClosed = ingress.from === "apps" || ingress.from === "lan";
+  const ports = Object.entries(now.ports).map(([port, one]) => [port, isClosed && one === "private" ? "lan" : one]);
+  return { ports: Object.fromEntries(ports), ...ingress };
+}
+/** Who gets to a port that is not its page. */
+export const openTo = ({ from, ports }: AppNetwork["ingress"], port: string): PortExposure => ports?.[port] ?? (from === "public" ? "private" : from);
+/** What the box can't do for this app, whoever asks. `ports`: as in apps.json. */
+export function ingressProblem({ from, ports = {} }: AppNetwork["ingress"], app: { ports?: Record<string, { type: string | null }>; isMachine: boolean }): string | null {
+  const chosen = Object.keys(ports);
+  if (app.isMachine && (from === "apps" || chosen.length > 0)) return "the app is a virtual machine: it has an address of its own at home, which the box can't close";
+  if (chosen.some((name) => app.ports?.[name]?.type === "web")) return "the page of an app is as open as the app: say it in from";
+  const unknown = chosen.find((name) => !Object.hasOwn(app.ports ?? {}, name));
+  return unknown === undefined ? null : `the app has no port ${unknown}`;
+}
 /** What an app gets after a change, as far as is known before it is made. */
 export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, egress = {} }: NetworkChange): AppNetwork {
   const pick = <T>(chosen: T | null | undefined, before: T, catalog: T) => (chosen === null ? catalog : (chosen ?? before));
   return {
-    ingress: pick(ingress, now.ingress, standard.ingress),
+    ingress: pick(ingress && { ...withPorts(now.ingress, ingress), from: ingress.from ?? standard.ingress.from }, now.ingress, standard.ingress),
     egress: {
       internet: pick(egress.internet, now.egress.internet, standard.egress.internet),
       lan: pick(egress.lan, now.egress.lan, standard.egress.lan),
@@ -839,15 +870,19 @@ export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, e
   };
 }
 const isIngress = (value: unknown) =>
-  hasOnly(value, ["from", "whole"]) &&
-  ["lan", "private", "public"].includes(value.from as string) &&
+  hasOnly(value, ["from", "ports", "whole"]) &&
+  ["apps", "lan", "private", "public"].includes(value.from as string) &&
+  (value.ports === undefined || (isObject(value.ports) && Object.entries(value.ports).length <= MOST && Object.entries(value.ports).every(([name, from]) => /^[a-z][a-z0-9-]{0,199}$/.test(name) && ["apps", "lan", "private"].includes(from as string)))) &&
   (value.whole === undefined || (value.whole === true && value.from === "public"));
+/** What is left in state.json of one that was open to everyone. A port that someone closed stays closed. */
+export const closedAgain = ({ ports }: { ports?: unknown }) => (ports === undefined ? null : ({ ports } as AppNetwork["ingress"]));
 /** Of state.json: as after a restore, or without an address. */
 export const withoutPublic = <T extends object>(apps: Record<string, T>): Record<string, T> =>
   Object.fromEntries(
     Object.entries(apps).map(([id, entry]) => {
-      const { ingress, ...others } = entry as { ingress?: { from?: unknown } };
-      return [id, ingress?.from === "public" ? (others as T) : entry];
+      const { ingress, ...others } = entry as { ingress?: { from?: unknown; ports?: unknown } };
+      const left = closedAgain(ingress ?? {});
+      return [id, ingress?.from === "public" ? ({ ...others, ...(left && { ingress: left }) } as T) : entry];
     }),
   );
 /** One level below the domain, as Cloudflare's own certificate goes no deeper: immich-lab.example.com. */
@@ -1293,6 +1328,7 @@ export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...first,
   ...second,
   ...(second.backup && { backup: { ...first.backup, ...second.backup } }),
+  ...(second.ingress && { ingress: withPorts(first.ingress, second.ingress) }),
   ...(second.egress && { egress: { ...first.egress, ...second.egress } }),
   ...(second.folders && { folders: { ...first.folders, ...second.folders } }),
   ...(second.inputs && { inputs: [...new Set([...(first.inputs ?? []), ...second.inputs])] }),
@@ -1487,7 +1523,7 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
   }
   if (backup !== undefined && !isChoice(backup)) throw new Error("backup must be folders with booleans");
   if (ingress !== undefined && ingress !== null && !isIngress(ingress)) {
-    throw new Error("ingress must be lan, private or public, and whole only goes with public");
+    throw new Error("ingress must be apps, lan, private or public, whole only goes with public, and ports are names with apps, lan or private");
   }
   if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
   if (devices !== undefined && !isDevices(devices)) {

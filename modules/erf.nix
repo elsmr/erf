@@ -31,7 +31,7 @@ let
   networkInfo =
     { ingress, egress }:
     {
-      ingress = lib.filterAttrs (_: value: value != null) ingress;
+      ingress = lib.filterAttrs (_: value: value != null && value != { }) ingress;
       egress = {
         internet = removeAttrs egress.internet [ "reason" ];
         lan = removeAttrs egress.lan [ "reason" ];
@@ -230,7 +230,19 @@ in
         links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };
         needs = lib.filterAttrs (_: size: size != null) { inherit (app.needs) memory disk; };
         ${if app.needs.https != null then "needsHttps" else null} = app.needs.https;
-        network = networkInfo (networkOf app);
+        network =
+          let
+            now = networkInfo (networkOf app);
+            others = lib.filterAttrs (_: port: port.type != "web") app.ports;
+          in
+          now
+          // {
+            # As it is, whatever state.json says about its page, or about a port that the app no longer has.
+            ingress =
+              now.ingress
+              // lib.optionalAttrs (app.page != null) { inherit (app.page) from; }
+              // lib.optionalAttrs (now.ingress ? ports) { ports = lib.intersectAttrs others now.ingress.ports; };
+          };
         standard = networkInfo (networkInFile id);
         reasons = reasonsOf (networkInFile id) app;
         enabled = app.enable;

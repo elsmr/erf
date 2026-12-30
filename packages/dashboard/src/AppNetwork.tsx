@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { get } from "@/lib/api"
 import { AppsIcon, HomeIcon, InternetIcon, WhoIcon } from "@/lib/icons"
-import { appName, changeOf, cleanName, hintsFor, isGiven, isIp, offIn, type Part, type Parts, partsOf, REACH, reachOf, reasonLine, reasonsFor, withChange } from "@/lib/network"
+import { appName, changeOf, cleanName, differingIn, hintsFor, isGiven, isIp, offIn, type Part, type Parts, REACH, reachOf, standardOf, reasonLine, reasonsFor, withChange } from "@/lib/network"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { formatWhen, t } from "@/lib/text"
@@ -119,7 +119,9 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
   const now = withChange(info, change)
   const mayChange = info.canChange === true && may(box, "apps.network")
   const hrefOf = (part: Part) => (mayChange ? links.appNetwork(id, part) : undefined)
-  const isPublic = now.exposure === "public" || now.exposure === "whole"
+  const { to } = now.exposure
+  const isPublic = to === "public" || to === "whole"
+  const others = Object.entries(differingIn(now.exposure)).map(([port, from]) => `${info.ports?.[port]}: ${t(`exposure.${from}`)}`)
   const reach = REACH.map((part) => ({ part, ...reachOf(part, now, box) }))
   const nameOf = (hint: NetworkHint) => {
     if (hint.to !== "app") return hint.name
@@ -155,17 +157,17 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
   // Who is about to install it reads them without asking: there can be a warning in it.
   const before = app.enabled ? [] : REACH.flatMap((part) => reasonsFor(part, reasons, box))
   return (
-    <Section title={t("reach.title")} help={t(`reach.help.${now.exposure}`, { box: boxName })}>
+    <Section title={t("reach.title")} help={t(`reach.help.${to}`, { app: app.name, box: boxName })}>
       <div className="sm:flex sm:items-center">
         <div className="sm:w-48 sm:shrink-0">
           <Card
             icon={WhoIcon}
             label={t("part.exposure")}
-            value={t(`exposure.${now.exposure}`)}
+            value={t(`exposure.${to}`)}
             level="some"
             href={hrefOf("exposure")}
             isPublic={isPublic}
-            note={isPublic && info.link ? t("reach.at", { link: info.link.replace("https://", "") }) : undefined}
+            note={[isPublic && info.link && t("reach.at", { link: info.link.replace("https://", "") }), ...others].filter(Boolean).join(". ") || undefined}
           />
         </div>
         <div className={cn("ml-[calc(1.5rem-1px)] h-5 w-0.5 sm:ml-0 sm:h-0.5 sm:w-8 sm:shrink-0", isPublic ? "bg-warning" : "bg-foreground")} aria-hidden />
@@ -500,21 +502,26 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
   const [asked, setAsked] = useState<"public" | "whole">()
   // Who may not open it to everyone may still leave it that way.
   const mayPublish = (openness: Openness) => may(box, "apps.public") || (info.now.ingress.from === "public" && openness !== "whole") || opennessOf(info.now.ingress) === "whole"
-  const can = (openness: Openness) => info.exposures.includes(openness) && (openness === "lan" || openness === "private" || mayPublish(openness))
+  const can = (openness: Openness) => info.exposures.includes(openness) && ((openness !== "public" && openness !== "whole") || mayPublish(openness))
   const opens = info.opens.length > 0 ? info.opens : (["public"] as const)
   const first = opens.find(can)
-  const isAway = value !== "lan"
+  const { to } = value
+  const isAway = to !== "lan" && to !== "apps"
+  const setTo = (to: Openness) => set({ ...value, to })
   return (
     <>
       <div className="divide-y border-y" role="radiogroup" aria-label={t("part.exposure")}>
-        <Choice group="where" title={t("exposure.lan")} text={t("exposure.lan.text")} isChosen={!isAway} onChoose={() => set("lan")} />
+        {(info.exposures.includes("apps") || to === "apps") && (
+          <Choice group="where" title={t("exposure.apps")} text={t(app.port === undefined ? "exposure.apps.text" : "exposure.apps.page", { app: app.name })} isChosen={to === "apps"} onChoose={() => setTo("apps")} />
+        )}
+        <Choice group="where" title={t("exposure.lan")} text={t("exposure.lan.text")} isChosen={to === "lan"} onChoose={() => setTo("lan")} />
         <Choice
           group="where"
           title={t("exposure.away")}
           text={t(can("private") || first ? "exposure.away.text" : info.exposures.includes(opens[0]!) ? "exposure.public.ask" : "exposure.away.not")}
           isChosen={isAway}
           isDisabled={!can("private") && !first}
-          onChoose={() => (can("private") ? set("private") : setAsked(first))}
+          onChoose={() => (can("private") ? setTo("private") : setAsked(first))}
         />
       </div>
       {isAway && (
@@ -524,9 +531,9 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
               group="how"
               title={t("exposure.private")}
               text={t(can("private") ? "exposure.private.text" : "exposure.private.not", { box: boxName })}
-              isChosen={value === "private"}
+              isChosen={to === "private"}
               isDisabled={!can("private")}
-              onChoose={() => set("private")}
+              onChoose={() => setTo("private")}
             />
             {opens.map((one) => (
               <Choice
@@ -534,9 +541,9 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
                 group="how"
                 title={t(`exposure.${one}`)}
                 text={t(!mayPublish(one) ? "exposure.public.ask" : info.publicNeeds ? `exposure.public.${info.publicNeeds}` : `exposure.${one}.text`, { box: boxName, app: app.name })}
-                isChosen={value === one}
+                isChosen={to === one}
                 isDisabled={!can(one)}
-                onChoose={() => value !== one && setAsked(one)}
+                onChoose={() => to !== one && setAsked(one)}
               />
             ))}
           </div>
@@ -550,10 +557,27 @@ function WhoCanOpen({ app, info, box, value, set, boxName }: EditProps<"exposure
         canPrivate={can("private")}
         onClose={() => setAsked(undefined)}
         choose={(openness) => {
-          set(openness)
+          setTo(openness)
           setAsked(undefined)
         }}
       />
+      {Object.entries(value.ports).map(([port, from]) => (
+        <Section key={port} title={info.ports?.[port] ?? port}>
+          <div className="divide-y border-y" role="radiogroup" aria-label={info.ports?.[port] ?? port}>
+            {(["apps", "lan", "private"] as const).map((one) => (
+              <Choice
+                key={one}
+                group={port}
+                title={t(`exposure.${one}`)}
+                text={t(one === "private" && !can("private") ? "exposure.private.not" : `exposure.${one}.text`, { app: app.name, box: boxName })}
+                isChosen={from === one}
+                isDisabled={one === "private" && !can("private")}
+                onChoose={() => set({ ...value, ports: { ...value.ports, [port]: one } })}
+              />
+            ))}
+          </div>
+        </Section>
+      ))}
     </>
   )
 }
@@ -611,7 +635,7 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
           <Button type="submit" disabled={isSending || isEqual(network[part], saved[part])}>
             {t("network.save")}
           </Button>
-          {mayReset && !isEqual(saved[part], partsOf(info.standard)[part]) && (
+          {mayReset && !isEqual(saved[part], standardOf(info)[part]) && (
             <Button type="button" variant="outline" disabled={isSending} onClick={() => submit(null)}>
               {t("network.standard")}
             </Button>

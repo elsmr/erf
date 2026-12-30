@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { reachChanged } from "@erf/common/changes.ts";
 import { emptyHistory, listsOf, metricsOf, numbersNow, type Numbers, pack, record, unpack } from "@erf/server/history.ts";
 import { kindsIn, numbersOf, pathOfSlice } from "@erf/server/metrics.ts";
-import { type Exposure, publicName, withoutPublic } from "@erf/contract/request.ts";
+import { type AppNetwork, type Exposure, isAway, mergePatch, networkAfter, openTo, publicName, withoutPublic } from "@erf/contract/request.ts";
 
 const numbers = (cpu: number | null): Numbers => ({ cpu, memory: 1000, received: null, sent: 5, read: 0, written: 0 });
 const T = 1_800_000_000;
@@ -66,3 +66,22 @@ assert.deepEqual(reachChanged(network("public"), network("public"), String), {})
 assert.equal(publicName("immich", { domain: "a.lab.example.com", zone: "example.com" }), "immich-a-lab.example.com");
 assert.equal(publicName("immich", { domain: "example.com", zone: "example.com" }), "immich-public.example.com");
 assert.deepEqual(withoutPublic({ a: { enabled: true, ingress: { from: "public", name: "a" } }, b: { ingress: { from: "private" } }, c: {} }), { a: { enabled: true }, b: { ingress: { from: "private" } }, c: {} });
+
+// Ports that differ from the app: what becomes of them.
+const open = (ingress: AppNetwork["ingress"]) => ({ ...network("lan"), ingress });
+const telemetry = { telemetry: "apps" } as const;
+assert.deepEqual(withoutPublic({ a: { ingress: { from: "public", name: "a", ports: telemetry } } }), { a: { ingress: { ports: telemetry } } }, "a port that someone closed");
+assert.deepEqual(mergePatch({ ingress: { from: "lan", ports: telemetry } }, { ingress: { from: "private" } }), { ingress: { from: "private", ports: telemetry } });
+const away = { from: "private", ports: { telemetry: "private", game: "lan", control: "apps" } } as const;
+assert.deepEqual(mergePatch({ ingress: away }, { ingress: { from: "lan" } }).ingress, { from: "lan", ports: { telemetry: "lan", game: "lan", control: "apps" } }, "closed away: all of it, and nothing opens");
+assert.deepEqual(networkAfter(open({ ...away, from: "lan" }), open({ from: "lan" }), { ingress: { from: "lan" } }).ingress.ports, { telemetry: "lan", game: "lan", control: "apps" }, "also when only a port was");
+assert.deepEqual(mergePatch({ ingress: away }, { ingress: { from: "lan", ports: { telemetry: "private" } } }).ingress, { from: "lan", ports: { telemetry: "private" } }, "but someone can choose that");
+assert.deepEqual(mergePatch({ ingress: { ...away, from: "apps" } }, { ingress: { from: "apps" } }).ingress?.ports, { telemetry: "lan", game: "lan", control: "apps" }, "it stays open at home");
+for (const odd of ["all", []]) assert.deepEqual(mergePatch({ ingress: { from: "private", ports: odd as never } }, { ingress: { from: "lan" } }).ingress, { from: "lan" }, "what someone wrote by hand");
+assert.deepEqual(["apps", "lan", "private", "public"].map((from) => isAway({ from: from as Exposure })), [false, false, true, true]);
+assert.ok(isAway({ from: "apps", ports: { x: "private" } }));
+assert.deepEqual(networkAfter(open({ from: "lan", ports: telemetry }), open({ from: "lan" }), { ingress: { from: "public" } }).ingress, { from: "public", ports: telemetry });
+assert.deepEqual(networkAfter(open({ from: "lan", ports: telemetry }), open({ from: "lan" }), { ingress: null }).ingress, { from: "lan" }, "back to how it came");
+assert.deepEqual([openTo({ from: "public" }, "x"), openTo({ from: "apps" }, "x"), openTo({ from: "private", ports: { x: "apps" } }, "x")], ["private", "apps", "apps"]);
+assert.deepEqual(reachChanged(open({ from: "lan", ports: telemetry }), open({ from: "private", ports: telemetry }), String), { from: "private" });
+assert.deepEqual(reachChanged(open({ from: "lan", ports: telemetry }), open({ from: "lan" }), String, () => "What apps send"), { ports: [{ name: "What apps send", from: "lan" }] });

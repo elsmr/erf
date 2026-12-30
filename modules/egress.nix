@@ -84,6 +84,27 @@ let
     app:
     [ "CAP_NET_BIND_SERVICE" ] ++ lib.optional (app.egress.internet.mode == "listed") "CAP_NET_ADMIN";
 
+  # Someone can have written state.json by hand: what is not right there closes, and must not keep the box from changes.
+  readIngress =
+    chosen:
+    let
+      ingress = if lib.isAttrs chosen then chosen else { from = null; };
+      oneOf = words: value: if lib.elem value words then value else "apps";
+      levels = [
+        "apps"
+        "lan"
+        "private"
+      ];
+    in
+    lib.filterAttrs (name: value: name == "whole" && value == true || name == "name" && lib.isString value) ingress
+    // lib.optionalAttrs (ingress ? from) { from = oneOf (levels ++ [ "public" ]) ingress.from; }
+    // lib.optionalAttrs (lib.isAttrs (ingress.ports or null)) { ports = lib.mapAttrs (_: oneOf levels) ingress.ports; };
+
+  # Of installed apps, only for others: the firewall has them closed too (network.nix).
+  onlyForApps = lib.concatMap (app: lib.filter (port: port.from == "apps") (lib.attrValues app.opens)) (
+    lib.filter (app: app.enable) (lib.attrValues apps)
+  );
+
   withSignIn = lib.filterAttrs (_: app: app.enable && app.signsIn) apps;
 
   portsOf =
@@ -336,6 +357,8 @@ let
       }
       chain output {
         type filter hook output priority filter; policy accept;
+        # The proxy goes on for a day with what someone had open at an https address.
+        ${toPorts "tcp" (map (one: one.port) (lib.filter (one: one.protocol == "tcp") onlyForApps)) "meta skuid ${toString config.ids.uids.caddy} ct direction original goto refuse"}
         meta skuid vmap { ${
           lib.concatStringsSep ", " (
             lib.concatLists (
@@ -438,7 +461,7 @@ in
         lib.mapAttrs (
           part: value: lib.mkForce (if part == "apps" then lib.genAttrs value (_: { }) else value)
         )
-      ) (lib.intersectAttrs { ingress = null; egress = null; } chosen)
+      ) (lib.intersectAttrs { egress = null; } chosen // lib.optionalAttrs (chosen ? ingress) { ingress = readIngress chosen.ingress; })
     ) (lib.intersectAttrs cfg.catalog cfg.state.apps);
 
     networking.firewall =
@@ -446,7 +469,10 @@ in
         open =
           protocol:
           lib.concatMap (
-            app: lib.subtractLists (lib.optional (app.signIn.door or false) app.page.port) (portsOf protocol app)
+            app:
+            lib.subtractLists (lib.optional (app.signIn.door or false) app.page.port) (
+              map (one: one.port) (lib.filter (one: one.protocol == protocol && one.from != "apps") (lib.attrValues app.opens))
+            )
           ) (lib.filter (app: app.enable) (lib.attrValues apps));
       in
       {

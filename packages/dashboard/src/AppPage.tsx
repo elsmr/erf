@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
-import { actionsFor, addressOf, appUrl, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED } from "@/lib/app"
+import { actionsFor, addressOf, appUrl, hasPage, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
@@ -408,7 +408,7 @@ function Facts({ app, boxName, detail }: { app: AppInfo; boxName: string; detail
   const because = (reason: string | null) => reason && <span className="block font-sans text-muted-foreground">{reasonLine(reason)}</span>
   return (
     <dl className="space-y-3 border-y py-4 text-sm">
-      {appUrl(app) && !lacksHttps(app) && <Fact name={t("tech.address")}>{appUrl(app)}</Fact>}
+      {hasPage(app) && !lacksHttps(app) && <Fact name={t("tech.address")}>{appUrl(app)}</Fact>}
       {detail && (
         <>
           {detail.version && <Fact name={t("tech.version")}>{detail.version}</Fact>}

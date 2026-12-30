@@ -247,6 +247,21 @@ until_true eval 'in_app echo env | grep -q "^PUBLIC=https://echo.$domain$"'
 lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'
 did "closes them, and opens them again"
 
+# Only for other apps: the ways in that realms/who.test.ts doesn't have. The proxy keeps what is open for a day, and must not here.
+{ home --limit-rate 100k -o /tmp/https/slow https://echo.$domain/big 2>/dev/null || true; } & slow=$!; { stranger --limit-rate 100k -o /tmp/https/slower http://x/big || true; } & slower=$!; sleep 3
+[ -s /tmp/https/slow ] && [ -s /tmp/https/slower ] || fail "control: nothing is open"
+lets apps; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tunnel-up ]
+size=$(cat /tmp/https/slow /tmp/https/slower | wc -c); sleep 3; [ "$(cat /tmp/https/slow /tmp/https/slower | wc -c)" = $size ] || fail "what was open goes on"
+kill $slow $slower 2>/dev/null || true
+[ "$(home https://echo.$domain/ -w "%{http_code}" | tail -c 3)" = 403 ] && home https://echo.$domain/ | grep -q "only open to your other apps" || fail "its https address: $(home https://echo.$domain/)"
+[ "$(code http://$me:3103/)" = 000 ] && [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "another way in is open"
+[ "$(curl -s localhost:3103)" = hi ] || fail "control: nothing is there"
+does apps/front/network "{\"ingress\":{\"from\":\"apps\"}}"; settled; until_true sees apps ".apps.front.healthy"
+[ "$(code https://front.$domain/) $(code https://front.$domain/open/x) $(code http://$me:3104/)" = "403 403 000" ] || fail "one with the sign-in in front: $(code https://front.$domain/) $(code https://front.$domain/open/x)"
+does apps/front/network "{\"ingress\":null}"; settled; until_true eval '[ "$(code https://front.$domain/)" = 401 ]'
+lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'; until_true eval '[ "$(code https://echo.$domain/)" = 200 ]'
+did "closes them to all but her other apps, at every address"
+
 [ "$(stat -c "%a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem | paste -sd " ")" = "700 root 640 root" ] || fail "who can read the key: $(stat -c "%n %a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem)"
 touch /tmp/revoked; jq ".looked = 0" $setup > $setup.new; mv $setup.new $setup; systemctl start erf-address
 sees address ".state == \"on\" and .problem == \"key-wrong\"" || fail "a key that is gone: $(cat /tmp/body)"

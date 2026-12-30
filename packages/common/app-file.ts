@@ -154,6 +154,7 @@ type Right = {
   runtime?: "compose" | "vm";
   vm?: Table;
   limits?: { memory?: string };
+  ingress?: { from?: string; ports?: Record<string, string> };
 };
 /** For containers, or for what is in front of them. */
 const NOT_IN_VM = ["account", "devices", "folders", "hostNetwork", "inputs", "leaveOut", "login", "mounts", "public", "secrets", "settings", "signIn", "user"];
@@ -169,13 +170,15 @@ function canBeDefault({ kind, options = {}, default: value }: Input) {
 const isPage = (name: string, { type }: { type?: unknown }) => (type ?? (name === "web" ? "web" : undefined)) === "web";
 const pagesOf = (ports: Right["ports"]) => Object.entries(ports).flatMap(([name, port]) => (isPage(name, port) ? [name] : []));
 
-const SINCE_2: Path[] = [["runtime"], ["vm"], ["needs", "https"]];
+const SINCE_2: Path[] = [["runtime"], ["vm"], ["needs", "https"], ["ingress", "ports"]];
 const isIn = (table: unknown, [name, ...rest]: Path): boolean => name === undefined || (isTable(table) && Object.hasOwn(table, name) && isIn(table[name], rest));
 
 const rule = (isRight: boolean, path: Path, text: string): Mistake[] => (isRight ? [] : [{ path, text }]);
 
+const ALWAYS_AT_HOME = "a virtual machine has an address of its own at home, which the box can't close";
+
 function brokenInVm(app: Right): Mistake[] {
-  const { vm, limits, ports } = app;
+  const { vm, limits, ports, ingress = {} } = app;
   const onlyInVm = 'it is only for an app with runtime = "vm"';
   if (app.runtime !== "vm") return [...rule(!vm, ["vm"], onlyInVm), ...Object.entries(ports).flatMap(([name, { inside }]) => rule(!inside, ["ports", name, "inside"], onlyInVm))];
   return [
@@ -183,6 +186,8 @@ function brokenInVm(app: Right): Mistake[] {
     ...rule(vm !== undefined, ["runtime"], "it is a virtual machine, and has no [vm] that says which"),
     ...NOT_IN_VM.flatMap((name) => rule(!Object.hasOwn(app, name), [name], "a virtual machine can't have this")),
     ...rule(limits?.memory === undefined, ["limits", "memory"], "it follows from vm.memory"),
+    ...rule(ingress.from !== "apps", ["ingress", "from"], ALWAYS_AT_HOME),
+    ...rule(ingress.ports === undefined, ["ingress", "ports"], ALWAYS_AT_HOME),
     // QEMU passes on what comes in, but with restrict=on no answer goes back.
     ...Object.entries(ports).flatMap(([name, { protocol }]) => rule(protocol !== "udp", ["ports", name], "a virtual machine can't have a udp port")),
     ...Object.entries(ports).flatMap(([name, { inside }]) => rule(!inside || inside.length === 1 || (isPage(name, ports[name]!) && inside.length > 1), ["ports", name, "inside"], "it has to be one port, or for the page more")),
@@ -197,6 +202,10 @@ function brokenPorts(app: Right, own: Ports): Mistake[] {
   return [
     ...rule(all.length > 0, ["ports"], "it has none"),
     ...rule((ports.web?.type ?? "web") === "web", ["ports", "web", "type"], "a port with this name is a page; give it another name"),
+    ...Object.keys(app.ingress?.ports ?? {}).flatMap((name) => [
+      ...rule(Object.hasOwn(ports, name), ["ingress", "ports", name], "it has no port with that name"),
+      ...rule(name !== page, ["ingress", "ports", name], "this port is its page, so say it in ingress.from"),
+    ]),
     ...others.map((name) => ({ path: ["ports", name], text: `for now only one port can have type = "web", and ${JSON.stringify(page)} has it already` })),
     ...all.flatMap(([name, { port, protocol = "tcp" }]) => rule(!own[protocol].includes(port), ["ports", name], `${port} is a port of the box itself`)),
     ...all.flatMap(([name, port]) => rule((port.protocol ?? "tcp") === "tcp" || !(isPage(name, port) || port.type), ["ports", name], "it is not tcp")),
@@ -338,6 +347,7 @@ export function check(schema: Schema, id: string, text: string | null, own = BOX
   const isIn1 = manifestVersion === 1;
   const since2 = [
     ...[...SINCE_2, ...Object.keys(ports).map((name) => ["ports", name, "type"])].flatMap((path) => rule(!isIn1 || !isIn(app, path), path, "it needs manifestVersion = 2")),
+    ...rule(!isIn1 || !isTable(app.ingress) || app.ingress.from !== "apps", ["ingress", "from"], "it needs manifestVersion = 2"),
     ...rule(!isIn1 || !isTable(app.ports) || Object.hasOwn(ports, "web"), ["ports"], "it has no `web`"),
   ];
   const found = [...since2, ...wrongIn(schema, content, [])];

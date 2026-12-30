@@ -66,7 +66,7 @@ shows jackett '.uid == 39117 and .dataDir == "/data/apps/jackett" and (.parts | 
 shows jackett '(.folders | map(.path)) == ["config", "."] and (.folders[0].size | . >= 20000000 and . < 100000000) and .folders[1].size > 0'
 # Norish got Jackett in state.json, which the catalog does not give it.
 shows norish '.network | .now.egress.apps == ["jackett"] and .standard.egress.apps == [] and .now.egress.internet.mode == "open" and .standard.egress.internet.mode == "open"'
-shows norish '.network | .now.egress.lan.mode == "none" and .now.ingress.from == "lan" and .exposures == ["lan"] and (.isChanging | not)'
+shows norish '.network | .now.egress.lan.mode == "none" and .now.ingress.from == "lan" and .exposures == ["apps", "lan"] and (.isChanging | not)'
 shows norish '(.parts | map(.name)) == ["chromium", "db", "flaresolverr", "norish", "obscura", "valkey"] and (.parts | all(keys == ["image", "name"]))'
 shows norish '[.. | strings | select(test("PASSWORD|MASTER_KEY|TOKEN|postgres://"))] == []'
 shows nope '.error == "unknown app"'

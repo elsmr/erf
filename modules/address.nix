@@ -39,9 +39,19 @@ let
     lib.mapAttrsToList (id: app: [
       # Or each change to another app would end what people are watching. With the box's sign-in in front it has to: see
       # endStreams in packages/server/address.ts.
-      (site "${id}.${address}" (proxied app (lib.optionalString (!app.hasDoor) "stream_close_delay 24h")))
+      (site "${id}.${address}" (
+        if app.page.from == "apps" then
+          onlyForApps app
+        else
+          proxied app (lib.optionalString (!app.hasDoor) "stream_close_delay 24h")
+      ))
       (site "${id}.${address}:${toString outsidePort}" (
-        if app.ingress.from != "lan" then proxied app "" else onlyAtHome app
+        if app.page.from == "apps" then
+          onlyForApps app
+        else if app.page.from == "lan" then
+          onlyAtHome app
+        else
+          proxied app ""
       ))
     ]) (lib.filterAttrs (_: app: app.enable && app.page != null) cfg.apps)
   );
@@ -174,16 +184,18 @@ let
           ${withoutCookie}
         }
       '';
-  onlyAtHome =
-    app:
+  closed =
+    app: what:
     let
       # Caddy would fill in what is between { and }.
       name = lib.replaceStrings [ "{" "`" ] [ "&#123;" "&#96;" ] (lib.escapeXML app.name);
     in
     ''
       header Content-Type "text/html; charset=utf-8"
-      respond `<!doctype html><meta name="viewport" content="width=device-width"><title>${name}</title><p>${name} is only open at home.</p><p><a href="https://${address}/#/settings/remote">Remote access</a></p>` 403
+      respond `<!doctype html><meta name="viewport" content="width=device-width"><title>${name}</title><p>${name} ${what}</p>` 403
     '';
+  onlyAtHome = app: closed app ''is only open at home.</p><p><a href="https://${address}/#/settings/remote">Remote access</a>'';
+  onlyForApps = app: closed app "is only open to your other apps.";
   caddyfile = pkgs.writeText "Caddyfile" ''
     {
       admin unix//run/caddy/admin.sock

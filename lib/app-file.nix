@@ -547,11 +547,29 @@ let
           default = { };
           description = "Folders in the app's data that are not like the rest of it, which counts as data.";
         };
-        ingress.from = mkOption {
-          # The rest is only for people to choose; see modules/apps.nix.
-          type = types.enum [ "lan" ];
-          default = "lan";
-          description = "Who can open it.";
+        # The rest is only for people to choose; see modules/apps.nix.
+        ingress = {
+          from = mkOption {
+            type = types.enum [
+              "apps"
+              "lan"
+            ];
+            default = "lan";
+            description = "Who can open it, until people choose something else. lan: devices at home. apps: only other apps that people let use it, for one without a sign-in. The second since manifestVersion 2.";
+          };
+          ports = mkOption {
+            type = named words (
+              types.enum [
+                "apps"
+                "lan"
+              ]
+            );
+            default = { };
+            example = {
+              telemetry = "apps";
+            };
+            description = "The same for a port that differs, by its name. Not for its page, which is as `from` says. Since manifestVersion 2.";
+          };
         };
         # Submodules: what people chose replaces such a part as a whole; see egress.nix.
         egress = {

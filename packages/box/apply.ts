@@ -70,8 +70,11 @@ import {
   PLACE,
   type PlaceSetting,
   isAboutNetwork,
+  isObject,
   isSetting,
   mergePatch,
+  ingressProblem,
+  closedAgain,
   nameIn,
   NO_ADDRESS,
   OWN_ADDRESS,
@@ -86,6 +89,7 @@ import {
   staysStopped,
   takenAway,
   withoutValues,
+  withPorts,
 } from "@erf/contract/request.ts";
 
 type Conf = {
@@ -241,7 +245,7 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
     if (line) record({ ...line, failure: { reason, reverted: false } });
     return null;
   };
-  const cant = (await machineProblem(request)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state);
+  const cant = (await machineProblem(request)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state) ?? portsProblem(request);
   if (cant) return refuse(cant);
   if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
   if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
@@ -256,12 +260,15 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
   if (enabled && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app), by);
   const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
   // Or it would be open again as soon as someone installs it once more.
-  const closed = enabled === false && state.apps[app]?.ingress?.from === "public" && { ingress: null };
-  const opened = request.ingress?.from === "public" && { ingress: { ...request.ingress, name: publicName(app, tunnelNow()!) } };
+  const before = state.apps[app]?.ingress;
+  const closed = enabled === false && before?.from === "public" && { ingress: closedAgain(before) };
+  // One that is the app's page by now, after an update, follows the app.
+  const ports = isObject(before?.ports) ? Object.fromEntries(Object.entries(before.ports).filter(([port]) => appsNow()[app]?.ports?.[port]?.type !== "web")) : undefined;
+  const opened = request.ingress && { ingress: { ...withPorts({ ports }, request.ingress), ...(request.ingress.from === "public" && { name: publicName(app, tunnelNow()!) }) } };
   return { id, app, patch: { ...withoutValues(request), ...signIn, ...closed, ...opened }, by: userName(uid), ...(line && { line }) };
 }
 
-type Running = { name: string; enabled: boolean; needsHttps?: object; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
+type Running = { name: string; enabled: boolean; ports?: Record<string, { type: string | null; name: string | null }>; needsHttps?: object; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
 /** As the running system has it. */
 const boxNow = () => readJson<{ dataDir: string; apps: Record<string, Running> }>("/etc/erf/apps.json");
 const appsNow = () => boxNow().apps;
@@ -329,6 +336,7 @@ function publicProblem({ app, ingress }: AppRequest, state: State): string | nul
   return state.address && tunnelNow() ? null : "the box has no tunnel for that yet";
 }
 
+const portsProblem = ({ app, ingress }: AppRequest) => (ingress ? ingressProblem(ingress, { ports: appsNow()[app]?.ports, isMachine: specOf(app).vm !== undefined }) : null);
 const httpsProblem = ({ app, enabled }: AppRequest, { address }: State) => (enabled && !address && appsNow()[app]?.needsHttps ? NO_ADDRESS : null);
 
 /** What the dashboard said already, unless something changed since; and it can't be trusted. */
@@ -379,7 +387,7 @@ function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["li
   }
   const { enabled, running, inputs, backup, deleteData } = patch;
   if (deleteData && enabled === undefined) return { what: "delete-data", app: name, by };
-  const reach = isAboutNetwork(patch) ? reachChanged(network, networkAfter(network, standard, patch), (id) => apps[id]?.name ?? id) : {};
+  const reach = isAboutNetwork(patch) ? reachChanged(network, networkAfter(network, standard, patch), (id) => apps[id]?.name ?? id, (port) => apps[app]!.ports?.[port]?.name ?? port) : {};
   // What the box could not take away before is only in the running system.
   const unfinished = Object.entries(accessNow(app)).filter(([folder]) => patch.folders?.[folder] === null);
   const before = { enabled: state.apps[app]?.enabled ?? false, folders: { ...Object.fromEntries(unfinished), ...accessOf(state.apps[app]) } };

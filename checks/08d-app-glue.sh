@@ -57,7 +57,8 @@ expect "is not of type" "$(egress '{"internet":{"mode":"listed","names":["exampl
 expect "is not of type" "$(egress '{"lan":{"mode":"listed","devices":[{"id":"0.0.0.0/0"}]}}')"
 expect " ok" "$(egress '{"apps":["gone"]}')"
 expect "is not of type" "$(egress '{"apps":["80 }"]}')"
-expect "is not of type" '{"jackett":{"enabled":true,"ingress":{"from":"nowhere"}}}'
+# That closes it, see realms/who.test.ts.
+expect " ok" '{"jackett":{"enabled":true,"ingress":{"from":"nowhere"}}}'
 
 inputs=$(nix eval --json --impure --expr 'builtins.attrNames (builtins.getFlake "path:/var/lib/erf-src").inputs')
 [ "$inputs" = '["disko","nixpkgs"]' ] || { echo "FAIL: every box gets $inputs"; exit 1; }

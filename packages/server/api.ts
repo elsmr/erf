@@ -117,6 +117,8 @@ import {
   foldersIn,
   type HistoryLine,
   idIn,
+  ingressProblem,
+  isAway,
   isUse,
   inputProblem,
   type InputSpec,
@@ -147,6 +149,7 @@ import {
   type Updates,
   withoutValues,
   opennessOf,
+  openTo,
 } from "@erf/contract/request.ts";
 import { describe, find, givenIn, isInMachine, overlap, type Plugged, pluggedIn } from "@erf/common/devices.ts";
 import { currentVersion, type Found, isNewer } from "@erf/common/versions.ts";
@@ -274,9 +277,9 @@ function diskUsage() {
 const foldersInside = () => (fs.existsSync(FOLDERS_INSIDE) ? fs.readFileSync(FOLDERS_INSIDE, "utf8").split("\0").filter(isUse) : []);
 
 /** But its page. One number for tcp and udp is one address. */
-const portsOf = ({ ports = {} }: App): AppPort[] =>
+const portsOf = ({ ports = {} }: App, isShown = (_: string) => true): AppPort[] =>
   Object.entries(ports)
-    .filter(([, { type }]) => type !== "web")
+    .filter(([id, { type }]) => type !== "web" && isShown(id))
     .toSorted(([, a], [, b]) => Number(b.type === "api") - Number(a.type === "api"))
     .filter(([, { port }], n, all) => all.findIndex(([, other]) => other.port === port) === n)
     .map(([id, { name, port, type }]) => ({ name: name ?? id, port, ...(type === "api" && { type }) }));
@@ -492,6 +495,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   const hasData = ({ dataDir }: App) => fs.existsSync(dataDir);
   const info = ([id, app]: [string, App]): [string, AppInfo] => {
     const health = app.enabled && app.running ? healthOf(id, changed(id)) : null;
+    const { ingress } = networkNow(id, apps);
+    const ports = portsOf(app, (port) => openTo(ingress, port) !== "apps");
     return [id, {
       name: app.name,
       description: app.description,
@@ -505,12 +510,13 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       ...(app.enabled && app.hasAccount && mayDo(caller, "apps.install") && { account: { hasName: app.accountHasName ?? true } }),
       port: app.port,
       path: app.path,
-      ...(portsOf(app).length > 0 && { ports: portsOf(app) }),
+      ...(ports.length > 0 && { ports }),
       url: app.url,
       ...(app.hasDoor && { hasDoor: true as const }),
       // Only these say which devices they were given.
       ...(app.devices !== undefined && { isMachine: true as const }),
-      exposure: opennessOf(networkNow(id, apps).ingress),
+      exposure: opennessOf(ingress),
+      ...(isAway(ingress) && { isAway: true as const }),
       enabled: app.enabled,
       running: app.running,
       ...(app.enabled && !app.running && waits[id] && { waitsFor: mayKnow ? waits[id] : [] }),
@@ -687,12 +693,18 @@ function sharingOf(id: string, app: App, apps: Box["apps"]): AppSharing {
 
 const publicLink = ({ ingress: { from, name } }: AppNetwork) => (from === "public" && name ? `https://${name}` : null);
 
-function exposuresOf({ enabled, sharesLinks, canOpenWhole, hasAccount, signsIn, folders }: App): Pick<AppNetworkInfo, "exposures" | "opens" | "publicNeeds" | "isUnclaimed" | "hasVideo"> {
+/** What the ports are called that people see apart. */
+function differing(id: string, { ports = {}, standard }: App, apps: Box["apps"]): Pick<AppNetworkInfo, "ports"> {
+  const names = Object.keys({ ...standard.ingress.ports, ...networkNow(id, apps).ingress.ports }).filter((name) => ports[name] && ports[name].type !== "web");
+  return names.length > 0 ? { ports: Object.fromEntries(names.map((name) => [name, ports[name]!.name ?? name])) } : {};
+}
+
+function exposuresOf({ enabled, sharesLinks, canOpenWhole, hasAccount, signsIn, folders, devices }: App): Pick<AppNetworkInfo, "exposures" | "opens" | "publicNeeds" | "isUnclaimed" | "hasVideo"> {
   const address = addressInfo();
   const opens = enabled ? [...(sharesLinks ? ["public" as const] : []), ...(canOpenWhole ? ["whole" as const] : [])] : [];
   const needs = opens.length === 0 ? "links" : address.state !== "on" ? "address" : address.hasTunnel ? null : "tunnel";
   return {
-    exposures: ["lan", ...(["on", "wireguard"].includes(remoteInfo().state) ? ["private" as const] : []), ...(needs ? [] : opens)],
+    exposures: [...(devices === undefined ? ["apps" as const] : []), "lan", ...(["on", "wireguard"].includes(remoteInfo().state) ? ["private" as const] : []), ...(needs ? [] : opens)],
     opens,
     ...(!hasAccount && !signsIn && { isUnclaimed: true as const }),
     ...(["films", "series"].some((folder) => Object.hasOwn(folders, folder)) && { hasVideo: true as const }),
@@ -764,7 +776,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
   const [inputs, account] = await Promise.all([inputsOf(id, app), accountOf(id, app)]);
-  const isForApps = app.enabled && Object.entries(apps).some(([other, { enabled }]) => enabled && networkNow(other, apps).egress.apps.includes(id));
+  const isForApps = app.enabled && (networkNow(id, apps).ingress.from === "apps" || Object.entries(apps).some(([other, { enabled }]) => enabled && networkNow(other, apps).egress.apps.includes(id)));
   return {
     ...(inputs.length > 0 && { inputs }),
     ...(account && { account: { name: account.name } }),
@@ -785,6 +797,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       hints: [],
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
       ...exposuresOf(app),
+      ...differing(id, app, apps),
       link: publicLink(networkNow(id, apps)),
       ...(isForApps && { forApps: forApps(id, app) }),
     },
@@ -822,6 +835,9 @@ function networkPatch(id: string, chosen: unknown): NetworkChange {
   if (ingress === undefined && egress === undefined) return {};
   try {
     const { app: _, ...patch } = parseRequest(JSON.stringify({ app: id, ingress, egress }), isKnown);
+    const { ports, devices } = readBox().apps[id]!;
+    const problem = patch.ingress && ingressProblem(patch.ingress, { ports, isMachine: devices !== undefined });
+    if (problem) throw new Error(problem);
     return patch;
   } catch (error) {
     throw new Refused(400, (error as Error).message);

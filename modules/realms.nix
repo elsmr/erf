@@ -620,7 +620,7 @@ in
             User = "erf-${id}";
             Slice = app.slice;
             ExecStartPre =
-              lib.optional app.hasDoor "+${lib.getExe (hasDoorStanding id app)}" ++ [ (makeDirectories app) ];
+              lib.optional (app.hasDoor && app.page.from != "apps") "+${lib.getExe (hasDoorStanding id app)}" ++ [ (makeDirectories app) ];
             # Its port opens once it runs with a sign-in of its own: that takes a while after the box's no longer stands in front.
             ExecStartPost = lib.mkIf (canHaveDoor app && !app.hasDoor) "+${openPort "add" app}";
             ExecStopPost = lib.mkIf (canHaveDoor app) "+${openPort "del" app}";

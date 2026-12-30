@@ -85,6 +85,7 @@ let
             "public"
           ];
         };
+        ingress.ports = mkOption { type = types.attrsOf (types.enum [ "private" ]); };
         ingress.whole = mkOption {
           type = types.nullOr (types.enum [ true ]);
           default = null;
@@ -98,7 +99,7 @@ let
         publicName = mkOption {
           type = types.nullOr types.str;
           readOnly = true;
-          default = if config.enable && cfg.address != null && config.ingress.from == "public" then config.ingress.name else null;
+          default = if config.enable && cfg.address != null && config.page.from or null == "public" then config.ingress.name else null;
           description = "The same, or null while it is closed.";
         };
         icon = mkOption {
@@ -122,12 +123,27 @@ let
           default = null;
           description = "What is wrong in its folder: it stays off, with its data, and most of these options are not what the file says.";
         };
+        opens = mkOption {
+          internal = true;
+          type = types.raw;
+          readOnly = true;
+          # Its page is as open as `ingress.from`. Someone can have said something else in state.json: then the most closed.
+          default = lib.mapAttrs (
+            name: port:
+            let
+              inherit (config.ingress) from;
+              own = config.ingress.ports.${name} or from;
+            in
+            port // { from = if port.type == "web" && own != "apps" then from else own; }
+          ) config.ports;
+          description = "Its ports, each with who can open it in `from`. `apps`: only other apps, and nothing else of the box lets anyone in.";
+        };
         page = mkOption {
           internal = true;
           type = types.raw;
           readOnly = true;
-          default = lib.findFirst (port: port.type == "web") null (lib.attrValues config.ports);
-          description = "The one of its ports that is its page, null for an app without. `signIn`, `public` and `needs.https` are only for one with a page.";
+          default = lib.findFirst (port: port.type == "web") null (lib.attrValues config.opens);
+          description = "The one of `opens` that is its page, null for an app without. `signIn`, `public` and `needs.https` are only for one with a page.";
         };
         # Made in realms.nix or vm.nix. As with a compose.yml that is refused: nothing of the app runs, and the dashboard says why.
         compose = mkOption {

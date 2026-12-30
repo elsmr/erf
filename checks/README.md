@@ -54,6 +54,8 @@ each, so before a release, and by hand after a change to `erf-apply` or to how a
 - `downloads`: a registry that is busy, wants a sign-in or doesn't have the image, and images that are gone from the box.
 - `broken`: apps that don't work, one that breaks the dashboard, and an undo that fails itself.
 - `cuts`: `erf-apply` is killed, and the power goes off at eleven moments of a change.
+- `parts`: one part of an app stops working while its page answers.
+- `no-page`: an app without a page, also in a backup.
 
 ## Backups
 
@@ -74,6 +76,7 @@ release, and by hand after a change to that part:
 
 - `rights`: files, programs, passwords and disks of others, and how much memory, processes and disk an app gets.
 - `network`: what an app reaches by address and by name, what it was granted, and that this ends when it is taken away.
+- `who`: who gets to the ports of an app, tried from home, from away and from other apps.
 - `updates`: a version whose app can't be downloaded, wants too much or doesn't get healthy, and one whose rules don't load.
 - `cuts`: the power goes off while an app is downloaded, or a part of it is removed.
 - `starts`: the same while an app starts, at each moment of it.

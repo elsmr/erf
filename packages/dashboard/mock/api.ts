@@ -38,6 +38,7 @@ import {
   type MetricsRange,
   type Me,
   type NetworkChange,
+  isAway,
   networkAfter,
   opennessOf,
   type NetworkHint,
@@ -316,7 +317,7 @@ const fine: Scenario = {
     { id: "s1", person: null, name: "noor@laptop", added: null },
     { id: "s2", person: "p3", name: "sam@desk", added: ago(24 * 2) },
   ],
-  exposures: ["lan", "private", "public", "whole"],
+  exposures: ["apps", "lan", "private", "public", "whole"],
   people: [
     { id: "p1", name: "Noor", role: "admin", expiresAt: null, isSupport: false, isMe: true, hasPassword: true, hasPasskey: true, invite: null },
     { id: "p2", name: "Mum", role: "member", expiresAt: null, isSupport: false, isMe: false, hasPassword: true, hasPasskey: false, invite: null },
@@ -370,6 +371,8 @@ const STANDARD: Record<string, AppNetwork> = {
   hermes: { ...NOTHING, egress: { ...NOTHING.egress, internet: { mode: "open", names: [] } } },
   paperless: { ...NOTHING, egress: listed("raw.githubusercontent.com") },
   homeassistant: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: [] } },
+  ollama: { ...NOTHING, ingress: { from: "apps" } },
+  clickstack: { ...NOTHING, ingress: { from: "lan", ports: { telemetry: "apps" } } },
   skoop: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: ["jackett"] } },
 }
 /** Each app another choice, to see how that is shown. */
@@ -384,9 +387,9 @@ const CHOSEN: Scenario["networks"] = Object.fromEntries(
 )
 const on = { enabled: true, running: true, healthy: true, cpu: 0.01, memory: 0.4 * GB, disk: 2.3 * GB }
 const MANY: Record<string, AppInfo> = {
-  immich: { ...apps.immich, exposure: "public" },
+  immich: { ...apps.immich, exposure: "public", isAway: true },
   jackett: { ...apps.jackett, ...on },
-  jellyfin: { ...apps.jellyfin, ...on, exposure: "whole" },
+  jellyfin: { ...apps.jellyfin, ...on, exposure: "whole", isAway: true },
   karakeep: { ...apps.karakeep, ...on },
   navidrome: { ...apps.navidrome, ...on },
   freshrss: { ...apps.freshrss, ...on },
@@ -418,6 +421,8 @@ const SCENARIOS: Record<string, Scenario> = {
   https: { ...fine, box: { ...box, apps: { ...withUrls(apps), vaultwarden: { ...withUrls(apps).vaultwarden!, ...on } } } },
   // One without a page, and one whose other ports people use.
   nopage: { ...fine, box: { ...box, apps: { ...apps, ollama: { ...app("Ollama", "Runs AI models for your other apps", 11434, { ports: [{ name: "For apps and programs", port: 11434, type: "api" }] }), port: undefined, path: undefined }, forgejo: app("Forgejo", "Your code and its history, as on GitHub", 3300, { ports: [{ name: "Git over SSH", port: 2222 }] }) } } },
+  // One that came only for other apps, and one of which one port did.
+  forapps: { ...fine, box: { ...box, apps: { ...apps, ollama: { ...app("Ollama", "Runs AI models for your other apps", 11434, { exposure: "apps" }), port: undefined, path: undefined }, clickstack: app("ClickStack", "Logs and numbers of your apps", 8123) } } },
   // Immich still answers, but its face recognition is down.
   part: { ...fine, box: { ...box, apps: { ...apps, immich: { ...apps.immich, healthy: false, failing: ["immich-machine-learning"] } } } },
   // Two that look the same, and one that another app has. The Sonoff is plugged in a few seconds after someone looks.
@@ -529,7 +534,7 @@ const SCENARIOS: Record<string, Scenario> = {
   // The page only shows it, as for a version that can't change it.
   reachlook: { ...fine, networks: CHOSEN, mayOnlyLook: true },
   // Without a VPN or a tunnel: apps only answer at home.
-  homeonly: { ...fine, exposures: ["lan"] },
+  homeonly: { ...fine, exposures: ["apps", "lan"] },
   nowifi: { ...fine, wifi: null },
   wifisetup: { ...fine, wifiFails: { status: 409, error: "someone is connecting the box with a phone right now", code: "wifi-setup-open" } },
   wifisilent: { ...fine, wifiFails: { status: 503, error: "the Wi-Fi does not answer", code: "wifi-no-answer" } },
@@ -654,7 +659,9 @@ const networkOf = (id: string, { networks, exposures, mayOnlyLook }: Scenario): 
           ]
         : [],
     used: destinations(id).flatMap(({ to, id: place, isAllowed }) => (to === "internet" && isAllowed ? [place] : [])),
-    exposures,
+    exposures: exposures.filter((one) => one !== "apps" || id !== "homeassistant"),
+    ...(id === "clickstack" && { ports: { telemetry: "What your apps send" } }),
+    ...(chosen.ingress.from === "apps" && { forApps: [`http://${id}:11434`] }),
     opens: ["public", "whole"],
     ...(id === "jellyfin" && { hasVideo: true as const, isUnclaimed: true as const }),
     ...(!exposures.includes("public") && { publicNeeds: "tunnel" as const }),
@@ -1232,7 +1239,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       const chosen = networkAfter(before, standard, change)
       const set = (now: AppNetwork, isChanging: boolean) => save({ networks: { ...(states.get(name) ?? state).networks, [id]: { now, isChanging } } })
       set(chosen, true)
-      saveApp(id, { exposure: opennessOf(chosen.ingress) })
+      saveApp(id, { exposure: opennessOf(chosen.ingress), isAway: isAway(chosen.ingress) || undefined })
       // By then there can be a newer choice.
       setTimeout(() => set(networkOf(id, states.get(name) ?? state).now, false), 3000)
     }
