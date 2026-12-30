@@ -30,8 +30,12 @@ const mockApi: Plugin = {
   },
 }
 
+/** Set by `pnpm dev:login`, which has a real server. */
+const target = process.env.ERF_SERVER
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), mockApi],
+  plugins: [react(), tailwindcss(), ...(target ? [] : [mockApi])],
+  server: target ? { proxy: { '^/(api|apps|auth|\\.well-known)/': { target } } } : {},
   // One file is fine: it comes from a box in the same house.
   build: { chunkSizeWarningLimit: 1000 },
   resolve: {

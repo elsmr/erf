@@ -5,7 +5,8 @@
   "packageManager": "pnpm@12.5.1",
   "scripts": {
     "check": "turbo run check lint",
-    "rules": "turbo boundaries"
+    "rules": "turbo boundaries",
+    "dev:login": "bun dev/login.ts"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
