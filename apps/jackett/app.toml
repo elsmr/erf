@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "0.25.232-ls73-1"
+version = "0.25.232-ls73-2"
 name = "Jackett"
 description = "Searches torrent sites for other apps."
 # Its user on the box; never changes.
@@ -49,6 +49,11 @@ if [ -n "$DOOR" ]; then
   [ "$code" = 204 ] || { echo "without its own password: $code"; exit 1; }
 fi
 ''']
+
+[folders.config]
+kind = "data"
+name = "The sites that you picked, and settings"
+share = "risky"
 
 [egress.internet]
 mode = "open"

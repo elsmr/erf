@@ -147,8 +147,8 @@ const night = (daysAgo: number) => Math.floor(new Date().setHours(3, 12, 0, 0) /
 type AppBackup = BackupInfo["apps"][string]
 const made = (size: number, daysAgo: number) =>
   Array.from({ length: 7 }, (_, i) => ({ place: "offsite", id: `${daysAgo + i}a7c`, time: night(daysAgo + i), size }))
-const everything = (size: number) => ({ ".": { name: null, policy: "required", on: true, size } }) as const
-const backedUp = (size: number, folders: AppBackup["folders"] = everything(size)): AppBackup => ({
+const rest = (size: number) => ({ ".": { name: null, policy: "required", on: true, size } }) as const
+const backedUp = (size: number, folders: AppBackup["folders"] = rest(size)): AppBackup => ({
   backups: made(size, 0),
   warning: null,
   folders,
@@ -176,20 +176,27 @@ const backups: BackupInfo = {
   config: { backups: [{ place: "offsite", id: "c1", time: ago(5), size: 0.002 * GB }], warning: null },
   apps: {
     immich: backedUp(212 * GB, {
-      upload: { name: "Photos and videos", policy: "required", on: true, size: 212 * GB },
+      library: { name: "Photos and videos", policy: "required", on: true, size: 212 * GB },
+      database: { name: "Albums, people and accounts", policy: "required", on: true, size: 0.9 * GB },
       thumbs: { name: "Small previews", policy: "none", on: false, size: 1.8 * GB },
-      ".": { name: null, policy: "required", on: true, size: 0.2 * GB },
+      ...rest(8192),
     }),
-    mealie: backedUp(1.1 * GB),
-    paperless: backedUp(6.4 * GB),
+    mealie: backedUp(1.1 * GB, { data: { name: "Recipes, pictures and accounts", policy: "required", on: true, size: 1.1 * GB }, ...rest(8192) }),
+    paperless: backedUp(6.4 * GB, {
+      media: { name: "Documents", policy: "required", on: true, size: 6.2 * GB },
+      data: { name: "Accounts, tags and the search index", policy: "required", on: true, size: 0.2 * GB },
+      ...rest(8192),
+    }),
+    homeassistant: backedUp(5.2 * GB),
     audiobookshelf: backedUp(0.2 * GB, {
-      books: { name: "The books", policy: "optional", on: false, size: 88 * GB },
-      ".": { name: null, policy: "required", on: true, size: 0.2 * GB },
+      audiobooks: { name: "Audiobooks", policy: "optional", on: false, size: 88 * GB },
+      config: { name: "Accounts, settings and progress", policy: "required", on: true, size: 0.2 * GB },
+      ...rest(8192),
     }),
     actual: backedUp(0.04 * GB),
     skoop: backedUp(0.01 * GB, {
       media: { name: "Movies and shows", policy: "optional", on: false, size: 96 * GB },
-      ".": { name: null, policy: "required", on: true, size: 0.01 * GB },
+      ...rest(0.01 * GB),
     }),
   },
   folders: { k3f9: folderBackup("Films", "media", 96 * GB), p7q2: folderBackup("Family documents", "data", null) },
@@ -614,7 +621,7 @@ const detail = (id: string): AppDetail => ({
   links: { website: "https://example.org", docs: "https://example.org/docs" },
   dataDir: `/data/apps/${id}`,
   uid: 32000 + Object.keys(apps).indexOf(id),
-  parts: ["server", "database"].map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),
+  parts: (id === "homeassistant" ? [] : ["server", "database"]).map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),
 })
 type OwnFolder = Omit<AppSharing["folders"][number], "now">
 const own = (path: string, name: string | null, share: OwnFolder["share"] = null, writes = true): OwnFolder => ({ path, name, share, writes })

@@ -8,6 +8,8 @@ export type Part = { name: string; detail?: string; size: number; fill: string; 
 export type Whole = { parts: Part[]; free?: number; total: number }
 type What = "disk" | "memory"
 
+/** Some kilobytes, such as of the folders themselves. */
+export const isTrace = (size: number) => size < 100_000
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
 const sizeOf = (app: AppInfo, what: What) => app[what] ?? 0
 
@@ -76,13 +78,16 @@ export function shareOfApp(id: string, box: BoxInfo, what: What): Whole | null {
   }
 }
 
-/** What an app uses, by folder. `shared`: those that it can use. */
-export function shareOfFolders(id: string, app: AppInfo, { folders, sharing }: Pick<AppDetail, "folders" | "sharing"> = {}, shared: SharedFolder[] = []): Whole {
+/**
+ * What an app uses, by folder. `shared`: those that it can use. What is left is what the box downloaded to run its parts; a
+ * virtual machine has none, and there it is the app's data.
+ */
+export function shareOfFolders(id: string, app: AppInfo, { folders, sharing, parts = [] }: Partial<Pick<AppDetail, "folders" | "sharing" | "parts">> = {}, shared: SharedFolder[] = []): Whole {
   const canOpen = (path: string) => sharing?.folders.some((folder) => folder.path === path)
-  const own = folders ?? [{ path: ".", name: null, kind: null, size: sizeOf(app, "disk") }]
+  const own = folders?.filter(({ path, size }) => path !== "." || !isTrace(size)) ?? [{ path: ".", name: null, kind: null, size: sizeOf(app, "disk") }]
   const all = [
     ...own.map(({ path, name, kind, size }) => ({
-      name: name ?? (path === "." ? t("use.rest") : path),
+      name: name ?? (path === "." ? t(parts.length > 0 ? "use.app" : "use.data") : path),
       size,
       ...(kind && { detail: t(`space.kind.${kind}`) }),
       ...(canOpen(path) && { link: links.appFolder(id, path) }),

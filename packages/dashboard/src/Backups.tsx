@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { type AppBackup, appTroubleOf, type FolderBackup, folderName, isChoice, isRestoring, placeName, problemsOf, restoreTroubleOf, troubleOf, useBackups } from "@/lib/backups"
+import { type AppBackup, appTroubleOf, type FolderBackup, folderName, isChoice, isRestoring, placeName, problemsOf, restoreTroubleOf, shownFolders, troubleOf, useBackups } from "@/lib/backups"
 import { nameOf } from "@/lib/folders"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
@@ -39,7 +39,7 @@ function AppRow({ name, icon, link, backup, isPlaceFailing }: AppRowProps) {
   const size = folders.reduce((total, [, folder]) => total + (folder.on ? (folder.size ?? 0) : 0), 0)
   const names = left
     .map(([path, folder]) => {
-      const label = folderName(path, folder, folders.length)
+      const label = folderName(path, folder)
       return folder.size === null ? label : `${label} (${formatBytes(folder.size)})`
     })
     .join(", ")
@@ -305,8 +305,7 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
   // Without a backup place there is nothing to choose here.
   if (!backups || !backup || Object.keys(backups.places).length === 0) return null
   const given = (sharing?.folders ?? []).filter(({ now }) => now !== null)
-  const folders = Object.entries(backup.folders).filter(([path]) => !given.some((one) => one.path === path))
-  const count = folders.length + given.length
+  const folders = shownFolders(backup.folders).filter(([path]) => !given.some((one) => one.path === path))
   const trouble = appTroubleOf(backup)
 
   const choose = (folder: string, on: boolean) => {
@@ -320,7 +319,7 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
     <Section title={t("backup.section")}>
       <Rows>
         {folders.map(([path, folder]) => {
-          const label = folderName(path, folder, count)
+          const label = folderName(path, folder)
           const isOn = chosen[path] ?? folder.on
           const isUseless = folder.policy === "none" && !folder.on
           return (
@@ -370,7 +369,7 @@ export function AppBackupSection({ id, name, boxName, sharing, shared, send }: A
         isOpen={leaving !== undefined}
         onClose={() => setLeaving(undefined)}
         title={t("noBackup.title", {
-          folder: leavingFolder && leaving !== undefined ? folderName(leaving, leavingFolder, count) : "",
+          folder: leavingFolder && leaving !== undefined ? folderName(leaving, leavingFolder) : "",
           app: name,
         })}
         text={t("noBackup.text", { box: boxName })}

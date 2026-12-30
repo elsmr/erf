@@ -29,6 +29,12 @@ const last = (lines: string, says: string) => wrong(file("", lines), says);
 for (const id of fs.readdirSync(join(root, "apps"))) {
   const path = join(root, "apps", id, "app.toml");
   if (fs.existsSync(path)) expect(id, check(schema, id, fs.readFileSync(path, "utf8")).mistake ?? "right", "right");
+  const compose = join(root, "apps", id, "compose.yml");
+  if (!fs.existsSync(compose)) continue;
+  const { services } = Bun.YAML.parse(fs.readFileSync(compose, "utf8")) as { services: Record<string, { volumes?: string[] }> };
+  const { folders = {} } = Bun.TOML.parse(fs.readFileSync(path, "utf8")) as { folders?: Record<string, { name?: string }> };
+  const stored = Object.values(services).flatMap(({ volumes = [] }) => volumes.map((volume) => volume.split(":")[0]!.replace("./", "")));
+  expect(`${id}: folders without a name`, stored.filter((folder) => !folders[folder]?.name), []);
 }
 
 for (const line of [

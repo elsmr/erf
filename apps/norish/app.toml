@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "0.28.0-beta-1"
+version = "0.28.0-beta-2"
 name = "Norish"
 description = "Recipes and meal planning"
 # Its user on the box; never changes.
@@ -44,6 +44,21 @@ OBSCURA_CDP_TOKEN = "${hex:32}"
 
 [limits]
 memory = "2G"
+
+[folders.uploads]
+kind = "data"
+name = "Pictures and videos of recipes"
+
+[folders.db]
+kind = "data"
+name = "Recipes, plans and accounts"
+share = "risky"
+
+# Not a cache: it also has who is signed in.
+[folders.valkey]
+kind = "data"
+name = "Who is signed in, and work that is waiting"
+share = "risky"
 
 [egress.internet]
 mode = "open"

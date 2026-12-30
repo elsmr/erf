@@ -142,7 +142,7 @@ test("Ann backs up the apps, which run on", async () => {
   const { jackett } = now.apps;
   for (const { backups } of [jackett!, now.config]) expect(backups.length).toBeGreaterThanOrEqual(3);
   expect(jackett!.backups[0]!.size).toBeGreaterThan(20_000_000);
-  expect(jackett!.folders["."]!.size).toBeGreaterThan(20_000_000);
+  expect(jackett!.folders.config!.size).toBeGreaterThan(20_000_000);
   expect(now.next).toBeGreaterThan(Date.now() / 1000);
   for (const place of PLACES) {
     expect(now.places[place]!.used, place).toBeGreaterThan(20_000_000);
@@ -163,19 +163,19 @@ test("what is saved of an app is of one moment, with its password and without fi
 
 test("Ann switches off the backup of a folder, and on again, while the app runs", async () => {
   const start = () => onBox("systemctl show -P InvocationID erf-app-jackett");
-  const refused = await ann.ask("backups/apps/jackett/off", { folder: "." });
+  const refused = await ann.ask("backups/apps/jackett/off", { folder: "config" });
   expect([refused.status, JSON.stringify(refused.body)]).toEqual([409, expect.stringContaining("gone for good")]);
   expect((await ann.ask("backups/apps/jackett/off", { folder: "nope", understood: true })).status).toBe(404);
   const before = await start();
-  await ann.does("backups/apps/jackett/off", { folder: ".", understood: true });
+  await ann.does("backups/apps/jackett/off", { folder: "config", understood: true });
   expect((await ann.seesBackups()).apps.jackett!.busy).toBe(true);
   await settled();
-  expect((await ann.seesBackups()).apps.jackett).toMatchObject({ warning: { code: "off" }, folders: { ".": { on: false } } });
+  expect((await ann.seesBackups()).apps.jackett).toMatchObject({ warning: { code: "partly-off" }, folders: { config: { on: false } } });
   expect(await start()).toBe(before);
   expect((await ann.seesBox()).apps.jackett!.failure).toBeNull();
-  await ann.does("backups/apps/jackett/on", { folder: "." });
+  await ann.does("backups/apps/jackett/on", { folder: "config" });
   await settled();
-  expect((await ann.seesBackups()).apps.jackett).toMatchObject({ warning: null, folders: { ".": { on: true } } });
+  expect((await ann.seesBackups()).apps.jackett).toMatchObject({ warning: null, folders: { config: { on: true } } });
 });
 
 test("root can start one at the box itself, without signing in", async () => {

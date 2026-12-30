@@ -418,7 +418,8 @@ export const en = {
   "use.disk": "Storage",
   "use.memory": "Memory",
   "use.processor": "Processor",
-  "use.rest": "The app itself",
+  "use.app": "The app itself",
+  "use.data": "App data",
 
   "given.title": "Devices",
   "given.help": "Give {app} something that is plugged into {box}, such as a Zigbee stick.",
@@ -626,8 +627,6 @@ export const en = {
   "backup.removeOne": "Remove {place}",
   "backup.section": "Backup",
   "backup.folder": "Back up {folder}",
-  "backup.everything": "Everything",
-  "backup.everythingElse": "Everything else",
   "backup.notNeeded": "Not needed",
   "restore.restore": "Restore",
   "restore.one": "Restore {when}",

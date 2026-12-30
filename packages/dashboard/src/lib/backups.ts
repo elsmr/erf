@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import type { BackupDisk, BackupInfo, BackupPlace, BackupWarning, RestoreInfo } from "@erf/contract/request.ts"
 import { ApiError, get } from "./api.ts"
+import { isTrace } from "./share.ts"
 import { type PlainKey, t } from "./text.ts"
 
 export const isRestoring = (restore?: RestoreInfo) => restore?.state === "fetching" || restore?.state === "placing"
@@ -30,8 +31,10 @@ export type AppBackup = BackupInfo["apps"][string]
 export type Folder = AppBackup["folders"][string]
 export type FolderBackup = BackupInfo["folders"][string]
 
-export const folderName = (path: string, folder: Folder, count: number) =>
-  folder.name ?? (path !== "." ? path : t(count === 1 ? "backup.everything" : "backup.everythingElse"))
+export const folderName = (path: string, folder: Folder) => folder.name ?? (path === "." ? t("use.data") : path)
+/** Without what is next to the folders with a name, if that is nothing real. Never hidden while it is not backed up. */
+export const shownFolders = (folders: AppBackup["folders"]) =>
+  Object.entries(folders).filter(([path, { on, size }], _, all) => path !== "." || all.length === 1 || !on || size === null || !isTrace(size))
 
 /** Not a problem but a choice: someone switched it off. */
 export const isChoice = ({ code }: BackupWarning) => code === "off" || code === "partly-off"
