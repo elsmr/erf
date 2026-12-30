@@ -28,7 +28,7 @@ import {
 } from "@erf/common/backup-api.ts";
 import { historyOf, note } from "@erf/common/changes.ts";
 import { logOf } from "./journal.ts";
-import { answerOver, answers, askOver, exec, FAILING, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "@erf/common/lib.ts";
+import { answerOver, askOver, exec, failingIn, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, works, write } from "@erf/common/lib.ts";
 import { isFromBox, Refused, textOf } from "@erf/common/codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
@@ -103,6 +103,7 @@ import {
   type AppInput,
   type AppNetwork,
   type AppNetworkInfo,
+  type AppPort,
   type AppPatch,
   type AppRequest,
   type AppSharing,
@@ -157,6 +158,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   uid?: number;
   /** Why the box doesn't have this own app as long as it has no uid, or its folder has a wrong name. */
   refused?: string;
+  /** All, by name, its page as well. Missing on a box that has not switched to this version yet. */
+  ports?: Record<string, { port: number; protocol: "tcp" | "udp"; type: "web" | "api" | null; name: string | null }>;
   /** Where other apps find it. Missing on a box that has not switched to this version yet. */
   address?: string;
   dataDir: string;
@@ -220,16 +223,14 @@ const RECENT = 10_000;
 
 /** What each app last said, and when it was asked that. */
 const health = new Map<string, { asked: number; isUp: boolean; failing: string[] }>();
-/** Older says nothing: it is written every minute. */
-const FAILING_LASTS = 180_000;
-const failingNow = () => (Date.now() - (fs.statSync(FAILING, { throwIfNoEntry: false })?.mtimeMs ?? 0) < FAILING_LASTS ? readIfThere<Record<string, string[]>>(FAILING) : null);
-
-/** Whether its page answers. */
+/** Whether people can use it, though not all of its parts may work. */
 async function ask(id: string, app: App) {
   const asked = Date.now();
-  const isUp = await answers(app.port, app.path);
+  const failing = failingIn(id) ?? [];
+  // Without a page a broken part is all there is to tell.
+  const isUp = (app.port === undefined && failing.length > 0) || (await works(app));
   // The answer to an older question can come later.
-  if (asked >= (health.get(id)?.asked ?? 0)) health.set(id, { asked, isUp, failing: (isUp && failingNow()?.[id]) || [] });
+  if (asked >= (health.get(id)?.asked ?? 0)) health.set(id, { asked, isUp, failing: isUp ? failing : [] });
   return isUp;
 }
 
@@ -271,6 +272,19 @@ function diskUsage() {
 
 /** Of all shared folders, as "<id>/<folder in it>". Written with DISK_USAGE. */
 const foldersInside = () => (fs.existsSync(FOLDERS_INSIDE) ? fs.readFileSync(FOLDERS_INSIDE, "utf8").split("\0").filter(isUse) : []);
+
+/** But its page. One number for tcp and udp is one address. */
+const portsOf = ({ ports = {} }: App): AppPort[] =>
+  Object.entries(ports)
+    .filter(([, { type }]) => type !== "web")
+    .toSorted(([, a], [, b]) => Number(b.type === "api") - Number(a.type === "api"))
+    .filter(([, { port }], n, all) => all.findIndex(([, other]) => other.port === port) === n)
+    .map(([id, { name, port, type }]) => ({ name: name ?? id, port, ...(type === "api" && { type }) }));
+/** Its page is at port 80 there. */
+const forApps = (id: string, app: App) => {
+  const ports = portsOf(app).filter(({ type }) => type === "api" || app.port === undefined);
+  return [...(app.port === undefined ? [] : [`http://${id}`]), ...ports.map(({ port, type }) => `${type === "api" ? "http://" : ""}${id}:${port}`)];
+};
 
 /** Written every hour by erf-folder-sizes. */
 function foldersOf({ uid, folders, hints }: App): AppDetail["folders"] {
@@ -491,6 +505,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       ...(app.enabled && app.hasAccount && mayDo(caller, "apps.install") && { account: { hasName: app.accountHasName ?? true } }),
       port: app.port,
       path: app.path,
+      ...(portsOf(app).length > 0 && { ports: portsOf(app) }),
       url: app.url,
       ...(app.hasDoor && { hasDoor: true as const }),
       // Only these say which devices they were given.
@@ -771,7 +786,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
       ...exposuresOf(app),
       link: publicLink(networkNow(id, apps)),
-      ...(isForApps && { forApps: `http://${id}` }),
+      ...(isForApps && { forApps: forApps(id, app) }),
     },
   };
 }

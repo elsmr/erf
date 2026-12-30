@@ -135,7 +135,7 @@ let
                       80
                       8123
                     ];
-                    description = "Which port that is in a virtual machine. For web it can be more than one, for a system that is not always on the same: the box takes the one that answers.";
+                    description = "Which port that is in a virtual machine. For its page it can be more than one, for a system that is not always on the same: the box takes the one that answers.";
                   };
                   protocol = mkOption {
                     type = types.enum [
@@ -143,6 +143,17 @@ let
                       "udp"
                     ];
                     default = "tcp";
+                  };
+                  type = mkOption {
+                    type = types.nullOr (
+                      types.enum [
+                        "web"
+                        "api"
+                      ]
+                    );
+                    default = if name == "web" then "web" else null;
+                    defaultText = "web for a port with that name";
+                    description = "web: the app's page, which Open uses and other apps find on port 80; one at most. api: for programs, over http. Without it: anything else, such as a game. Since manifestVersion 2.";
                   };
                   name = mkOption {
                     type = types.nullOr (text 60);
@@ -153,15 +164,15 @@ let
                   path = mkOption {
                     # It follows the port in an address, where anything but a slash could make it another host.
                     type = types.nullOr (types.strMatching "/[!-~]*");
-                    default = if name == "web" then "/" else null;
-                    defaultText = "/ for web";
+                    default = if config.type == "web" then "/" else null;
+                    defaultText = "/ for a page";
                     description = "The page that opens first, if it has pages.";
                   };
                 };
               }
             )
           );
-          description = "Every port that compose.yml may publish. `web` is the page that Open uses, and port 80 for other apps.";
+          description = "Every port that compose.yml may publish, by a name. One called web is the app's page by itself. An app without a page has at least one, each with a `name`: people get its address to copy.";
         };
         links = {
           website = link "The maker's website.";
@@ -740,6 +751,5 @@ in
       {
         "$schema" = "http://json-schema.org/draft-07/schema#";
         title = "app.toml, an app for erf";
-        properties.ports.required = [ "web" ];
       };
 }

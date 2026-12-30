@@ -147,6 +147,20 @@ is "$(value networking.firewall.allowedUDPPorts | jq -c 'map(select(. == 5300))'
 box '' '{}'; echo '{ erf.apps.own.ports.web.port = 3200; imports = [ ./host-base.nix ]; }' > "$work/box/host-new.nix"; mv "$work/box/host.nix" "$work/box/host-base.nix"; mv "$work/box/host-new.nix" "$work/box/host.nix"
 is "$(value erf.apps.own | jq -c '[.ports.web.port, .ports.web.path, .uid]')" '[3200,"/",50001]' "another port in host.nix changes nothing else"
 
+# with_ports <its ports, instead of ports.web>: on a box with an address
+with_ports() {
+  box 'manifestVersion = 2'; { echo "$1"; grep -v '^ports' "$work/box/apps/own/app.toml"; } > "$work/ports"; mv "$work/ports" "$work/box/apps/own/app.toml"
+  echo '{"version":1,"address":"lab.example.com","apps":{"own":{"enabled":true}}}' > "$work/box/state.json"
+}
+page() { value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own | [.port, .path, .url, (.ports | map_values(.type))]'; }
+with_ports 'ports.api = { port = 3100, type = "api", name = "Programs" }'; expect ok "an app without a page"
+is "$(page)" '[null,null,null,{"api":"api"}]' "has nothing to open"
+is "$(value networking.firewall.allowedTCPPorts | jq -c 'map(select(. == 3100))')" '[3100]' "but its port"
+with_ports $'ports.ui = { port = 3100, type = "web" }\nports.game = { port = 3101, name = "The game" }'; expect ok "a page with another name"
+is "$(page)" '[3100,"/","https://own.lab.example.com",{"game":null,"ui":"web"}]' "is its page all the same"
+with_ports 'ports.web = { port = 3100, path = "/web" }'
+is "$(page)" '[3100,"/web","https://own.lab.example.com",{"web":"web"}]' "one called web is that by itself"
+
 box 'hostNetwork.reason = "To find the TV."' '{}'; cp "$work/box/host.nix" "$work/box/host-base.nix"; echo '{ erf.apps.own.hostNetwork = null; imports = [ ./host-base.nix ]; }' > "$work/box/host.nix"
 is "$(value erf.apps.own.hostNetwork)" null "host.nix can turn off hostNetwork"
 

@@ -223,7 +223,9 @@ in
         folders = lib.mapAttrs (_: folder: folder.name) app.folders;
         hints = lib.mapAttrs (_: folder: { inherit (folder) kind share writes; }) app.folders;
         access = app.sharedFolders;
-        inherit (app.ports.web) port path;
+        ${if app.page != null then "port" else null} = app.page.port;
+        ${if app.page != null then "path" else null} = app.page.path;
+        ports = lib.mapAttrs (_: port: { inherit (port) port protocol type name; }) app.ports;
         address = inAppNetwork app.uid;
         links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };
         needs = lib.filterAttrs (_: size: size != null) { inherit (app.needs) memory disk; };
@@ -237,7 +239,7 @@ in
         accountHasName = (app.account.name or "") != "";
         ${if app.public.paths or [ ] != [ ] then "sharesLinks" else null} = true;
         inherit (app) canOpenWhole;
-        ${if cfg.address != null then "url" else null} = "https://${id}.${cfg.address}";
+        ${if cfg.address != null && app.page != null then "url" else null} = "https://${id}.${cfg.address}";
         ${if app.icon != null then "icon" else null} = icon id app;
         ${if app.isOwn then "isOwn" else null} = true;
         ${if app.runtime == "vm" then "devices" else null} = app.givenDevices;

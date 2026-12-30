@@ -73,6 +73,30 @@ right("containers that say so", file(V2, 'runtime = "compose"'));
 for (const line of ['needs.https.reason = "Your browser keeps the passwords shut without it."', 'needs.https = {}\nneeds.memory = "2G"']) right(line, file(V2, line));
 first('needs.https.reason = "x"', "line 1: needs.https: it needs manifestVersion = 2");
 last(MACHINE, "runtime: it needs manifestVersion = 2");
+
+const NO_PAGE = `${V2}\n${without("manifestVersion").replace("ports.web.port = 3100", "")}`;
+for (const ports of [
+  'ports.api = { port = 3100, type = "api", name = "For other programs" }',
+  'ports.game = { port = 7777, protocol = "udp", name = "The game" }\nports.more = { port = 8888, name = "Its control" }',
+  'ports.ui = { port = 3100, type = "web", path = "/web" }',
+  'ports.web.port = 3100\nports.api = { port = 3101, type = "api" }',
+  'ports.web = { port = 3100, type = "web" }',
+  `ports.ui = { port = 3100, type = "web", inside = [80, 3100] }\n${MACHINE}`,
+]) right(ports, `${NO_PAGE}\n${ports}`);
+const NAMED = 'ports.api = { port = 3100, type = "api", name = "x" }';
+for (const [text, says] of [
+  ["ports = {}", "ports: it has none"],
+  ["ports.api.port = 3100", "ports.api: people only get to see its address, so it has to have a name"],
+  ['ports.web.port = 3100\nports.admin = { port = 3101, type = "web" }', 'ports.admin: for now only one port can have type = "web", and "web" has it already'],
+  ['ports.a = { port = 3100, type = "web" }\nports.b = { port = 3101, type = "web" }', 'ports.b: for now only one port can have type = "web", and "a" has it already'],
+  ['ports.web = { port = 3100, type = "api" }', 'ports.web.type: a port with this name is a page; give it another name'],
+  ['ports.ui = { port = 3100, type = "web", protocol = "udp" }', "ports.ui: it is not tcp"],
+  ['ports.api = { port = 3100, type = "api", name = "x", protocol = "udp" }', "ports.api: it is not tcp"],
+  ['ports.api = { port = 3100, type = "game" }', 'ports.api.type: it has to be "web" or "api", not "game"'],
+  ...["signIn.door = true", "public = {}", "needs.https = {}"].map((line) => [`${line}\n${NAMED}`, 'it is for an app with a page, a port with type = "web"']),
+  [`${NAMED}\n${MACHINE}`, 'ports: a virtual machine has to have a page, a port with type = "web": that is how the box sees that it works'],
+] as [string, string][]) wrong(`${NO_PAGE}\n${text}`, says);
+first('ports.api = { port = 3101, type = "api" }', "ports.api.type: it needs manifestVersion = 2");
 for (const [text, says] of [
   ['runtime = "docker"', 'runtime: it has to be "compose" or "vm", not "docker"'],
   ['runtime = "vm"', "runtime: it is a virtual machine, and has no [vm] that says which"],
@@ -87,7 +111,7 @@ for (const [text, says] of [
   ["needs.https = true", "needs.https: it has to be a table, not true"],
   ['needs.https.level = "some"', "needs.https.level: there is no such field"],
   ["ports.web.inside = [80]", 'ports.web.inside: it is only for an app with runtime = "vm"'],
-  [`ports.web.inside = []\n${MACHINE}`, "ports.web.inside: it has to be one port, or for web more"],
+  [`ports.web.inside = []\n${MACHINE}`, "ports.web.inside: it has to be one port, or for the page more"],
 ] as [string, string][]) wrong(file(V2, text), says);
 
 const PASSWORD = 'secrets.P = "${password:20}"\n';
@@ -175,6 +199,9 @@ wrong(file('color\u202e = "red"'), "line 1: ");
 // Off, with what its data hangs on.
 const { mistake: _, ...rest } = check(schema, "own", file('color = "red"', 'folders.films.kind = "media"'));
 expect("what is left of a wrong file", rest, { name: "Own", folders: { films: { kind: "media" } }, port: 3100 });
+
+const { port: page } = check(schema, "own", `${NO_PAGE}\nports.ui = { port = 3100, type = "web" }\ncolor = "red"`);
+expect("the page of a wrong file, whatever its name", page, 3100);
 
 // Of 0.1.0, from before manifestVersion: people have files like this one.
 const old = `format = 1

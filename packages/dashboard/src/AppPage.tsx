@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
-import { actionsFor, appUrl, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED } from "@/lib/app"
+import { actionsFor, addressOf, appUrl, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
@@ -299,8 +299,6 @@ function Account({ id, name: known, isWaiting }: { id: string } & AccountProps) 
 
 type OverviewProps = {
   id: string
-  /** Where other apps find it. */
-  address?: string
   detail?: AppDetail
   isLoading: boolean
   account?: AccountProps
@@ -313,7 +311,7 @@ type OverviewProps = {
 }
 
 /** What only `detail` knows of comes below what is there at once, and what is below that waits for it. */
-function AppOverview({ id, address, detail, isLoading, account, folders, isLoadingFolders, box, boxName, range, setRange }: OverviewProps) {
+function AppOverview({ id, detail, isLoading, account, folders, isLoadingFolders, box, boxName, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
   const zoom = useZoom(box, id)
@@ -323,9 +321,22 @@ function AppOverview({ id, address, detail, isLoading, account, folders, isLoadi
   const disk = levelsOfApp({ ...all, what: "disk" })
   // A stopped app has none, so there is nothing to compare.
   const memory = app?.running ? levelsOfApp({ ...all, what: "memory" }) : null
+  const forApps = detail?.network?.forApps
   return (
     <div className="space-y-8">
       {account && <Account id={id} {...account} />}
+      {app?.ports && (
+        <Section title={t("app.addresses")}>
+          <div className="max-w-md space-y-4">
+            {app.ports.map((port) => (
+              <div key={port.port} className="space-y-1.5">
+                <p className="text-sm break-words">{port.name}</p>
+                <CopyField label={port.name} value={addressOf(port)} />
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
       <div className="space-y-3">
         <RangeSwitch range={range} setRange={setRange} />
         <Charts metrics={metrics} range={range} icons={{ cpu: ProcessorIcon, memory: MemoryIcon, network: TrafficIcon, disk: DiskIcon }} />
@@ -344,10 +355,12 @@ function AppOverview({ id, address, detail, isLoading, account, folders, isLoadi
           </div>
         </Section>
       )}
-      {address && !isSpaceLoading && (
+      {forApps && !isSpaceLoading && (
         <Section title={t("app.forApps")}>
-          <div className="max-w-md">
-            <CopyField label={t("app.forApps")} value={address} />
+          <div className="max-w-md space-y-4">
+            {forApps.map((address) => (
+              <CopyField key={address} label={t("app.forApps")} value={address} />
+            ))}
           </div>
         </Section>
       )}
@@ -395,7 +408,7 @@ function Facts({ app, boxName, detail }: { app: AppInfo; boxName: string; detail
   const because = (reason: string | null) => reason && <span className="block font-sans text-muted-foreground">{reasonLine(reason)}</span>
   return (
     <dl className="space-y-3 border-y py-4 text-sm">
-      {!lacksHttps(app) && <Fact name={t("tech.address")}>{appUrl(app)}</Fact>}
+      {appUrl(app) && !lacksHttps(app) && <Fact name={t("tech.address")}>{appUrl(app)}</Fact>}
       {detail && (
         <>
           {detail.version && <Fact name={t("tech.version")}>{detail.version}</Fact>}
@@ -693,7 +706,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} part={part} deeper={deeper} />
       default:
-        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} isLoading={isLoading} account={account} folders={folders} isLoadingFolders={isLoadingFolders} box={box} boxName={boxName} range={range} setRange={setRange} />
+        return <AppOverview id={id} detail={detail} isLoading={isLoading} account={account} folders={folders} isLoadingFolders={isLoadingFolders} box={box} boxName={boxName} range={range} setRange={setRange} />
     }
   }
   // Then a phone shows that page, and only which app it is of.

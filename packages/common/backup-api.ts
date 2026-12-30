@@ -84,8 +84,11 @@ export type Place = {
 };
 export type App = {
   name: string;
-  port: number;
-  path: string;
+  /** Missing for one without a page, as `path`. */
+  port?: number;
+  path?: string;
+  /** Seconds. */
+  startTimeout: number;
   target: string;
   slice: string;
   uid: number;

@@ -49,7 +49,7 @@ import {
 } from "@erf/common/backup-api.ts";
 import { uidsIn } from "@erf/common/app-file.ts";
 import { addHistory, claimedBy, HISTORY, record, withBy } from "@erf/common/changes.ts";
-import { answers, exec, INFLIGHT, isStopped, jsonFiles, PATIENCE, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, write } from "@erf/common/lib.ts";
+import { exec, INFLIGHT, isStopped, jsonFiles, PATIENCE, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, works, write } from "@erf/common/lib.ts";
 import {
   accessIn,
   ACTIONS,
@@ -1000,6 +1000,20 @@ async function startApp({ target }: App) {
   await exec("systemctl", ["start", "--no-block", target]);
 }
 
+/** After `startStopped`. Someone who stops it meanwhile must not undo a restore with that. */
+async function comesUp(id: string, app: App) {
+  const isFine = async () => isStopped(id) || (await works(app));
+  // Without a page its health checks decide, which can take as long as its start may, and say so when it went wrong.
+  const hasPage = app.port !== undefined;
+  const hasFailed = async () => {
+    if (hasPage) return false;
+    const { stdout } = await exec("systemctl", ["show", "-p", "SubState", "--value", app.target.replace(/target$/, "service")]);
+    return ["auto-restart", "failed"].includes(stdout.trim());
+  };
+  const down = await wait(async () => ((await isFine()) || (await hasFailed()) ? null : "down"), hasPage ? APP_TIMEOUT : app.startTimeout + APP_TIMEOUT);
+  return !down && !(await hasFailed());
+}
+
 /** As it should be by now: someone may have stopped the app in the meantime. */
 async function startStopped() {
   if (!fs.existsSync(STOPPED)) return;
@@ -1314,9 +1328,7 @@ async function placeApp(id: string, app: App, next: string, secrets: string | nu
 
   if (!isStopped(id) && app.shouldRun) {
     await startStopped();
-    // Someone who stops it meanwhile must not undo the restore with that.
-    const down = await wait(async () => (isStopped(id) || (await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
-    if (down) throw new Problem("app-down", `${app.name} does not work with that data, so it has what it had before again`);
+    if (!(await comesUp(id, app))) throw new Problem("app-down", `${app.name} does not work with that data, so it has what it had before again`);
   }
   // An update that is undone would put its copy of the data next to the passwords of this backup.
   const updates = join(WORK, "before-update");
@@ -1395,7 +1407,7 @@ async function placeFolder(id: string, title: string, next: string) {
   await untilNoChange();
   if (!Object.hasOwn(readConf().folders, id)) throw new Problem("unknown", `"${title}" was deleted in the meantime; try again`);
   const working: [string, App][] = [];
-  for (const [user, app] of appsOf(key)) if (app.shouldRun && (await answers(app.port, app.path))) working.push([user, app]);
+  for (const [user, app] of appsOf(key)) if (app.shouldRun && (await works(app))) working.push([user, app]);
   for (const [user, app] of appsOf(key)) await stopApp(user, app);
   const old = join(REPLACED, `${key}-${now()}`);
   fs.mkdirSync(REPLACED, { recursive: true });
@@ -1410,8 +1422,7 @@ async function placeFolder(id: string, title: string, next: string) {
 
   await startStopped();
   for (const [user, app] of working) {
-    const down = await wait(async () => (isStopped(user) || (await answers(app.port, app.path)) ? null : "down"), APP_TIMEOUT);
-    if (down) throw new Problem("app-down", `${app.name} does not work with those files, so "${title}" has what it had before again. To get them back all the same, stop ${app.name} first`);
+    if (!(await comesUp(user, app))) throw new Problem("app-down", `${app.name} does not work with those files, so "${title}" has what it had before again. To get them back all the same, stop ${app.name} first`);
   }
   forgetMoves();
   tellDone(key, old);

@@ -122,6 +122,13 @@ let
           default = null;
           description = "What is wrong in its folder: it stays off, with its data, and most of these options are not what the file says.";
         };
+        page = mkOption {
+          internal = true;
+          type = types.raw;
+          readOnly = true;
+          default = lib.findFirst (port: port.type == "web") null (lib.attrValues config.ports);
+          description = "The one of its ports that is its page, null for an app without. `signIn`, `public` and `needs.https` are only for one with a page.";
+        };
         # Made in realms.nix or vm.nix. As with a compose.yml that is refused: nothing of the app runs, and the dashboard says why.
         compose = mkOption {
           apply = made: if config.mistake != null then pkgs.writeTextDir "refused" config.mistake else made;
@@ -284,6 +291,13 @@ in
             # The rest is for own apps, so that a new one in the catalog never meets them.
             assertion = app.isOwn || app.uid <= 49999;
             message = "erf: app '${id}' has uid ${toString app.uid}, outside 31000-49999; set `uid` in its app.toml";
+          }
+          {
+            # In an app.toml packages/common/app-file.ts sees this; host.nix can say more.
+            assertion =
+              lib.count (port: port.type == "web") (lib.attrValues app.ports) <= 1
+              && (app.page != null || app.signIn == null && app.public == null && app.needs.https == null);
+            message = "erf: app '${id}' can have one port with type = \"web\", and has to for signIn, public and needs.https";
           }
           {
             # The registry gets to see it, and in the same folder are the backups' sign-ins and the recovery code.

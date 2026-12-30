@@ -12,8 +12,9 @@ export type App = {
   target: string;
   slice: string;
   login: { registry: string; username: string; passwordFile: string } | null;
-  port: number;
-  path: string;
+  /** Missing for one without a page, as `path`. */
+  port?: number;
+  path?: string;
   uid: number;
   dataDir: string;
   realmDir: string;

@@ -20,11 +20,15 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
 2. **`app.toml`**, the manifest: the fields are in `manifest-2.schema.json`, which most editors show as you type.
    - `version`: the maker's, then our own number from 1, as in `4.0.1-1`.
    - `uid`: 30000 + the port, or any other from 31000 to 49999 that no app has. It never changes, also when the port does.
-   - `[ports.web]` is the page that Open uses. Every other port of `compose.yml` has a name of its own there.
+   - `[ports.<name>]` for every port of `compose.yml`. The one with `type = "web"`, which `web` has by itself, is the page
+     that Open uses. `type = "api"` is for programs, over http; without a type it is anything else, such as a game. People get
+     the address of those to copy, under the `name` you give it, so for them.
+   - An app can do without a page. The box then goes by the health checks in `compose.yml`, so give it one.
    - `[links]` to the maker: `website` and `docs` are for people, `source`, `releases` and `compose` for whoever updates the app.
    - Every folder of `compose.yml` with a name and a kind. `data` if it can't be had again: people's own photos too, however
      big. `media` for what can be downloaded again, `cache` for what the app makes again by itself.
-   - Other apps open it at `http://<id>`, so it has to take that name. A part of an app with the id of another one hides that one.
+   - Other apps open its page at `http://<id>`, and any port at `<id>:<port>`, so it has to take that name. A part of an app
+     with the id of another one hides that one.
    - Hints for who lets other apps use a folder: `share = "useful"` (films) or `"risky"` (a database), and `writes = false`
      when the app only reads it. People decide.
    - `user` when the app changes who it runs as after the start, as images with `PUID` do: that number.

@@ -290,7 +290,7 @@ let
   # See egress.nix. As root.
   openPort =
     what: app:
-    "${pkgs.ipset}/bin/ipset ${what} -exist erf-ports ${toString app.ports.web.port}";
+    "${pkgs.ipset}/bin/ipset ${what} -exist erf-ports ${toString app.page.port}";
 
   # It has no sign-in of its own then, so not before the proxy asks for the box's. Nothing at all there is fine too.
   hasDoorStanding =
@@ -593,8 +593,10 @@ in
             DOCKER_CONFIG = "/var/empty";
             PUBLIC_URL = if app.publicName == null then APP_URL else "https://${app.publicName}";
             APP_URL =
-              if cfg.address == null then
-                "http://${config.networking.hostName}.local:${toString app.ports.web.port}"
+              if app.page == null then
+                ""
+              else if cfg.address == null then
+                "http://${config.networking.hostName}.local:${toString app.page.port}"
               else
                 "https://${id}.${cfg.address}";
           }

@@ -39,6 +39,7 @@ import {
   UPDATE,
   wait,
   write,
+  works,
 } from "@erf/common/lib.ts";
 import { isClockSet, KEEP_REPLACED_DAYS, waitingList, whyWaiting } from "@erf/common/backup-api.ts";
 import { drop, forgetRestores, isBeingRestored, leaveLimit, move, type Move, WORK } from "./backup.ts";
@@ -158,6 +159,8 @@ const MIN_FREE = 5 * 2 ** 30;
 
 const PLATFORM_TIMEOUT = 90 * PATIENCE;
 const APP_TIMEOUT = 180 * PATIENCE;
+/** Milliseconds. */
+const CRASHES_IN = 10_000;
 /** An app can be silent for a while, during its backup or right after it started, without being broken. */
 const BUSY_TIMEOUT = 60 * PATIENCE;
 // Docker waits longer and longer before it starts a container again: this many take half a minute. Fewer are normal for an
@@ -464,10 +467,10 @@ function readWanted(): Wanted | null {
 async function claimUpdate(): Promise<Job | null> {
   if (!fs.existsSync(UPDATE)) return null;
   const { apps } = stateAt("HEAD");
-  const silence = async ({ port, path }: App) => ((await answers(port, path)) ? null : "it doesn't answer");
-  const works = async ([app, spec]: [string, App]) => shouldRun(app, apps[app]) && !(await wait(() => silence(spec), BUSY_TIMEOUT)) && (await restarts(spec)) < HOPELESS_RESTARTS;
+  const silence = async (app: App) => ((await works(app)) ? null : "it doesn't work");
+  const hasWorked = async ([app, spec]: [string, App]) => shouldRun(app, apps[app]) && !(await wait(() => silence(spec), BUSY_TIMEOUT)) && (await restarts(spec)) < HOPELESS_RESTARTS;
   const all = Object.entries(CONF.apps);
-  const working = await Promise.all(all.map(works));
+  const working = await Promise.all(all.map(hasWorked));
   const healthy = all.filter((_, index) => working[index]).map(([app]) => app);
   // One can have begun while the apps had their time.
   if (await isRestoring()) return null;
@@ -656,8 +659,8 @@ async function platformProblem() {
   if (!(await run("systemctl", "reload", EGRESS)).ok) return NO_RULES;
   // Over the network everything but this needs someone who is signed in.
   const reachable = await answers(dashboardPort, "/api/session");
-  const works = reachable && (await answers(dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
-  return works ? null : "the dashboard stopped answering";
+  const answersRoot = reachable && (await answers(dashboardPort, "/api/apps", 5000, ADMIN_SOCKET));
+  return answersRoot ? null : "the dashboard stopped answering";
 }
 
 async function switchTo(system: string, isCounted: boolean) {
@@ -704,7 +707,7 @@ function hasFailed(app: App, since: number) {
   return ["auto-restart", "failed"].includes(unitProperty(service, "SubState")) && Number(ended.slice(1)) >= since;
 }
 
-const isUp = async (app: App) => unitState(serviceOf(app)) === "active" && (await answers(app.port, app.path));
+const isUp = async (app: App) => unitState(serviceOf(app)) === "active" && (await works(app));
 
 /** At the box itself: what the router and others know of the name is not up to this. */
 async function addressFailure(address: string) {
@@ -725,10 +728,14 @@ async function appFailure(id: string, app: App, entry: Entry, since: number): Pr
   if (!hasFailed(app, since)) await run("systemctl", "start", target, serviceOf(app));
   const isHopeless = async () => hasFailed(app, since) || (await restarts(app)) >= HOPELESS_RESTARTS;
   await wait(async () => (isStopped(id) || (await isUp(app)) || (await isHopeless()) ? null : "unhealthy"), APP_TIMEOUT);
+  // Without a page nothing says that it goes on, once Docker has started it.
+  const before = app.port === undefined && (await isUp(app)) ? await restarts(app) : null;
+  if (before !== null) await sleep(CRASHES_IN);
+  const hasCrashed = before !== null && (await restarts(app)) > before;
   // Someone who stops it meanwhile must not undo an update with that.
-  if (isStopped(id) || (await isUp(app))) return null;
+  if (isStopped(id) || (!hasCrashed && (await isUp(app)))) return null;
   if ((await missingImages(app)).length > 0) return failure("the app needs to be downloaded again; stop it, then start it");
-  const isCrashing = unitState(serviceOf(app)) !== "active" || (await restarts(app)) > 1;
+  const isCrashing = hasCrashed || unitState(serviceOf(app)) !== "active" || (await restarts(app)) > 1;
   return failure(isCrashing ? "the app keeps crashing" : "the app started but doesn't respond");
 }
 

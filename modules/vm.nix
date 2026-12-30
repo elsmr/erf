@@ -134,8 +134,8 @@ let
   follow =
     id: app:
     let
-      inherit (app.ports.web) path inside;
-      port = toString app.ports.web.port;
+      inherit (app.page) path inside;
+      port = toString app.page.port;
     in
     lib.optionalString (lib.length inside > 1) ''
       works() {
@@ -496,7 +496,7 @@ in
             User = "erf-${id}";
             Slice = app.slice;
             ExecStart = pkgs.writeShellScript "erf-vm-answers" ''
-              until ${lib.getExe pkgs.curl} -s -m 5 -o /dev/null http://127.0.0.1:${toString app.ports.web.port}${lib.escapeShellArg app.ports.web.path}; do
+              until ${lib.getExe pkgs.curl} -s -m 5 -o /dev/null http://127.0.0.1:${toString app.page.port}${lib.escapeShellArg app.page.path}; do
                 ${pkgs.coreutils}/bin/sleep 2
               done
             '';

@@ -27,7 +27,7 @@ const RETRY = 60_000;
 type Place = Pick<Destination, "to" | "id">;
 type Seen = Connection & Place & { app: string; isAllowed: boolean };
 /** By id, with where they are for each other; see modules/egress.nix. */
-type Apps = () => Record<string, { port: number; address?: string }>;
+type Apps = () => Record<string, { port?: number; address?: string }>;
 
 // Not `reply`: that comes after `forwarded`, a line for every address. A name can have anything in it, also spaces.
 const ANSWERS = "forwarded|cached|config";

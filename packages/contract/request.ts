@@ -157,9 +157,11 @@ export type AppInfo = {
   icon?: string;
   /** What someone chose for its tile. */
   tile?: Tile;
-  /** Where it answers, on whatever name or address the dashboard was opened with. */
-  port: number;
-  path: string;
+  /** Its page, on whatever name or address the dashboard was opened with. Missing for an app without one, as `path` and `url`. */
+  port?: number;
+  path?: string;
+  /** The others that people can reach, each at an address to copy. Missing when there are none. */
+  ports?: AppPort[];
   /** Who can open it. */
   exposure?: Openness;
   /** For finding it among many. */
@@ -205,6 +207,8 @@ export type AppInfo = {
   /** The last change, if it did not work out. `reverted`: the app is as it was before. */
   failure: Failure | null;
 };
+/** `name`: what it is for. `type`: `api` is for programs, over http; missing: anything else, such as a game. */
+export type AppPort = { name: string; port: number; type?: "api" };
 /**
  * `POST /api/apps/<id>/tile` changes any of these, null for how the app came. `color`: the background, as "#0b5cad".
  * `picture`: "fills" the tile, or "fits" with room around it. "lines" fits too, and is one black drawing on nothing: shown in
@@ -820,7 +824,7 @@ export type AppNetworkInfo = {
   /** Where it answers from outside, null when it does not. */
   link: string | null;
   /** Where other apps find it; missing when none may use it. */
-  forApps?: string;
+  forApps?: string[];
 };
 /** What an app gets after a change, as far as is known before it is made. */
 export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, egress = {} }: NetworkChange): AppNetwork {

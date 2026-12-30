@@ -234,7 +234,7 @@ let
       # As in `resolve`, but not to the loopback, where nothing from outside should get.
       ${lib.concatStringsSep "\n    " (
         lib.mapAttrsToList (_: app: ''
-          meta mark { ${markList} } ip daddr ${inAppNetwork app.uid} tcp dport 80 redirect to :${toString app.ports.web.port}
+          ${lib.optionalString (app.page != null) "meta mark { ${markList} } ip daddr ${inAppNetwork app.uid} tcp dport 80 redirect to :${toString app.page.port}"}
           ${lib.concatMapStringsSep "\n    " (
             protocol: toPorts protocol (portsOf protocol app) "meta mark { ${markList} } ip daddr ${inAppNetwork app.uid} redirect"
           ) [ "tcp" "udp" ]}
@@ -327,7 +327,7 @@ let
         # What an app is called for the others. Whether one may reach it is up to the chain below.
         ${lib.concatStringsSep "\n    " (
           lib.mapAttrsToList (_: app: ''
-            ip daddr ${inAppNetwork app.uid} tcp dport 80 dnat ip to 127.0.0.1:${toString app.ports.web.port}
+            ${lib.optionalString (app.page != null) "ip daddr ${inAppNetwork app.uid} tcp dport 80 dnat ip to 127.0.0.1:${toString app.page.port}"}
             ${lib.concatMapStringsSep "\n    " (
               protocol: toPorts protocol (portsOf protocol app) "ip daddr ${inAppNetwork app.uid} dnat ip to 127.0.0.1"
             ) [ "tcp" "udp" ]}
@@ -446,7 +446,7 @@ in
         open =
           protocol:
           lib.concatMap (
-            app: lib.subtractLists (lib.optional (app.signIn.door or false) app.ports.web.port) (portsOf protocol app)
+            app: lib.subtractLists (lib.optional (app.signIn.door or false) app.page.port) (portsOf protocol app)
           ) (lib.filter (app: app.enable) (lib.attrValues apps));
       in
       {

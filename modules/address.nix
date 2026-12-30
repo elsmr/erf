@@ -43,7 +43,7 @@ let
       (site "${id}.${address}:${toString outsidePort}" (
         if app.ingress.from != "lan" then proxied app "" else onlyAtHome app
       ))
-    ]) (lib.filterAttrs (_: app: app.enable) cfg.apps)
+    ]) (lib.filterAttrs (_: app: app.enable && app.page != null) cfg.apps)
   );
   # What is open to everyone. Only cloudflared gets to this socket, and nothing but these apps is there.
   public = lib.filterAttrs (_: app: app.publicName != null && app.public != null) cfg.apps;
@@ -63,7 +63,7 @@ let
       # Cloudflare says who it is, and replaces what a visitor put there.
       visitor = "header_up X-Forwarded-For {header.CF-Connecting-IP}";
       toApp = ''
-        reverse_proxy 127.0.0.1:${toString app.ports.web.port} {
+        reverse_proxy 127.0.0.1:${toString app.page.port} {
           ${visitor}
           header_up X-Forwarded-Proto https
           header_up -Cf-*
@@ -135,7 +135,7 @@ let
     app: options:
     let
       to = options: ''
-        reverse_proxy 127.0.0.1:${toString app.ports.web.port} {
+        reverse_proxy 127.0.0.1:${toString app.page.port} {
           ${options}
           ${
             # Home Assistant refuses all that has it, unless it was told of the proxy.

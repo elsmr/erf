@@ -46,8 +46,12 @@ export const CODE_SOCKET = "/run/erf-recovery-code.sock";
 export const RESTORE_SOCKET = "/run/erf-restore.sock";
 /** For the dashboard: start, stop or look at an app, or write a line in the history. See erf-run in modules/apply.nix. */
 export const RUN_SOCKET = "/run/erf-run.sock";
-/** By app, the parts that don't work: of box/parts.ts, for the dashboard. Gone when that is. */
+/** By app, the parts that don't work: of box/parts.ts, which writes it every minute. Gone when that is. */
 export const FAILING = "/run/erf-parts/failing.json";
+const FAILING_LASTS = 180_000;
+/** Undefined when nothing is known. */
+export const failingIn = (id: string): string[] | undefined =>
+  Date.now() - (fs.statSync(FAILING, { throwIfNoEntry: false })?.mtimeMs ?? 0) < FAILING_LASTS ? readIfThere<Record<string, string[]>>(FAILING)?.[id] : undefined;
 /** Of wifi-service.ts, for the dashboard and root. */
 export const WIFI_SOCKET = "/run/erf-wifi/socket";
 
@@ -153,6 +157,14 @@ export async function answers(port: number, path: string, timeout = 5000, unix?:
   } catch {
     return false;
   }
+}
+
+type Page = { target: string; /** Missing for an app without a page, as `path`. */ port?: number; path?: string };
+/** By its page. Without one by its service, which gets active once Docker found every part healthy, and by those parts since. */
+export async function works({ target, port, path = "/" }: Page) {
+  if (port !== undefined) return answers(port, path);
+  const isStarted = await exec("systemctl", ["is-active", "--quiet", target.replace(/target$/, "service")]).then(() => true, () => false);
+  return isStarted && !failingIn(target.replace(/^erf-app-|\.target$/g, ""))?.length;
 }
 
 /** Echoes output to the journal; resolves to success and the last lines. */

@@ -139,9 +139,10 @@ function wrongIn(schema: Schema, value: unknown, path: Path): Mistake[] {
 
 type Input = { kind: string; options?: Record<string, string>; default?: string };
 type Runs = { command?: string[]; part?: string };
+type Port = { port: number; protocol?: "tcp" | "udp"; type?: "web" | "api"; name?: string; inside?: number[] };
 /** What the schema can say nothing about; the file is right for that. */
 type Right = {
-  ports: Record<string, { port: number; protocol?: "tcp" | "udp"; inside?: number[] }>;
+  ports: Record<string, Port>;
   secrets?: Record<string, string>;
   inputs?: Record<string, Input>;
   settings?: Table;
@@ -164,6 +165,10 @@ function canBeDefault({ kind, options = {}, default: value }: Input) {
   return kind === "text" || (kind === "yes-no" && ["true", "false"].includes(value));
 }
 
+/** As in lib/app-file.nix. */
+const isPage = (name: string, { type }: { type?: unknown }) => (type ?? (name === "web" ? "web" : undefined)) === "web";
+const pagesOf = (ports: Right["ports"]) => Object.entries(ports).flatMap(([name, port]) => (isPage(name, port) ? [name] : []));
+
 const SINCE_2: Path[] = [["runtime"], ["vm"], ["needs", "https"]];
 const isIn = (table: unknown, [name, ...rest]: Path): boolean => name === undefined || (isTable(table) && Object.hasOwn(table, name) && isIn(table[name], rest));
 
@@ -174,17 +179,39 @@ function brokenInVm(app: Right): Mistake[] {
   const onlyInVm = 'it is only for an app with runtime = "vm"';
   if (app.runtime !== "vm") return [...rule(!vm, ["vm"], onlyInVm), ...Object.entries(ports).flatMap(([name, { inside }]) => rule(!inside, ["ports", name, "inside"], onlyInVm))];
   return [
+    ...rule(pagesOf(ports).length > 0, ["ports"], 'a virtual machine has to have a page, a port with type = "web": that is how the box sees that it works'),
     ...rule(vm !== undefined, ["runtime"], "it is a virtual machine, and has no [vm] that says which"),
     ...NOT_IN_VM.flatMap((name) => rule(!Object.hasOwn(app, name), [name], "a virtual machine can't have this")),
     ...rule(limits?.memory === undefined, ["limits", "memory"], "it follows from vm.memory"),
     // QEMU passes on what comes in, but with restrict=on no answer goes back.
     ...Object.entries(ports).flatMap(([name, { protocol }]) => rule(protocol !== "udp", ["ports", name], "a virtual machine can't have a udp port")),
-    ...Object.entries(ports).flatMap(([name, { inside }]) => rule(!inside || inside.length === 1 || (name === "web" && inside.length > 1), ["ports", name, "inside"], "it has to be one port, or for web more")),
+    ...Object.entries(ports).flatMap(([name, { inside }]) => rule(!inside || inside.length === 1 || (isPage(name, ports[name]!) && inside.length > 1), ["ports", name, "inside"], "it has to be one port, or for the page more")),
+  ];
+}
+
+function brokenPorts(app: Right, own: Ports): Mistake[] {
+  const { ports } = app;
+  const all = Object.entries(ports);
+  const [page, ...others] = pagesOf(ports);
+  const needPage: Path[] = [["signIn"], ["public"], ["needs", "https"]];
+  return [
+    ...rule(all.length > 0, ["ports"], "it has none"),
+    ...rule((ports.web?.type ?? "web") === "web", ["ports", "web", "type"], "a port with this name is a page; give it another name"),
+    ...others.map((name) => ({ path: ["ports", name], text: `for now only one port can have type = "web", and ${JSON.stringify(page)} has it already` })),
+    ...all.flatMap(([name, { port, protocol = "tcp" }]) => rule(!own[protocol].includes(port), ["ports", name], `${port} is a port of the box itself`)),
+    ...all.flatMap(([name, port]) => rule((port.protocol ?? "tcp") === "tcp" || !(isPage(name, port) || port.type), ["ports", name], "it is not tcp")),
+    ...rule(new Set(all.map(([, { port, protocol = "tcp" }]) => `${port}/${protocol}`)).size === all.length, ["ports"], "it has a port twice"),
+    ...(page === undefined
+      ? [
+          ...all.flatMap(([name, port]) => rule(Boolean(port.name), ["ports", name], "people only get to see its address, so it has to have a name")),
+          ...needPage.flatMap((path) => rule(!isIn(app, path), path, 'it is for an app with a page, a port with type = "web"')),
+        ]
+      : []),
   ];
 }
 
 function brokenRules(app: Right, id: string, own: Ports): Mistake[] {
-  const { ports, secrets = {}, inputs = {}, settings = {}, folders = {}, login, signIn, account } = app;
+  const { secrets = {}, inputs = {}, settings = {}, folders = {}, login, signIn, account } = app;
   const { paths = [], except = [] } = app.public ?? {};
   const runs = ({ command = [], part }: Runs = {}) => (command.length > 0) === (part !== undefined);
   const parts = Object.keys(folders).map((folder) => folder.split("/"));
@@ -205,9 +232,7 @@ function brokenRules(app: Right, id: string, own: Ports): Mistake[] {
     ...rule(!signIn || (signIn.callbacks ?? []).length > 0 || signIn.door === true, ["signIn"], "it has neither callbacks nor a door"),
     ...rule(!signIn || signIn.door === true || (signIn.header === undefined && (signIn.open ?? []).length === 0), ["signIn"], "it has a header or open paths, but no door"),
     ...rule(except.every((closed) => paths.some((open) => open.endsWith("/") && closed.startsWith(open))), ["public", "except"], "it has a path that is not under one of public.paths"),
-    ...Object.entries(ports).flatMap(([name, { port, protocol = "tcp" }]) => rule(!own[protocol].includes(port), ["ports", name], `${port} is a port of the box itself`)),
-    ...rule((ports.web?.protocol ?? "tcp") === "tcp", ["ports", "web"], "it is not tcp"),
-    ...rule(new Set(Object.values(ports).map(({ port, protocol = "tcp" }) => `${port}/${protocol}`)).size === Object.keys(ports).length, ["ports"], "it has a port twice"),
+    ...brokenPorts(app, own),
     ...rule(login === undefined || login.secret === id, ["login", "secret"], `it can only be the app's id, ${JSON.stringify(id)}`),
   ];
 }
@@ -293,7 +318,7 @@ function brokenLine(text: string) {
 export const readable = (text: string) => [...text.replace(ODD, "?")].slice(0, 400).join("");
 
 /** `text`: null when the file can't be read as one. */
-export function check(schema: Schema, id: string, text: string | null, ports = BOX_PORTS): Checked {
+export function check(schema: Schema, id: string, text: string | null, own = BOX_PORTS): Checked {
   const wrong = (line: number | undefined, what: string) => ({ mistake: readable(`apps/${id}/app.toml${line ? `, line ${line}` : ""}: ${what}`) });
   if (text === null) return wrong(undefined, `it has to be a file of at most ${MAX_SIZE / 1024} KB, saved as UTF-8`);
   const problem = problemOf(text);
@@ -301,17 +326,22 @@ export function check(schema: Schema, id: string, text: string | null, ports = B
   const content = upgraded(parse(text));
   const { manifestVersion, uid: _, ...app } = content;
   const right = Object.fromEntries(Object.entries(app).filter(([name, value]) => Object.hasOwn(schema.properties!, name) && wrongIn(schema.properties![name]!, value, [name]).length === 0)) as Partial<Right> & { name?: string };
-  const port = isTable(app.ports) && isTable(app.ports.web) ? app.ports.web.port : undefined;
+  const ports = isTable(app.ports) ? app.ports : {};
+  const port = Object.entries(ports).flatMap(([name, one]) => (isTable(one) && isPage(name, one) ? [one.port] : []))[0];
   const rest = {
     ...(right.name && { name: right.name }),
-    ...(right.folders && brokenRules({ ports: {}, folders: right.folders }, id, ports).length === 0 && { folders: right.folders }),
+    ...(right.folders && brokenRules({ ports: { web: { port: 1 } }, folders: right.folders }, id, own).length === 0 && { folders: right.folders }),
     ...(wrongIn({ type: "integer", minimum: 1, maximum: 65535 }, port, []).length === 0 && { port: port as number }),
   };
   // In a newer version, other fields are to be expected.
   if (Number.isInteger(manifestVersion) && (manifestVersion as number) > NEWEST) return { ...rest, isNewer: true, mistake: "it needs a newer version" };
-  const since2 = SINCE_2.flatMap((path) => rule(manifestVersion !== 1 || !isIn(app, path), path, "it needs manifestVersion = 2"));
+  const isIn1 = manifestVersion === 1;
+  const since2 = [
+    ...[...SINCE_2, ...Object.keys(ports).map((name) => ["ports", name, "type"])].flatMap((path) => rule(!isIn1 || !isIn(app, path), path, "it needs manifestVersion = 2")),
+    ...rule(!isIn1 || !isTable(app.ports) || Object.hasOwn(ports, "web"), ["ports"], "it has no `web`"),
+  ];
   const found = [...since2, ...wrongIn(schema, content, [])];
-  const [first] = found.length > 0 ? found : brokenRules(app as Right, id, ports);
+  const [first] = found.length > 0 ? found : brokenRules(app as Right, id, own);
   if (!first) return { app };
   const { path, text: what } = first;
   const name = path.map((key) => (/^[\w-]+$/.test(key) ? key : JSON.stringify(key))).join(".");

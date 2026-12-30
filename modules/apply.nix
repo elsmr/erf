@@ -35,7 +35,8 @@ let
           secretsFile
           account
           ;
-        inherit (app.ports.web) port path;
+        ${if app.page != null then "port" else null} = app.page.port;
+        ${if app.page != null then "path" else null} = app.page.path;
         canSignIn = app.signIn.callbacks or [ ] != [ ];
         compose = "${app.compose}";
         ${if app.runtime == "vm" then "vm" else null} = {

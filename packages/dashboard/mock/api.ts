@@ -416,6 +416,8 @@ const SCENARIOS: Record<string, Scenario> = {
   },
   // With an address: Vaultwarden is there, which doesn't work without.
   https: { ...fine, box: { ...box, apps: { ...withUrls(apps), vaultwarden: { ...withUrls(apps).vaultwarden!, ...on } } } },
+  // One without a page, and one whose other ports people use.
+  nopage: { ...fine, box: { ...box, apps: { ...apps, ollama: { ...app("Ollama", "Runs AI models for your other apps", 11434, { ports: [{ name: "For apps and programs", port: 11434, type: "api" }] }), port: undefined, path: undefined }, forgejo: app("Forgejo", "Your code and its history, as on GitHub", 3300, { ports: [{ name: "Git over SSH", port: 2222 }] }) } } },
   // Immich still answers, but its face recognition is down.
   part: { ...fine, box: { ...box, apps: { ...apps, immich: { ...apps.immich, healthy: false, failing: ["immich-machine-learning"] } } } },
   // Two that look the same, and one that another app has. The Sonoff is plugged in a few seconds after someone looks.

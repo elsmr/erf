@@ -91,6 +91,7 @@ export const en = {
   "app.account.show": "Show",
   "app.network": "Access and network",
   "app.settings": "{app} settings",
+  "app.addresses": "Addresses to copy",
   "app.forApps": "Address for other apps",
 
   "category.all": "All",

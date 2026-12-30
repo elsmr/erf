@@ -244,8 +244,10 @@ in
           uid
           dataDir
           secretsFile
+          startTimeout
           ;
-        inherit (app.ports.web) port path;
+        ${if app.page != null then "port" else null} = app.page.port;
+        ${if app.page != null then "path" else null} = app.page.path;
         # Unless someone stopped it; see readConf in packages/common/backup-api.ts.
         shouldRun = app.enable;
         folders = lib.mapAttrs (
