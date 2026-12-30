@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { writeSecret } from "./backup.ts";
 import { readJson, write } from "@erf/common/lib.ts";
 import type { App } from "./realm.ts";
-import { type AppAccount, appNameOf, type InputSpec, type InputValues } from "@erf/contract/request.ts";
+import { type AppAccount, appNameOf, type InputSpec, type InputValues, lettersForApps } from "@erf/contract/request.ts";
 
 /** Of the job that erf-apply is at: `<request>.json` is what someone asked for, `<app>.before.json` the lines from before. */
 const INPUTS = "/var/lib/erf/inputs";
@@ -49,11 +49,13 @@ const ACCOUNT = "ACCOUNT_NAME";
 const EMAIL = "ACCOUNT_EMAIL";
 /** Who installs an app manages it. `by`: see installerOf in people.ts. */
 export function nameAccount({ secretsFile, account, canSignIn }: Pick<App, "secretsFile" | "account" | "canSignIn">, by: unknown) {
-  const { name, username = name, email } = Object(by) as Record<string, unknown>;
+  const { name, username, email } = Object(by) as Record<string, unknown>;
   const { [ACCOUNT]: before = null, [account?.password ?? ""]: password } = linesOf(secretsFile, [ACCOUNT, account?.password ?? ""]);
   // One without a name is what someone made up.
   const isMade = account ? before !== null || !password : canSignIn;
-  if (isMade) setLines(secretsFile, { [ACCOUNT]: `${ACCOUNT}=${appNameOf(String((canSignIn ? username : name) ?? "")) || "admin"}` });
+  // To the letter what the app hears when they sign in, or they would get a second account.
+  const own = canSignIn && username !== undefined ? lettersForApps(String(username)) : appNameOf(String(name ?? ""));
+  if (isMade) setLines(secretsFile, { [ACCOUNT]: `${ACCOUNT}=${own || "admin"}` });
   if (canSignIn) setLines(secretsFile, { [EMAIL]: typeof email === "string" && /^[\w.-]+@[\w.-]+$/.test(email) ? `${EMAIL}=${email}` : null });
 }
 
