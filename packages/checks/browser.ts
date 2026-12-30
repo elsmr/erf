@@ -1,4 +1,5 @@
-// The Chrome of the machine that the VM runs on, as on GitHub. PLAYWRIGHT is a node_modules that has playwright-core.
+// The Chrome of the machine that the VM runs on, as on GitHub. PLAYWRIGHT is a node_modules that has playwright-core;
+// CHANNEL=chromium takes the browser that Playwright brings, for a machine without Chrome.
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
@@ -7,7 +8,7 @@ import type { Browser, Page } from "playwright-core";
 export async function openBrowser(ports: Record<number, number>): Promise<Browser> {
   const { chromium } = createRequire(join(process.env.PLAYWRIGHT!, "/"))("playwright-core") as typeof import("playwright-core");
   const rules = Object.entries(ports).map(([there, here]) => `MAP erf.local:${there} 127.0.0.1:${here}`);
-  return chromium.launch({ channel: "chrome", args: [`--host-resolver-rules=${rules.join(", ")}`] });
+  return chromium.launch({ channel: process.env.CHANNEL ?? "chrome", args: [`--host-resolver-rules=${rules.join(", ")}`] });
 }
 
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });

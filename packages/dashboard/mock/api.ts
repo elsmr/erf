@@ -69,7 +69,7 @@ import { connections, destinations, live, log, metrics, traffic } from "./histor
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -540,6 +540,8 @@ const SCENARIOS: Record<string, Scenario> = {
     },
   },
   down: { ...fine, isDown: true },
+  // Each answer takes a while, see `waitOf`. Jellyfin has an account.
+  slow: { ...fine, isSlow: true, box: { ...box, apps: { ...apps, jellyfin: { ...apps.jellyfin, ...on } } } },
   // Nobody uses it yet: the code is 7K3M9-QTX4B.
   new: { ...fine, session: { state: "signed-out", hostName: "maple", isNew: true }, people: [] },
   // The password is "correct horse battery" for everyone; Zoë has an invite, ZOE2-4567.
@@ -755,6 +757,17 @@ function needs(method: string, resource?: string, id?: string, action?: string):
   return others[resource ?? ""] ?? null
 }
 
+const nameIn = (referer: string) => (URL.canParse(referer) && new URL(referer).searchParams.get("mock")) || "fine"
+const scenarioOf = (name: string) => states.get(name) ?? SCENARIOS[name.split(".")[0]!] ?? fine
+
+/** Of `slow`, in milliseconds. `app`: one of them. */
+const WAITS: Record<string, number> = { session: 150, apps: 300, app: 700, devices: 900, traffic: 1000, folders: 1100, backups: 1300, destinations: 1600, live: 2000 }
+export function waitOf(url: string, referer = "") {
+  const [area, resource = "", id, action = "app"] = url.slice(1).split(/[/?]/)
+  if (area !== "api" || !scenarioOf(nameIn(referer)).isSlow) return 0
+  return WAITS[resource === "apps" && id ? action : resource] ?? 500
+}
+
 export function handle(method: string, url: string, referer = "", body: Record<string, unknown> = {}, proof?: unknown): Response | undefined {
   const [area, resource, id, action] = url.slice(1).split("/")
   if (area === "apps" && resource && !["skoop", "jackett"].includes(resource)) return drawnIcon(resource)
@@ -771,8 +784,8 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   const isTheme = /^theme\.css(\?|$)/.test(area ?? "")
   if (area !== "api" && !isTheme) return undefined
 
-  const name = (URL.canParse(referer) && new URL(referer).searchParams.get("mock")) || "fine"
-  const state = states.get(name) ?? SCENARIOS[name.split(".")[0]!] ?? fine
+  const name = nameIn(referer)
+  const state = scenarioOf(name)
   const save = (change: Partial<Scenario>) => void states.set(name, { ...(states.get(name) ?? state), ...change })
   const saveApp = (app: string, change: Partial<AppInfo>) => {
     const { box } = states.get(name) ?? state
