@@ -15,7 +15,8 @@ src=$(mktemp -d); trap "rm -rf $src" EXIT
 expect() {
   rm -rf $src/erf; cp -r /var/lib/erf-src $src/erf
   for line in "${@:3}"; do
-    { echo "$line"; grep -v "^${line%% *} " $src/erf/apps/jackett/app.toml; } > $src/app.toml; mv $src/app.toml $src/erf/apps/jackett/
+    if [[ $line = secrets.* ]]; then awk -v line="${line#secrets.}" '{ print } $0 == "[secrets]" { print line }' $src/erf/apps/jackett/app.toml
+    else echo "$line"; grep -v "^${line%% *} " $src/erf/apps/jackett/app.toml; fi > $src/app.toml; mv $src/app.toml $src/erf/apps/jackett/
   done
   echo "{\"version\":1,\"apps\":$2}" > $src/erf/templates/box/state.json
   out=$(nix eval --raw "path:$src/erf?dir=dev#nixosConfigurations.example.config.system.build.toplevel.drvPath" 2>&1) && out="$out ok"
@@ -56,7 +57,7 @@ expect "is not of type" "$(egress '{"internet":{"mode":"listed","names":["exampl
 expect "is not of type" "$(egress '{"lan":{"mode":"listed","devices":[{"id":"0.0.0.0/0"}]}}')"
 expect " ok" "$(egress '{"apps":["gone"]}')"
 expect "is not of type" "$(egress '{"apps":["80 }"]}')"
-expect "is not of type" '{"jackett":{"enabled":true,"ingress":{"from":"public"}}}'
+expect "is not of type" '{"jackett":{"enabled":true,"ingress":{"from":"nowhere"}}}'
 
 inputs=$(nix eval --json --impure --expr 'builtins.attrNames (builtins.getFlake "path:/var/lib/erf-src").inputs')
 [ "$inputs" = '["disko","nixpkgs"]' ] || { echo "FAIL: every box gets $inputs"; exit 1; }
