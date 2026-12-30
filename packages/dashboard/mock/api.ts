@@ -102,7 +102,7 @@ const apps = {
   audiobookshelf: app("Audiobookshelf", "Audiobooks and podcasts", 13378, { disk: 88 * GB }),
   actual: app("Actual", "The household budget", 5006, { memory: 0.09 * GB, disk: 0.04 * GB }),
   homeassistant: app("Home Assistant", "Runs your lights, sensors and everything else in a smart home.", 8123, { icon: "apps/homeassistant/icon.svg", cpu: 0.02, memory: 2.1 * GB, disk: 5.2 * GB }),
-  skoop: app("Skoop", "Movies and shows", 5700, { ...off, disk: 96 * GB }),
+  skoop: app("Skoop", "Movies and shows", 5700, { ...off, disk: 0.6 * GB }),
   jackett: app("Jackett", "Searches torrent sites for Skoop", 9117, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, icon: "apps/jackett/icon.png", category: "media" }),
   jellyfin: app("Jellyfin", "Your own films and series, on every screen", 8096, { ...available, needs: { memory: 2 * GB, disk: 3 * GB }, category: "media" }),
   navidrome: app("Navidrome", "Your music", 4533, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, disk: 2.1 * GB, category: "media", canDeleteData: true }),
@@ -125,7 +125,7 @@ const box: BoxInfo = {
   network: { address: "maple.local", ips: ["192.168.1.24"] },
   look: { name: null, color: null },
   platform: { version: "0.4.1", updated: ago(72) },
-  capacity: { disk: 930 * GB, diskFree: 518 * GB, memory: 16 * GB, memoryFree: 11 * GB },
+  capacity: { disk: 930 * GB, diskFree: 613 * GB, memory: 16 * GB, memoryFree: 11 * GB },
   health: { bootedAt: ago(24 * 12), temperature: 48 },
   full: false,
   stuck: false,
@@ -657,6 +657,13 @@ const detail = (id: string): AppDetail => ({
       { path: "thumbs", name: "Small previews", kind: "cache", size: 1.8 * GB },
       { path: "database", name: "Albums, people and accounts", kind: "data", size: 0.9 * GB },
       { path: ".", name: null, kind: null, size: 0.2 * GB },
+    ],
+  }),
+  // Its films are in a shared folder.
+  ...(id === "skoop" && {
+    folders: [
+      { path: "config", name: "Lists, accounts and settings", kind: "settings", size: 0.05 * GB },
+      { path: ".", name: null, kind: null, size: 0.55 * GB },
     ],
   }),
   links: { website: "https://example.org", docs: "https://example.org/docs" },
