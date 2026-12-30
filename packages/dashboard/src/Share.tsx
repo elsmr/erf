@@ -38,7 +38,6 @@ function Row({ part: { name, detail, size, fill, link }, total }: { part: Part; 
   return <li>{link ? <a href={link} className={`${look} rounded-md`}>{line}</a> : <div className={look}>{line}</div>}</li>
 }
 
-/** What is zoomed in on lies on top of the part that it is. */
 type LayerProps = {
   whole: Level["whole"]
   /** Of the part that takes all the space, because it is zoomed in on. */
@@ -47,7 +46,10 @@ type LayerProps = {
   isShown: boolean
 }
 
-/** Going in, the part grows over the others first, and then shows what is in it. Back is the other way around. */
+/**
+ * One level, on top of the part of the level above that it is. Going in, that part grows over the others first, and then
+ * shows what is in it. Back is the other way around.
+ */
 function Layer({ whole: { parts, total }, grown, isBase, isShown }: LayerProps) {
   const isGrown = grown !== undefined
   return (
@@ -108,8 +110,10 @@ function useZoomKeys(levels: Level[]) {
       .filter((one) => `${left}/`.startsWith(`${one.getAttribute("href")}/`))
       .toSorted((a, b) => b.href.length - a.href.length)[0]
     ;(name ?? title.current)?.focus({ preventScroll: true })
-    if (name || !area.current) return
-    // On a page that just opened, the graphs above it can still push it away.
+  }, [here, up])
+  useEffect(() => {
+    if (up === undefined) return
+    // For a second: on a page that just opened, the graphs above it can still push it away.
     const inSight = new ResizeObserver(() => area.current?.scrollIntoView({ block: "nearest" }))
     inSight.observe(document.body)
     const timer = setTimeout(() => inSight.disconnect(), 1000)
