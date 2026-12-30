@@ -156,14 +156,14 @@ export function AppFolderPage({ folder, chosen, choose, ...props }: PageProps) {
   const { id, box, boxName, folders } = props
   const app = box.apps[id]!
   const [draft, setDraft] = useState(() => draftOf(chosen ? { ...folder, now: chosen } : folder))
-  const back = app.enabled ? links.appTab(id, "settings") : links.app(id)
+  const back = app.enabled ? links.appSettings(id, "folders") : links.app(id)
   const next = accessOf(draft)
   const usable = folders.filter((one) => isUsable(one) || one.id === draft.id)
   const usedBy = ({ uses }: SharedFolder) => [...new Set(uses.map(({ app }) => box.apps[app]?.name ?? app))].join(", ")
   const group = t("folder.which", { app: app.name, own: labelOf(folder) })
   return (
     <div>
-      <Back href={back}>{app.name}</Back>
+      <Back href={back}>{app.enabled ? t("folders.section") : app.name}</Back>
       <form className="space-y-8" onSubmit={(e) => e.preventDefault()}>
         <div className="space-y-1">
           <Title>{labelOf(folder)}</Title>

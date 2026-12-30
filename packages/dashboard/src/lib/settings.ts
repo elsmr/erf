@@ -5,12 +5,13 @@ import { may } from "./people.ts"
 import { links } from "./route.ts"
 import { t } from "./text.ts"
 
-export const GROUPS = ["you", "people", "safe", "box"] as const
-type Page = { id: string; group: (typeof GROUPS)[number]; link: string; title: string; icon: LucideIcon }
+type Group = "you" | "people" | "safe" | "box"
+/** `group`: those of one come after each other. */
+export type Page = { id: string; group?: Group; link: string; title: string; icon: LucideIcon }
 
 /** What is of the person, for everyone; what they can change about the box; and what it is. */
 export function settingsFor(box: BoxInfo): Page[] {
-  const page = (id: string, group: Page["group"], link: string, title: string, icon: LucideIcon, needs?: Permission, isThere = true) =>
+  const page = (id: string, group: Group, link: string, title: string, icon: LucideIcon, needs?: Permission, isThere = true) =>
     isThere && (needs === undefined || may(box, needs)) ? [{ id, group, link, title, icon }] : []
   return [
     ...page("account", "you", links.account, t("account.title"), AccountIcon, undefined, box.me !== undefined),

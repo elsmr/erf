@@ -78,6 +78,8 @@ export const en = {
   "app.account.password": "First password",
   "app.account.key": "Key for other apps",
   "app.account.show": "Show",
+  "app.network": "Access and network",
+  "app.settings": "{app} settings",
   "app.forApps": "Address for other apps",
 
   "category.all": "All",
@@ -121,7 +123,7 @@ export const en = {
   "cant.deleteFolder": "Couldn’t delete {folder}.",
   "cant.keep": "Couldn’t change that.",
   "cant.devices": "Couldn’t change which devices {app} has.",
-  "cant.inputs": "Couldn’t change what {app} asks for.",
+  "cant.inputs": "Couldn’t change the app settings of {app}.",
   "cant.cancel": "Couldn’t cancel installing {app}.",
 
   "installing.text": "You can close this page.",
@@ -140,7 +142,7 @@ export const en = {
   "reach.standard": "Changed. It came with: {what}",
   "reach.reasonApp": "{app}: {reason}",
 
-  "input.title": "What {app} asks for",
+  "input.title": "App settings",
   "input.optional": "(not required)",
   "input.link": "Where to get it",
   "input.set": "Set",
@@ -457,7 +459,6 @@ export const en = {
   "given.sort.printer": "Printer",
   "given.sort.serial": "Serial adapter",
   "given.sort.usb": "USB",
-  "tech.title": "Technical details",
   "tech.address": "Address",
   "tech.version": "Version",
   "tech.data": "Data",
@@ -467,7 +468,7 @@ export const en = {
   "tech.network.text": "{box}’s own, directly",
   "tech.leftOut": "Left out",
   "tech.changed": "Different from its file",
-  "tech.failed": "Couldn’t load the rest. Close and open this to try again.",
+  "tech.failed": "Couldn’t load the rest. Reload this page to try again.",
 
   "remove.title": "Remove {app}?",
   "remove.text": "Its data stays on {box}.",

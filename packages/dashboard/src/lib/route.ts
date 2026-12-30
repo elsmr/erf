@@ -37,6 +37,7 @@ export const links = {
   giveFolder: (id: string) => `#/settings/folders/${id}/give`,
   /** `path`: as the app has it, with a / in it for one inside another. */
   appFolder: (id: string, path: string) => `#/apps/${id}/settings/folders/${encodeURIComponent(path)}`,
+  appSettings: (id: string, page: string) => `#/apps/${id}/settings/${page}`,
   appNetwork: (id: string, part: string) => `#/apps/${id}/settings/${part}`,
   /** To let it reach only the websites it used, but `without`. */
   onlySites: (id: string, without = "") => `#/apps/${id}/settings/internet/only${without && `:${encodeURIComponent(without)}`}`,

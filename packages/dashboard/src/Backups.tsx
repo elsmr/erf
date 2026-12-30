@@ -294,16 +294,27 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
   )
 }
 
-type AppBackupProps = { id: string; name: string; boxName: string; sharing?: AppSharing; shared?: SharedFolder[]; send: Send }
+/** There is nothing to choose yet. */
+function NoPlace({ boxName }: { boxName: string }) {
+  return (
+    <Section title={t("backup.section")}>
+      <p>{t("notice.backupNone", { box: boxName })}</p>
+      <Button variant="outline" asChild>
+        <a href={links.backupSetup}>{t("backup.setUp")}</a>
+      </Button>
+    </Section>
+  )
+}
+
+type AppBackupProps = { id: string; name: string; boxName: string; backups?: BackupInfo | null; load: () => Promise<unknown>; sharing?: AppSharing; shared?: SharedFolder[]; send: Send }
 
 /** On an app's page: what of it is backed up. */
-export function AppBackupSection({ id, name, boxName, sharing, shared, send }: AppBackupProps) {
-  const { backups, load } = useBackups()
+export function AppBackupSection({ id, name, boxName, backups, load, sharing, shared, send }: AppBackupProps) {
   const [chosen, setChosen] = useState<Record<string, boolean>>({})
   const [leaving, setLeaving] = useState<string>()
   const backup = backups?.apps[id]
-  // Without a backup place there is nothing to choose here.
-  if (!backups || !backup || Object.keys(backups.places).length === 0) return null
+  if (!backups || !backup) return <p role="status">{t("loading")}</p>
+  if (Object.keys(backups.places).length === 0) return <NoPlace boxName={boxName} />
   const given = (sharing?.folders ?? []).filter(({ now }) => now !== null)
   const folders = shownFolders(backup.folders).filter(([path]) => !given.some((one) => one.path === path))
   const trouble = appTroubleOf(backup)
@@ -517,16 +528,7 @@ export function FolderBackupSection({ id, backups, load, boxName, stops, send }:
   const { name, policy, on, busy, warning, waiting } = backup
   const names = { folder: name, box: boxName }
   const isMedia = policy !== "required"
-  if (Object.keys(backups.places).length === 0) {
-    return (
-      <Section title={t("backup.section")}>
-        <p>{t("notice.backupNone", names)}</p>
-        <Button variant="outline" asChild>
-          <a href={links.backupSetup}>{t("backup.setUp")}</a>
-        </Button>
-      </Section>
-    )
-  }
+  if (Object.keys(backups.places).length === 0) return <NoPlace boxName={boxName} />
   const choose = (next: boolean) => {
     setChosen(next)
     void send(`backups/folders/${id}/${next ? "on" : "off"}`, next ? {} : { understood: true }, t("cant.backupChoice"))
