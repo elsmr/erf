@@ -1,0 +1,39 @@
+# The maker's: https://docs.gitea.com/installation/install-with-docker
+# What is new: https://github.com/go-gitea/gitea/releases
+name: gitea
+services:
+  server:
+    image: docker.gitea.com/gitea:29.0.0@sha256:33bc0c980fc8e4b4760f14b4c0beeed6c0539127f8c14d7b1a474091b54b2605
+    restart: unless-stopped
+    ports: ["3301:3000", "2223:2223"]
+    volumes: ["./data:/data"]
+    # A power cut during its first start can leave its settings empty, and it would go on without the paths in them.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        settings=/data/gitea/conf/app.ini
+        [ -s $$settings ] || rm -f $$settings
+        exec /usr/bin/entrypoint /usr/bin/s6-svscan /etc/s6
+    environment:
+      # With a key it skips its installer, which asks about databases and paths.
+      SECRET_KEY: ${SECRET_KEY}
+      # Whatever happens to that file, nobody gets to see the installer.
+      GITEA__security__INSTALL_LOCK: "true"
+      # Or anyone at home could make an account. Who manages it adds the others.
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      # Instead of a page about what Gitea is.
+      GITEA__server__LANDING_PAGE: login
+      GITEA__server__ROOT_URL: ${APP_URL}/
+      # Empty: the name in ROOT_URL.
+      GITEA__server__SSH_DOMAIN: ""
+      SSH_PORT: "2223"
+      # As its installer would.
+      GITEA__server__LFS_START_SERVER: "true"
+      GITEA__cron_0X2E_update_checker__ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:3000/api/healthz"]
+      interval: 30s
+      timeout: 10s
+      start_period: 2m
+      start_interval: 2s

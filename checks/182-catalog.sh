@@ -147,20 +147,35 @@ forgejo_fill() {
   rm -rf /root/check-182-*
   forgejo_register ann > /dev/null
   forgejo_sign_in ann; json /api/v1/user | jq -e .is_admin > /dev/null || { echo "the first does not manage it"; return 1; }
+  forgejo_push || return
+  [ "$(jq -r .clone_url /root/check-182-repo)" = "http://$(hostname).local:$port/ann/garden.git" ] || { echo "shows another address"; return 1; }
+}
+# With a key over SSH, as whoever is signed in. Gitea has the same API.
+forgejo_push() {
   ssh-keygen -q -t ed25519 -N "" -f /root/check-182-key
   post /api/v1/user/keys "{\"title\":\"laptop\",\"key\":\"$(cat /root/check-182-key.pub)\"}" > /dev/null
   post /api/v1/user/repos "{\"name\":\"garden\"}" > /root/check-182-repo
-  [ "$(jq -r .clone_url /root/check-182-repo)" = "http://$(hostname).local:$port/ann/garden.git" ] || { echo "shows another address"; return 1; }
   head -c 300000 /dev/urandom > /root/check-182-file
   git init -q -b main /root/check-182-work; cp /root/check-182-file /root/check-182-work/plan
   forgejo_git -C /root/check-182-work add plan; forgejo_git -C /root/check-182-work commit -qm plan
   forgejo_git -C /root/check-182-work push -q "$(jq -r .ssh_url /root/check-182-repo)" main
 }
-forgejo_has() {
-  rm -rf /root/check-182-clone; forgejo_sign_in ann
+forgejo_has() { forgejo_sign_in ann; forgejo_pull ann; }
+# forgejo_pull <whose>
+forgejo_pull() {
+  rm -rf /root/check-182-clone
   forgejo_git clone -q "$(jq -r .ssh_url /root/check-182-repo)" /root/check-182-clone && cmp /root/check-182-clone/plan /root/check-182-file &&
-    json /ann/garden/raw/branch/main/plan | cmp - /root/check-182-file
+    json /$1/garden/raw/branch/main/plan | cmp - /root/check-182-file
 }
+
+gitea_sign_in() { scheme=Basic token=$(printf "admin:%s" "$(password)" | base64); json /api/v1/user | jq -e .is_admin > /dev/null; }
+gitea_fill() {
+  rm -rf /root/check-182-*
+  page /user/sign_up | grep "name=\"retype\"" > /dev/null && { echo "lets anyone make an account"; return 1; }
+  gitea_sign_in; forgejo_push
+}
+gitea_changes() { gitea_sign_in; post /api/v1/admin/users/admin "{\"password\":\"$1\",\"must_change_password\":false}" -X PATCH > /dev/null; }
+gitea_has() { gitea_sign_in && forgejo_pull admin; }
 
 karakeep_chooses() { echo "{\"OPENAI_API_KEY\":\"check-182-no-key\"}"; }
 karakeep_replaces() {
