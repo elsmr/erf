@@ -573,7 +573,7 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
   const saved = withChange(info, change)
   const [network, setNetwork] = useState(only === undefined ? saved : { ...saved, internet: onlySites(info, only) })
   const [isSending, setIsSending] = useState(false)
-  const back = only !== undefined ? links.appTab(id, "access") : app.enabled ? links.appTab(id, "settings") : links.app(id)
+  const back = only !== undefined ? links.appTab(id, "access") : app.enabled ? links.appSettings(id, "network") : links.app(id)
   // The catalog's own choice can be one that this person may not make.
   const mayReset = part !== "exposure" || info.standard.ingress.from !== "public" || may(box, "apps.public")
   const props = { app, info, reasons, box, boxName }
@@ -587,7 +587,7 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
   }
   return (
     <div>
-      <Back href={back}>{app.name}</Back>
+      <Back href={back}>{only !== undefined ? t("tab.access") : app.enabled ? t("app.network") : app.name}</Back>
       <form
         className="space-y-8"
         onSubmit={(e) => {

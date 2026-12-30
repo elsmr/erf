@@ -22,7 +22,7 @@ import { LookPage } from "./LookPage.tsx"
 import { AddWifi, ChangeAddress, Network } from "./Network.tsx"
 import { Overview } from "./Overview.tsx"
 import { Palette, type PaletteMode } from "./Palette.tsx"
-import { Mark, Offline } from "./parts.tsx"
+import { Mark, Offline, Title } from "./parts.tsx"
 import { AddPerson, People, PersonPage } from "./People.tsx"
 import { RecoverySheetPage } from "./RecoverySheetPage.tsx"
 import { Address } from "./Address.tsx"
@@ -162,7 +162,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     lastRoute.current = route
     if (isSamePage) return
     window.scrollTo(0, 0)
-    document.querySelector("h1")?.focus()
+    // Below the name of an app there can be a page with a title of its own.
+    ;[...document.querySelectorAll("h1")].at(-1)?.focus()
   }, [route])
 
   useEffect(() => {
@@ -289,7 +290,13 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
       )
     }
     if (isOverview) return <Overview box={box} boxName={boxName} range={range} setRange={setRange} />
-    if (isSettings) return <SettingsFrame box={box} current={second}>{(id) => setting(id, box)}</SettingsFrame>
+    if (isSettings) {
+      return (
+        <SettingsFrame label={t("settings.title")} title={<Title>{t("settings.title")}</Title>} pages={settings} current={second}>
+          {(id) => setting(id, box)}
+        </SettingsFrame>
+      )
+    }
     return (
       <Home
         box={box}

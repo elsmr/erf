@@ -27,6 +27,7 @@ export {
   RefreshCw as UpdatesIcon,
   ScrollText as LogIcon,
   Settings as SettingsIcon,
+  SlidersHorizontal as InputsIcon,
   Smartphone as DevicesIcon,
   SunMoon as ModeIcon,
   Thermometer as TemperatureIcon,

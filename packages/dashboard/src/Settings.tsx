@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-react"
 import { type ReactNode, useSyncExternalStore } from "react"
 import { MODES, setMode, useMode } from "@/lib/mode"
 import { links } from "@/lib/route"
-import { GROUPS, settingsFor } from "@/lib/settings"
+import type { Page } from "@/lib/settings"
 import { formatDate, t } from "@/lib/text"
 import type { BoxInfo } from "@erf/contract/request.ts"
 import { Back, Segments, Title } from "./parts.tsx"
@@ -13,19 +13,20 @@ const subscribe = (onChange: () => void) => {
   return () => wide.removeEventListener("change", onChange)
 }
 
-type Props = { box: BoxInfo; current?: string; children: (id: string) => ReactNode }
+type Props = { label: string; /** Above the list, on a phone. */ title?: ReactNode; pages: Page[]; current?: string; children: (id: string) => ReactNode }
 
 /** The list next to the page; on a phone the list first, and then the page. */
-export function SettingsFrame({ box, current, children }: Props) {
+export function SettingsFrame({ label, title, pages, current, children }: Props) {
   const isWide = useSyncExternalStore(subscribe, () => wide.matches)
-  const pages = settingsFor(box)
-  const shown = pages.find(({ id }) => id === current)?.id ?? (isWide ? pages[0]?.id : undefined)
+  const isOne = pages.length === 1
+  const shown = pages.find(({ id }) => id === current)?.id ?? (isWide || isOne ? pages[0]?.id : undefined)
+  const groups = [...new Set(pages.map(({ group }) => group))]
   const list = (
-    <nav aria-label={t("settings.title")} className="space-y-6">
-      {shown === undefined && <Title>{t("settings.title")}</Title>}
-      {GROUPS.map((group) => (
-        <div key={group} hidden={!pages.some((page) => page.group === group)}>
-          <h2 className="pb-1 text-xs text-muted-foreground lg:px-2.5">{t(`settings.${group}`)}</h2>
+    <nav aria-label={label} className="space-y-6">
+      {shown === undefined && title}
+      {groups.map((group) => (
+        <div key={group}>
+          {group && <h2 className="pb-1 text-xs text-muted-foreground lg:px-2.5">{t(`settings.${group}`)}</h2>}
           <ul className="max-lg:divide-y max-lg:border-y lg:space-y-0.5">
             {pages
               .filter((page) => page.group === group)
@@ -49,8 +50,8 @@ export function SettingsFrame({ box, current, children }: Props) {
   )
   // The same place for the page either way: turning a tablet must not lose what is typed or shown there.
   return (
-    <div className={isWide ? "grid grid-cols-[13rem_minmax(0,1fr)] gap-14" : undefined}>
-      {(isWide || !shown) && <aside className="print:hidden">{list}</aside>}
+    <div className={isWide && !isOne ? "grid grid-cols-[13rem_minmax(0,1fr)] gap-14" : undefined}>
+      {!isOne && (isWide || !shown) && <aside className="print:hidden">{list}</aside>}
       {shown && <div className={isWide ? "max-w-2xl" : undefined}>{children(shown)}</div>}
     </div>
   )
