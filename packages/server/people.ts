@@ -155,7 +155,7 @@ function usernameFor({ id, username }: { id: string; username: string }) {
     return isTheirs(name);
   };
   const namesOf = (own: string) => [own, `${own}-${id.slice(0, 8)}`].filter((name) => own && !NOT_IN_APPS.includes(name) && !IS_ID.test(name));
-  // Apps may know them by a name that ends in a dot, which nobody new gets. With another one they would get a second account.
+  // Apps may know them by a name that nobody new gets, see `appNameOf`. With another one they would get a second account.
   return namesOf(lettersForApps(username)).find(isTheirs) ?? namesOf(appNameOf(username)).find(claim) ?? id;
 }
 

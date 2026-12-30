@@ -451,10 +451,10 @@ step("apps hear who is an Admin for good, and get a name that nobody had before"
   for (const who of [eve, kim]) await ann.api(`people/${who}/remove`, {});
 });
 
-step("a name in apps ends in a letter or digit, but who has another one keeps it", async () => {
+step("a name in apps has no sign at its end or two in a row, but who has such a name keeps it", async () => {
   const { appNameOf } = await import(`${dir}/packages/contract/request.ts`);
   const { nameAccount } = await import(`${dir}/packages/box/inputs.ts`);
-  same(["Ann S.", "ann_-.", "J.R. Smith", "...", "Zoë"].map(appNameOf), ["anns", "ann", "j.r.smith", "", "zoe"], "names");
+  same(["Ann S.", "ann_-.", "J.R. Smith", "Peter W.-S.", "...", "Zoë"].map(appNameOf), ["anns", "ann", "j.r.smith", "peterw.s", "", "zoe"], "names");
   // The name in the first account of an app that someone installs, with the box's sign-in and without.
   const accounts = (by: unknown) =>
     [{ canSignIn: true }, { account: { password: "PASSWORD" } }].map((app, index) => {
@@ -466,6 +466,8 @@ step("a name in apps ends in a letter or digit, but who has another one keeps it
   for (const [name, isKnown, wanted] of [
     ["Kim S.", false, () => "kims"],
     ["Lou S.", true, () => "lous."],
+    ["Peter W.-S.", false, () => "peterw.s"],
+    ["Hans W.-S.", true, () => "hansw.-s."],
     ["Max S.", true, (id) => `maxs.-${id.slice(0, 8)}`],
     ["Admin.", false, (id) => `admin-${id.slice(0, 8)}`],
   ] as [string, boolean, (id: string) => string][]) {

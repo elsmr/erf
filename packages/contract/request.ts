@@ -90,8 +90,8 @@ export type ApplyStatus = {
 
 /** Someone's name with only the letters that all apps take, also as part of a command. Can be empty. */
 export const lettersForApps = (name: string) => name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z0-9]+/, "");
-/** What to call someone in an app: some refuse a name that ends in a dot. */
-export const appNameOf = (name: string) => lettersForApps(name).replace(/[^a-z0-9]+$/, "");
+/** What to call someone in an app: some refuse a name that ends in a dot, or has two signs in a row. */
+export const appNameOf = (name: string) => lettersForApps(name).replace(/[^a-z0-9]+$/, "").replace(/([._-])[._-]+/g, "$1");
 
 /** `root`: at the command line. `box`: by itself. null: the dashboard did not say. */
 export type By = { id: string; name: string; /** Only of who installs an app. */ username?: string; email?: string } | "root" | "box" | null;
