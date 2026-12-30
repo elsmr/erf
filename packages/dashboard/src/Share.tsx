@@ -1,11 +1,14 @@
 import type { LucideIcon } from "lucide-react"
 import { ChevronRight } from "lucide-react"
-import type { Part, Whole } from "@/lib/share"
+import { useEffect, useRef, useState } from "react"
+import { go } from "@/lib/route"
+import type { Level, Part } from "@/lib/share"
 import { formatBytes, formatShare, t } from "@/lib/text"
+import { cn } from "@/lib/utils"
 import { Rows } from "./parts.tsx"
 
-/** `hasRows`: a line for each part, instead of all of them close together. */
-type Props = { icon: LucideIcon; title: string; whole: Whole; hasRows?: boolean }
+/** `levels`: a whole, and what is zoomed in on. `hasRows`: a line for each part, instead of all of them close together. */
+type Props = { icon: LucideIcon; title: string; levels: Level[]; hasRows?: boolean }
 
 function Name({ name, link }: Part) {
   if (!link) return <span className="min-w-0 break-words">{name}</span>
@@ -35,41 +38,155 @@ function Row({ part: { name, detail, size, fill, link }, total }: { part: Part; 
   return <li>{link ? <a href={link} className={`${look} rounded-md`}>{line}</a> : <div className={look}>{line}</div>}</li>
 }
 
+/** What is zoomed in on lies on top of the part that it is. */
+type LayerProps = {
+  whole: Level["whole"]
+  /** Of the part that takes all the space, because it is zoomed in on. */
+  grown?: string
+  isBase: boolean
+  isShown: boolean
+}
+
+/** Going in, the part grows over the others first, and then shows what is in it. Back is the other way around. */
+function Layer({ whole: { parts, total }, grown, isBase, isShown }: LayerProps) {
+  const isGrown = grown !== undefined
+  return (
+    <div
+      className={cn(
+        "absolute inset-0 flex bg-accent",
+        !isBase && "transition-[opacity,visibility] motion-reduce:transition-none starting:invisible starting:opacity-0",
+        // Not there before it can be seen, or a double click would go one further.
+        isShown ? "delay-200 duration-200" : "invisible opacity-0 duration-100",
+      )}
+    >
+      {parts.map(({ name, size, fill, link }, i) => {
+        const look = {
+          className: cn(
+            fill,
+            "transition-[width,min-width,margin] duration-(--snappy-time) ease-(--snappy-ease) motion-reduce:transition-none",
+            isGrown ? "min-w-0" : "min-w-1 not-last:mr-0.5 delay-100",
+          ),
+          style: { width: isGrown ? (link === grown ? "100%" : "0%") : `${(size / total) * 100}%` },
+        }
+        // Folders can have the same name.
+        return link ? <a key={link} href={link} tabIndex={-1} title={name} {...look} /> : <div key={i} title={name} {...look} />
+      })}
+    </div>
+  )
+}
+
+function Bar({ levels }: { levels: Level[] }) {
+  const [last, setLast] = useState({ levels, layers: levels })
+  // Those that were left are still there while they fade away.
+  if (last.levels !== levels) setLast({ levels, layers: [...levels, ...last.layers.slice(levels.length)] })
+  return (
+    <div className="relative h-6 overflow-hidden rounded-full" aria-hidden>
+      {last.layers.map(({ whole, link }, i) => (
+        <Layer key={link} whole={whole} grown={levels[i + 1]?.link} isBase={i === 0} isShown={i < levels.length} />
+      ))}
+    </div>
+  )
+}
+
+/** The focus goes along, and Escape goes one level up. */
+function useZoomKeys(levels: Level[]) {
+  const area = useRef<HTMLDivElement>(null)
+  const title = useRef<HTMLElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const [here, up] = [levels.at(-1)?.link, levels.at(-2)?.link]
+  const lastHere = useRef(up === undefined ? here : undefined)
+  useEffect(() => {
+    const left = lastHere.current
+    lastHere.current = here
+    if (left === here) return
+    const { activeElement } = document
+    // Zooming in on the other bar closes this one.
+    const isOurs = activeElement === document.body || area.current?.contains(activeElement)
+    if (up === undefined && !isOurs) return
+    // The nearest: the address of one part can start with that of another.
+    const name = [...(list.current?.querySelectorAll("a") ?? [])]
+      .filter((one) => `${left}/`.startsWith(`${one.getAttribute("href")}/`))
+      .toSorted((a, b) => b.href.length - a.href.length)[0]
+    ;(name ?? title.current)?.focus({ preventScroll: true })
+    if (name || !area.current) return
+    // On a page that just opened, the graphs above it can still push it away.
+    const inSight = new ResizeObserver(() => area.current?.scrollIntoView({ block: "nearest" }))
+    inSight.observe(document.body)
+    const timer = setTimeout(() => inSight.disconnect(), 1000)
+    return () => {
+      clearTimeout(timer)
+      inSight.disconnect()
+    }
+  }, [here, up])
+  useEffect(() => {
+    if (up === undefined) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      // What is open on top of the page closes first.
+      if (e.key === "Escape" && !e.defaultPrevented) go(up)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [up])
+  return { area, title, list }
+}
+
 /** Parts of a whole, side by side, and what is left. The list below says the same in words. */
-export function Share({ icon: Icon, title, whole: { parts, free, total }, hasRows = false }: Props) {
+export function Share({ icon: Icon, title, levels, hasRows = false }: Props) {
+  const { area, title: titleRef, list } = useZoomKeys(levels)
+  const here = levels.at(-1)
+  if (!here) return null
+  const { parts, free, total } = here.whole
+  const above = levels.slice(0, -1)
   const all = [...parts, ...(free === undefined ? [] : [{ name: t("share.left"), size: free, fill: "bg-accent" }])]
   return (
-    <div className="min-w-0 space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Icon className="size-4 shrink-0" aria-hidden />
-          {title}
-        </p>
-        <p className="text-sm tabular-nums">{free === undefined ? formatBytes(total) : t("share.free", { free: formatBytes(free), total: formatBytes(total) })}</p>
+    <div ref={area} className="min-w-0 scroll-my-4 space-y-3">
+      <div className="flex items-start justify-between gap-3 text-sm">
+        <div className="flex min-w-0 gap-2 text-muted-foreground">
+          <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          {above.length > 0 ? (
+            <nav aria-label={title} className="min-w-0">
+              <ol className="flex flex-wrap gap-x-1.5">
+                {above.map(({ name, link }) => (
+                  <li key={link} className="flex min-w-0 gap-1.5">
+                    <a href={link} className="min-w-0 rounded-md break-words underline decoration-input underline-offset-3 hover:text-foreground hover:decoration-current">
+                      {name}
+                    </a>
+                    <span aria-hidden>/</span>
+                  </li>
+                ))}
+                <li ref={(item) => void (titleRef.current = item)} tabIndex={-1} aria-current="true" className="min-w-0 font-medium break-words text-foreground outline-none">
+                  {here.name}
+                </li>
+              </ol>
+            </nav>
+          ) : (
+            <p ref={(line) => void (titleRef.current = line)} tabIndex={-1} className="outline-none">
+              {title}
+            </p>
+          )}
+        </div>
+        <p className="shrink-0 tabular-nums">{free === undefined ? formatBytes(total) : t("share.free", { free: formatBytes(free), total: formatBytes(total) })}</p>
       </div>
-      <div className="flex h-4 gap-0.5 overflow-hidden rounded-full bg-accent" aria-hidden>
-        {parts.map(({ name, size, fill, link }) => {
-          const look = { className: `${fill} min-w-1`, style: { width: `${(size / total) * 100}%` } }
-          return link ? <a key={link} href={link} tabIndex={-1} title={name} {...look} /> : <div key={name} {...look} />
-        })}
+      <Bar levels={levels} />
+      <div ref={list} key={here.link} className="transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0">
+        {hasRows ? (
+          <Rows>
+            {all.map((part, i) => (
+              <Row key={part.link ?? i} part={part} total={total} />
+            ))}
+          </Rows>
+        ) : (
+          <ul className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
+            {all.map((part, i) => (
+              <li key={part.link ?? i} className="flex min-w-0 items-center gap-1.5">
+                <span className={`${part.fill} size-2.5 shrink-0 rounded-full`} aria-hidden />
+                <Name {...part} />
+                <span className="whitespace-nowrap text-muted-foreground tabular-nums">{formatBytes(part.size)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      {hasRows ? (
-        <Rows>
-          {all.map((part) => (
-            <Row key={part.link ?? part.name} part={part} total={total} />
-          ))}
-        </Rows>
-      ) : (
-        <ul className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
-          {all.map((part) => (
-            <li key={part.link ?? part.name} className="flex min-w-0 items-center gap-1.5">
-              <span className={`${part.fill} size-2.5 shrink-0 rounded-full`} aria-hidden />
-              <Name {...part} />
-              <span className="whitespace-nowrap text-muted-foreground tabular-nums">{formatBytes(part.size)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   )
 }

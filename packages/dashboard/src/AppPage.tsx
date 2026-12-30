@@ -12,7 +12,7 @@ import { EVERYTHING, useLive } from "@/lib/live"
 import { isPart, mergeChanges, reasonLine } from "@/lib/network"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
-import { shareOfApp } from "@/lib/share"
+import { levelsOfApp, useZoom } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
 import type { AppAccount, AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "@erf/contract/request.ts"
@@ -31,7 +31,7 @@ import { CopyField } from "./InviteLink.tsx"
 import { Notices } from "./Notices.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
-import { AppSpace, DeleteData, goneText } from "./Space.tsx"
+import { DeleteData, goneText } from "./Space.tsx"
 
 /** Answers whether the box took it. */
 export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => Promise<boolean>
@@ -189,18 +189,22 @@ type OverviewProps = {
   id: string
   /** Where other apps find it. */
   address?: string
-  account?: AppDetail["account"]
+  detail?: AppDetail
+  folders?: SharedFolder[]
   box: BoxInfo
+  boxName: string
   range: MetricsRange
   setRange: (range: MetricsRange) => void
 }
 
-function AppOverview({ id, address, account, box, range, setRange }: OverviewProps) {
+function AppOverview({ id, address, detail, folders, box, boxName, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
-  const disk = shareOfApp(id, box, "disk")
+  const account = detail?.account
+  const all = { id, detail, box, boxName, folders, zoom: useZoom(box, id) }
+  const disk = levelsOfApp({ ...all, what: "disk" })
   // A stopped app has none, so there is nothing to compare.
-  const memory = app?.running ? shareOfApp(id, box, "memory") : null
+  const memory = app?.running ? levelsOfApp({ ...all, what: "memory" }) : null
   return (
     <div className="space-y-8">
       {account && <Account id={id} name={account.name} />}
@@ -220,8 +224,8 @@ function AppOverview({ id, address, account, box, range, setRange }: OverviewPro
       {(disk || memory) && (
         <Section title={t("space.title")}>
           <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
-            {disk && <Share icon={DiskIcon} title={t("use.disk")} whole={disk} />}
-            {memory && <Share icon={MemoryIcon} title={t("use.memory")} whole={memory} />}
+            {disk && <Share icon={DiskIcon} title={t("use.disk")} levels={disk} />}
+            {memory && <Share icon={MemoryIcon} title={t("use.memory")} levels={memory} />}
           </div>
         </Section>
       )}
@@ -485,10 +489,6 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       </div>
     )
   }
-  if (tab === "space") {
-    if (status === "loading" && may(box, "apps.install")) return <p role="status">{t("loading")}</p>
-    return <AppSpace id={id} app={app} detail={detail} folders={folders} />
-  }
   const tabs = TABS.filter(({ needs }) => needs.some((permission) => may(box, permission)))
   const current = tabs.find((one) => one.tab === tab)?.tab ?? "overview"
   const content = () => {
@@ -500,7 +500,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} />
       default:
-        return <AppOverview id={id} address={detail?.network?.forApps} account={detail?.account} box={box} range={range} setRange={setRange} />
+        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} folders={folders} box={box} boxName={boxName} range={range} setRange={setRange} />
     }
   }
   return (

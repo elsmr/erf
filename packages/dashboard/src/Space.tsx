@@ -5,27 +5,13 @@ import { useFolders } from "@/lib/folders"
 import { DiskIcon, MemoryIcon } from "@/lib/icons"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
-import { shareOfBox, shareOfFolders } from "@/lib/share"
+import { levelsOfBox, useZoom } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
-import type { AppDetail, AppInfo, BackupInfo, BoxInfo, SharedFolder } from "@erf/contract/request.ts"
+import type { AppInfo, BackupInfo, BoxInfo } from "@erf/contract/request.ts"
 import type { Act } from "./AppPage.tsx"
 import { Confirm } from "./Confirm.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
-
-/** What one app uses, by folder. */
-export function AppSpace({ id, app, detail, folders }: { id: string; app: AppInfo; detail?: AppDetail; folders?: SharedFolder[] }) {
-  const whole = shareOfFolders(id, app, detail, folders)
-  return (
-    <div className="max-w-2xl">
-      <Back href={links.app(id)}>{app.name}</Back>
-      <div className="space-y-8">
-        <Title>{t("space.of", { app: app.name })}</Title>
-        {whole.total > 0 ? <Share icon={DiskIcon} title={t("use.disk")} whole={whole} hasRows /> : <p>{t("space.nothing")}</p>}
-      </div>
-    </div>
-  )
-}
 
 type Entry = [id: string, app: AppInfo]
 
@@ -55,15 +41,16 @@ export function Space({ box, boxName, act }: { box: BoxInfo; boxName: string; ac
   const leftovers = Object.entries(box.apps)
     .filter(([, app]) => !app.enabled && app.disk !== null && app.busy?.action !== "install")
     .toSorted(([, a], [, b]) => (b.disk ?? 0) - (a.disk ?? 0))
-  const [disk, memory] = [shareOfBox(box, boxName, "disk", folders, true), shareOfBox(box, boxName, "memory", folders)]
+  const all = { box, boxName, folders, zoom: useZoom(box), page: links.space }
+  const [disk, memory] = [levelsOfBox({ ...all, what: "disk", isEach: true }), levelsOfBox({ ...all, what: "memory" })]
   return (
     <div>
       <Back href={links.settings}>{t("settings.title")}</Back>
       <div className="space-y-12">
         <div className="space-y-8">
           <Title>{t("space.title")}</Title>
-          {disk && <Share icon={DiskIcon} title={t("use.disk")} whole={disk} hasRows />}
-          {memory && <Share icon={MemoryIcon} title={t("use.memory")} whole={memory} />}
+          {disk && <Share icon={DiskIcon} title={t("use.disk")} levels={disk} hasRows />}
+          {memory && <Share icon={MemoryIcon} title={t("use.memory")} levels={memory} />}
         </div>
         {leftovers.length > 0 && (
           <Section title={t("space.left")}>

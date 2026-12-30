@@ -825,8 +825,6 @@ export const en = {
 
   "space.title": "Storage and memory",
   "space.app": "App",
-  "space.of": "Storage of {app}",
-  "space.nothing": "Nothing yet",
   "space.kind.settings": "Settings",
   "space.kind.data": "Your data",
   "space.kind.media": "Films and music",

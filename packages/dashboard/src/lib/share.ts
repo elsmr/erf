@@ -1,11 +1,16 @@
+import { useEffect, useState } from "react"
 import type { AppDetail, AppInfo, BoxInfo, SharedFolder } from "@erf/contract/request.ts"
-import { links } from "./route.ts"
+import { get } from "./api.ts"
+import { may } from "./people.ts"
+import { links, useRoute, zoomOf } from "./route.ts"
 import { t } from "./text.ts"
 
 /** `link`: to what is in it. */
 export type Part = { name: string; detail?: string; size: number; fill: string; link?: string }
 /** `free`: missing for a whole that is all used. */
 export type Whole = { parts: Part[]; free?: number; total: number }
+/** One in a stack: each is a part of the one before it, with the same `link`. */
+export type Level = { name: string; whole: Whole; link: string }
 type What = "disk" | "memory"
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
@@ -24,60 +29,98 @@ const OTHER = "bg-muted-foreground"
 /** Apps and shared folders. */
 const usersOf = (box: BoxInfo, folders: SharedFolder[]) => [
   ...Object.entries(box.apps).map(([id, app]) => ({
+    id,
     name: app.name,
     detail: undefined,
     disk: sizeOf(app, "disk"),
     memory: sizeOf(app, "memory"),
-    links: { disk: app.enabled ? links.appSpace(id) : links.app(id), memory: links.app(id) },
+    link: links.app(id),
+    hasFolders: app.enabled && may(box, "apps.install"),
   })),
-  ...folders.map(({ id, name, used }) => ({ name, detail: t("backup.folder.on"), disk: used ?? 0, memory: 0, links: { disk: links.folder(id), memory: links.folder(id) } })),
+  ...folders.map(({ id, name, used }) => ({ id: `folder:${id}`, name, detail: t("backup.folder.on"), disk: used ?? 0, memory: 0, link: links.folder(id), hasFolders: false })),
 ]
 type User = ReturnType<typeof usersOf>[number]
 
-/** Those that take the largest share of either. Each keeps its colour, so the two bars can be read together. */
-function fillsOf(users: User[], box: BoxInfo) {
-  const wholes = { disk: wholeOf(box, "disk"), memory: wholeOf(box, "memory") }
-  const largest = (user: User) => Math.max(user.disk / (wholes.disk?.total ?? Infinity), user.memory / (wholes.memory?.total ?? Infinity))
-  const biggest = users.toSorted((a, b) => largest(b) - largest(a)).slice(0, SERIES.length)
-  return new Map(biggest.map((user, i) => [user, SERIES[i]!]))
+/** A colour for those that are the largest. */
+const fillsOf = (users: User[], largest: (user: User) => number) =>
+  new Map(users.toSorted((a, b) => largest(b) - largest(a)).slice(0, SERIES.length).map((user, i) => [user, SERIES[i]!]))
+
+/** No app has it as its id. */
+const OTHERS = "other-apps"
+
+/** Those with a colour, and the others as one part, or one by one with `isEach`. `at`: the address of what they are in. */
+function split(users: User[], what: What, at: string, fills = fillsOf(users, (user) => user[what]), isEach = false) {
+  const all = users.filter((user) => user[what] > 0).toSorted((a, b) => b[what] - a[what])
+  const small = all.filter((user) => !fills.has(user))
+  const others = isEach || small.length < 2 ? [] : small
+  const parts: Part[] = [
+    ...all
+      .filter((user) => !others.includes(user))
+      .map((user) => ({
+        name: user.name,
+        detail: user.detail,
+        size: user[what],
+        fill: fills.get(user) ?? OTHER,
+        link: what === "disk" && user.hasFolders ? `${at}/${user.id}` : user.link,
+      })),
+    ...(others.length > 0 ? [{ name: t("share.others"), size: sum(others.map((user) => user[what])), fill: OTHER, link: `${at}/${OTHERS}` }] : []),
+  ]
+  return { parts, others }
 }
 
-/** The biggest ones, the others, the box itself, and what is free. `isEach`: the others one by one. */
-export function shareOfBox(box: BoxInfo, boxName: string, what: What, folders: SharedFolder[] = [], isEach = false): Whole | null {
+/** What the address zooms in on. `inside`: the folders of an app, once they are there. */
+type Zoom = { what?: string; steps: string[]; inside?: { id: string; name: string; whole: Whole } }
+
+/** The levels below the one at `at`. `itself`: the box, when that is one of the others. */
+function levelsIn(others: User[], what: What, at: string, { steps: [step, ...steps], inside }: Zoom, itself: Part[] = []): Level[] {
+  const link = `${at}/${step}`
+  if (step === inside?.id) return inside ? [{ name: inside.name, whole: inside.whole, link }] : []
+  if (step !== OTHERS || others.length === 0) return []
+  const { parts, others: rest } = split(others, what, link)
+  const all = [...parts, ...itself]
+  return [{ name: t("share.others"), whole: { parts: all, total: sum(all.map(({ size }) => size)) }, link }, ...levelsIn(rest, what, link, { steps, inside })]
+}
+
+const itselfOf = (boxName: string, size: number): Part[] => (size > 0 ? [{ name: t("space.itself", { box: boxName }), size, fill: "bg-input" }] : [])
+
+type Of = { box: BoxInfo; boxName: string; what: What; folders?: SharedFolder[]; zoom: Zoom }
+
+/** The biggest ones, the others, the box itself, and what is free; and what is zoomed in on. `page`: its address. */
+export function levelsOfBox({ box, boxName, what, folders = [], zoom, page, isEach }: Of & { page: string; isEach?: boolean }): Level[] | null {
   const whole = wholeOf(box, what)
   if (!whole) return null
-  const users = usersOf(box, folders).toSorted((a, b) => b[what] - a[what])
-  const fills = fillsOf(users, box)
-  const others = users.filter((user) => !isEach && !fills.has(user))
-  return {
-    ...whole,
-    parts: [
-      ...users
-        .filter((user) => !others.includes(user))
-        .map((user) => ({ name: user.name, detail: user.detail, size: user[what], fill: fills.get(user) ?? OTHER, link: user.links[what] })),
-      { name: t("share.others"), size: sum(others.map((user) => user[what])), fill: OTHER },
-      { name: t("space.itself", { box: boxName }), size: whole.total - whole.free - sum(users.map((user) => user[what])), fill: "bg-input" },
-    ].filter(({ size }) => size > 0),
-  }
+  const wholes = { disk: wholeOf(box, "disk"), memory: wholeOf(box, "memory") }
+  const users = usersOf(box, folders)
+  // The same in both bars, so they can be read together.
+  const fills = fillsOf(users, (user) => Math.max(user.disk / (wholes.disk?.total ?? Infinity), user.memory / (wholes.memory?.total ?? Infinity)))
+  const at = `${page}/${what}`
+  const { parts, others } = split(users, what, at, fills, isEach)
+  const itself = itselfOf(boxName, whole.total - whole.free - sum(users.map((user) => user[what])))
+  return [{ name: boxName, whole: { ...whole, parts: [...parts, ...itself] }, link: page }, ...(zoom.what === what ? levelsIn(others, what, at, zoom) : [])]
 }
 
 /** One app next to everything else. */
-export function shareOfApp(id: string, box: BoxInfo, what: What): Whole | null {
+export function levelsOfApp({ id, detail, box, boxName, what, folders = [], zoom }: Of & { id: string; detail?: AppDetail }): Level[] | null {
   const whole = wholeOf(box, what)
   const app = box.apps[id]
   if (!whole || !app) return null
   const size = sizeOf(app, what)
-  return {
-    ...whole,
-    parts: [
-      { name: app.name, size, fill: SERIES[0]!, ...(what === "disk" && { link: links.appSpace(id) }) },
-      { name: t("share.others"), size: Math.max(0, whole.total - whole.free - size), fill: OTHER },
-    ],
-  }
+  const rest = Math.max(0, whole.total - whole.free - size)
+  const others = usersOf(box, folders).filter((user) => user.id !== id && user[what] > 0)
+  const itself = itselfOf(boxName, rest - sum(others.map((user) => user[what])))
+  const own = shareOfFolders(id, app, detail)
+  const ownLink = what === "disk" && hasParts(own) ? links.appSpace(id) : undefined
+  const at = `${links.appSpace(id)}/${what}`
+  const parts = [
+    { name: app.name, size, fill: SERIES[0]!, link: ownLink },
+    { name: t("share.others"), size: rest, fill: OTHER, link: others.length + itself.length > 1 ? `${at}/${OTHERS}` : undefined },
+  ]
+  const below = zoom.steps[0] === id ? (ownLink ? [{ name: app.name, whole: own, link: ownLink }] : []) : levelsIn(others, what, at, zoom, itself)
+  return [{ name: boxName, whole: { ...whole, parts }, link: links.app(id) }, ...(zoom.what === what ? below : [])]
 }
 
-/** What an app uses, by folder. `shared`: those that it can use. */
-export function shareOfFolders(id: string, app: AppInfo, { folders, sharing }: Pick<AppDetail, "folders" | "sharing"> = {}, shared: SharedFolder[] = []): Whole {
+/** What an app uses, by folder. Not the shared ones, which are parts of the box. */
+export function shareOfFolders(id: string, app: AppInfo, { folders, sharing }: Pick<AppDetail, "folders" | "sharing"> = {}): Whole {
   const canOpen = (path: string) => sharing?.folders.some((folder) => folder.path === path)
   const own = folders ?? [{ path: ".", name: null, kind: null, size: sizeOf(app, "disk") }]
   const all = [
@@ -87,9 +130,29 @@ export function shareOfFolders(id: string, app: AppInfo, { folders, sharing }: P
       ...(kind && { detail: t(`space.kind.${kind}`) }),
       ...(canOpen(path) && { link: links.appFolder(id, path) }),
     })),
-    ...shared
-      .filter(({ uses }) => uses.some((use) => use.app === id))
-      .map((folder) => ({ name: folder.name, detail: t("backup.folder.on"), size: folder.used ?? 0, link: links.folder(folder.id) })),
   ].toSorted((a, b) => b.size - a.size)
   return { total: sum(all.map(({ size }) => size)), parts: all.map((part, i) => ({ ...part, fill: SERIES[i] ?? OTHER })) }
+}
+const hasParts = ({ parts }: Whole) => parts.filter(({ size }) => size > 0).length > 1
+
+/** From the address. An app without several folders goes to its own page instead. `own`: the app whose page this is, if it is one. */
+export function useZoom(box: BoxInfo, own?: string): Zoom {
+  const [what, ...steps] = zoomOf(useRoute())
+  const [loaded, setLoaded] = useState<{ id: string; detail?: AppDetail }>()
+  const id = steps.at(-1) ?? ""
+  const app = Object.hasOwn(box.apps, id) ? box.apps[id] : undefined
+  const mayLoad = what === "disk" && id !== own && app?.enabled === true && may(box, "apps.install")
+  useEffect(() => {
+    if (!mayLoad) return
+    const left = new AbortController()
+    const show = (detail?: AppDetail) => left.signal.aborted || setLoaded({ id, detail })
+    get<AppDetail>(`apps/${id}`).then(show, () => show())
+    return () => left.abort()
+  }, [id, mayLoad])
+  const whole = app && mayLoad && loaded?.id === id ? shareOfFolders(id, app, loaded.detail) : undefined
+  const isEmpty = whole !== undefined && !hasParts(whole)
+  useEffect(() => {
+    if (isEmpty) location.replace(links.app(id))
+  }, [isEmpty, id])
+  return { what, steps, ...(app && whole && !isEmpty && { inside: { id, name: app.name, whole } }) }
 }
