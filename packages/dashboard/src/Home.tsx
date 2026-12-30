@@ -116,12 +116,10 @@ function AppMenu({ id, app, box, act, isOpen, setIsOpen }: DoProps & { id: strin
         // Radix opens it as soon as a finger is there, also when that is going to swipe.
         onPointerDown={(e) => e.preventDefault()}
         onClick={() => setIsOpen(true)}
-        // Larger than it looks, for a finger. Where there can be one, it never hides.
-        className="group/menu absolute -top-3.5 left-[calc(50%+var(--tile)/2-1.875rem)] grid size-11 cursor-pointer place-items-center rounded-full transition-opacity group-hover/app:opacity-100 group-has-focus-visible/app:opacity-100 data-[state=open]:opacity-100 not-any-pointer-coarse:opacity-0"
+        // Where nothing can hover, holding the tile leads to the same. Not for who can't see it: a screen reader keeps this.
+        className="absolute -top-1 left-[calc(50%+var(--tile)/2-1.25rem)] grid size-6 cursor-pointer place-items-center rounded-full border bg-popover text-muted-foreground opacity-0 transition-opacity group-hover/app:opacity-100 group-has-focus-visible/app:opacity-100 hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:none)]:not-focus-visible:sr-only"
       >
-        <span className="grid size-6 place-items-center rounded-full border bg-popover text-muted-foreground group-hover/menu:bg-accent group-hover/menu:text-foreground group-data-[state=open]/menu:bg-accent group-data-[state=open]/menu:text-foreground">
-          <Ellipsis className="size-4" aria-hidden />
-        </span>
+        <Ellipsis className="size-4" aria-hidden />
       </DropdownMenu.Trigger>
       <MenuContent
         align="start"
