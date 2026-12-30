@@ -348,6 +348,19 @@ stirlingpdf_fill() {
 }
 stirlingpdf_has() { json /api/v1/general/rotate-pdf -F "fileInput=@/root/check-182-file;filename=garden.pdf;type=application/pdf" -F angle=90 | head -c 5 | grep -q "%PDF-"; }
 
+radicale_sign_in() {
+  [ "$(curl -s -o /dev/null -w "%{http_code}" -X PROPFIND localhost:$port/admin/)" = 401 ] || { echo "open to anyone"; return 1; }
+  scheme=Basic token=$(printf "admin:%s" "$(password)" | base64)
+}
+radicale_fill() {
+  radicale_sign_in
+  json /admin/garden/ -X MKCALENDAR
+  printf "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:check\r\nBEGIN:VEVENT\r\nUID:plant\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20260401T080000Z\r\nSUMMARY:Plant beans\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n" > /root/check-182-file
+  json /admin/garden/plant.ics -X PUT -H "Content-Type: text/calendar" --data-binary @/root/check-182-file
+}
+# As a phone looks for calendars that are new to it.
+radicale_has() { radicale_sign_in && json /admin/ -X PROPFIND -H "Depth: 1" | grep "/admin/garden/" > /dev/null && json /admin/garden/plant.ics | grep "SUMMARY:Plant beans" > /dev/null; }
+
 openwebui_sign_in() { token=$(post /api/v1/auths/signin "{\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -er .token); }
 openwebui_fill() {
   post /api/v1/auths/signup "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -e ".role == \"admin\"" > /dev/null || { echo "the first does not manage it"; return 1; }
@@ -399,7 +412,7 @@ fi
 ${app}_fill || fail "cannot fill $app"
 until_ 120 ${app}_has || fail "$app does not have what was put in it"
 d $app ps --format "{{.Names}} {{.Status}}"
-# In Hermes nobody can change it.
+# In Hermes and Radicale nobody can change it.
 if has_account && declare -F ${app}_changes > /dev/null; then
   ${app}_changes "Second-horse-2" || fail "cannot change the password"
   echo "Second-horse-2" > /var/lib/check-182-password

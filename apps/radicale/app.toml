@@ -1,0 +1,33 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "3.9.4-1"
+name = "Radicale"
+description = "Your calendars and contacts, on all your devices"
+# Its user on the box; never changes.
+uid = 35232
+
+[ports.web]
+port = 5232
+
+[links]
+website = "https://radicale.org"
+docs = "https://radicale.org/v3.html"
+source = "https://github.com/Kozea/Radicale"
+releases = "https://github.com/Kozea/Radicale/releases"
+compose = "https://github.com/Kozea/Radicale/blob/master/compose.yaml"
+
+[needs]
+memory = "256M"
+disk = "500M"
+
+[secrets]
+PASSWORD = "${password:20}"
+
+# No door: phones sign in with this at every address, and can't do anything else.
+[account]
+password = "PASSWORD"
+
+[folders.data]
+kind = "data"
+name = "Calendars, contacts and accounts"
+share = "risky"
