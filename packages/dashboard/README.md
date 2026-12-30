@@ -4,4 +4,6 @@ The erf box's landing page: the installed apps with their controls, the ones tha
 
 `pnpm dev` runs it against `mock/api.ts`, a made-up box. `/?mock=attention` shows another situation; the names are in `SCENARIOS` there. `old` answers like `packages/server/api.ts` does today, without the optional fields of `packages/contract/request.ts`. `KEEP=1 checks/16-sign-in.sh` serves the last `pnpm build` with a real API, for signing in; with `PLAYWRIGHT=<node_modules>` instead of `KEEP` it clicks through that in three browsers. The box builds it with Nix (`default.nix`); after changing dependencies, update `hash` in `../deps.nix`.
 
+`pnpm dev:login`, from the main folder, runs it against the real server, on this Mac only: two people to sign in as, and stand-ins for apps that sign them in with the box. See `dev/login.ts`.
+
 `src/theme.css` holds the look: colours, fonts, sizes and corners, in light and dark. What was chosen under Name and look comes on top as `/theme.css`, made by `packages/contract/look.ts`. `src/strings.ts` holds the words, `src/lib/motion.ts` the two springs with which things move.

@@ -10,7 +10,7 @@ const repo = join(import.meta.dir, "..");
 const FIRST = Number(process.env.PORT ?? 5190);
 const [SERVER, FOR_APPS] = [FIRST + 4, FIRST + 5];
 const BOX = `http://localhost:${FIRST}`;
-const NAME = "maple";
+const NAME = "Maple";
 /** The door only works at an address with HTTPS, so it thinks that this is one. Nobody can have the name. */
 const ADDRESS = "maple.test";
 const PASSWORD = "correct horse battery";
@@ -62,7 +62,7 @@ function writeBox() {
     id,
     { name, description, port, path: "/", icon: `apps/${id}/${iconOf(id)}`, url: `http://localhost:${port}`, enabled: true, target: "", slice: "", uid: 1, dataDir: "", compose: "", folders: {}, needs: {}, network, standard: network, ...more },
   ]);
-  const box = { version: 1, hostName: NAME, names: [NAME, `${NAME}.local`, "localhost"], oauth: { address: BOX, port: FOR_APPS, tools: true }, apps: Object.fromEntries(apps) };
+  const box = { version: 1, hostName: "maple", names: ["maple", "maple.local", "localhost"], oauth: { address: BOX, port: FOR_APPS, tools: true }, apps: Object.fromEntries(apps) };
   fs.writeFileSync(`${dir}/etc/apps.json`, JSON.stringify(box));
   // As a box does when the app starts, see modules/realms.nix.
   fs.writeFileSync(`${dir}/run/erf/sign-in/immich`, sha(secret));
@@ -140,7 +140,7 @@ async function callback(url: URL, { id }: App) {
   const mine = asked.get(state);
   asked.delete(state);
   const code = url.searchParams.get("code");
-  if (!mine || !code) throw new Error(url.searchParams.get("error") ?? "this app didn't ask for that");
+  if (!mine || !code) throw new Error(url.searchParams.get("error") ?? "this app didn’t ask for that");
   const box = await discover();
   const form = { grant_type: "authorization_code", code, redirect_uri: `${url.origin}/callback`, code_verifier: mine.verifier };
   const answer = await fetch(box.token_endpoint!, { method: "POST", headers: { authorization: `Basic ${btoa(`${id}:${secret}`)}` }, body: new URLSearchParams(form) });
@@ -166,8 +166,9 @@ async function answerSignsIn(request: Request, url: URL, app: App) {
   const visit = visits.get(mine);
   switch (url.pathname) {
     case "/":
-      return visit ? pageOf(app, `<p>You are signed in as <b>${safe(visit.info.name)}</b>.</p>${table("In the ID token", visit.claims)}${table("From user info", visit.info)}
-        <nav><a href="/sign-out">Sign out</a><a href="/sign-out?box">Sign out of ${NAME} too</a><a href="/sign-in?again">Ask for my password again</a></nav>`) : goTo("/sign-in");
+      return visit ? pageOf(app, `<p>You are signed in as <b>${safe(visit.info.name)}</b>.</p>
+        <nav><a href="/sign-out">Sign out</a><a href="/sign-out?box">Sign out of ${NAME} too</a><a href="/sign-in?again">Ask for my password again</a></nav>
+        ${table("In the ID token", visit.claims)}${table("From user info", visit.info)}`) : goTo("/sign-in");
     case "/sign-in":
       return signIn(url, app);
     case "/callback":
@@ -219,11 +220,11 @@ body { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem; }
 header { display: flex; gap: 1rem; align-items: center; margin-bottom: 2rem; }
 header img { width: 3.5rem; height: 3.5rem; }
 h1, header p { margin: 0; line-height: 1.3; }
-h2 { font-size: 1rem; margin: 2rem 0 0.5rem; }
+h2 { font-size: 1rem; margin: 2.5rem 0 0.5rem; }
 header p, dt, small { color: light-dark(#666, #aaa); }
 dl { display: grid; grid-template-columns: minmax(6rem, auto) 1fr; gap: 0.4rem 1.25rem; margin: 0; font-size: 0.875rem; }
 dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
-nav { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
+nav { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
 nav a { padding: 0.5rem 1rem; border: 1px solid light-dark(#ccc, #555); border-radius: 0.5rem; color: inherit; text-decoration: none; }
 </style><header><img src="${BOX}/apps/${id}/${iconOf(id)}" alt=""><div><h1>${name}</h1><p>A stand-in: the app itself is not here</p></div></header>${body}</html>`,
     { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
