@@ -6,15 +6,17 @@ import { ApiError, get, post } from "@/lib/api"
 import { appUrl, isHere } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
-import { DiskIcon, LogIcon, MemoryIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon } from "@/lib/icons"
+import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
 import { missingIn, toSend } from "@/lib/inputs"
 import { EVERYTHING, useLive } from "@/lib/live"
 import { isPart, mergeChanges, reasonLine } from "@/lib/network"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
+import type { Page } from "@/lib/settings"
 import { levelsOfApp, useZoom } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
+import { cn } from "@/lib/utils"
 import type { AppAccount, AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "@erf/contract/request.ts"
 import { AppFolderPage, FoldersSection } from "./AppFolders.tsx"
 import { DevicesSection } from "./AppDevices.tsx"
@@ -30,6 +32,7 @@ import { BeforeInstalling, Installing } from "./Installing.tsx"
 import { CopyField } from "./InviteLink.tsx"
 import { Notices } from "./Notices.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
+import { SettingsFrame } from "./Settings.tsx"
 import { Share } from "./Share.tsx"
 import { DeleteData, goneText } from "./Space.tsx"
 
@@ -267,59 +270,47 @@ function useDetail(id: string, mayLoad: boolean, isBusy: boolean) {
   return { ...loaded, load }
 }
 
-function Technical({ app, boxName, detail, status }: { app: AppInfo; boxName: string } & Loaded) {
+function Facts({ app, boxName, detail }: { app: AppInfo; boxName: string; detail?: AppDetail }) {
   const { devices = {}, hostNetwork = null } = detail?.reasons ?? {}
   const because = (reason: string | null) => reason && <span className="block font-sans text-muted-foreground">{reasonLine(reason)}</span>
   return (
-    <details>
-      <summary className="w-fit cursor-pointer rounded-md py-2 text-sm text-muted-foreground hover:text-foreground">
-        {t("tech.title")}
-      </summary>
-      <div className="space-y-4 pt-2 text-xs">
-        <dl className="space-y-2">
-          <Fact name={t("tech.address")}>{appUrl(app)}</Fact>
-          {detail && (
-            <>
-              {detail.version && <Fact name={t("tech.version")}>{detail.version}</Fact>}
-              <Fact name={t("tech.data")}>{detail.dataDir}</Fact>
-              <Fact name={t("tech.user")}>{detail.uid}</Fact>
-              {detail.parts.map(({ name, image }) => (
-                <Fact key={name} name={name}>
-                  {image}
-                </Fact>
-              ))}
-              {Object.entries(devices).map(([device, reason]) => (
-                <Fact key={device} name={t("tech.device")}>
-                  {device}
-                  {because(reason)}
-                </Fact>
-              ))}
-              {hostNetwork && (
-                <Fact name={t("tech.network")}>
-                  <span className="font-sans">{t("tech.network.text", { box: boxName })}</span>
-                  {because(hostNetwork.reason)}
-                </Fact>
-              )}
-              {(["leftOut", "changed"] as const).map(
-                (kind) =>
-                  detail[kind]?.length ? (
-                    <Fact key={kind} name={t(`tech.${kind}`)}>
-                      {detail[kind].map((line) => (
-                        <p key={line}>{line}</p>
-                      ))}
-                    </Fact>
-                  ) : null,
-              )}
-            </>
+    <dl className="space-y-3 border-y py-4 text-sm">
+      <Fact name={t("tech.address")}>{appUrl(app)}</Fact>
+      {detail && (
+        <>
+          {detail.version && <Fact name={t("tech.version")}>{detail.version}</Fact>}
+          <Fact name={t("tech.data")}>{detail.dataDir}</Fact>
+          <Fact name={t("tech.user")}>{detail.uid}</Fact>
+          {detail.parts.map(({ name, image }) => (
+            <Fact key={name} name={name}>
+              {image}
+            </Fact>
+          ))}
+          {Object.entries(devices).map(([device, reason]) => (
+            <Fact key={device} name={t("tech.device")}>
+              {device}
+              {because(reason)}
+            </Fact>
+          ))}
+          {hostNetwork && (
+            <Fact name={t("tech.network")}>
+              <span className="font-sans">{t("tech.network.text", { box: boxName })}</span>
+              {because(hostNetwork.reason)}
+            </Fact>
           )}
-        </dl>
-        {status !== "done" && (
-          <p className="text-muted-foreground" role="status">
-            {t(status === "failed" ? "tech.failed" : "loading")}
-          </p>
-        )}
-      </div>
-    </details>
+          {(["leftOut", "changed"] as const).map(
+            (kind) =>
+              detail[kind]?.length ? (
+                <Fact key={kind} name={t(`tech.${kind}`)}>
+                  {detail[kind].map((line) => (
+                    <p key={line}>{line}</p>
+                  ))}
+                </Fact>
+              ) : null,
+          )}
+        </>
+      )}
+    </dl>
   )
 }
 
@@ -342,67 +333,65 @@ type Props = {
   folder?: string
 }
 
-type SettingsProps = Pick<Props, "id" | "app" | "box" | "boxName" | "act" | "send"> & Loaded & { load: () => Promise<unknown>; folders?: SharedFolder[] }
+type SettingsProps = Pick<Props, "id" | "app" | "box" | "boxName" | "act" | "send" | "part"> &
+  Loaded & {
+    load: () => Promise<unknown>
+    folders?: SharedFolder[]
+    /** One level deeper than its page. */
+    deeper?: ReactNode
+  }
 
-function AppSettings({ id, app, box, boxName, act, send, detail, status, load, folders }: SettingsProps) {
+function AppUpdates({ id, app, boxName, send, detail, update, load }: Pick<SettingsProps, "id" | "app" | "boxName" | "send" | "load"> & { detail: AppDetail; update: NonNullable<AppDetail["update"]> }) {
+  const [isKeeping, setIsKeeping] = useState(false)
+  const names = { app: app.name, box: boxName }
+  const keep = (isKept: boolean) => void send(`apps/${id}/keep-version`, { isKept }, t("cant.keep")).finally(load)
+  return (
+    <Section title={t("update.title")}>
+      <Rows>
+        <li className="flex min-h-13 items-center gap-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">{t("update.keep")}</p>
+            <p className="text-xs text-muted-foreground">
+              {[
+                detail.version && t("update.has", { version: detail.version }),
+                update.available && t(update.isKept ? "update.waiting" : "update.coming", { version: update.available }),
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            </p>
+          </div>
+          <Switch aria-label={t("update.keep")} checked={update.isKept} onChange={(e) => (e.target.checked ? setIsKeeping(true) : keep(false))} />
+        </li>
+      </Rows>
+      <Confirm isOpen={isKeeping} onClose={() => setIsKeeping(false)} title={t("keep.title", names)} text={t("keep.text", names)} yes={t("keep.yes")} onYes={() => keep(true)} />
+    </Section>
+  )
+}
+
+function AboutApp({ id, app, box, boxName, act, detail, folders }: Pick<SettingsProps, "id" | "app" | "box" | "boxName" | "act" | "detail" | "folders">) {
   const [isRemoving, setIsRemoving] = useState(false)
   const [withData, setWithData] = useState(false)
   const { backups } = useBackups(isRemoving)
-  const [isKeeping, setIsKeeping] = useState(false)
   const names = { app: app.name, box: boxName }
   const given = [...new Set((detail?.sharing?.folders ?? []).flatMap(({ now }) => (now ? [nameOf(now, folders)] : [])))].join(", ")
-  const keep = (isKept: boolean) => void send(`apps/${id}/keep-version`, { isKept }, t("cant.keep")).finally(load)
   return (
-    <div className="max-w-2xl space-y-10">
-      {detail?.inputs && <InputsSection id={id} app={app} inputs={detail.inputs} send={send} load={load} />}
-      {detail?.network && <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={{}} box={box} boxName={boxName} />}
-      {detail?.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} boxName={boxName} />}
-      {detail?.canHaveDevices && <DevicesSection id={id} app={app} boxName={boxName} send={send} />}
-      {may(box, "backups.manage") && <AppBackupSection id={id} name={app.name} boxName={boxName} sharing={detail?.sharing} shared={folders} send={send} />}
-      {detail?.update && may(box, "settings.manage") && (
-        <Section title={t("update.title")}>
-          <Rows>
-            <li className="flex min-h-13 items-center gap-4 py-3">
-              <UpdatesIcon className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="font-medium">{t("update.keep")}</p>
-                <p className="text-xs text-muted-foreground">
-                  {[
-                    detail.version && t("update.has", { version: detail.version }),
-                    detail.update.available &&
-                      t(detail.update.isKept ? "update.waiting" : "update.coming", { version: detail.update.available }),
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                </p>
-              </div>
-              <Switch
-                aria-label={t("update.keep")}
-                checked={detail.update.isKept}
-                onChange={(e) => (e.target.checked ? setIsKeeping(true) : keep(false))}
-              />
-            </li>
-          </Rows>
-        </Section>
-      )}
-      <Technical app={app} boxName={boxName} detail={detail} status={status} />
+    <div className="space-y-8">
+      <Section title={t("about.title")}>
+        <Facts app={app} boxName={boxName} detail={detail} />
+      </Section>
       {may(box, "apps.remove") && (
-        <Button variant="outline" disabled={app.busy !== null} onClick={() => {
-          setWithData(false)
-          setIsRemoving(true)
-        }}>
+        <Button
+          variant="outline"
+          disabled={app.busy !== null}
+          onClick={() => {
+            setWithData(false)
+            setIsRemoving(true)
+          }}
+        >
           <RemoveIcon />
           {t("app.remove", names)}
         </Button>
       )}
-      <Confirm
-        isOpen={isKeeping}
-        onClose={() => setIsKeeping(false)}
-        title={t("keep.title", names)}
-        text={t("keep.text", names)}
-        yes={t("keep.yes")}
-        onYes={() => keep(true)}
-      />
       <Confirm
         isOpen={isRemoving}
         onClose={() => setIsRemoving(false)}
@@ -424,6 +413,58 @@ function AppSettings({ id, app, box, boxName, act, send, detail, status, load, f
         </label>
       </Confirm>
     </div>
+  )
+}
+
+function AppSettings({ id, app, box, boxName, act, send, part, detail, status, load, folders, deeper }: SettingsProps) {
+  const { backups, load: loadBackups } = useBackups(may(box, "backups.manage"))
+  // Until then it is not known which pages there are, and the first one is what opens.
+  if (status === "loading" && may(box, "apps.install")) return <p role="status">{t("loading")}</p>
+  const page = (one: string, title: string, icon: LucideIcon, isThere: unknown): Page[] => (isThere ? [{ id: one, link: links.appSettings(id, one), title, icon }] : [])
+  const pages = [
+    ...page("inputs", t("input.title"), InputsIcon, detail?.inputs),
+    ...page("network", t("app.network"), NetworkIcon, detail?.network),
+    ...page("folders", t("folders.section"), FolderIcon, detail?.sharing?.folders.length),
+    ...page("devices", t("given.title"), UsbIcon, detail?.canHaveDevices),
+    ...page("backup", t("backup.section"), BackupsIcon, may(box, "backups.manage") && (backups === undefined || backups?.apps[id])),
+    ...page("updates", t("update.title"), UpdatesIcon, detail?.update && may(box, "settings.manage")),
+    ...page("about", t("about.title"), AboutIcon, true),
+  ]
+  const content = (shown: string) => {
+    switch (shown) {
+      case "inputs":
+        return detail?.inputs && <InputsSection id={id} app={app} inputs={detail.inputs} send={send} load={load} />
+      case "network":
+        return (
+          detail?.network && (
+            <div className="space-y-10">
+              <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={{}} box={box} boxName={boxName} />
+            </div>
+          )
+        )
+      case "folders":
+        return detail?.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} boxName={boxName} />
+      case "devices":
+        return <DevicesSection id={id} app={app} boxName={boxName} send={send} />
+      case "backup":
+        return <AppBackupSection id={id} name={app.name} boxName={boxName} backups={backups} load={loadBackups} sharing={detail?.sharing} sharedFolders={folders} send={send} />
+      case "updates":
+        return detail?.update && <AppUpdates id={id} app={app} boxName={boxName} send={send} detail={detail} update={detail.update} load={load} />
+      default:
+        return <AboutApp id={id} app={app} box={box} boxName={boxName} act={act} detail={detail} folders={folders} />
+    }
+  }
+  return (
+    <>
+      {status === "failed" && (
+        <p className="text-muted-foreground" role="status">
+          {t("tech.failed")}
+        </p>
+      )}
+      <SettingsFrame label={t("app.settings", { app: app.name })} pages={pages} current={part && isPart(part) ? "network" : part}>
+        {(shown) => deeper ?? content(shown)}
+      </SettingsFrame>
+    </>
   )
 }
 
@@ -456,39 +497,39 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
     })
   }
   const isOnlyShown = detail?.network && !detail.network.canChange
-  if (tab === "settings" && part && isPart(part) && may(box, "apps.network") && !isOnlyShown) {
-    if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
-    const save = (changed: NetworkChange) => {
-      if (isOnHome) return send(`apps/${id}/network`, changed, t("cant.network", names)).finally(load)
-      setChange({ ...change, ...mergeChanges(change, changed) })
-      return Promise.resolve(true)
-    }
-    return (
-      <div className="max-w-2xl">
+  const deeperPage = () => {
+    if (tab !== "settings" || !part) return undefined
+    if (isPart(part) && may(box, "apps.network") && !isOnlyShown) {
+      if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
+      const save = (changed: NetworkChange) => {
+        if (isOnHome) return send(`apps/${id}/network`, changed, t("cant.network", names)).finally(load)
+        setChange({ ...change, ...mergeChanges(change, changed) })
+        return Promise.resolve(true)
+      }
+      return (
         <NetworkPage key={`${part}/${folder}`} id={id} app={app} info={detail.network} reasons={detail.reasons} change={isOnHome ? {} : change} box={box} boxName={boxName} part={part} only={folder?.startsWith("only") ? folder.slice("only:".length) : undefined} save={save} />
-      </div>
-    )
-  }
-  if (tab === "settings" && part === "folders" && folder && may(box, "folders.manage")) {
+      )
+    }
+    if (part !== "folders" || !folder || !may(box, "folders.manage")) return undefined
     const own = detail?.sharing?.folders.find(({ path }) => path === folder)
     if (!own || !folders) return <p role="status">{t(status === "loading" || (own && !folders) ? "loading" : "tech.failed")}</p>
     const { [folder]: chosen, ...others } = change.folders ?? {}
     return (
-      <div className="max-w-2xl">
-        <AppFolderPage
-          key={folder}
-          id={id}
-          box={box}
-          boxName={boxName}
-          folder={own}
-          folders={folders}
-          chosen={app.enabled ? undefined : chosen}
-          choose={(access) => setChange({ ...change, folders: access ? { ...others, [folder]: access } : others })}
-          send={(...sent) => send(...sent).finally(load)}
-        />
-      </div>
+      <AppFolderPage
+        key={folder}
+        id={id}
+        box={box}
+        boxName={boxName}
+        folder={own}
+        folders={folders}
+        chosen={app.enabled ? undefined : chosen}
+        choose={(access) => setChange({ ...change, folders: access ? { ...others, [folder]: access } : others })}
+        send={(...sent) => send(...sent).finally(load)}
+      />
     )
   }
+  const deeper = deeperPage()
+  if (deeper && !app.enabled) return <div className="max-w-2xl">{deeper}</div>
   const tabs = TABS.filter(({ needs }) => needs.some((permission) => may(box, permission)))
   const current = tabs.find((one) => one.tab === tab)?.tab ?? "overview"
   const content = () => {
@@ -498,49 +539,63 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "access":
         return <AppTraffic id={id} box={box} network={detail?.network} send={(...sent) => send(...sent).finally(load)} />
       case "settings":
-        return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} />
+        return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} part={part} deeper={deeper} />
       default:
         return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} folders={folders} box={box} boxName={boxName} range={range} setRange={setRange} />
     }
   }
+  // Then a phone shows that page, and only which app it is of.
+  const isInside = app.enabled && current === "settings" && part !== undefined
+  const notInside = isInside && "max-lg:hidden"
   return (
     <div>
-      <Back href={links.home}>{t("nav.home")}</Back>
+      <div className={cn(notInside)}>
+        <Back href={links.home}>{t("nav.home")}</Back>
+      </div>
+      {isInside && !deeper && (
+        <div className="lg:hidden">
+          <Back href={links.appTab(id, "settings")}>{t("tab.settings")}</Back>
+        </div>
+      )}
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5">
-          <div className="flex min-w-0 items-center gap-4">
-            <AppIcon app={app} isOff={app.enabled && !app.running && !app.busy} className="size-16" />
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-x-3">
-                <Title>{app.name}</Title>
-                <div className="text-sm">
-                  <AppState app={app} />
+        <div className={cn("space-y-6", deeper && notInside)}>
+          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5">
+            <div className="flex min-w-0 items-center gap-4">
+              <AppIcon app={app} isOff={app.enabled && !app.running && !app.busy} className={cn("size-16", isInside && "max-lg:size-10")} />
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-x-3">
+                  <Title>{app.name}</Title>
+                  <div className="text-sm">
+                    <AppState app={app} />
+                  </div>
                 </div>
+                <p className={cn("text-muted-foreground", notInside)}>{app.description}</p>
+                {(detail?.links?.website || detail?.links?.docs) && (
+                  <p className={cn("flex gap-4 text-sm text-muted-foreground", notInside)}>
+                    {(["website", "docs"] as const).map(
+                      (kind) =>
+                        detail?.links?.[kind] && (
+                          <a key={kind} className="rounded-md underline decoration-input underline-offset-3 hover:text-foreground" href={detail.links[kind]} rel="noreferrer">
+                            {t(`app.${kind}`)}
+                          </a>
+                        ),
+                    )}
+                  </p>
+                )}
               </div>
-              <p className="text-muted-foreground">{app.description}</p>
-              {(detail?.links?.website || detail?.links?.docs) && (
-                <p className="flex gap-4 text-sm text-muted-foreground">
-                  {(["website", "docs"] as const).map(
-                    (kind) =>
-                      detail?.links?.[kind] && (
-                        <a key={kind} className="rounded-md underline decoration-input underline-offset-3 hover:text-foreground" href={detail.links[kind]} rel="noreferrer">
-                          {t(`app.${kind}`)}
-                        </a>
-                      ),
-                  )}
-                </p>
-              )}
+            </div>
+            <div className={cn("flex flex-wrap gap-2", notInside)}>
+              <Actions app={app} box={box} act={(action) => (action === "install" ? install() : void act(id, action))} />
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Actions app={app} box={box} act={(action) => (action === "install" ? install() : void act(id, action))} />
-          </div>
+          {app.waitsFor && !app.busy && <WaitsForFiles app={app} folders={folders} />}
+          {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
         </div>
-        {app.waitsFor && !app.busy && <WaitsForFiles app={app} folders={folders} />}
-        {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
         {app.enabled ? (
           <>
-            <Tabs id={id} tabs={tabs} tab={current} />
+            <div className={cn(notInside)}>
+              <Tabs id={id} tabs={tabs} tab={current} />
+            </div>
             {content()}
           </>
         ) : (
@@ -551,7 +606,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
             {detail && app.busy?.action !== "install" && (
               <>
                 <BeforeInstalling app={app} box={box} boxName={boxName} />
-                {detail.inputs && <InputsBefore app={app} inputs={detail.inputs} values={values} setValues={setValues} missing={missing} />}
+                {detail.inputs && <InputsBefore inputs={detail.inputs} values={values} setValues={setValues} missing={missing} />}
                 {detail.network && <NetworkSection id={id} app={app} info={detail.network} reasons={detail.reasons} change={change} box={box} boxName={boxName} />}
                 {detail.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} chosen={change.folders} boxName={boxName} />}
               </>

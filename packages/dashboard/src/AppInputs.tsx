@@ -134,9 +134,9 @@ function Fields({ inputs, values, setValues, missing }: FieldsProps) {
   )
 }
 
-export function InputsBefore(props: FieldsProps & { app: AppInfo }) {
+export function InputsBefore(props: FieldsProps) {
   return (
-    <Section title={t("input.title", { app: props.app.name })}>
+    <Section title={t("input.title")}>
       <Fields {...props} />
     </Section>
   )
@@ -154,7 +154,7 @@ export function InputsSection({ id, app, inputs, send, load }: { id: string; app
     await load()
   }
   return (
-    <Section title={t("input.title", names)}>
+    <Section title={t("input.title")}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
