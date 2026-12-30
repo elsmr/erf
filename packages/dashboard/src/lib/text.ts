@@ -83,6 +83,8 @@ export const formatWait = (seconds: number) =>
 export const formatRate = (bytes: number) => t("rate", { size: formatBytes(bytes) })
 
 export const formatShare = (share: number) => `${Math.round(share * 100)}%`
+/** For what can be very little, but is something. */
+export const formatPart = (share: number) => (share > 0 && share < 0.01 ? "< 1%" : formatShare(share))
 
 /** For what is known to the day: "today", "on Dec 3, 2026". */
 export const formatDay = (seconds: number) =>

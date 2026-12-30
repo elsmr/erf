@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react"
+import { METRICS_KINDS, type MetricsKind, type MetricsRange, RANGES } from "@erf/contract/request.ts"
 
 // After the #, because the box only serves "/".
 export const links = {
   home: "#/",
   usage: "#/usage",
+  /** One graph of it, by app. */
+  graph: (kind: MetricsKind, range: MetricsRange) => `#/usage/graph/${kind}/${range}`,
   add: "#/add",
   settings: "#/settings",
   account: "#/settings/account",
@@ -63,8 +66,16 @@ const subscribe = (onChange: () => void) => {
 export const useRoute = () => useSyncExternalStore(subscribe, () => location.hash.slice(1).replace(/^\/overview(?=\/|$)/, "/usage") || "/")
 
 const ZOOMED = /^(\/usage|\/settings\/space|\/apps\/[^/]+(?=\/space))\/(.+)$/
-/** Zooming in on storage or memory stays on the same page. */
-export const pageOf = (route: string) => ZOOMED.exec(route)?.[1] ?? route
+const GRAPH = /^\/usage\/graph(?=\/|$)/
+/** Zooming in on storage or memory stays on the same page, and so does another time in a graph. */
+export const pageOf = (route: string) => GRAPH.exec(route)?.[0] ?? ZOOMED.exec(route)?.[1] ?? route
+/** "/usage/graph/cpu/week" */
+export function graphIn(route: string) {
+  if (!GRAPH.test(route)) return undefined
+  const [, , , asked, time] = route.split("/")
+  const kind = METRICS_KINDS.find((one) => one === asked)
+  return kind && { kind, range: RANGES.find((one) => one === time) ?? "day" }
+}
 /** "/usage/disk/other-apps/immich" is ["disk", "other-apps", "immich"], and "/apps/immich/space" is ["disk", "immich"]. */
 export const zoomOf = (route: string) => {
   const [, page = "", path = ""] = ZOOMED.exec(route) ?? []
@@ -75,3 +86,5 @@ export const zoomOf = (route: string) => {
 export const go = (link: string) => {
   location.hash = link
 }
+/** Another view of this page: Back goes to the page before it. */
+export const goInstead = (link: string) => location.replace(link)

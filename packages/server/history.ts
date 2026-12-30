@@ -1,11 +1,10 @@
 // Numbers over time, in a fixed amount of memory: for each subject (the box, an app) and each range a ring of the newest
 // steps. NaN: nothing was measured then. No clock and no files here, so checks/34-history.ts can try everything.
 
-import type { Metrics, MetricsRange, Point } from "@erf/contract/request.ts";
+import { type Metrics, METRICS_KINDS as KINDS, type MetricsKind, type MetricsRange, type Point } from "@erf/contract/request.ts";
 
-export const KINDS = ["cpu", "memory", "received", "sent", "read", "written"] as const;
 /** null: it can't be told. */
-export type Numbers = Record<(typeof KINDS)[number], number | null>;
+export type Numbers = Record<MetricsKind, number | null>;
 
 /** Seconds per step. Each is a whole number of the one before, as it is the average of those. */
 const RINGS = {
@@ -73,23 +72,33 @@ export function record(history: History, time: number, numbers: Map<string, Numb
 
 const rounded = (value: number) => (Number.isNaN(value) ? null : value < 10 ? Number(value.toPrecision(3)) : Math.round(value));
 
+const firstOf = ({ newest }: History, range: MetricsRange) => stepIn(range, newest) - RINGS[range].count + 1;
+
 /** All holes for a subject that nothing is known about. */
-export function metricsOf({ newest, subjects }: History, subject: string, range: MetricsRange): Metrics {
-  const { step, count } = RINGS[range];
-  const first = stepIn(range, newest) - count + 1;
-  const values = subjects.get(subject);
-  const list = (kind: number) =>
-    Array.from({ length: count }, (_, i) => (values && first + i >= 0 ? rounded(values[placeOf(range, kind, first + i)]!) : null));
-  return { from: first * step, step, ...(Object.fromEntries(KINDS.map((name, kind) => [name, list(kind)])) as Record<(typeof KINDS)[number], (number | null)[]>) };
+export function listsOf<K extends MetricsKind>(history: History, subject: string, range: MetricsRange, kinds: readonly K[]) {
+  const first = firstOf(history, range);
+  const values = history.subjects.get(subject);
+  const list = (kind: K) =>
+    Array.from({ length: RINGS[range].count }, (_, i) => (values && first + i >= 0 ? rounded(values[placeOf(range, KINDS.indexOf(kind), first + i)]!) : null));
+  return Object.fromEntries(kinds.map((kind) => [kind, list(kind)])) as Record<K, (number | null)[]>;
 }
 
-/** The newest step. */
-export function pointOf(history: History, subject: string, range: MetricsRange): Point {
+export function metricsOf(history: History, subject: string, range: MetricsRange): Metrics {
+  const { step } = RINGS[range];
+  return { from: firstOf(history, range) * step, step, ...listsOf(history, subject, range, KINDS) };
+}
+
+/** Of the newest step. */
+export function numbersNow<K extends MetricsKind>(history: History, subject: string, range: MetricsRange, kinds: readonly K[]) {
   const step = stepIn(range, history.newest);
   const values = history.subjects.get(subject);
-  const numbers = KINDS.map((name, kind) => [name, values ? rounded(values[placeOf(range, kind, step)]!) : null]);
-  return { time: step * RINGS[range].step, ...(Object.fromEntries(numbers) as Numbers) };
+  return Object.fromEntries(kinds.map((kind) => [kind, values ? rounded(values[placeOf(range, KINDS.indexOf(kind), step)]!) : null])) as Record<K, number | null>;
 }
+
+export const pointOf = (history: History, subject: string, range: MetricsRange): Point => ({
+  time: stepIn(range, history.newest) * RINGS[range].step,
+  ...numbersNow(history, subject, range, KINDS),
+});
 
 export const pack = ({ newest, subjects }: History) => ({
   length: LENGTH,

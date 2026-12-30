@@ -4,8 +4,8 @@
 import * as fs from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { emptyHistory, metricsOf, type Numbers, pack, pointOf, record, STEP, unpack } from "./history.ts";
-import type { BoxInfo, Metrics, MetricsRange, Point } from "@erf/contract/request.ts";
+import { emptyHistory, listsOf, metricsOf, type Numbers, numbersNow, pack, pointOf, record, STEP, unpack } from "./history.ts";
+import { type BoxInfo, type Metrics, METRICS_KINDS, type MetricsKind, type MetricsRange, type Point } from "@erf/contract/request.ts";
 
 /** Counters since some start, of which only the difference says something, and memory in bytes. */
 export type Reading = { cpu: number | null } & Omit<Numbers, "cpu">;
@@ -140,10 +140,17 @@ export function capacityOf(dataDir: string | undefined): BoxInfo["capacity"] {
 const BOX = "box:";
 const SAVE_EVERY = 15 * 60_000;
 
-/** The numbers over time, wherever they are kept. `app`: null for the box itself. */
+/** What someone wants of each app, from an address with `each=cpu,memory`. undefined: one of them is no such thing. */
+export function kindsIn(query: URLSearchParams): MetricsKind[] | undefined {
+  const asked = query.get("each")?.split(",") ?? [];
+  const kinds = METRICS_KINDS.filter((kind) => asked.includes(kind));
+  return asked.every((one) => (kinds as string[]).includes(one)) ? kinds : undefined;
+}
+
+/** The numbers over time, wherever they are kept. `app`: null for the box itself, with those `kinds` of each app. */
 export type Metering = {
-  of: (app: string | null, range: MetricsRange) => Metrics;
-  newest: (app: string | null, range: MetricsRange) => Point;
+  of: (app: string | null, range: MetricsRange, kinds?: MetricsKind[]) => Metrics;
+  newest: (app: string | null, range: MetricsRange, kinds?: MetricsKind[]) => Point;
   /** Calls it after every measurement, until the function it returns is called. */
   listen: (listener: () => void) => () => void;
   /** Before the server stops. */
@@ -201,9 +208,11 @@ export function startMetrics(dir: string, slicesOf: () => Map<string, string>): 
     }
   };
   setInterval(save, SAVE_EVERY);
+  const ofEach = <T>(app: string | null, kinds: MetricsKind[], numbers: (id: string) => T) =>
+    app === null && kinds.length > 0 && { apps: Object.fromEntries([...history.subjects.keys()].filter((id) => id !== BOX).map((id) => [id, numbers(id)])) };
   return {
-    of: (app, range) => metricsOf(history, app ?? BOX, range),
-    newest: (app, range) => pointOf(history, app ?? BOX, range),
+    of: (app, range, kinds = []) => ({ ...metricsOf(history, app ?? BOX, range), ...ofEach(app, kinds, (id) => listsOf(history, id, range, kinds)) }),
+    newest: (app, range, kinds = []) => ({ ...pointOf(history, app ?? BOX, range), ...ofEach(app, kinds, (id) => numbersNow(history, id, range, kinds)) }),
     listen: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

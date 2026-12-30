@@ -1,6 +1,6 @@
 // What a made-up box did lately, for mock/api.ts: the same every time it is asked, up to the present.
 
-import { type BoxInfo, type LiveEvents, type ConnectionPage, type LogLine, type LogPage, type Metrics, type MetricsRange, SOME_PLACES, type Traffic, type TrafficLine, type TrafficPage } from "@erf/contract/request.ts"
+import { type BoxInfo, type LiveEvents, type ConnectionPage, type LogLine, type LogPage, type Metrics, type MetricsKind, type MetricsRange, SOME_PLACES, type Traffic, type TrafficLine, type TrafficPage } from "@erf/contract/request.ts"
 
 const GB = 1024 ** 3
 const KB = 1024
@@ -28,18 +28,22 @@ const activity = (time: number) => {
   return { evening, backup }
 }
 
-export function metrics(id: string, range: MetricsRange, box: BoxInfo): Metrics {
-  const { step, count } = STEPS[range]
+const ITSELF = "box:"
+/** `id`: an app, or what the box does itself. */
+function metricsOf(id: string, range: MetricsRange, box: BoxInfo, count = STEPS[range].count): Metrics {
+  const { step } = STEPS[range]
   const from = Math.floor(now() / step) * step - (count - 1) * step
   const app = box.apps[id]
-  const weight = id === "box" ? 1 : id === "immich" ? 0.6 : 0.12
-  const memory = id === "box" ? 5 * GB : (app?.memory ?? 0)
+  const apps = Object.values(box.apps).filter(({ running }) => running).length
+  const weight = id === ITSELF ? 0.2 : id === "immich" ? 0.4 : (0.8 * chance(id, 1)) / Math.max(apps, 1)
+  const memory = id === ITSELF ? 0.6 * GB : (app?.memory ?? 0)
   const at = (what: string, value: (time: number, noise: number) => number) =>
     Array.from({ length: count }, (_, i) => {
       const time = from + i * step
-      // The box was off for a while, two days ago; a stopped app says nothing at all.
-      const wasOff = time > now() - 52 * 3600 && time < now() - 49 * 3600
-      if (wasOff || (id !== "box" && !app?.running)) return null
+      const hours = (now() - time) / 3600
+      // The box was off for a while, two days ago, and Paperless this night; a stopped app says nothing at all.
+      const wasOff = (hours > 49 && hours < 52) || (id === "paperless" && hours > 9 && hours < 13)
+      if (wasOff || (id !== ITSELF && !app?.running)) return null
       return value(time, chance(`${id}/${what}`, Math.floor(time / step)))
     })
   const bytes = (what: string, evening: number, backup: number) =>
@@ -61,6 +65,25 @@ export function metrics(id: string, range: MetricsRange, box: BoxInfo): Metrics 
     written: bytes("written", 1500, 200),
   }
 }
+
+const KINDS = ["cpu", "memory", "received", "sent", "read", "written"] as const
+
+/** `id`: null for the box, which is all of its apps and itself, with `each` of those numbers by app. `count`: only the newest. */
+export function metrics(id: string | null, range: MetricsRange, box: BoxInfo, each: readonly MetricsKind[] = [], count?: number): Metrics {
+  if (id !== null) return metricsOf(id, range, box, count)
+  const apps = Object.keys(box.apps).filter((one) => box.apps[one]!.running).map((one) => [one, metricsOf(one, range, box, count)] as const)
+  const { from, step, ...itself } = metricsOf(ITSELF, range, box, count)
+  const sum = (kind: MetricsKind) => itself[kind].map((value, i) => value === null ? null : apps.reduce((sum, [, one]) => sum + (one[kind][i] ?? 0), value))
+  return {
+    from,
+    step,
+    ...(Object.fromEntries(KINDS.map((kind) => [kind, sum(kind)])) as Record<MetricsKind, (number | null)[]>),
+    ...(each.length > 0 && { apps: Object.fromEntries(apps.map(([one, lists]) => [one, Object.fromEntries(each.map((kind) => [kind, lists[kind]]))])) }),
+  }
+}
+
+/** `each` in an address. */
+export const eachOf = (asked: URLSearchParams) => KINDS.filter((kind) => asked.get("each")?.split(",").includes(kind))
 
 const TEXTS = [
   { part: "server", text: "GET /api/assets 200 in 14 ms" },
@@ -141,7 +164,7 @@ export function live(id: string | null, asked: URLSearchParams, boxNow: () => Bo
     start(controller) {
       const send = <E extends keyof LiveEvents>(event: E, data: LiveEvents[E], lastId?: string) =>
         controller.enqueue(encoder.encode(`event: ${event}\n${lastId ? `id: ${lastId}\n` : ""}data: ${JSON.stringify(data)}\n\n`))
-      const numbers = () => metrics(id ?? "box", range!, boxNow())
+      const numbers = (count?: number) => metrics(id, range!, boxNow(), eachOf(asked), count)
       const lines = (after: string | null) => {
         const query = new URLSearchParams({ part: asked.get("part") ?? "", search: asked.get("search") ?? "", ...(after && { after }) })
         const page = log(id!, query)
@@ -154,9 +177,9 @@ export function live(id: string | null, asked: URLSearchParams, boxNow: () => Bo
         send("alive", {})
         if (asked.has("log")) lines(state.last!)
         if (!range) return
-        const { from, step, ...lists } = numbers()
-        const newest = Object.fromEntries(Object.entries(lists).map(([kind, list]) => [kind, list.at(-1) ?? null]))
-        send("point", { time: from + (lists.cpu.length - 1) * step, ...newest } as LiveEvents["point"])
+        const { from, step: _, apps, ...lists } = numbers(1)
+        const newest = (lists: Partial<Record<MetricsKind, (number | null)[]>>) => Object.fromEntries(Object.entries(lists).map(([kind, list]) => [kind, list.at(-1) ?? null]))
+        send("point", { time: from, ...newest(lists), ...(apps && { apps: Object.fromEntries(Object.entries(apps).map(([one, lists]) => [one, newest(lists)])) }) } as LiveEvents["point"])
       }, 1000)
     },
     cancel: () => clearInterval(state.timer),

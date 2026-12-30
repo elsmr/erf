@@ -170,6 +170,8 @@ export type AppInfo = {
   signIn?: true;
   /** With HTTPS, on a box that has an address for that. */
   url?: string;
+  /** A virtual machine. What it sends to devices at home, and gets from them, is only counted for the whole box. */
+  isMachine?: true;
   /** The box's sign-in is in front of it there, and its port is closed. */
   hasDoor?: true;
   enabled: boolean;
@@ -656,7 +658,14 @@ export type Metrics = {
   sent: (number | null)[];
   read: (number | null)[];
   written: (number | null)[];
+  /**
+   * Of the box, with `&each=received,sent`: those lists of each app as well, at the same times, by its id. Also of apps that
+   * are gone since. They don't add up to the box, which does things itself.
+   */
+  apps?: Record<string, Partial<Record<MetricsKind, (number | null)[]>>>;
 };
+export const METRICS_KINDS = ["cpu", "memory", "received", "sent", "read", "written"] as const;
+export type MetricsKind = (typeof METRICS_KINDS)[number];
 
 export type LogLine = { id: string; time: number; part: string; text: string };
 /**
@@ -667,10 +676,10 @@ export type LogLine = { id: string; time: number; part: string; text: string };
 export type LogPage = { lines: LogLine[]; hasOlder: boolean; isCut?: true };
 
 /** The numbers of the step that starts at `time`: a new one, or better numbers for the newest one there was. */
-export type Point = { time: number } & { [kind in Exclude<keyof Metrics, "from" | "step">]: number | null };
+export type Point = { time: number; apps?: Record<string, Partial<Record<MetricsKind, number | null>>> } & Record<MetricsKind, number | null>;
 /**
- * `GET /api/live?range=hour&app=<id>&log=1&part=&search=&after=`, server-sent events: at most one per page, as a browser opens
- * only six connections to a box. `range`: numbers of the box, or of `app`. `log` takes `apps.logs`. The events:
+ * `GET /api/live?range=hour&app=<id>&each=&log=1&part=&search=&after=`, server-sent events: at most one per page, as a browser opens
+ * only six connections to a box. `range`: numbers of the box, with `each` as in Metrics, or of `app`. `log` takes `apps.logs`. The events:
  * - `metrics`, all of the range, at the start. Then a `point` every ten seconds.
  * - `log`, with the id of its last line. With `isStart` it is the newest page; without, what comes after the lines before,
  *   and at the start what comes after `after`, or Last-Event-ID.

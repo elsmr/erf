@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { LIVE_SILENCE, type LiveEvents, type LogPage, type Metrics, type MetricsRange } from "@erf/contract/request.ts"
+import { LIVE_SILENCE, type LiveEvents, type LogPage, type Metrics, type MetricsKind, type MetricsRange } from "@erf/contract/request.ts"
 import { get } from "./api.ts"
 import { withPoint } from "./metrics.ts"
 
@@ -32,6 +32,8 @@ type Wanted = {
   /** Missing: the box itself. */
   app?: string
   range?: MetricsRange
+  /** Of the box: these numbers of each app as well. */
+  each?: readonly MetricsKind[]
   log?: LogFilter
   isPaused?: boolean
 }
@@ -40,7 +42,7 @@ type Wanted = {
  * What the box says of now, as it happens. Use it once per page: a browser opens only six connections to a box. That is
  * also why a page that nobody sees closes its own, and goes on where it was when it is looked at again.
  */
-export function useLive({ app, range, log: filter, isPaused = false }: Wanted) {
+export function useLive({ app, range, each, log: filter, isPaused = false }: Wanted) {
   const [metrics, setMetrics] = useState<Metrics>()
   const [log, setLog] = useState<LogPage>()
   /** What the lines on the page were chosen with. */
@@ -49,6 +51,7 @@ export function useLive({ app, range, log: filter, isPaused = false }: Wanted) {
   const query = new URLSearchParams({
     ...(app !== undefined && { app }),
     ...(range && { range }),
+    ...(each && { each: each.join() }),
     ...(filter && { log: "1", ...(part && { part }), ...(search && { search }) }),
   }).toString()
 

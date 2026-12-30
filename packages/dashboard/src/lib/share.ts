@@ -95,16 +95,23 @@ function levelsIn(others: User[], what: What, at: string, { steps: [step, ...ste
 
 const itselfOf = (boxName: string, size: number): Part[] => (size > 0 ? [{ name: t("space.itself", { box: boxName }), size, fill: "bg-input" }] : [])
 
+/** The same in both bars, so they can be read together. */
+function fillsOfBox(box: BoxInfo, users: User[]) {
+  const wholes = { disk: wholeOf(box, "disk"), memory: wholeOf(box, "memory") }
+  return fillsOf(users, (user) => Math.max(user.disk / (wholes.disk?.total ?? Infinity), user.memory / (wholes.memory?.total ?? Infinity)))
+}
+/** Which of the series each app has in the bars, by its id: 0 for the first. */
+export const seriesInBars = (box: BoxInfo, folders?: SharedFolder[]) =>
+  Object.fromEntries([...fillsOfBox(box, usersOf(box, folders ?? []))].map(([{ id }, fill]) => [id, SERIES.indexOf(fill)]))
+
 type Of = { box: BoxInfo; boxName: string; what: What; folders?: SharedFolder[]; zoom: Zoom }
 
 /** The biggest ones, the others, the box itself, and what is free; and what is zoomed in on. `page`: its address. */
 export function levelsOfBox({ box, boxName, what, folders = [], zoom, page, isEach }: Of & { page: string; isEach?: boolean }): Level[] | null {
   const whole = wholeOf(box, what)
   if (!whole) return null
-  const wholes = { disk: wholeOf(box, "disk"), memory: wholeOf(box, "memory") }
   const users = usersOf(box, folders)
-  // The same in both bars, so they can be read together.
-  const fills = fillsOf(users, (user) => Math.max(user.disk / (wholes.disk?.total ?? Infinity), user.memory / (wholes.memory?.total ?? Infinity)))
+  const fills = fillsOfBox(box, users)
   const at = `${page}/${what}`
   const { parts, others } = split(users, what, at, fills, isEach)
   const itself = itselfOf(boxName, whole.total - whole.free - sum(users.map((user) => user[what])))
