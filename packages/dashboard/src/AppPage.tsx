@@ -194,6 +194,7 @@ type OverviewProps = {
   /** Where other apps find it. */
   address?: string
   detail?: AppDetail
+  isLoading: boolean
   folders?: SharedFolder[]
   box: BoxInfo
   boxName: string
@@ -201,11 +202,11 @@ type OverviewProps = {
   setRange: (range: MetricsRange) => void
 }
 
-function AppOverview({ id, address, detail, folders, box, boxName, range, setRange }: OverviewProps) {
+function AppOverview({ id, address, detail, isLoading, folders, box, boxName, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
   const account = detail?.account
-  const all = { id, detail, box, boxName, folders, zoom: useZoom(box, id) }
+  const all = { id, detail, isLoading, box, boxName, folders, zoom: useZoom(box, id) }
   const disk = levelsOfApp({ ...all, what: "disk" })
   // A stopped app has none, so there is nothing to compare.
   const memory = app?.running ? levelsOfApp({ ...all, what: "memory" }) : null
@@ -545,7 +546,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} part={part} deeper={deeper} />
       default:
-        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} folders={folders} box={box} boxName={boxName} range={range} setRange={setRange} />
+        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} isLoading={status === "loading" && may(box, "apps.install")} folders={folders} box={box} boxName={boxName} range={range} setRange={setRange} />
     }
   }
   // Then a phone shows that page, and only which app it is of.
