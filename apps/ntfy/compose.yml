@@ -1,0 +1,40 @@
+# The maker's: https://github.com/binwiederhier/ntfy/blob/main/docker-compose.yml
+# What is new: https://github.com/binwiederhier/ntfy/releases
+name: ntfy
+services:
+  ntfy:
+    image: docker.io/binwiederhier/ntfy:v2.41.0@sha256:08ef0c00ff7d0d6b2bbd706944fdd3e0da30f317905426ffbc76c3d73d33cb90
+    restart: unless-stopped
+    ports: ["2586:80"]
+    volumes:
+      - ./data:/var/lib/ntfy
+      - ./cache:/var/cache/ntfy
+    # Browsers that signed up for messages only take them with the same pair of keys.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        keys=/var/lib/ntfy/keys.yml
+        [ -e $$keys ] || { ntfy webpush keys -f $$keys.part && sync $$keys.part && mv $$keys.part $$keys; } || exit
+        exec ntfy serve --config $$keys
+    environment:
+      NTFY_BASE_URL: ${APP_URL}
+      # Or one phone with an old password locks out everyone who comes through the box's proxy.
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_ENABLE_LOGIN: "true"
+      NTFY_REQUIRE_LOGIN: "true"
+      NTFY_CACHE_FILE: /var/lib/ntfy/messages.db
+      NTFY_ATTACHMENT_CACHE_DIR: /var/cache/ntfy
+      NTFY_WEB_PUSH_FILE: /var/lib/ntfy/webpush.db
+      # For the makers of browsers, if it sends them too much. It has to be one, and the box knows none.
+      NTFY_WEB_PUSH_EMAIL_ADDRESS: ntfy@example.com
+      # For iPhones.
+      NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/v1/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 2m
+      start_interval: 2s

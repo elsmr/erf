@@ -1,0 +1,55 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "2.41.0-1"
+name = "ntfy"
+description = "Messages on your phone, from your scripts and other apps"
+# Its user on the box; never changes.
+uid = 32586
+
+[ports.web]
+port = 2586
+
+[needs]
+memory = "256M"
+disk = "1G"
+
+[links]
+website = "https://ntfy.sh"
+docs = "https://docs.ntfy.sh"
+source = "https://github.com/binwiederhier/ntfy"
+releases = "https://github.com/binwiederhier/ntfy/releases"
+compose = "https://github.com/binwiederhier/ntfy/blob/main/docker-compose.yml"
+
+[secrets]
+PASSWORD = "${password:20}"
+
+# No door: phones and scripts sign in with this at every address, and can't do anything else.
+[account]
+password = "PASSWORD"
+part = "ntfy"
+command = ["sh", "-c", '''
+NTFY_PASSWORD=$PASSWORD ntfy user add --role=admin --ignore-exists "$ACCOUNT_NAME" || exit
+NTFY_USER=$ACCOUNT_NAME:$PASSWORD exec ntfy subscribe --poll http://127.0.0.1/sign-in
+''']
+
+[folders.data]
+kind = "data"
+name = "Accounts, messages, and which browsers get them"
+share = "risky"
+
+[folders.cache]
+kind = "cache"
+name = "Files with messages, for 3 hours"
+
+[egress.internet]
+mode = "listed"
+names = [
+  "fcm.googleapis.com",
+  "jmt17.google.com",
+  "mozaws.net",
+  "notify.windows.com",
+  "ntfy.sh",
+  "updates.push.services.mozilla.com",
+  "web.push.apple.com",
+]
+reason = "iPhones only get messages at once through ntfy.sh, which hears that there is one, not what it says. The others are for browsers that don't have ntfy open."
