@@ -85,11 +85,11 @@ async function check(browser) {
     await mum.mouse.down();
     await mum.getByText("Details", { exact: true }).waitFor();
     await mum.mouse.up();
-    await mum.waitForURL(`**/#/apps/${ids[2]}`);
+    await mum.waitForURL((url) => url.hash === `#/apps/${ids[2]}`);
     await mum.goBack();
     await tiles.first().click({ button: "right" });
     await mum.getByRole("menuitem", { name: "Details" }).click();
-    await mum.waitForURL(`**/#/apps/${ids[2]}`);
+    await mum.waitForURL((url) => url.hash === `#/apps/${ids[2]}`);
     await mum.goBack();
     await tiles.first().waitFor();
     writeFileSync(file, before);
