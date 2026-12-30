@@ -5,7 +5,6 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Page } from "playwright-core";
 import { openBrowser } from "@erf/checks/browser.ts";
 import { handle, waitOf } from "@erf/dashboard/mock/api.ts";
 
@@ -20,7 +19,7 @@ const settings = (id: string, parts: string[]) => parts.map((part) => `#/apps/${
 const WALKS = [
   ["#/", "#/usage", "#/usage/disk/other-apps", "#/apps/immich", "#/apps/immich/log", "#/apps/immich/access", "#/apps/immich/settings", ...settings("immich", ["network", "folders", "backup", "updates"])],
   // One with an account, one that is stopped, and one that is not installed.
-  ["#/apps/jellyfin", "#/apps/skoop", "#/apps/navidrome", "#/apps/immich/space", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
+  ["#/apps/jellyfin", "#/apps/skoop", "#/apps/navidrome", "#/apps/immich/space", "#/apps/immich/space/disk/other-apps", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
 ];
 
 const dir = mkdtempSync(join(tmpdir(), "erf-238-"));
@@ -63,6 +62,7 @@ const watch = () => {
     }
   }).observe({ type: "layout-shift", buffered: true });
 };
+type Page = Awaited<ReturnType<Awaited<ReturnType<typeof openBrowser>>["newPage"]>>;
 const shiftsOf = (tab: Page): Promise<Shift[]> => tab.evaluate(() => (window as any).shifts.splice(0));
 
 const browser = await openBrowser({});

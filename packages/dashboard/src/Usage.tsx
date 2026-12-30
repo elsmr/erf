@@ -106,10 +106,8 @@ type Props = { box: BoxInfo; boxName: string; range: MetricsRange; setRange: (ra
 
 export function Usage({ box, boxName, range, setRange }: Props) {
   const { metrics } = useLive({ range })
-  const mayLoad = may(box, "folders.manage")
-  const { folders, hasFailed } = useFolders(box, mayLoad)
-  // They are parts in the bars, which are as high as all their names together.
-  const isLoading = mayLoad && !folders && !hasFailed
+  // They are parts in the bars, and there is a name below for each.
+  const { folders, isLoading } = useFolders(box, may(box, "folders.manage"))
   const { health, lastBackup } = box
   const all = { box, boxName, folders, zoom: useZoom(box), page: links.usage }
   const [disk, memory] = [levelsOfBox({ ...all, what: "disk" }), levelsOfBox({ ...all, what: "memory" })]

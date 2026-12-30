@@ -203,6 +203,7 @@ type OverviewProps = {
   detail?: AppDetail
   isLoading: boolean
   folders?: SharedFolder[]
+  isLoadingFolders: boolean
   box: BoxInfo
   boxName: string
   range: MetricsRange
@@ -210,12 +211,14 @@ type OverviewProps = {
 }
 
 /** What only `detail` knows of comes below what is there at once, and what is below that waits for it. */
-function AppOverview({ id, address, detail, isLoading, folders, box, boxName, range, setRange }: OverviewProps) {
+function AppOverview({ id, address, detail, isLoading, folders, isLoadingFolders, box, boxName, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
   const account = detail?.account
   const zoom = useZoom(box, id)
   const all = { id, detail, isLoading, box, boxName, folders, zoom }
+  // Zoomed in, there is a name below the bar for each folder.
+  const isSpaceLoading = zoom.steps.length > 0 && (isLoading || isLoadingFolders)
   const disk = levelsOfApp({ ...all, what: "disk" })
   // A stopped app has none, so there is nothing to compare.
   const memory = app?.running ? levelsOfApp({ ...all, what: "memory" }) : null
@@ -228,8 +231,7 @@ function AppOverview({ id, address, detail, isLoading, folders, box, boxName, ra
       {(disk || memory) && (
         <Section title={t("space.title")}>
           <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
-            {/* Zoomed in on its folders, there are as many names below it as it has folders. */}
-            {isLoading && zoom.steps[0] === id ? (
+            {isSpaceLoading ? (
               [disk, memory].map((levels, i) => levels && <Waiting key={i} className="h-22" />)
             ) : (
               <>
@@ -240,15 +242,15 @@ function AppOverview({ id, address, detail, isLoading, folders, box, boxName, ra
           </div>
         </Section>
       )}
-      {account && <Account id={id} name={account.name} />}
-      {address && (
+      {account && !isSpaceLoading && <Account id={id} name={account.name} />}
+      {address && !isSpaceLoading && (
         <Section title={t("app.forApps")}>
           <div className="max-w-md">
             <CopyField label={t("app.forApps")} value={address} />
           </div>
         </Section>
       )}
-      {may(box, "apps.logs") && !isLoading && (
+      {may(box, "apps.logs") && !isLoading && !isSpaceLoading && (
         <div className="grid gap-3 lg:grid-cols-2">
           <NewestLines id={id} page={log} />
           <LastDestinations id={id} />
@@ -505,7 +507,7 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
 
 export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, change, setChange, range, setRange, tab, part, folder }: Props) {
   const { detail, status, load } = useDetail(id, may(box, "apps.install"), app.busy !== null)
-  const { folders } = useFolders(box, may(box, "folders.manage"))
+  const { folders, isLoading: isLoadingFolders } = useFolders(box, may(box, "folders.manage"))
   // In memory only, as there can be a password in it.
   const [values, setValues] = useState<InputValues>({})
   const [missing, setMissing] = useState<string[]>([])
@@ -577,7 +579,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} part={part} deeper={deeper} />
       default:
-        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} isLoading={isLoading} folders={folders} box={box} boxName={boxName} range={range} setRange={setRange} />
+        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} isLoading={isLoading} folders={folders} isLoadingFolders={isLoadingFolders} box={box} boxName={boxName} range={range} setRange={setRange} />
     }
   }
   // Then a phone shows that page, and only which app it is of.

@@ -20,7 +20,7 @@ export function useFolders(box: BoxInfo, mayLoad = true) {
     [],
   )
   useEffect(() => void (mayLoad && load()), [load, mayLoad, box])
-  return { folders, hasFailed, load }
+  return { folders, isLoading: mayLoad && !folders && !hasFailed, hasFailed, load }
 }
 
 /** Before installing: by the folder of the app. */
