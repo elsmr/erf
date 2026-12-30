@@ -29,7 +29,9 @@ is_for_all() { [[ $app = @(stirlingpdf|searxng) ]]; }
 is_in() {
   local to=$1; shift
   case $app in
-    sonarr | radarr | prowlarr) home "$@" $to/initialize.json | jq -e .apiKey > /dev/null 2>&1 ;;
+    sonarr | radarr | prowlarr | lidarr) home "$@" $to/initialize.json | jq -e .apiKey > /dev/null 2>&1 ;;
+    # Its page has the key, for who is in.
+    bazarr) home "$@" $to/ | grep -Eq "\"apiKey\": ?\"" ;;
     qbittorrent) [ "$(code "$@" $to/api/v2/app/version)" = 200 ] ;;
     # Without a password its page for signing in lets anyone on.
     jackett)
@@ -50,7 +52,8 @@ is_in() {
 knows_password() {
   local name password; confirms; does apps/$app/account "{}"; name=$(jq -r .name /tmp/body) password=$(jq -r .password /tmp/body)
   case $app in
-    sonarr | radarr | prowlarr) [ "$(curl -s -o /dev/null -w "%{redirect_url}" --data-urlencode "username=$name" --data-urlencode "password=$password" localhost:$port/login)" = http://localhost:$port/ ] ;;
+    sonarr | radarr | prowlarr | lidarr) [ "$(curl -s -o /dev/null -w "%{redirect_url}" --data-urlencode "username=$name" --data-urlencode "password=$password" localhost:$port/login)" = http://localhost:$port/ ] ;;
+    bazarr) [ "$(curl -s -o /dev/null -w "%{http_code}" -d action=login --data-urlencode "username=$name" --data-urlencode "password=$password" localhost:$port/api/system/account)" = 204 ] ;;
     qbittorrent) curl -s -o /dev/null -w "%{http_code}" --data-urlencode "username=$name" --data-urlencode "password=$password" localhost:$port/api/v2/auth/login | grep -q "^20" ;;
     jackett) curl -s -L -b "" -o /dev/null "localhost:$port/UI/Login?cookiesChecked=1" --next -s -b "" -o /dev/null -w "%{redirect_url}" -d "password=$password" localhost:$port/UI/Dashboard | grep -qv "Login" ;;
     syncthing) [ "$(curl -s -o /dev/null -w "%{http_code}" -u "$name:$password" localhost:$port/meta.js)" = 200 ] ;;
