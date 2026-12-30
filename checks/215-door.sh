@@ -9,7 +9,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 app=${1:?which app}
 
 read -r -d '' door_lib <<'EOL' || true
-domain=lab.brabo.test me=10.66.9.1 ca=/tmp/door/own.pem at=https://$app.$domain
+at=https://$app.$domain
 port=$(jq -r ".apps.$app.port" /etc/erf/apps.json)
 home() { ip netns exec check-home curl -s -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$app.$domain:443:$me" "$@"; }
 code() { home -o /dev/null -w "%{http_code}" "$@"; }
@@ -66,17 +66,12 @@ knows_password() {
 settles() { until_true sees apps ".apps.$app.busy == null and .apps.$app.healthy"; sees apps ".apps.$app.failure == null" || fail "$(jq -c .apps.$app /tmp/body)"; }
 address() { jq "$1" /etc/nixos/state.json > /tmp/door/state; cp /tmp/door/state /etc/nixos/state.json; switch; settles; }
 EOL
-lib="app=$app"$'\n'"$realm_lib$story_lib$door_lib"$'\n'
+lib="app=$app"$'\n'"$realm_lib$story_lib$own_address_lib$door_lib"$'\n'
 box() { on_box bash -c "$lib$(cat)"; }
 
 box <<'EOF'
 rm -rf /tmp/door; mkdir -p /tmp/door; cd /tmp/door
-ip netns add check-home 2>/dev/null || true
-ip link add checkhome type veth peer name eth0 netns check-home 2>/dev/null || true
-ip addr replace $me/24 dev checkhome; ip link set checkhome up
-ip -n check-home addr replace 10.66.9.2/24 dev eth0; ip -n check-home link set eth0 up
-$(nix build --no-link --print-out-paths nixpkgs#openssl.bin)/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout own.key -out own.pem -days 30 -subj /CN=$domain -addext "subjectAltName=DNS:$domain,DNS:*.$domain" 2>/dev/null
-cat own.pem own.key > /var/lib/erf/tls/box.pem; chgrp caddy /var/lib/erf/tls/box.pem; chmod 640 /var/lib/erf/tls/box.pem
+is_home; certifies
 claims
 for person in Ben Cas; do
 confirms; does people/add "{\"name\":\"$person\",\"role\":\"$([ $person = Ben ] && echo member || echo admin)\"}"
