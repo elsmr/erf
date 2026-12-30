@@ -38,7 +38,8 @@ export function DesignBar({ design }: { design: Design }) {
 const ICONS = { exposure: WhoIcon, internet: InternetIcon, lan: HomeIcon, apps: AppsIcon }
 
 type Level = "all" | "some" | "none"
-type Note = { text: string; tone: "bad" | "warn" | "plain" }
+/** `alone`: for where it is not next to what it is about, when it can do without its name. */
+type Note = { text: string; tone: "bad" | "warn" | "plain"; alone?: string }
 type Line = { part: Part; label: string; value: string; level: Level; isPublic: boolean; note?: Note; reasons: string[] }
 
 const TONES = { bad: "text-destructive", warn: "text-warning", plain: "text-muted-foreground" }
@@ -61,10 +62,13 @@ const lower = (text: string) => text.replace(/^./, (first) => first.toLowerCase(
 const inSentence = ({ part, level, value }: Pick<Line, "part" | "level" | "value">) => (part !== "exposure" && level === "some" ? value : lower(value))
 
 /** What someone has to see without asking: at most one line, the worst first. */
-function noteOf(part: Part, now: Parts, { app, info, box }: SectionProps): Note | undefined {
+function noteOf(part: Part, now: Parts, { info, box }: SectionProps): Note | undefined {
   const standard = partsOf(info.standard)
   if (part === "exposure") {
-    if ((now.exposure === "public" || now.exposure === "whole") && info.link) return { text: t("try.at", { link: info.link.replace("https://", "") }), tone: "warn" }
+    if ((now.exposure === "public" || now.exposure === "whole") && info.link) {
+      const link = info.link.replace("https://", "")
+      return { text: t("try.at", { link }), tone: "warn", alone: t("try.address", { link }) }
+    }
     const isLess = now.exposure === "lan" && standard.exposure !== "lan"
     return isLess ? { text: t("try.asks", { what: inSentence({ part, ...valueOf(part, standard, box) }) }), tone: "plain" } : undefined
   }
@@ -76,9 +80,15 @@ function noteOf(part: Part, now: Parts, { app, info, box }: SectionProps): Note 
   }
   const listOf = (hints: NetworkHint[]) => hints.map(nameOf).join(", ")
   const missing = off.filter(({ isNeeded }) => isNeeded)
-  if (missing.length > 0) return { text: t("try.missing", { app: app.name, what: listOf(missing) }), tone: "bad" }
+  if (missing.length > 0) {
+    const text = t("try.missing", { what: listOf(missing) })
+    return { text, tone: "bad", alone: text }
+  }
   const lost = off.filter((hint) => isGiven(hint, standard, box))
-  if (lost.length > 0) return { text: t("try.off", { what: listOf(lost) }), tone: "plain" }
+  if (lost.length > 0) {
+    const text = t("try.off", { what: listOf(lost) })
+    return { text, tone: "plain", alone: text }
+  }
   if (JSON.stringify(now[part]) === JSON.stringify(standard[part])) return undefined
   return { text: t("try.asks", { what: inSentence({ part, ...valueOf(part, standard, box) }) }), tone: "plain" }
 }
@@ -99,7 +109,8 @@ function linesOf(props: SectionProps) {
     who: line("exposure"),
     reach: REACH.map(line),
     mayChange: info.canChange === true && may(box, "apps.network"),
-    about: [t(`exposure.${now.exposure}.text`), could.length > 0 && t("try.could", { what: could.map(({ name }) => name).join(", ") }), t("reach.rest", { box: props.boxName })].filter((text) => text !== false),
+    open: t(`exposure.${now.exposure}.text`),
+    about: [could.length > 0 && t("try.could", { what: could.map(({ name }) => name).join(", ") }), t("reach.rest", { box: props.boxName })].filter((text) => text !== false),
   }
 }
 type Lines = ReturnType<typeof linesOf>
@@ -138,9 +149,9 @@ function List({ id, who, reach, mayChange }: { id: string } & Lines) {
       <>
         <Icon className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="flex items-center justify-between gap-4">
+          <span className="flex flex-wrap items-center justify-between gap-x-3">
             <span className="shrink-0">{label}</span>
-            <span className={cn("flex min-w-0 items-center gap-2 text-right font-medium", level === "none" && "font-normal text-muted-foreground")}>
+            <span className={cn("ml-auto flex min-w-0 items-center gap-2 text-right font-medium", level === "none" && "font-normal text-muted-foreground")}>
               {isPublic && <Warning />}
               <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
               {part !== "exposure" && <Dot level={level} />}
@@ -151,7 +162,7 @@ function List({ id, who, reach, mayChange }: { id: string } & Lines) {
         {mayChange && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
       </>
     )
-    const look = "flex min-h-12 items-center gap-3 px-4 py-2.5"
+    const look = "flex min-h-12 items-center gap-3 px-3 py-2.5 sm:px-4"
     return <li key={part}>{mayChange ? <a href={links.appNetwork(id, part)} className={cn(look, "-outline-offset-2 hover:bg-muted")}>{content}</a> : <div className={look}>{content}</div>}</li>
   }
   return (
@@ -265,9 +276,9 @@ function Sentence({ id, app, who, reach, mayChange, openness }: { id: string; op
       </div>
       {notes.length > 0 && (
         <ul className="space-y-1 text-sm">
-          {notes.map(({ part, label, text, tone }) => (
+          {notes.map(({ part, label, text, tone, alone }) => (
             <li key={part} className={cn("[overflow-wrap:anywhere]", TONES[tone])}>
-              {label}: {lower(text)}
+              {alone ?? `${label}: ${lower(text)}`}
             </li>
           ))}
         </ul>
@@ -280,7 +291,7 @@ export function ReachSection({ design, ...props }: SectionProps & { design: Excl
   const { id, app, info, change } = props
   const lines = linesOf(props)
   // In the drawing, each has its reason next to it.
-  const help = [...(design === "b" ? [] : allReasons(lines.reach)), ...lines.about].join("\n\n")
+  const help = [lines.open, ...(design === "b" ? [] : allReasons(lines.reach)), ...lines.about].join("\n\n")
   return (
     <Section title={t("try.title")} help={help}>
       {design === "a" && <List id={id} {...lines} />}
