@@ -1,0 +1,34 @@
+# The maker's: https://github.com/linuxserver/docker-lidarr#docker-compose-recommended-click-here-for-more-info
+# What is new: https://github.com/linuxserver/docker-lidarr/releases
+name: lidarr
+services:
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:3.1.6.5079-ls55@sha256:bf97a09d257a9b6545ffd6dc1d14ac9c1d87ad8a59e7ff18cc008ef20de9038a
+    restart: unless-stopped
+    ports: ["8686:8686"]
+    volumes:
+      - ./config:/config
+      - ./music:/music
+      - ./downloads:/downloads
+    # Its key is only read from there, and it is closed from the start. One that was there before keeps its own.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        conf=/config/config.xml
+        [ -e $$conf ] || { echo "<Config><AuthenticationMethod>Forms</AuthenticationMethod><ApiKey>$$API_KEY</ApiKey></Config>" > $$conf.part && sync $$conf.part && mv $$conf.part $$conf; } || exit
+        unset API_KEY
+        exec /init
+    environment:
+      API_KEY: ${API_KEY}
+      # Root in the realm is the app's own user on the box.
+      PUID: 0
+      PGID: 0
+      LIDARR__LOG__ANALYTICSENABLED: "false"
+      LIDARR__AUTH__METHOD: ${SIGN_IN_DOOR:+External}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:8686/ping"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s
