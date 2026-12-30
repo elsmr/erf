@@ -6,7 +6,7 @@ import { isHere, needsOf } from "@/lib/app"
 import { OverviewIcon, SettingsIcon, HomeIcon } from "@/lib/icons"
 import { gentle, settle, snappy } from "@/lib/motion"
 import { may } from "@/lib/people"
-import { go, links } from "@/lib/route"
+import { design, go, links } from "@/lib/route"
 import { settingsFor } from "@/lib/settings"
 import { formatBytes, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
@@ -51,7 +51,7 @@ function groupsFor(box: BoxInfo, mode: PaletteMode, isSearching: boolean): Group
       title: t("palette.go"),
       items: [
         page("home", links.home, t("nav.home"), HomeIcon),
-        page("overview", links.overview, t("nav.overview"), OverviewIcon),
+        page("overview", links.overview, t(`nav.overview.${design}`), OverviewIcon),
         ...settings.map(({ id, link, title, icon }) => page(id, link, title, icon)),
         // Only when someone types: with them the list would start with four lines per app.
         ...(isSearching && settings.length > 0

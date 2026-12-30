@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from "react"
 
+const DESIGNS = ["a", "b", "c"] as const
+/** Which version of home this is a try of: /?design=b. */
+export const design = DESIGNS.find((one) => one === new URLSearchParams(location.search).get("design")) ?? "a"
+
 // After the #, because the box only serves "/".
 export const links = {
   home: "#/",

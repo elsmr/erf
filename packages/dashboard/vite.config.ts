@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { text } from 'node:stream/consumers'
 import tailwindcss from '@tailwindcss/vite'
@@ -12,6 +13,9 @@ const mockApi: Plugin = {
       // By name, not an import: the box builds this without mock/.
       const { handle } = await server.ssrLoadModule('/mock/api.ts')
       const { method = 'GET', url = '/', headers } = req
+      const icon = /^\/(apps\/[a-z0-9]+\/icon\.svg)$/.exec(url)?.[1]
+      const real = icon && path.resolve(import.meta.dirname, '../..', icon)
+      if (real && existsSync(real)) return res.setHeader('content-type', 'image/svg+xml').end(readFileSync(real))
       const body = JSON.parse((await text(req)) || '{}')
       const answer: Response | undefined = handle(method, url, headers.referer, body, headers['x-erf-proof'])
       if (!answer) {

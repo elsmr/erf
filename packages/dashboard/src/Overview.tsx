@@ -6,7 +6,7 @@ import { useFolders } from "@/lib/folders"
 import { BackupsIcon, DiskIcon, MemoryIcon, ProcessorIcon, TemperatureIcon, TrafficIcon, UptimeIcon } from "@/lib/icons"
 import { useLive } from "@/lib/live"
 import { may } from "@/lib/people"
-import { links } from "@/lib/route"
+import { design, links } from "@/lib/route"
 import { shareOfBox } from "@/lib/share"
 import { formatBytes, formatShare, formatSpan, formatWhen, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
@@ -113,7 +113,7 @@ export function Overview({ box, boxName, range, setRange }: Props) {
     <div className="space-y-10">
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Title>{t("overview.title")}</Title>
+          <Title>{t(`nav.overview.${design}`)}</Title>
           {metrics && <RangeSwitch range={range} setRange={setRange} />}
         </div>
         {(health || lastBackup) && (

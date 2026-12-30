@@ -5,7 +5,7 @@ import { ApiError, get, post } from "@/lib/api"
 import { isHere } from "@/lib/app"
 import { may } from "@/lib/people"
 import { settingsFor } from "@/lib/settings"
-import { links, useRoute } from "@/lib/route"
+import { design, links, useRoute } from "@/lib/route"
 import { boxNameOf, t } from "@/lib/text"
 import { type BoxInfo, type Look, type MetricsRange, NOTICE_NEEDS, noticesOf, type Session } from "@erf/contract/request.ts"
 import { reloadTheme } from "@/lib/look"
@@ -16,7 +16,7 @@ import { Connected } from "./Connected.tsx"
 import { Devices } from "./Devices.tsx"
 import { AddFolder, FolderPage, Folders, GiveFolder } from "./Folders.tsx"
 import { History } from "./History.tsx"
-import { Home } from "./Home.tsx"
+import { DesignBar, Home } from "./Home.tsx"
 import { LookPage } from "./LookPage.tsx"
 import { AddWifi, ChangeAddress, Network } from "./Network.tsx"
 import { Overview } from "./Overview.tsx"
@@ -38,6 +38,7 @@ const PLACES = [
   { place: "settings", link: links.settings },
 ] as const
 type Place = (typeof PLACES)[number]["place"]
+const nameOfPlace = (place: Place) => t(place === "overview" ? `nav.overview.${design}` : `nav.${place}`)
 
 type HeaderProps = { box?: BoxInfo; boxName: string; place?: Place; search: () => void; onSignedOut: () => void }
 
@@ -58,7 +59,7 @@ function Header({ box, boxName, place, search, onSignedOut }: HeaderProps) {
               aria-current={one.place === place ? "page" : undefined}
               className="rounded-md px-2 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground hover:text-foreground aria-[current]:bg-muted aria-[current]:text-foreground sm:px-3"
             >
-              {t(`nav.${one.place}`)}
+              {nameOfPlace(one.place)}
             </a>
           ))}
         </nav>
@@ -295,7 +296,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     )
   }
 
-  const placeTitle = app?.name ?? settings.find(({ id }) => isSettings && id === second)?.title ?? (place && t(`nav.${place}`))
+  const placeTitle = app?.name ?? settings.find(({ id }) => isSettings && id === second)?.title ?? (place && nameOfPlace(place))
   return (
     <>
       <title>{isHome ? boxName : `${placeTitle} · ${boxName}`}</title>
@@ -309,6 +310,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         )}
         <div key={app ? second : place}>{page()}</div>
       </main>
+      <DesignBar />
       {box && <Palette box={box} mode={palette} onClose={() => setPalette(null)} />}
       {box?.me && <AskPassword me={box.me} />}
       {problem && <Problem text={problem} onHide={() => setProblem(undefined)} />}
