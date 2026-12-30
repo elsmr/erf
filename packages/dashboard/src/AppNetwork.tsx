@@ -1,12 +1,12 @@
-import { ChevronRight } from "lucide-react"
-import { type ReactNode, useEffect, useState } from "react"
+import { type LucideIcon, TriangleAlert, X } from "lucide-react"
+import { type ReactNode, useEffect, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { get } from "@/lib/api"
 import { AppsIcon, HomeIcon, InternetIcon, WhoIcon } from "@/lib/icons"
-import { changeOf, cleanName, hintsFor, isGiven, isIp, type Part, type Parts, partsOf, REACH, reasonLine, reasonLines, summary, withChange } from "@/lib/network"
+import { appName, changeOf, cleanName, hintsFor, isGiven, isIp, offIn, type Part, type Parts, partsOf, REACH, reachOf, reasonLine, reasonsFor, withChange } from "@/lib/network"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { formatWhen, t } from "@/lib/text"
@@ -26,83 +26,179 @@ import {
   type SeenDevice,
 } from "@erf/contract/request.ts"
 import { OpenToAll } from "./OpenToAll.tsx"
-import { Back, Choice, Help, Rows, Section, Title } from "./parts.tsx"
+import { AppIcon, Back, Choice, Help, Rows, Section, Title } from "./parts.tsx"
 
 type SectionProps = { id: string; app: AppInfo; info: AppNetworkInfo; reasons?: Reasons; change: NetworkChange; box: BoxInfo; boxName: string }
 
-const ICONS = { exposure: WhoIcon, internet: InternetIcon, lan: HomeIcon, apps: AppsIcon }
+const ICONS = { internet: InternetIcon, lan: HomeIcon, apps: AppsIcon }
+const STROKES = { all: "stroke-foreground", some: "stroke-foreground [stroke-dasharray:4_5]", none: "stroke-border" }
+type Level = keyof typeof STROKES
 
-/** On an app's page, before and after installing. Each line leads to where it can be changed. */
-export function NetworkSection({ id, app, info, reasons, change, box, boxName }: SectionProps) {
-  const network = withChange(info, change)
-  const mayChange = info.canChange === true && may(box, "apps.network")
-  const standard = partsOf(info.standard)
-  const line = (part: Part) => {
-    const off = hintsFor(part, info.hints).filter((hint) => !isGiven(hint, network, box))
-    const missing = off.filter(({ isNeeded }) => isNeeded).map(({ name }) => name)
-    const extra = off.filter(({ isNeeded }) => !isNeeded).map(({ name }) => name)
-    return (
-        <span className="min-w-0 flex-1">
-          {/* Its name is the section's title already. */}
-          <span className="block font-medium">{part === "exposure" ? summary(part, network, box) : t(`part.${part}`)}</span>
-          <span className="line-clamp-3 block text-xs [overflow-wrap:anywhere] text-muted-foreground">
-            {part === "exposure" ? t(`exposure.${network.exposure}.text`) : summary(part, network, box)}
+/** From the app to the middle of each of the rows next to it, which are all as high. */
+function Branches({ levels, path, className }: { levels: Level[]; path: (y: number) => string; className: string }) {
+  const branches = levels.map((level, i) => ({ level, y: 50 + i * 100 }))
+  return (
+    <div className={cn("relative shrink-0", className)} aria-hidden>
+      <svg viewBox={`0 0 100 ${levels.length * 100}`} preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" fill="none">
+        {/* What is open lies over what is not. */}
+        {branches.toSorted((a, b) => Number(b.level === "none") - Number(a.level === "none")).map(({ level, y }) => (
+          <path key={y} d={path(y)} className={STROKES[level]} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+        ))}
+      </svg>
+      <div className="absolute inset-0 grid auto-rows-fr">
+        {branches.map(({ level, y }) => (
+          <span key={y} className="flex items-center justify-end">
+            {level === "none" && <X className="size-4 bg-background text-muted-foreground" />}
           </span>
-          {!isEqual(network[part], standard[part]) && (
-            <span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground">
-              {t("reach.standard", { what: summary(part, standard, box) })}
-            </span>
-          )}
-          {reasonLines(part, reasons, box).map((line) => (
-            // Whole for who is about to install it, and on the page behind this.
-            <span key={line} className={cn("text-xs [overflow-wrap:anywhere] text-muted-foreground", app.enabled && mayChange ? "line-clamp-3" : "block")}>
-              {line}
-            </span>
-          ))}
-          {missing.length > 0 && (
-            <span className="block text-xs text-destructive">{t("network.missing", { app: app.name, what: missing.join(", ") })}</span>
-          )}
-          {extra.length > 0 && (
-            <span className="block text-xs text-muted-foreground">{t("network.extra", { what: extra.join(", ") })}</span>
-          )}
-          {part === "exposure" && info.link && network.exposure !== "lan" && (
-            <span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground">{info.link}</span>
-          )}
+        ))}
+      </div>
+    </div>
+  )
+}
+
+type CardProps = {
+  icon: LucideIcon
+  label: string
+  value: string
+  level: Level
+  /** Where it can be changed. */
+  href?: string
+  isPublic?: boolean
+  note?: string
+  isBad?: boolean
+  help?: string
+}
+
+function Card({ icon: Icon, label, value, level, href, isPublic, note, isBad, help }: CardProps) {
+  const noteId = useId()
+  const text = (
+    <>
+      <span className="block text-xs text-muted-foreground">{label}</span>{" "}
+      <span className={cn("block [overflow-wrap:anywhere]", level === "none" ? "text-muted-foreground" : "font-medium")}>{value}</span>
+    </>
+  )
+  return (
+    <div
+      className={cn(
+        "relative flex h-full items-center gap-3 rounded-lg border bg-card px-3.5 py-2.5",
+        level === "none" && "border-dashed bg-transparent",
+        isPublic && "border-warning bg-warning-soft",
+        href && "hover:bg-muted",
+      )}
+    >
+      {isPublic ? <TriangleAlert className="size-4.5 shrink-0 text-warning" aria-hidden /> : <Icon className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />}
+      <div className="min-w-0 flex-1">
+        {href ? (
+          <a
+            href={href}
+            aria-describedby={note && noteId}
+            className="outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-ring"
+          >
+            {text}
+          </a>
+        ) : (
+          text
+        )}
+        {note && (
+          <p id={noteId} className={cn("text-xs [overflow-wrap:anywhere]", isBad ? "text-destructive" : !isPublic && "text-muted-foreground")}>
+            {note}
+          </p>
+        )}
+      </div>
+      {help && (
+        <span className="relative z-10 shrink-0">
+          <Help about={label} text={help} />
         </span>
+      )}
+    </div>
+  )
+}
+
+/** On an app's page, before and after installing. The lines are only a picture: the cards say it all. */
+export function NetworkSection({ id, app, info, reasons, change, box, boxName }: SectionProps) {
+  const now = withChange(info, change)
+  const mayChange = info.canChange === true && may(box, "apps.network")
+  const hrefOf = (part: Part) => (mayChange ? links.appNetwork(id, part) : undefined)
+  const isPublic = now.exposure === "public" || now.exposure === "whole"
+  const reach = REACH.map((part) => ({ part, ...reachOf(part, now, box) }))
+  const nameOf = (hint: NetworkHint) => {
+    if (hint.to !== "app") return hint.name
+    return box.apps[hint.app]?.enabled ? appName(hint.app, box) : t("reach.notInstalled", { app: appName(hint.app, box) })
+  }
+  const listOf = (hints: NetworkHint[]) => hints.map(nameOf).join(", ")
+  const card = ({ part, level, names }: (typeof reach)[number]) => {
+    const { missing, turnedOff, extra } = offIn(part, now, info, box)
+    const because = reasonsFor(part, reasons, box).map(({ about, reason }) => (part === "apps" ? t("reach.reasonApp", { app: about, reason }) : reason))
+    const help = [
+      extra.length > 0 && t("reach.could", { what: listOf(extra) }),
+      app.enabled && because.length > 0 && t("reach.because", { app: app.name, reason: because.join(" ") }),
+    ]
+    const value = () => {
+      if (level !== "some") return t(level === "all" ? "internet.open" : "internet.none")
+      // Who can't go to the page behind it sees all of them here.
+      return mayChange && names.length > 1 ? t("reach.more", { name: names[0]!, count: names.length - 1 }) : names.join(", ")
+    }
+    return (
+      <Card
+        icon={ICONS[part]}
+        label={t(`part.${part}`)}
+        value={value()}
+        level={level}
+        href={hrefOf(part)}
+        note={missing.length > 0 ? t("reach.missing", { what: listOf(missing) }) : turnedOff.length > 0 ? t("reach.off", { what: listOf(turnedOff) }) : undefined}
+        isBad={missing.length > 0}
+        help={help.filter(Boolean).join(" ")}
+      />
     )
   }
-  const row = (part: Part) => {
-    const Icon = ICONS[part]
-    const icon = <Icon className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
-    return (
-    <li key={part}>
-      {mayChange ? (
-        <a href={links.appNetwork(id, part)} className="flex min-h-13 items-center gap-4 rounded-md py-3">
-          {icon}
-          {line(part)}
-          <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-        </a>
-      ) : (
-        <div className="flex min-h-13 items-center gap-4 py-3">
-          {icon}
-          {line(part)}
+  const levels = reach.map(({ level }) => level)
+  // Who is about to install it reads them without asking: there can be a warning in it.
+  const before = app.enabled ? [] : REACH.flatMap((part) => reasonsFor(part, reasons, box))
+  return (
+    <Section title={t("reach.title")} help={t(`reach.help.${now.exposure}`, { box: boxName })}>
+      <div className="sm:flex sm:items-center">
+        <div className="sm:w-48 sm:shrink-0">
+          <Card
+            icon={WhoIcon}
+            label={t("part.exposure")}
+            value={t(`exposure.${now.exposure}`)}
+            level="some"
+            href={hrefOf("exposure")}
+            isPublic={isPublic}
+            note={isPublic && info.link ? t("reach.at", { link: info.link.replace("https://", "") }) : undefined}
+          />
+        </div>
+        <div className={cn("ml-[calc(1.5rem-1px)] h-5 w-0.5 sm:ml-0 sm:h-0.5 sm:w-8 sm:shrink-0", isPublic ? "bg-warning" : "bg-foreground")} aria-hidden />
+        <div className="flex items-center gap-3">
+          <AppIcon src={app.icon} className="size-12 p-2 sm:size-14" />
+          <span className="min-w-0 font-medium [overflow-wrap:anywhere] sm:sr-only">{app.name}</span>
+        </div>
+        <div className="flex sm:min-w-0 sm:flex-1">
+          <Branches levels={levels} className="w-12 sm:hidden" path={(y) => `M50 0 V${y - 25} Q50 ${y} 100 ${y}`} />
+          <Branches levels={levels} className="w-14 max-sm:hidden" path={(y) => `M0 ${levels.length * 50} C60 ${levels.length * 50} 40 ${y} 100 ${y}`} />
+          <ul aria-label={t("reach.what")} className="grid min-w-0 flex-1 auto-rows-fr">
+            {reach.map((one) => (
+              <li key={one.part} className="py-1">
+                {card(one)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      {before.length > 0 && (
+        <div className="space-y-1 pt-1 text-sm">
+          <h3 className="text-muted-foreground">{t("reach.why", { app: app.name })}</h3>
+          {before.map(({ about, reason }) => (
+            <p key={about} className="[overflow-wrap:anywhere]">
+              {t("reach.reasonApp", { app: about, reason })}
+            </p>
+          ))}
         </div>
       )}
-    </li>
-    )
-  }
-  return (
-    <>
-      <Section title={t("part.exposure")}>
-        <Rows>{row("exposure")}</Rows>
-      </Section>
-      <Section title={t("reach.title")}>
-        <Rows>{REACH.map(row)}</Rows>
-        <p className="text-xs text-muted-foreground" role="status">
-          {t(info.isChanging ? "network.changing" : "reach.rest", { box: boxName })}
-        </p>
-      </Section>
-    </>
+      <p className="text-xs text-muted-foreground" role="status">
+        {info.isChanging && t("network.changing")}
+      </p>
+    </Section>
   )
 }
 
@@ -370,6 +466,14 @@ function Home({ app, info, box, value, set, boxName }: EditProps<"lan">) {
 function OtherApps({ id, app, info, reasons, box, value, set }: EditProps<"apps"> & { id: string }) {
   const hints = hintsFor("apps", info.hints).flatMap((hint) => (hint.to === "app" ? [hint] : []))
   const others = Object.entries(box.apps).filter(([other, { enabled }]) => other !== id && (enabled || value.includes(other) || reasons?.apps[other]))
+  const textOf = (other: string, { description, enabled }: AppInfo) => {
+    if (!enabled) return t("app.notInstalled")
+    return reasons?.apps[other] ? undefined : (hints.find((hint) => hint.app === other)?.name ?? description)
+  }
+  const reasonOf = (other: string) => {
+    const reason = reasonLine(reasons?.apps[other])
+    return reason && t("reach.because", { app: app.name, reason })
+  }
   return (
     <>
       <Missing app={app} hints={hints.filter((hint) => !isGiven(hint, { ...info.now.egress, apps: value }, box))} />
@@ -377,15 +481,10 @@ function OtherApps({ id, app, info, reasons, box, value, set }: EditProps<"apps"
         <p>{t("apps.noOthers")}</p>
       ) : (
         <Rows>
-          {others.map(([other, { name, description, enabled }]) => (
-            <Row
-              key={other}
-              title={name}
-              text={enabled ? (hints.find((hint) => hint.app === other)?.name ?? description) : t("app.notInstalled")}
-              reason={reasonLine(reasons?.apps[other])}
-            >
+          {others.map(([other, one]) => (
+            <Row key={other} title={one.name} text={textOf(other, one)} reason={reasonOf(other)}>
               <Switch
-                aria-label={name}
+                aria-label={one.name}
                 checked={value.includes(other)}
                 onChange={(e) => set(e.target.checked ? [...value, other] : value.filter((one) => one !== other))}
               />
@@ -478,6 +577,8 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
   // The catalog's own choice can be one that this person may not make.
   const mayReset = part !== "exposure" || info.standard.ingress.from !== "public" || may(box, "apps.public")
   const props = { app, info, reasons, box, boxName }
+  // Of other apps, each has its own in its row.
+  const reason = part === "internet" || part === "lan" ? reasonLine(reasons?.[part]) : null
   const submit = (value: Parts[Part] | null) => {
     setIsSending(true)
     void save(changeOf(part, value))
@@ -498,15 +599,9 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
           <div className="flex items-center gap-2">
             <Title>{t(`part.${part}`)}</Title>
             {part === "lan" && <Help about={t("part.lan")} text={t("part.lan.help")} />}
+            {part === "apps" && <Help about={t("part.apps")} text={t("part.apps.help", { app: app.name })} />}
           </div>
-          <p className="text-muted-foreground">{t(`part.${part}.text`, { app: app.name })}</p>
-          {/* Of other apps, each has its own in its row. */}
-          {part !== "apps" &&
-            reasonLines(part, reasons, box).map((line) => (
-              <p key={line} className="[overflow-wrap:anywhere] text-muted-foreground">
-                {line}
-              </p>
-            ))}
+          <p className="[overflow-wrap:anywhere] text-muted-foreground">{reason ? t("reach.because", { app: app.name, reason }) : t(`part.${part}.text`, { app: app.name })}</p>
         </div>
         {part === "internet" && <Internet {...props} value={network.internet} set={(internet) => setNetwork({ ...network, internet })} />}
         {part === "lan" && <Home {...props} value={network.lan} set={(lan) => setNetwork({ ...network, lan })} />}

@@ -68,7 +68,7 @@ import { connections, destinations, live, log, metrics, traffic } from "./histor
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -371,6 +371,16 @@ const STANDARD: Record<string, AppNetwork> = {
   homeassistant: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: [] } },
   skoop: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: ["jackett"] } },
 }
+/** Each app another choice, to see how that is shown. */
+const CHOSEN: Scenario["networks"] = Object.fromEntries(
+  Object.entries({
+    immich: { ingress: { from: "public", whole: true }, egress: listed("tiles.immich.cloud") },
+    mealie: { ...NOTHING, ingress: { from: "private" } },
+    paperless: NOTHING,
+    audiobookshelf: { ingress: { from: "public" }, egress: { internet: { mode: "listed", names: ["podcasts.a-broadcaster-with-a-long-name.example.com", "audible.com", "openlibrary.org"] }, lan: { mode: "listed", devices: [{ id: "tv", name: "Grandma’s old television in the guest room upstairs" }, { id: "printer", name: "Printer" }] }, apps: ["jellyfin", "immich"] } },
+    skoop: { ...NOTHING, egress: { internet: { mode: "listed", names: ["themoviedb.org"] }, lan: { mode: "listed", devices: [{ id: "tv", name: "Living room TV" }] }, apps: ["jackett"] } },
+  } satisfies Record<string, AppNetwork>).map(([id, now]) => [id, { now, isChanging: false }]),
+)
 const asMember = (people: PersonInfo[]) => people.map((person) => ({ ...person, isMe: person.role === "member" && person.name === "Mum" }))
 const SCENARIOS: Record<string, Scenario> = {
   fine,
@@ -480,6 +490,9 @@ const SCENARIOS: Record<string, Scenario> = {
     people: fine.people.map((person) => ({ ...person, isMe: person.name === "Sam" })),
     networks: { immich: { now: { ...(STANDARD.immich ?? NOTHING), ingress: { from: "public" } }, isChanging: false } },
   },
+  reach: { ...fine, networks: CHOSEN },
+  // The page only shows it, as for a version that can't change it.
+  reachlook: { ...fine, networks: CHOSEN, mayOnlyLook: true },
   // Without a VPN or a tunnel: apps only answer at home.
   homeonly: { ...fine, exposures: ["lan"] },
   nowifi: { ...fine, wifi: null },
@@ -584,13 +597,13 @@ const SEEN: SeenDevice[] = [
   { id: "printer", name: "Printer", ip: "192.168.1.40" },
   { id: "router", name: "FRITZ!Box", ip: "192.168.1.1" },
 ]
-const networkOf = (id: string, { networks, exposures }: Scenario): AppNetworkInfo => {
+const networkOf = (id: string, { networks, exposures, mayOnlyLook }: Scenario): AppNetworkInfo => {
   const standard = STANDARD[id] ?? NOTHING
   const { now: chosen = standard, isChanging = false } = networks[id] ?? {}
   return {
     now: chosen,
     standard,
-    canChange: true,
+    ...(!mayOnlyLook && { canChange: true as const }),
     isChanging,
     hints: HINTS[id] ?? [],
     blocked:
