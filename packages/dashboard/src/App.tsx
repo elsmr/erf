@@ -65,8 +65,8 @@ function Header({ box, boxName, place, search, onSignedOut, children }: HeaderPr
           ))}
         </nav>
         {box && (
-          <Tooltip text={`${t("palette.title")} (${SHORTCUT})`} side="bottom">
-            <Button variant="ghost" size="icon" className="max-sm:-mx-1.5" aria-label={t("palette.title")} onClick={search}>
+          <Tooltip text={SEARCH} side="bottom">
+            <Button variant="ghost" size="icon" className="max-sm:-mx-1.5" aria-label={SEARCH} onClick={search}>
               <Search />
             </Button>
           </Tooltip>
@@ -74,11 +74,13 @@ function Header({ box, boxName, place, search, onSignedOut, children }: HeaderPr
         {children}
         {box?.me && <UserMenu me={box.me} onSignedOut={onSignedOut} />}
         {box && !box.me && (
-          <Button asChild variant="ghost" size="icon">
-            <a href={links.settings} aria-label={t("nav.settings")} title={t("nav.settings")} aria-current={place === "settings" ? "page" : undefined}>
-              <SettingsIcon />
-            </a>
-          </Button>
+          <Tooltip text={t("nav.settings")} side="bottom">
+            <Button asChild variant="ghost" size="icon" aria-label={t("nav.settings")}>
+              <a href={links.settings} aria-current={place === "settings" ? "page" : undefined}>
+                <SettingsIcon />
+              </a>
+            </Button>
+          </Tooltip>
         )}
       </div>
     </header>
@@ -86,7 +88,7 @@ function Header({ box, boxName, place, search, onSignedOut, children }: HeaderPr
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent)
-const SHORTCUT = isMac ? "⌘K" : "Ctrl K"
+const SEARCH = `${t("palette.title")} (${isMac ? "⌘K" : "Ctrl K"})`
 
 /** For what happened after a click, wherever on the page that was. */
 function Problem({ text, onHide }: { text: string; onHide: () => void }) {

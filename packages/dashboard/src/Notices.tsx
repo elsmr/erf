@@ -2,6 +2,7 @@ import { ChevronDown, CircleAlert, Info, X } from "lucide-react"
 import { Popover } from "radix-ui"
 import { useEffect, useRef, useState, ViewTransition } from "react"
 import { Button } from "@/components/ui/button"
+import { Tooltip } from "@/components/ui/tooltip"
 import { MessagesIcon } from "@/lib/icons"
 import { settle, snappy } from "@/lib/motion"
 import { links } from "@/lib/route"
@@ -197,12 +198,14 @@ export function NoticesMenu({ notices, needsAdmin, box, boxName, dismiss }: Menu
       </span>
       {lines.length > 0 && (
         <Popover.Root open={isOpen} onOpenChange={setIsOpen}>
-          <Popover.Trigger asChild>
-            <Button ref={trigger} variant="ghost" className={cn("gap-1.5 px-2 tabular-nums", SOFT[level])} aria-label={label} title={label}>
-              <Icon className={TONES[level]} />
-              {lines.length}
-            </Button>
-          </Popover.Trigger>
+          <Tooltip text={label} side="bottom">
+            <Popover.Trigger asChild aria-label={label}>
+              <Button ref={trigger} variant="ghost" className={cn("gap-1.5 px-2 tabular-nums", SOFT[level])}>
+                <Icon className={TONES[level]} />
+                {lines.length}
+              </Button>
+            </Popover.Trigger>
+          </Tooltip>
           <Popover.Portal>
             <Popover.Content
               ref={panel}

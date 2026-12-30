@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Input } from "@/components/ui/input"
+import { Tooltip } from "@/components/ui/tooltip"
 import { COLORS } from "@/lib/look"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
@@ -8,6 +9,12 @@ import type { Look } from "@erf/contract/request.ts"
 import { Back, Section, Title } from "./parts.tsx"
 
 const swatch = "size-9 cursor-pointer appearance-none rounded-full border border-input checked:outline-2 checked:outline-offset-2 checked:outline-ring"
+
+const pill = (isChosen: boolean) =>
+  cn(
+    "inline-flex h-(--control-height) cursor-pointer items-center gap-2 rounded-md border border-input px-3 text-sm font-medium has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring",
+    isChosen && "outline-2 outline-offset-2 outline-ring",
+  )
 
 export function Colors({ color, change }: { color: string | null; change: (color: string | null) => void }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -20,34 +27,30 @@ export function Colors({ color, change }: { color: string | null; change: (color
   const isCustom = color !== null && !COLORS.some(({ value }) => value === color)
   return (
     <div className="flex flex-wrap items-center gap-3" role="radiogroup" aria-label={t("look.color")}>
-      <input
-        type="radio"
-        name="color"
-        aria-label={t("color.none")}
-        title={t("color.none")}
-        className={cn(swatch, "bg-linear-135 from-foreground from-50% to-background to-50%")}
-        checked={color === null}
-        onChange={() => change(null)}
-      />
-      {COLORS.map(({ value, key }) => (
+      <label className={pill(color === null)}>
+        {t("color.none")}
         <input
-          key={value}
           type="radio"
           name="color"
-          aria-label={t(key)}
-          title={t(key)}
-          className={swatch}
-          style={{ backgroundColor: value }}
-          checked={color === value}
-          onChange={() => change(value)}
+          className="size-5 cursor-pointer appearance-none rounded-full border border-input bg-linear-135 from-foreground from-50% to-background to-50% outline-none"
+          checked={color === null}
+          onChange={() => change(null)}
         />
+      </label>
+      {COLORS.map(({ value, key }) => (
+        <Tooltip key={value} text={t(key)}>
+          <input
+            type="radio"
+            name="color"
+            aria-label={t(key)}
+            className={swatch}
+            style={{ backgroundColor: value }}
+            checked={color === value}
+            onChange={() => change(value)}
+          />
+        </Tooltip>
       ))}
-      <label
-        className={cn(
-          "inline-flex h-(--control-height) cursor-pointer items-center gap-2 rounded-md border border-input px-3 text-sm font-medium has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring",
-          isCustom && "outline-2 outline-offset-2 outline-ring",
-        )}
-      >
+      <label className={pill(isCustom)}>
         {t("color.other")}
         <input
           type="color"
