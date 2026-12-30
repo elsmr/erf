@@ -8,10 +8,9 @@ import { useLive } from "@/lib/live"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
-import { formatBytes, formatShare, formatWhen, t } from "@/lib/text"
+import { formatBytes, formatShare, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
-import type { AppInfo, BoxInfo, Notice } from "@erf/contract/request.ts"
-import { Notices } from "./Notices.tsx"
+import type { AppInfo, BoxInfo } from "@erf/contract/request.ts"
 import { AppIcon, Offline, Squircle, stateOf, Title } from "./parts.tsx"
 
 type Entry = [id: string, app: AppInfo]
@@ -339,54 +338,26 @@ function Numbers({ capacity, isFull }: { capacity: NonNullable<BoxInfo["capacity
 type Props = {
   box: BoxInfo
   boxName: string
-  notices: Notice[]
-  /** There is something that only an Admin can solve. */
-  needsAdmin: boolean
   isOffline: boolean
-  dismiss: (id: string) => void
   /** Opens the list of what there is. */
   add: () => void
 }
 
-export function Home({ box, boxName, notices, needsAdmin, isOffline, dismiss, add }: Props) {
+export function Home({ box, boxName, isOffline, add }: Props) {
   const all = Object.entries(box.apps)
   const here = all.filter(([, app]) => isHere(app))
-  const needs = notices.filter(({ level }) => level !== "info").length
   const isFirst = here.length === 0
-  const isPublic = here.filter(([, app]) => app.exposure === "public" || app.exposure === "whole")
   const canInstall = may(box, "apps.install")
-  const heading = () => {
-    if (needs > 0) return t("home.needs", { box: boxName, count: needs })
-    if (needsAdmin) return t("home.admin", { box: boxName })
-    return t("home.fine", { box: boxName })
-  }
   return (
     <div className="space-y-8 sm:space-y-10">
       {isOffline ? (
         <Offline boxName={boxName} isUpdating={box.updates?.installing != null} />
       ) : (
-        <div className="space-y-4">
-          {!isFirst && (
-            <div className="min-w-0 space-y-1">
-              <Title>{heading()}</Title>
-              {box.lastBackup && (
-                <p className="text-muted-foreground">{t("home.backup", { when: formatWhen(box.lastBackup) })}</p>
-              )}
-              {isPublic.length > 0 && (
-                <p className="text-muted-foreground">
-                  {isPublic.map(([id, app]) => (
-                    <a key={id} href={links.app(id)} className="mr-3 underline decoration-input underline-offset-3 hover:decoration-current">
-                      {t(app.exposure === "whole" ? "home.whole" : "home.public", { app: app.name })}
-                    </a>
-                  ))}
-                </p>
-              )}
-            </div>
-          )}
-          <div className="space-y-3 empty:hidden">
-            <Notices notices={notices} box={box} boxName={boxName} dismiss={dismiss} />
+        !isFirst && (
+          <div className="sr-only">
+            <Title>{t("palette.apps")}</Title>
           </div>
-        </div>
+        )
       )}
       {isFirst ? (
         <NoApps apps={all} canInstall={canInstall} boxName={boxName} add={add} />

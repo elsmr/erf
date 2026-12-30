@@ -2,6 +2,7 @@
 export {
   Archive as BackupsIcon,
   ArrowDownUp as TrafficIcon,
+  Bell as MessagesIcon,
   Ban as BlockedIcon,
   Blocks as AppsIcon,
   Bluetooth as BluetoothIcon,
