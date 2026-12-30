@@ -1,11 +1,11 @@
-import { type ReactNode, useState } from "react"
+import { ChevronDown, CircleAlert, CircleCheck, Clock } from "lucide-react"
+import { Fragment, type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { type AppBackup, appTroubleOf, type FolderBackup, folderName, isChoice, isRestoring, placeName, problemsOf, restoreTroubleOf, shownFolders, troubleOf, useBackups } from "@/lib/backups"
-import { nameOf } from "@/lib/folders"
+import { type AppBackup, appTroubleOf, type Folder, type FolderBackup, folderName, isChoice, isRestoring, placeName, problemsOf, restoreTroubleOf, shownFolders, troubleOf, useBackups } from "@/lib/backups"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
-import { formatBytes, formatDate, formatWhen, isOlderThan, type PlainKey, t } from "@/lib/text"
+import { formatBytes, formatDate, formatWhen, isOlderThan, type PlainKey, rich, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import { type AppSharing, type Backup, type BackupInfo, type BackupWarning, type BoxInfo, idIn, type RestoreInfo, type SharedFolder } from "@erf/contract/request.ts"
 import { Confirm } from "./Confirm.tsx"
@@ -31,24 +31,22 @@ export function Callout({ title, text, action }: { title: string; text: ReactNod
 /** That there is no new one says nothing about this one while a place fails. */
 const isExplained = (warning: BackupWarning | null, isPlaceFailing: boolean) => isPlaceFailing && (warning?.code === "old" || warning?.code === "never")
 
+/** With how large they are. */
+const namesOf = (folders: [string, Folder][]) =>
+  folders.map(([path, folder]) => (folder.size === null ? folderName(path, folder) : `${folderName(path, folder)} (${formatBytes(folder.size)})`)).join(", ")
+
 type AppRowProps = { name: string; icon?: string; link?: string; backup: AppBackup; isPlaceFailing: boolean }
 
 function AppRow({ name, icon, link, backup, isPlaceFailing }: AppRowProps) {
   const folders = Object.entries(backup.folders)
   const left = folders.filter(([, folder]) => !folder.on && folder.policy !== "none")
   const size = folders.reduce((total, [, folder]) => total + (folder.on ? (folder.size ?? 0) : 0), 0)
-  const names = left
-    .map(([path, folder]) => {
-      const label = folderName(path, folder)
-      return folder.size === null ? label : `${label} (${formatBytes(folder.size)})`
-    })
-    .join(", ")
   return (
     <Line
       name={name}
       icon={icon}
       link={link}
-      detail={left.length === folders.length ? t("backup.off") : left.length > 0 ? t("backup.without", { folders: names }) : undefined}
+      detail={left.length === folders.length ? t("backup.off") : left.length > 0 ? t("backup.without", { folders: namesOf(left) }) : undefined}
       size={size || (backup.backups[0]?.size ?? null)}
       time={backup.backups[0]?.time}
       trouble={isExplained(backup.warning, isPlaceFailing) ? null : appTroubleOf(backup)}
@@ -298,26 +296,24 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
 function NoPlace({ boxName }: { boxName: string }) {
   return (
     <Section title={t("backup.section")}>
-      <p>{t("notice.backupNone", { box: boxName })}</p>
-      <Button variant="outline" asChild>
-        <a href={links.backupSetup}>{t("backup.setUp")}</a>
-      </Button>
+      <Callout title={t("notice.backupNone", { box: boxName })} text={t("notice.backupNone.text")} action={<a href={links.backupSetup}>{t("backup.setUp")}</a>} />
     </Section>
   )
 }
 
-type AppBackupProps = { id: string; name: string; boxName: string; backups?: BackupInfo | null; load: () => Promise<unknown>; sharing?: AppSharing; shared?: SharedFolder[]; send: Send }
+type AppBackupProps = { id: string; name: string; boxName: string; backups?: BackupInfo | null; load: () => Promise<unknown>; sharing?: AppSharing; sharedFolders?: SharedFolder[]; send: Send }
 
 /** On an app's page: what of it is backed up. */
-export function AppBackupSection({ id, name, boxName, backups, load, sharing, shared, send }: AppBackupProps) {
+export function AppBackupSection({ id, name, boxName, backups, load, sharing, sharedFolders, send }: AppBackupProps) {
   const [chosen, setChosen] = useState<Record<string, boolean>>({})
   const [leaving, setLeaving] = useState<string>()
   const backup = backups?.apps[id]
   if (!backups || !backup) return <p role="status">{t("loading")}</p>
   if (Object.keys(backups.places).length === 0) return <NoPlace boxName={boxName} />
   const given = (sharing?.folders ?? []).filter(({ now }) => now !== null)
-  const folders = shownFolders(backup.folders).filter(([path]) => !given.some((one) => one.path === path))
-  const trouble = appTroubleOf(backup)
+  const own = shownFolders(backup.folders).filter(([path]) => !given.some((one) => one.path === path))
+  const [folders, remade] = [own.filter(([, { policy, on }]) => policy !== "none" || on), own.filter(([, { policy, on }]) => policy === "none" && !on)]
+  const shared = [...new Set(given.map(({ now }) => idIn(now!)))]
 
   const choose = (folder: string, on: boolean) => {
     setChosen((before) => ({ ...before, [folder]: on }))
@@ -327,55 +323,57 @@ export function AppBackupSection({ id, name, boxName, backups, load, sharing, sh
   }
   const leavingFolder = leaving === undefined ? undefined : backup.folders[leaving]
   return (
-    <Section title={t("backup.section")}>
-      <Rows>
-        {folders.map(([path, folder]) => {
-          const label = folderName(path, folder)
-          const isOn = chosen[path] ?? folder.on
-          const isUseless = folder.policy === "none" && !folder.on
-          return (
-            <li key={path} className="flex min-h-13 items-center gap-4 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="font-medium break-words">{label}</p>
-                <p className="text-xs text-muted-foreground">
-                  {folder.size !== null && formatBytes(folder.size)}
-                </p>
-              </div>
-              {isUseless ? (
-                <span className="text-xs text-muted-foreground">{t("backup.notNeeded")}</span>
-              ) : (
-                <Switch
-                  aria-label={t("backup.folder", { folder: label })}
-                  checked={isOn}
-                  disabled={backup.busy || path in chosen}
-                  onChange={({ target: { checked } }) =>
-                    !checked && folder.policy === "required" ? setLeaving(path) : choose(path, checked)
-                  }
-                />
-              )}
-            </li>
-          )
-        })}
-        {given.map((folder) => {
-          const called = { folder: nameOf(folder.now!, shared) }
-          const its = backups.folders[idIn(folder.now!)]
-          return (
-            <li key={folder.path} className="flex min-h-13 items-center gap-4 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="font-medium break-words">{folder.name ?? folder.path}</p>
-                <p className="text-xs text-muted-foreground">{t(its?.on === false ? "backup.shared.off" : "backup.shared", called)}</p>
-              </div>
-              <Button variant="ghost" className="-mr-3.5" asChild>
-                <a href={links.folder(idIn(folder.now!))} aria-label={t("backup.shared.lookOne", called)}>
-                  {t("backup.shared.look")}
-                </a>
-              </Button>
-            </li>
-          )
-        })}
-      </Rows>
-      {trouble && <p className="text-xs text-destructive">{t(trouble)}</p>}
-      <Restores path={`apps/${id}`} backup={backup} places={backups.places} stops={[name]} send={send} load={load} />
+    <div className="space-y-10">
+      <Section title={t("backup.section")}>
+        <AppBackupState backup={backup} folders={folders} backups={backups} />
+      </Section>
+      <Section title={t("backup.what")} help={remade.length > 0 ? t("backup.remade", { app: name, folders: namesOf(remade) }) : undefined}>
+        {folders.length > 0 && (
+          <Rows>
+            {folders.map(([path, folder]) => {
+              const label = folderName(path, folder)
+              return (
+                <li key={path} className="flex min-h-13 items-center gap-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium break-words">{label}</p>
+                    <p className="text-xs text-muted-foreground">{folder.size !== null && formatBytes(folder.size)}</p>
+                    {!folder.on && folder.policy === "required" && <p className="text-xs text-destructive">{t("backup.risk", { box: boxName })}</p>}
+                  </div>
+                  <Switch
+                    aria-label={t("backup.folder", { folder: label })}
+                    checked={chosen[path] ?? folder.on}
+                    disabled={backup.busy || path in chosen}
+                    onChange={({ target: { checked } }) => (!checked && folder.policy === "required" ? setLeaving(path) : choose(path, checked))}
+                  />
+                </li>
+              )
+            })}
+          </Rows>
+        )}
+        {shared.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {rich("backup.shared", {
+              folders: shared.map((one, index) => {
+                const its = backups.folders[one]
+                return (
+                  <Fragment key={one}>
+                    {index > 0 && ", "}
+                    <a href={links.folder(one)} className="rounded-md text-foreground underline decoration-input underline-offset-3 hover:decoration-current">
+                      {sharedFolders?.find((folder) => folder.id === one)?.name ?? t("folder.unknown")}
+                    </a>
+                    {its?.on === false && <span className={its.policy === "required" ? "text-destructive" : undefined}> {t("backup.shared.off")}</span>}
+                  </Fragment>
+                )
+              }),
+            })}
+          </p>
+        )}
+      </Section>
+      {(backup.backups.length > 0 || backup.restore) && (
+        <Section title={t("restore.restore")}>
+          <Restores path={`apps/${id}`} backup={backup} places={backups.places} stops={[name]} send={send} load={load} isFolded={!backup.waiting} />
+        </Section>
+      )}
       <Confirm
         isOpen={leaving !== undefined}
         onClose={() => setLeaving(undefined)}
@@ -388,7 +386,52 @@ export function AppBackupSection({ id, name, boxName, backups, load, sharing, sh
         yes={t("noBackup.yes")}
         onYes={() => leaving !== undefined && choose(leaving, false)}
       />
-    </Section>
+    </div>
+  )
+}
+
+/** Whether there is one, of when and how large; and what is wrong with it. `folders`: those that matter. */
+function AppBackupState({ backup, folders, backups: { places, next } }: { backup: AppBackup; folders: [string, Folder][]; backups: BackupInfo }) {
+  const last = backup.backups[0]
+  const failing = Object.entries(places).flatMap(([name, { place, warning }]) => (warning ? [{ name: placeName(place, name), text: t(troubleOf(warning)) }] : []))
+  const trouble = appTroubleOf(backup)
+  const look = <a href={links.backups}>{t("notice.backup.look")}</a>
+  // The first one is made at night, so that there is none yet is only bad when it can't be made.
+  if (trouble && (backup.warning?.code !== "never" || failing.length > 0)) {
+    const text = [last && t("backup.lastOne", { when: formatWhen(last.time), size: formatBytes(last.size) }), ...failing.map(({ name, text }) => `${name}: ${text}`)].filter(Boolean)
+    const lines = text.map((line) => (
+      <span key={String(line)} className="block break-words">
+        {line}
+      </span>
+    ))
+    return <Callout title={t(trouble)} text={lines} action={backup.warning?.code !== "waiting" && look} />
+  }
+  const left = folders.filter(([, { on }]) => !on)
+  const isOff = left.length === folders.length && folders.length > 0
+  const lines = [
+    last && !isOff && formatBytes(last.size),
+    last && isOff && t("backup.lastOne", { when: formatWhen(last.time), size: formatBytes(last.size) }),
+    !last && !isOff && next !== null && t("backup.next", { when: formatWhen(next) }),
+    left.length > 0 && !isOff && t("backup.without", { folders: namesOf(left) }),
+  ].filter(Boolean)
+  const Icon = isOff ? CircleAlert : last ? CircleCheck : Clock
+  return (
+    <>
+      <div className="flex gap-3 rounded-lg border px-4 py-3.5">
+        <Icon className={cn("mt-0.5 size-5 shrink-0", isOff && "text-warning")} aria-hidden />
+        <div className="min-w-0">
+          <p className="font-medium">{isOff ? t("backup.app.off") : last ? t("backup.app.done", { when: formatWhen(last.time) }) : t("backup.app.first")}</p>
+          {lines.map((line) => (
+            <p key={String(line)} className="text-sm break-words text-muted-foreground">
+              {line}
+            </p>
+          ))}
+        </div>
+      </div>
+      {failing.map(({ name, text }) => (
+        <Callout key={name} title={name} text={text} action={look} />
+      ))}
+    </>
   )
 }
 
@@ -401,21 +444,30 @@ type RestoresProps = {
   stops: string[]
   send: Send
   load: () => Promise<unknown>
+  /** The list only after a click: most people never need it. */
+  isFolded?: boolean
 }
 
 /** The backups that there are, to restore one, and how that goes or went. */
-function Restores({ path, backup: { backups, restore }, places, stops, send, load }: RestoresProps) {
+function Restores({ path, backup: { backups, restore }, places, stops, send, load, isFolded = false }: RestoresProps) {
   const [chosen, setChosen] = useState<Backup>()
   const [isAll, setIsAll] = useState(false)
   const isBusy = isRestoring(restore)
   const ask = (what: "restore" | "put-back", body = {}) => void send(`backups/${path}/${what}`, body, t("cant.restore")).then(load)
   const isApp = path.startsWith("apps/")
+  const hasMorePlaces = new Set(backups.map(({ place }) => place)).size > 1
   return (
     <>
       {restore && (isBusy || restore.keptUntil !== null || !isOlderThan(restore.time, 7 * 24)) && (
         <Restored restore={restore} stops={stops} putBack={() => ask("put-back")} />
       )}
-      {backups.length > 0 && (
+      {isFolded && backups.length > 0 && (
+        <Button variant="outline" aria-expanded={isAll} onClick={() => setIsAll(!isAll)}>
+          {t("restore.choose")}
+          <ChevronDown className={cn("transition-transform", isAll && "rotate-180")} />
+        </Button>
+      )}
+      {backups.length > 0 && (isAll || !isFolded) && (
         <Rows>
           {backups.slice(0, isAll ? undefined : 3).map((one) => {
             const when = formatWhen(one.time)
@@ -424,7 +476,8 @@ function Restores({ path, backup: { backups, restore }, places, stops, send, loa
                 <div className="min-w-0 flex-1">
                   <p className="font-medium first-letter:uppercase">{when}</p>
                   <p className="text-xs break-words text-muted-foreground">
-                    {placeName(places[one.place]?.place ?? null, one.place)}, {formatBytes(one.size)}
+                    {hasMorePlaces && `${placeName(places[one.place]?.place ?? null, one.place)}, `}
+                    {formatBytes(one.size)}
                   </p>
                 </div>
                 <Button variant="ghost" className="-mr-3.5" disabled={isBusy} aria-label={t("restore.one", { when })} onClick={() => setChosen(one)}>
@@ -435,7 +488,7 @@ function Restores({ path, backup: { backups, restore }, places, stops, send, loa
           })}
         </Rows>
       )}
-      {backups.length > 3 && !isAll && (
+      {!isFolded && backups.length > 3 && !isAll && (
         <Button variant="outline" className="flex" onClick={() => setIsAll(true)}>
           {t("restore.older")}
         </Button>
