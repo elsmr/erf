@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { ApiError, get, post } from "@/lib/api"
-import { appUrl, isHere } from "@/lib/app"
+import { appUrl, canDo, isHere, SETTINGS_NEED } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
@@ -47,13 +47,16 @@ type ActionsProps = { app: AppInfo; box: BoxInfo; act: (action: Busy["action"]) 
 
 function Actions({ app, box, act }: ActionsProps) {
   const isBusy = app.busy !== null
-  const button = (action: "install" | "start" | "stop" | "restart", isMain = false) => (
-    // A change that waits for something else must not keep anyone from stopping the app.
-    <Button variant={isMain ? "default" : "ghost"} disabled={isBusy && !(action === "stop" && app.busy?.queued && app.busy.action === "restart")} onClick={() => act(action)}>
+  const button = (action: "install" | "start" | "stop" | "restart", isMain: boolean, isDisabled: boolean) => (
+    <Button variant={isMain ? "default" : "ghost"} disabled={isDisabled} onClick={() => act(action)}>
       {t(`do.${action}`)}
     </Button>
   )
-  if (!app.enabled) return may(box, "apps.install") && button("install", true)
+  const ifAllowed = (action: "start" | "stop" | "restart", isMain = false) => {
+    const can = canDo(action, app, box)
+    return can && button(action, isMain, can === "later")
+  }
+  if (!app.enabled) return may(box, "apps.install") && button("install", true, isBusy)
   const isDown = app.healthy === false
   return (
     <>
@@ -62,10 +65,10 @@ function Actions({ app, box, act }: ActionsProps) {
           <a href={appUrl(app)}>{t("app.open")}</a>
         </Button>
       )}
-      {app.running && may(box, "apps.restart") && button("restart", isDown)}
-      {!app.running && !app.waitsFor && may(box, "apps.run") && button("start", true)}
+      {ifAllowed("restart", isDown)}
+      {ifAllowed("start", true)}
       {!app.running && !app.waitsFor && !may(box, "apps.run") && !isBusy && <p>{t("app.askAdmin")}</p>}
-      {app.running && may(box, "apps.run") && button("stop")}
+      {ifAllowed("stop")}
     </>
   )
 }
@@ -86,7 +89,7 @@ const TABS = [
   { tab: "overview", icon: OverviewIcon, needs: ["status.read"] },
   { tab: "log", icon: LogIcon, needs: ["apps.logs"] },
   { tab: "access", icon: TrafficIcon, needs: ["apps.logs"] },
-  { tab: "settings", icon: SettingsIcon, needs: ["apps.network", "folders.manage", "backups.manage", "settings.manage", "apps.remove"] },
+  { tab: "settings", icon: SettingsIcon, needs: SETTINGS_NEED },
 ] as const satisfies { tab: string; icon: LucideIcon; needs: readonly Permission[] }[]
 type Tab = (typeof TABS)[number]["tab"]
 

@@ -309,7 +309,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         </SettingsFrame>
       )
     }
-    return <Home box={box} boxName={boxName} isOffline={isOffline} order={newOrder ?? box.appOrder} arrange={arrange} add={() => setPalette("add")} />
+    return <Home box={box} boxName={boxName} isOffline={isOffline} order={newOrder ?? box.appOrder} arrange={arrange} act={act} add={() => setPalette("add")} />
   }
 
   const placeTitle = app?.name ?? settings.find(({ id }) => isSettings && id === second)?.title ?? (place && t(`nav.${place}`))

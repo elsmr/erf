@@ -1,18 +1,21 @@
 import type { LucideIcon } from "lucide-react"
-import { ChevronLeft, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Pause, Plus, TriangleAlert } from "lucide-react"
+import { AppWindow, ChevronLeft, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Pause, Play, Plus, RotateCw, Square, TriangleAlert } from "lucide-react"
+import { DropdownMenu } from "radix-ui"
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, ViewTransition } from "react"
 import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
-import { appUrl, isHere } from "@/lib/app"
-import { AppsIcon, DiskIcon, MemoryIcon, ProcessorIcon } from "@/lib/icons"
+import { Tooltip } from "@/components/ui/tooltip"
+import { appUrl, canDo, isHere, SETTINGS_NEED } from "@/lib/app"
+import { AboutIcon, AppsIcon, DiskIcon, MemoryIcon, ProcessorIcon, SettingsIcon } from "@/lib/icons"
 import { useLive } from "@/lib/live"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
 import { gentle, settle } from "@/lib/motion"
 import { may } from "@/lib/people"
-import { links } from "@/lib/route"
+import { go, links } from "@/lib/route"
 import { formatBytes, formatShare, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { AppInfo, BoxInfo } from "@erf/contract/request.ts"
+import type { Act } from "./AppPage.tsx"
 import { AppIcon, Offline, Squircle, stateOf, Title } from "./parts.tsx"
 
 type Entry = [id: string, app: AppInfo]
@@ -29,9 +32,11 @@ type SignProps = { icon: LucideIcon; look: string; text: string; isBusy?: boolea
 
 function Sign({ icon: Icon, look, text, isBusy = false }: SignProps) {
   return (
-    <span title={text} className={cn("grid size-7 place-items-center rounded-full ring-2 ring-background", look)} aria-hidden>
-      <Icon className={cn("size-4", isBusy && "animate-spin")} />
-    </span>
+    <Tooltip text={text} side="bottom">
+      <span className={cn("grid size-7 place-items-center rounded-full ring-2 ring-background", look)} aria-hidden>
+        <Icon className={cn("size-4", isBusy && "animate-spin")} />
+      </span>
+    </Tooltip>
   )
 }
 
@@ -74,26 +79,124 @@ const Face = ({ app }: { app: AppInfo }) => (
   </Tile>
 )
 
-type AppTileProps = { id: string; app: AppInfo; /** The id of the text that says how to move it. */ help?: string; className?: string; style?: CSSProperties }
+type DoProps = { app: AppInfo; box: BoxInfo; act: (action: "start" | "stop" | "restart") => void }
 
-function AppTile({ id, app, help, className, style }: AppTileProps) {
+/** Over the sign of an app that is not working, for who can do something about it. */
+function SignButton({ app, box, act }: DoProps) {
+  const action = stateOf(app) === "app.stopped" ? "start" : stateOf(app) === "app.notAnswering" ? "restart" : undefined
+  if (!action || canDo(action, app, box) !== "now") return null
+  const text = t(`home.${action}`, { app: app.name })
   return (
-    <li data-app={id} className={cn("group/app relative", className)} style={style}>
+    <Tooltip text={text} side="bottom">
+      <button
+        type="button"
+        aria-label={text}
+        onClick={({ currentTarget }) => {
+          // It goes away now, and would take the focus with it.
+          currentTarget.closest("li")?.querySelector("a")?.focus()
+          act(action)
+        }}
+        className={cn(
+          "absolute top-[calc(var(--tile)-1.375rem)] left-[calc(50%+var(--tile)/2-1.375rem)] grid size-7 cursor-pointer place-items-center rounded-full ring-2 ring-background",
+          "not-any-pointer-coarse:not-hover:not-focus-visible:opacity-0 any-pointer-coarse:after:absolute any-pointer-coarse:after:-inset-2",
+          action === "start" ? "bg-primary text-primary-foreground hover:bg-primary-hover" : "bg-destructive-fill text-destructive-foreground hover:bg-destructive-fill-hover",
+        )}
+      >
+        {action === "start" ? <Play className="size-3.5 fill-current" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
+      </button>
+    </Tooltip>
+  )
+}
+
+const ITEM = "flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none data-disabled:cursor-default data-disabled:opacity-50 data-highlighted:bg-accent any-pointer-coarse:py-3 [&>svg]:size-4 [&>svg]:text-muted-foreground"
+const DO_ICONS = { start: Play, stop: Square, restart: RotateCw }
+
+function AppMenu({ id, app, box, act, isOpen, setIsOpen }: DoProps & { id: string; isOpen: boolean; setIsOpen: (isOpen: boolean) => void }) {
+  const actions = (["start", "stop", "restart"] as const).flatMap((action) => {
+    const can = canDo(action, app, box)
+    return can ? [{ action, can, Icon: DO_ICONS[action] }] : []
+  })
+  const link = (href: string, Icon: LucideIcon, text: string) => (
+    <DropdownMenu.Item asChild className={ITEM}>
+      <a href={href}>
+        <Icon aria-hidden />
+        {text}
+      </a>
+    </DropdownMenu.Item>
+  )
+  return (
+    <DropdownMenu.Root open={isOpen} onOpenChange={setIsOpen}>
+      <DropdownMenu.Trigger
+        aria-label={t("home.menu", { app: app.name })}
+        // Radix opens it as soon as a finger is there, also when that is going to swipe.
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => setIsOpen(true)}
+        // Larger than it looks, for a finger. Where there can be one, it never hides.
+        className="group/menu absolute -top-3.5 left-[calc(50%+var(--tile)/2-1.875rem)] grid size-11 cursor-pointer place-items-center rounded-full transition-opacity group-hover/app:opacity-100 group-has-focus-visible/app:opacity-100 data-[state=open]:opacity-100 not-any-pointer-coarse:opacity-0"
+      >
+        <span className="grid size-6 place-items-center rounded-full border bg-popover text-muted-foreground group-hover/menu:bg-accent group-hover/menu:text-foreground group-data-[state=open]/menu:bg-accent group-data-[state=open]/menu:text-foreground">
+          <Ellipsis className="size-4" aria-hidden />
+        </span>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="start"
+          collisionPadding={8}
+          className="z-50 w-44 rounded-lg border bg-popover p-1.5 shadow-lg"
+          // Letting go of the right button that opened it, over one of these, would choose that.
+          onPointerUpCapture={(e) => (e.button !== 0 || e.ctrlKey) && e.stopPropagation()}
+          // The heading of the page that was chosen can have the focus by now.
+          onCloseAutoFocus={(e) => document.activeElement !== document.body && e.preventDefault()}
+        >
+          {isReady(app) && link(appUrl(app), AppWindow, t("app.open"))}
+          {actions.map(({ action, can, Icon }) => (
+            <DropdownMenu.Item key={action} className={ITEM} disabled={can === "later"} onSelect={() => act(action)}>
+              <Icon aria-hidden />
+              {t(`do.${action}`)}
+            </DropdownMenu.Item>
+          ))}
+          {(isReady(app) || actions.length > 0) && <DropdownMenu.Separator className="-mx-1.5 my-1.5 h-px bg-border" />}
+          {link(links.app(id), AboutIcon, t("home.details"))}
+          {app.enabled && SETTINGS_NEED.some((permission) => may(box, permission)) && link(links.appTab(id, "settings"), SettingsIcon, t("tab.settings"))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
+type AppTileProps = {
+  id: string
+  app: AppInfo
+  box: BoxInfo
+  act: Act
+  /** The id of the text that says how to move it. */
+  help?: string
+  /** This one or another. */
+  isMoving: boolean
+  className?: string
+  style?: CSSProperties
+}
+
+function AppTile({ id, app, box, act, help, isMoving, className, style }: AppTileProps) {
+  const [isOpen, setIsOpen] = useState(false)
+  const actions: DoProps = { app, box, act: (action) => void act(id, action) }
+  return (
+    <li
+      data-app={id}
+      className={cn("group/app relative", className)}
+      style={style}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        // Android says this as well for a finger that holds it, which is for the details.
+        if (!isMoving && (e.nativeEvent as globalThis.PointerEvent).pointerType !== "touch") setIsOpen(true)
+      }}
+    >
       {/* The page of one that can't open says why. Without what a phone does itself when someone holds a link. */}
       <a href={isReady(app) ? appUrl(app) : links.app(id)} aria-describedby={help} className={cn(TILE, "select-none [-webkit-touch-callout:none]")}>
         <Face app={app} />
       </a>
-      <a
-        href={links.app(id)}
-        aria-label={t("home.manage", { app: app.name })}
-        title={t("home.manage", { app: app.name })}
-        // Larger than it looks, for a finger. Where there can be one, it never hides.
-        className="group/manage absolute -top-3.5 left-[calc(50%+var(--tile)/2-1.875rem)] grid size-11 place-items-center rounded-full transition-opacity group-hover/app:opacity-100 group-has-focus-visible/app:opacity-100 not-any-pointer-coarse:opacity-0"
-      >
-        <span className="grid size-6 place-items-center rounded-full border bg-popover text-muted-foreground group-hover/manage:bg-accent group-hover/manage:text-foreground">
-          <Ellipsis className="size-4" aria-hidden />
-        </span>
-      </a>
+      <SignButton {...actions} />
+      <AppMenu id={id} {...actions} isOpen={isOpen} setIsOpen={setIsOpen} />
     </li>
   )
 }
@@ -116,14 +219,16 @@ const centerOf = (element: Element): Point => {
 /**
  * `from` and `to`: places in the order. Until it is put down the page keeps the old order, and tiles are only drawn in
  * another place: a tile that goes to another page is made anew, and would lose the finger or the focus. `slots`: the middle
- * of each place, in what scrolls. `hand`: with a mouse or finger, where that was and the tile it took.
+ * of each place, in what scrolls. `hand`: with a mouse or finger, where that was and the tile it took. `isHeld`: it did not
+ * move yet, so letting go shows the details.
  */
-type Move = { id: string; from: number; to: number; slots: Point[]; hand?: Point & { left: number; top: number; width: number } }
+type Move = { id: string; from: number; to: number; slots: Point[]; hand?: Point & { left: number; top: number; width: number }; isHeld: boolean }
 
-/** Milliseconds; before a phone does something with it itself. */
-const HOLD = 350
+/** Milliseconds: for a finger before a phone does something with it itself, for a mouse longer than a slow click. */
+const [HOLD, HOLD_MOUSE] = [350, 500]
 /** Pixels that a finger or mouse moves without meaning it. */
 const SLACK = 8
+const isFar = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y) >= SLACK
 /** Pixels from the side, and for how many milliseconds, to turn the page. */
 const [EDGE, TURN_AFTER] = [32, 700]
 
@@ -144,7 +249,7 @@ function useMove({ apps, scroller, show, arrange }: MoveProps) {
   const tiles = () => [...(scroller.current?.querySelectorAll<HTMLElement>("[data-app]") ?? [])]
   const placing = (id: string, place: number) => ({ app: apps.find(([one]) => one === id)![1].name, place: place + 1, places: apps.length })
 
-  const lift = (tile: HTMLElement, at?: Point) => {
+  const lift = (tile: HTMLElement, at?: Point, isHeld = false) => {
     const all = tiles()
     const [id, from] = [tile.dataset.app!, all.indexOf(tile)]
     const { left, top } = scroller.current!.getBoundingClientRect()
@@ -152,7 +257,7 @@ function useMove({ apps, scroller, show, arrange }: MoveProps) {
     const { left: tileLeft, top: tileTop, width } = tile.getBoundingClientRect()
     // At once: letting go can be the next thing that happens.
     flushSync(() => {
-      setMove({ id, from, to: from, slots, hand: at && { ...at, left: tileLeft, top: tileTop, width } })
+      setMove({ id, from, to: from, slots, hand: at && { ...at, left: tileLeft, top: tileTop, width }, isHeld })
       setSaid(t("move.lifted", placing(id, from)))
     })
   }
@@ -162,9 +267,10 @@ function useMove({ apps, scroller, show, arrange }: MoveProps) {
     setSaid([t("move.at", placing(move.id, to)), apps.length > PER_PAGE && t("home.page", { page: pageOfPlace(to) + 1, pages: pageOfPlace(apps.length - 1) + 1 })].filter(Boolean).join(", "))
     if (!move.hand) show(pageOfPlace(to))
   }
-  const finish = (isKept: boolean) => {
+  const finish = (isKept: boolean, at?: Point) => {
     if (!move) return
     const { id, from, to, hand } = move
+    const isForDetails = isKept && move.isHeld && hand && at && !isFar(at, hand)
     const before = new Map(tiles().map((tile) => [tile.dataset.app, centerOf(tile.dataset.app === id && inHand.current ? inHand.current : tile)]))
     flushSync(() => {
       setMove(undefined)
@@ -183,15 +289,19 @@ function useMove({ apps, scroller, show, arrange }: MoveProps) {
     if (!hand) return
     // The click that comes with letting go would open an app.
     const done = new AbortController()
+    const endSoon = () => setTimeout(() => done.abort(), 100)
     window.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation() }, { capture: true, signal: done.signal })
     window.addEventListener("pointerdown", () => done.abort(), { capture: true, signal: done.signal })
-    setTimeout(() => done.abort(), 100)
+    if (isKept) endSoon()
+    else window.addEventListener("pointerup", endSoon, { signal: done.signal })
+    if (isForDetails) go(links.app(id))
   }
 
   /** On each frame: what is below the hand also moves when the page turns or scrolls. */
   const follow = useEffectEvent((at: Point) => {
     const shown = scroller.current
     if (!shown || !move?.hand || !inHand.current) return
+    if (move.isHeld) return isFar(at, move.hand) ? setMove({ ...move, isHeld: false }) : undefined
     inHand.current.style.translate = `${at.x - move.hand.x}px ${at.y - move.hand.y}px`
     if (at.y < EDGE || at.y > innerHeight - EDGE) window.scrollBy(0, at.y < EDGE ? -8 : 8)
     const page = shown.scrollLeft / shown.clientWidth
@@ -228,7 +338,7 @@ function useMove({ apps, scroller, show, arrange }: MoveProps) {
     }
     now.frame = requestAnimationFrame(onFrame)
     window.addEventListener("pointermove", ({ isPrimary, clientX, clientY }) => isPrimary && (now.at = { x: clientX, y: clientY }), { signal })
-    window.addEventListener("pointerup", ({ isPrimary }) => isPrimary && end(true), { signal })
+    window.addEventListener("pointerup", ({ isPrimary, clientX, clientY }) => isPrimary && end(true, { x: clientX, y: clientY }), { signal })
     window.addEventListener("pointercancel", () => end(false), { signal })
     window.addEventListener("contextmenu", (e) => e.preventDefault(), { signal })
     return () => {
@@ -245,22 +355,22 @@ function useMove({ apps, scroller, show, arrange }: MoveProps) {
     return () => element?.removeEventListener("touchmove", onTouchMove)
   }, [scroller])
 
-  /** A mouse takes a tile by moving it, a finger by holding it: moving that is for scrolling. */
+  /** Holding a tile takes it, and so does moving it with a mouse: a finger that moves scrolls. */
   const onPointerDown = ({ target, button, ctrlKey, isPrimary, pointerType, clientX: x, clientY: y }: PointerEvent) => {
-    const tile = (target as Element).closest<HTMLElement>("[data-app]")
-    if (!tile || move || button !== 0 || ctrlKey || !isPrimary || apps.length < 2) return
+    const tile = (target as Element).closest("a")?.closest<HTMLElement>("[data-app]")
+    if (!tile || move || button !== 0 || ctrlKey || !isPrimary) return
     const isMouse = pointerType === "mouse"
     const done = new AbortController()
     const { signal } = done
-    const take = () => {
+    const take = (isHeld: boolean) => {
       done.abort()
-      if (tile.isConnected) lift(tile, { x, y })
+      if (tile.isConnected) lift(tile, { x, y }, isHeld)
     }
-    const timer = isMouse ? undefined : setTimeout(take, HOLD)
+    const timer = setTimeout(take, isMouse ? HOLD_MOUSE : HOLD, true)
     signal.addEventListener("abort", () => clearTimeout(timer))
     const onMove = (e: globalThis.PointerEvent) => {
-      if (Math.hypot(e.clientX - x, e.clientY - y) < SLACK) return
-      if (isMouse) take()
+      if (!isFar({ x: e.clientX, y: e.clientY }, { x, y })) return
+      if (isMouse && apps.length > 1) take(false)
       else done.abort()
     }
     window.addEventListener("pointermove", onMove, { signal })
@@ -286,27 +396,30 @@ type DotProps = { apps: Entry[]; label: string; isCurrent: boolean; show: () => 
 function Dot({ apps, label, isCurrent, show }: DotProps) {
   const wrong = apps.flatMap(([, app]) => (isBad(app) ? [t("home.wrong", { app: app.name, state: t(stateOf(app)) })] : [])).join(", ")
   return (
-    <button
-      type="button"
-      aria-label={[label, wrong].filter(Boolean).join(". ")}
-      aria-current={isCurrent ? "page" : undefined}
-      title={wrong || undefined}
-      onClick={show}
-      className="group/dot grid size-8 cursor-pointer place-items-center rounded-full aria-[current]:text-foreground pointer-coarse:h-11"
-    >
-      {wrong ? (
-        <span className={cn("grid size-6 place-items-center rounded-full text-destructive", isCurrent && "bg-destructive-soft")}>
-          <TriangleAlert className="size-4" aria-hidden />
-        </span>
-      ) : (
-        <span className={cn("size-2 rounded-full", isCurrent ? "bg-foreground" : "bg-input/50 group-hover/dot:bg-input")} />
-      )}
-    </button>
+    <Tooltip text={wrong}>
+      <button
+        type="button"
+        aria-label={[label, wrong].filter(Boolean).join(". ")}
+        aria-current={isCurrent ? "page" : undefined}
+        // The tooltip has nothing that the label doesn't.
+        aria-describedby={undefined}
+        onClick={show}
+        className="group/dot grid size-8 cursor-pointer place-items-center rounded-full aria-[current]:text-foreground pointer-coarse:h-11"
+      >
+        {wrong ? (
+          <span className={cn("grid size-6 place-items-center rounded-full text-destructive", isCurrent && "bg-destructive-soft")}>
+            <TriangleAlert className="size-4" aria-hidden />
+          </span>
+        ) : (
+          <span className={cn("size-2 rounded-full", isCurrent ? "bg-foreground" : "bg-input/50 group-hover/dot:bg-input")} />
+        )}
+      </button>
+    </Tooltip>
   )
 }
 
 /** Pages next to each other, as on a tablet. The browser moves them; this only says where to. */
-function Apps({ apps, arrange, add }: { apps: Entry[]; arrange: MoveProps["arrange"]; add?: () => void }) {
+function Apps({ apps, box, act, arrange, add }: { apps: Entry[]; box: BoxInfo; act: Act; arrange: MoveProps["arrange"]; add?: () => void }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState(() => Number(sessionStorage.getItem(PAGE_KEY)))
   const pages = Array.from({ length: Math.ceil(apps.length / PER_PAGE) }, (_, i) => apps.slice(i * PER_PAGE, (i + 1) * PER_PAGE))
@@ -334,10 +447,12 @@ function Apps({ apps, arrange, add }: { apps: Entry[]; arrange: MoveProps["arran
   const taken = move?.hand && apps[move.from]?.[1]
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // Keys in a menu come here too, and those that open it.
+    if (e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
     const tiles = [...e.currentTarget.querySelectorAll("li")]
     const focused = tiles.findIndex((one) => one.contains(e.target as Node))
-    if (e.key === " " && tiles[focused]?.dataset.app && apps.length > 1) {
+    if (e.key === " " && tiles[focused]?.dataset.app && apps.length > 1 && !(e.target as Element).closest("button")) {
       e.preventDefault()
       if (!e.repeat && !move) return lift(tiles[focused])
     }
@@ -403,7 +518,7 @@ function Apps({ apps, arrange, add }: { apps: Entry[]; arrange: MoveProps["arran
               {shown.map(([id, app], j) => (
                 // On another page it would move outside of this one, over the rest.
                 <ViewTransition key={id} default={i === page ? "auto" : "none"} enter={i === page ? "grow" : "none"} exit={i === page ? "shrink" : "none"}>
-                  <AppTile id={id} app={app} help={apps.length > 1 ? help : undefined} {...drawn(i * PER_PAGE + j)} />
+                  <AppTile id={id} app={app} box={box} act={act} help={apps.length > 1 ? help : undefined} isMoving={move !== undefined} {...drawn(i * PER_PAGE + j)} />
                 </ViewTransition>
               ))}
               {add && i === last && !isLastFull && (
@@ -429,6 +544,7 @@ function Apps({ apps, arrange, add }: { apps: Entry[]; arrange: MoveProps["arran
             style={{ left: move.hand!.left, top: move.hand!.top, width: move.hand!.width }}
             aria-hidden
           >
+            {move.isHeld && <span className="absolute bottom-full mb-1.5 rounded-md border bg-popover px-2.5 py-1 text-sm shadow-lg">{t("home.details")}</span>}
             <Face app={taken} />
           </div>
         )}
@@ -554,11 +670,12 @@ type Props = {
   /** Of the apps, as this person wants them: ids. */
   order?: string[]
   arrange: (order: string[]) => void
+  act: Act
   /** Opens the list of what there is. */
   add: () => void
 }
 
-export function Home({ box, boxName, isOffline, order = [], arrange, add }: Props) {
+export function Home({ box, boxName, isOffline, order = [], arrange, act, add }: Props) {
   const all = Object.entries(box.apps)
   // One that is not in it comes last.
   const placeOf = new Map(order.map((id, i) => [id, i]))
@@ -579,7 +696,7 @@ export function Home({ box, boxName, isOffline, order = [], arrange, add }: Prop
       {isFirst ? (
         <NoApps apps={all} canInstall={canInstall} boxName={boxName} add={add} />
       ) : (
-        <Apps apps={here} arrange={arrange} add={canInstall ? add : undefined} />
+        <Apps apps={here} box={box} act={act} arrange={arrange} add={canInstall ? add : undefined} />
       )}
       {box.capacity && <Numbers capacity={box.capacity} isFull={box.full} />}
     </div>
