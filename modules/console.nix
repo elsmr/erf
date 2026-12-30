@@ -1,4 +1,4 @@
-# What a screen connected to the machine shows: one page, redrawn in place, instead of a login prompt. Alt+F2 has that.
+# What a screen connected to the machine shows: one page, redrawn in place, instead of a login prompt. Alt+F2 has a shell.
 {
   config,
   lib,
@@ -15,9 +15,9 @@ let
       pkgs.iproute2
     ];
     text = ''
-      # Only what is useful on another computer, so not the containers' interfaces. IPv4 is enough to type.
+      # Only what is useful on another computer, so not the containers' interfaces, nor the one for devices away from home. IPv4 is enough to type.
       addresses() {
-        ip -4 -brief address show up | awk '$1 !~ /^(lo|veth)/ {
+        ip -4 -brief address show up | awk '$1 !~ /^(lo|veth|erf-remote)/ {
           for (i = 3; i <= NF; i++) if ($i ~ "/") { sub("/.*", "", $i); print $i }
         }'
       }

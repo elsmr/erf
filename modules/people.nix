@@ -1,7 +1,6 @@
-# `erf` on the box, for root: over SSH, and for whoever stands at the box and can't sign in, at the console's login.
+# `erf` on the box, for root: over SSH and in the shell on its other screens (Alt+F2). And for whoever stands at the box and can't
+# sign in, on its first screen.
 {
-  config,
-  options,
   lib,
   pkgs,
   programs,
@@ -15,10 +14,7 @@ let
     exec ${lib.getExe pkgs.bun} --no-install ${programs.box}/erf.ts "$@"
   '';
 
-  # agetty passes on what was typed as the user name.
-  login = pkgs.writeShellScript "erf-login" ''
-    for typed; do :; done
-    [ "''${typed,,}" = code ] || exec ${options.services.getty.loginProgram.default} "$@"
+  cantSignIn = pkgs.writeShellScript "erf-cant-sign-in" ''
     # Not for whoever walks by later. Also after Ctrl-C.
     clear() { printf '\033[H\033[2J\033[3J'; }
     trap clear EXIT
@@ -30,27 +26,8 @@ let
 in
 {
   # Only on request: the console may be on a screen that is always on.
-  services.getty.loginProgram = "${login}";
-  erf.screenEnter = "${login} code";
+  erf.screenEnter = "${cantSignIn}";
+  # No password: whoever stands at the box can become an Admin on the first screen, and an Admin can add an SSH key.
+  services.getty.autologinUser = "root";
   environment.systemPackages = [ erf ];
-
-  # NixOS leaves consoles alone on a switch, as someone may be logged in; until a reboot they would keep the old login and
-  # text. Where nobody is, agetty is still the one waiting.
-  systemd.services.erf-console = {
-    wantedBy = [ "multi-user.target" ];
-    restartTriggers = [
-      login
-      config.environment.etc.issue.source
-    ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-    };
-    script = ''
-      for unit in $(systemctl list-units --plain --no-legend 'getty@*' 'serial-getty@*' | cut -d ' ' -f 1); do
-        pid=$(systemctl show -p MainPID --value "$unit")
-        if [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = agetty ]; then systemctl try-restart "$unit"; fi
-      done
-    '';
-  };
 }

@@ -646,32 +646,35 @@ dir=$(mktemp -d); printf 'preload = ["./evil.ts"]\n' > $dir/bunfig.toml; echo 'c
 [[ $(cd $dir && erf people 2>&1) != *EVIL* ]] || fail "erf runs code from the folder it is started in"
 rm -r $dir
 
-login=$(systemctl cat getty@tty2 | grep -o '/nix/store/[^ ]*-erf-login') || fail "the console has no login of ours"
-# The first screen shows a page instead; Enter there does the same as "code" here.
 screen=$(systemctl cat erf-screen | sed -n 's/^ExecStart=//p')
-grep -qF "$login code" "$screen" || fail "the first screen has another login than the console"
+enter=$(grep -o '/nix/store/[^ ]*-erf-cant-sign-in' "$screen") || fail "Enter on the first screen does nothing for who can't sign in"
 [ "$(systemctl show -p MainPID --value erf-screen)" != 0 ] || fail "the first screen shows nothing"
 shown=$(sleep 6 | timeout 8 script -qc "$screen" /dev/null || true)
 [[ $shown == *"$(erf claim-code | grep -oE '[0-9A-Z]{5}-[0-9A-Z]{5}')"* ]] || fail "the first screen does not show the code for the first visit: $shown"
-# console <typed>...: what the terminal shows
-console() { { sleep 2; for typed; do printf "$typed"; sleep 5; done; } | script -qc "agetty --login-program $login --issue-file /etc/issue - linux" /dev/null; }
+# entered <typed>...: what the terminal shows after Enter on the first screen
+entered() { { sleep 5; for typed; do printf "$typed"; sleep 5; done; } | script -qc "$enter" /dev/null; }
 pattern='[0-9A-Z]{4,5}-[0-9A-Z]{4,5}'
-grep -q "Type code and press Enter" /etc/issue || fail "the console does not say how to get a code"
 post() { curl -s -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "$2" $url/api/$1; }
-shown=$(console "code\n" "\n")
-claim=$(grep -oE $pattern <<<"${shown#*login: }" | head -n 1) || fail "no code on the console: $shown"
-! grep -qE $pattern <<<"${shown%%login: *}" || fail "a code before anyone asked"
+shown=$(entered "\n")
+claim=$(grep -oE $pattern <<<"$shown" | head -n 1) || fail "no code after Enter: $shown"
 [[ ${shown##*"$claim"} == *$'\e[3J'* ]] || fail "the code stays on the screen"
 [ "$(post codes/use "{\"code\":\"$claim\",\"password\":\"correct horse battery\",\"name\":\"Console\",\"device\":\"x\"}" | jq .seconds)" = 300 ] || fail "the console's code does not work"
 shown=$({ sleep 4; printf "\n"; sleep 4; printf "\n"; sleep 4; printf "\n"; sleep 2; } | timeout 16 script -qc "$screen" /dev/null || true)
 [[ $shown == *"Press Enter"* ]] || fail "the first screen does not say how to get a code: $shown"
 [ "$(grep -cE $pattern <<<"$shown")" = 1 ] || fail "not one code on the first screen, after Enter: $shown"
 [[ ${shown%%[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]-*} == *"Press Enter"* ]] || fail "the first screen shows a code before anyone asked"
-[[ $(console "admin\n" "\n") == *Password:* ]] || fail "others cannot log in on the console anymore"
-shown=$(console "code\n" "console\n" "\n")
+shown=$(entered "console\n" "\n")
 [[ $shown =~ /invite/($pattern) ]] || fail "no invite for who can't sign in: $shown"
 [ "$(post codes/look "{\"code\":\"${BASH_REMATCH[1]}\"}" | jq -r .person)" = Console ] || fail "the invite from the console does not work"
-[[ $(console "code\n" "console\n" "\003") =~ $pattern.*\[3J ]] || fail "the code stays on the screen after Ctrl-C"
-echo "ok: a code from the console, only when asked for"
+[[ $(entered "console\n" "\003") =~ $pattern.*\[3J ]] || fail "the code stays on the screen after Ctrl-C"
+echo "ok: a code from the first screen, only when asked for"
+
+systemctl start getty@tty2
+for _ in $(seq 10); do ! ps -t tty2 -o user=,comm= | grep -qE "^root +-?bash$" || break; sleep 1; done
+ps -t tty2 -o user=,comm= | grep -qE "^root +-?bash$" || fail "no shell on Alt+F2: $(ps -t tty2 -o user=,comm=)"
+getty=$(systemctl cat getty@tty2 | sed -n 's/^ExecStart=\(.\)/\1/p' | tail -n 1)
+shown=$({ sleep 5; printf "erf people\n"; sleep 5; printf "exit\n"; } | timeout 20 script -qc "${getty%%%I*} - linux" /dev/null || true)
+[[ $shown == *"Console (admin"* ]] || fail "erf does not work in the shell: $shown"
+echo "ok: a shell on the other screens"
 EOF
 echo PASS

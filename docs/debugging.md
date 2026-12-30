@@ -1,0 +1,102 @@
+# When something is wrong with a box
+
+- [It can't be reached](#it-cant-be-reached)
+- [A shell](#a-shell)
+- [Logs](#logs)
+- [Changes that last](#changes-that-last)
+- [It doesn't start](#it-doesnt-start)
+
+`erf` on your own computer is `bun packages/cli/erf.ts`. The `erf` on the box is another one, with other commands.
+
+## It can't be reached
+
+Look at its screen first. It shows what the box knows itself:
+
+| On the screen | What to do |
+|---|---|
+| `http://home.local` and an address | The box is on a network. If the name doesn't work, use the address. If that doesn't either, your device is on another network, such as the guest Wi-Fi |
+| "This network gives home no address" | The cable is in, but no router answers. Try another port or cable, or restart the router |
+| "connect it with a phone" | It is on no network. Follow the steps there, or plug in a cable. With a cable in, no router answers: a box with Wi-Fi shows this after 3 minutes |
+| "Another device … is already called home" | The box now has another name, which the screen shows. Rename one of them |
+| "Not working: …" | A part that failed: [read its log](#logs) |
+
+No screen? These work without one:
+
+- **By address:** `erf check home --target <address>`. The router's list of devices has it.
+- **A cable from your computer straight into the box.** They give themselves addresses, and `home.local` and SSH work.
+- **Its own Wi-Fi:** after 3 minutes on no network, a box with Wi-Fi opens `home-setup`. The password is on its sticker.
+- **Tailscale,** if that was on.
+
+## A shell
+
+**At the box:** Alt+F2 on its keyboard opens a shell as root, also without a network. Alt+F1 goes back. A serial
+console has the same. There is no password: whoever can put a keyboard in the box can do everything with it.
+
+**Over SSH,** from the fleet repo:
+
+```sh
+ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=known_hosts -o HostKeyAlias=home.local admin@<name or address>
+```
+
+`HostKeyAlias` has the box's name in the fleet. Get root with `sudo -i`.
+
+## Logs
+
+As root:
+
+```sh
+systemctl --failed
+journalctl -b -p warning                                           # what went wrong since the start
+journalctl -b -u dhcpcd -u wpa_supplicant -u erf-wifi              # network
+journalctl -b -u avahi-daemon                                      # home.local
+journalctl -u erf-dashboard                                        # the dashboard
+journalctl -u erf-apply                                            # changes to apps, and updates
+journalctl -u erf-app-<app>                                        # starting and stopping an app
+journalctl --namespace=erf-apps CONTAINER_NAME=<container>         # what an app says itself; also on its page
+```
+
+`-b -1` instead of `-b` is the start before this one. For the network: `ip -br address`, `ip route`, `ping 1.1.1.1`.
+
+## Changes that last
+
+A box is built from the git repo in its `/etc/nixos`. What NixOS makes from it, such as most of `/etc`,
+it makes again at the next change, without what you changed there.
+
+**From your computer,** whenever you can reach the box: change `boxes/home/host.nix`, then
+
+```sh
+erf deploy home                         # --target <address> if its name doesn't work
+```
+
+If the box doesn't work with it, or can't be reached any more, it goes back by itself within 10 minutes.
+
+**On the box,** when you can't. Nothing undoes this for you, so try it first:
+
+```sh
+cd /etc/nixos
+nano host.nix
+nixos-rebuild test --flake .#box        # until the next restart
+git commit -am "why"
+nixos-rebuild switch --flake .#box      # for good
+```
+
+Commit it: the next change in the dashboard is built from the last commit, and would take yours away. `erf deploy` also
+refuses while there is something uncommitted. Afterwards, `erf pull home` brings it to your fleet.
+
+`state.json` is the dashboard's. Change apps there.
+
+## It doesn't start
+
+- **After an update:** wait. After three failed starts the box takes the version before it.
+- **Choose an older one yourself:** hold the space bar while it starts.
+- **Read its disk:** start it from the [USB stick](setup.md#2-the-usb-stick), with a cable in. Don't run `erf install`: that
+  erases the disk.
+
+  ```sh
+  # Its key is new at each start: compare it with the one on its screen.
+  ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=/dev/null root@erf-installer.local
+  mount -o ro /dev/disk/by-label/nixos /mnt
+  journalctl -D /mnt/var/log/journal -p warning -n 200
+  ```
+
+- **Start over:** `erf install home`, then `erf backup restore home --config`, and `--app <app>` for each app.

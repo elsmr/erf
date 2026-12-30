@@ -90,11 +90,11 @@ in
     # For the other screens (Alt+F2) and a serial console.
     services.getty = {
       greetingLine = hostName;
-      # agetty fills in \a, the addresses, and redraws when they change.
+      # agetty fills in \a, the addresses.
       helpLine = lib.mkForce ''
         Dashboard: http://${hostName}.local
         Addresses: \a
-        New here, or can't sign in? Type code and press Enter.
+        This shell can do everything on the box; erf lists its own commands. Alt+F1 goes back.
       '';
     };
     erf.screen = ''
@@ -107,7 +107,13 @@ in
         echo "Another device on this network is already called ${hostName}. Give one of them another name."
         echo
       fi
-      found=$(addresses)
+      first_code() {
+        code=$(${lib.getExe pkgs.curl} -s -m 2 --unix-socket /run/erf-dashboard/admin.sock http://localhost/api/first-code | ${lib.getExe pkgs.jq} -r '.code // empty' || true)
+        [ -z "$code" ] || printf '\nCode for the first visit: %s\n' "$code"
+      }
+      all=$(addresses)
+      # What the box gives itself when no router does.
+      found=$(grep -v '^169\.254\.' <<<"$all" || true)
       if [ -s /run/erf-wifi/open ]; then
         { read -r network; read -r code; } < /run/erf-wifi/open
         echo "Not connected. Plug in a network cable, or connect it with a phone:"
@@ -122,14 +128,20 @@ in
         echo
         echo "If that does not work:"
         while read -r address; do echo "    http://$address"; done <<<"$found"
-        code=$(${lib.getExe pkgs.curl} -s -m 2 --unix-socket /run/erf-dashboard/admin.sock http://localhost/api/first-code | ${lib.getExe pkgs.jq} -r '.code // empty' || true)
-        [ -z "$code" ] || printf '\nCode for the first visit: %s\n' "$code"
+        first_code
+      elif [ -n "$all" ]; then
+        echo "This network gives ${hostName} no address. Is the router on, and is the cable in it?"
+        echo
+        echo "A computer plugged straight into this box can open:"
+        echo
+        echo "    http://$name.local"
+        first_code
       else
         echo "Not connected. Plug in a network cable, or wait: in a few minutes this shows how to use Wi-Fi."
       fi
       failed=$(systemctl --failed --plain --no-legend | cut -d ' ' -f 1 | paste -sd ' ')
       [ -z "$failed" ] || printf '\nNot working: %s\n' "$failed"
-      printf "\nCan't sign in? Press Enter.\n"
+      printf "\nCan't sign in? Press Enter.\nFor a shell, press Alt+F2.\n"
     '';
   };
 }

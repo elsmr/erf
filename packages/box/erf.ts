@@ -1,4 +1,4 @@
-// `erf` on the box, for root: over SSH, and the claim code also from the console's login. Goes through the dashboard's
+// `erf` on the box, for root: over SSH, and in the shell on the box's own screen. Goes through the dashboard's
 // socket, so the same rules and log apply.
 
 import { hostname } from "node:os";

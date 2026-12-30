@@ -135,6 +135,11 @@ for _ in $(seq 30); do
 done
 [[ $found == 169.254.* ]] || fail "$name.local does not resolve over a direct cable: $(ip -br addr show dev erfcable)"
 ip netns exec erf-cable curl -sf -m 5 -o /dev/null --resolve $name.local:80:$found http://$name.local/ || fail "the dashboard does not answer on $found"
+# The other end has nothing else, like a box whose router gives it no address. Away from home counts for nothing here.
+ip -n erf-cable link add erf-remote type dummy; ip -n erf-cable addr add 10.213.77.1/24 dev erf-remote; ip -n erf-cable link set erf-remote up
+page=$(sleep 6 | ip netns exec erf-cable timeout -k 1 5 script -qc "$(systemctl cat erf-screen | sed -n 's/^ExecStart=//p')" /dev/null || true)
+[[ $page == *"gives $name no address"*"http://$name.local"* && $page != *169.254.* && $page != *10.213.* ]] || fail "without an address from a router, the screen shows: $page"
+! grep -qF "169.254." <<<"$(screen)" || fail "the screen shows an address that the box gave itself: $(screen)"
 echo "ok: direct cable, $name.local is $found"
 ip link del erfcable
 
