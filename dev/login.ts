@@ -241,12 +241,14 @@ const serveApp = (app: App) =>
 
 // --- all of it ---
 
-try {
-  APPS.forEach(serveApp);
-} catch (error) {
-  console.error(`${(error as Error).message}\nIf this runs already, stop it, or take other ports: PORT=5290 pnpm dev:login`);
+// Bun would share a port with another of its programs.
+const isTaken = (port: number) => Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } }).then((socket) => (socket.end(), true), () => false);
+const taken = (await Promise.all([FIRST, ...APPS.map(({ port }) => port), SERVER, FOR_APPS].map(async (port) => ((await isTaken(port)) ? [port] : [])))).flat();
+if (taken.length > 0) {
+  console.error(`Something else is on port ${taken.join(", ")}. If this runs already, stop it first. Or take other ports: PORT=5290 pnpm dev:login`);
   process.exit(1);
 }
+APPS.forEach(serveApp);
 writeBox();
 listenAsRoot();
 if (!(await onBox(`build; ${START} start`))) process.exit(1);
