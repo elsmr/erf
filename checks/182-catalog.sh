@@ -457,6 +457,18 @@ ollama_fill() {
 # It downloads nothing by itself.
 ollama_has() { post /api/generate "{\"model\":\"smollm2:135m\",\"prompt\":\"Name a colour.\",\"stream\":false,\"options\":{\"num_predict\":20}}" | jq -e ".response | length > 0" > /dev/null; }
 
+llamacpp_models() { d $app exec $app-$app-1 sh -c "cd /models && find . -type f -size +1M -exec sha256sum {} + | sort"; }
+llamacpp_answers() { post /v1/chat/completions "{\"model\":\"Small and fast\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"Name a colour.\"}]}" "$@" | jq -e ".usage.completion_tokens > 0" > /dev/null; }
+llamacpp_fill() {
+  models_stay_out || return
+  [ "$(curl -s -o /dev/null -w "%{http_code}" -H "Origin: https://example.com" localhost:$port/v1/models)" = 403 ] || { echo "other websites can use it"; return 1; }
+  # Downloads it first.
+  llamacpp_answers --max-time 900 || return
+  llamacpp_models > /root/check-182-file; [ -s /root/check-182-file ]
+}
+# First whether the file is there: it would download it again.
+llamacpp_has() { llamacpp_models | cmp - /root/check-182-file && llamacpp_answers; }
+
 vikunja_sign_in() { token=$(post /api/v1/login "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -er .token); }
 vikunja_fill() {
   post /api/v1/register "{\"username\":\"ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" > /dev/null

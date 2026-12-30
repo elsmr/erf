@@ -1,0 +1,43 @@
+# The maker's: https://github.com/ggml-org/llama.cpp/blob/master/docs/docker.md
+# What is new: https://github.com/ggml-org/llama.cpp/releases
+name: llamacpp
+services:
+  llamacpp:
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.2.0@sha256:91c21710911528d1996ba220be936a54cd3713f7b188f47a754e506396489b23
+    restart: unless-stopped
+    ports: ["8086:8080"]
+    volumes: ["./models:/models"]
+    # Other apps show these names. The first question to one downloads it.
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        cat > /tmp/models.ini <<'END'
+        [*]
+        dedup-cache-models = true
+        # Otherwise as much as the model can take, for which a box has no memory.
+        ctx-size = 8192
+        cache-ram = 512
+        # Gives the memory back.
+        sleep-idle-seconds = 600
+        [Small and fast]
+        hf-repo = ggml-org/Qwen3.5-0.8B-GGUF:Q8_0
+        # It would think for minutes about a simple question.
+        reasoning = off
+        [Better (needs 8 GB)]
+        hf-repo = mistralai/Ministral-3-3B-Instruct-2512-GGUF:Q4_K_M
+        END
+        exec /app/llama-server
+    # Never --tools or --agent: models could then run commands.
+    environment:
+      LLAMA_ARG_MODELS_PRESET: /tmp/models.ini
+      LLAMA_ARG_MODELS_MAX: 1
+      LLAMA_CACHE: /models
+      # Or any website could use it through the browser of someone at home. Its own page works at every address.
+      LLAMA_ARG_CORS_ORIGINS: localhost
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s

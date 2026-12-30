@@ -1,0 +1,37 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
+manifestVersion = 2
+version = "1.2.0-1"
+name = "llama.cpp"
+description = "AI models at home, for your other apps such as Open WebUI. Without a sign-in: if you open it at home, anyone there can use it and download and delete models."
+# Its user on the box; never changes.
+uid = 38086
+
+[ports.web]
+port = 8086
+
+[ingress]
+from = "apps"
+
+[needs]
+memory = "4G"
+disk = "6G"
+
+[links]
+website = "https://llama.app"
+docs = "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md"
+source = "https://github.com/ggml-org/llama.cpp"
+releases = "https://github.com/ggml-org/llama.cpp/releases"
+compose = "https://github.com/ggml-org/llama.cpp/blob/master/docs/docker.md"
+
+[limits]
+# A model has to fit as a whole.
+memory = "75%"
+
+[folders.models]
+kind = "media"
+name = "Models"
+
+[egress.internet]
+mode = "listed"
+names = ["huggingface.co", "hf.co"]
+reason = "To download models from Hugging Face."
