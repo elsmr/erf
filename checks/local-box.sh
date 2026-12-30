@@ -30,7 +30,7 @@ move_paths() {
     mkdir -p "$1/packages/$part"; cp "$repo/packages/$part"/*.ts "$repo/packages/$part/tsconfig.json" "$1/packages/$part/"
   done
   cp "$repo/packages/tsconfig.json" "$1/packages/"
-  perl -pi -e "s#\"/etc/erf/#\"$2/etc/#; s#\"/run/#\"$2/run/#; s#\"/var/lib/erf/#\"$2/lib/#" "$1"/packages/*/*.ts
+  perl -pi -e "s#([\"\`])/etc/erf/#\$1$2/etc/#; s#([\"\`])/run/#\$1$2/run/#; s#([\"\`])/var/lib/erf/#\$1$2/lib/#" "$1"/packages/*/*.ts
 }
 bundle() {
   ln -s "$repo/packages/server/node_modules" "$1/packages/server/node_modules"
