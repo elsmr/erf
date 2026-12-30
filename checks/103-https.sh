@@ -125,7 +125,11 @@ done
 over6() { ip netns exec check-home curl -s -m 20 --cacert $ca --resolve "front.$domain:443:[$me6]" -o /dev/null -w "%{http_code}" "$@" || true; }
 [ "$(over6 $at/)" = 401 ] || fail "over IPv6: $(over6 $at/)"
 [ "$(over6 "http://[$me6]:3104/")" = 000 ] || fail "its port is open over IPv6"
-[ "$(home $at/open/x)" = hi ] || fail "a path that is open asks to sign in"
+[ "$(home "$at/open/x?to=/a//b")" = hi ] || fail "a path that is open asks to sign in"
+# The app gets a path as it was sent, and may read it in another way than the proxy.
+for path in /cgi-bin/env/../../open/x /cgi-bin//../open/x //open/x /open/./x /open/%78 "/open/a;b"; do
+  [ "$(code --path-as-is "$at$path")" = 401 ] || fail "$path is open: $(code --path-as-is "$at$path")"
+done
 to=$(home "${as_page[@]}" -o /dev/null -w "%{redirect_url}" "$at/cgi-bin/env?a=b"); [ "$to" = "https://$domain/?door=front&to=%2Fcgi-bin%2Fenv%3Fa%3Db" ] || fail "leads to $to"
 opens() { home -b /tmp/https/jar -H "Origin: https://$domain" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"to\":\"$1\"}" https://$domain/api/apps/front/open | jq -r .to; }
 to=$(opens /cgi-bin/env); [[ $to = $at/.erf/door?code=* ]] || fail "opening it leads to $to"
@@ -137,6 +141,7 @@ done
 home -b /tmp/https/door -b "a=b" $at/cgi-bin/env > /dev/null
 home -b /tmp/https/door -H "Cookie: c=d" $at/cgi-bin/env > /tmp/https/env; grep -qx DOOR=true /tmp/https/env && ! grep -q "erf-door" /tmp/https/env || fail "the app gets: $(cat /tmp/https/env)"
 [ "$(code -b "$(grep -oP "__Host-erf-door\t\K.*" /tmp/https/door | sed "s/^/__Host-erf-door=/")" https://echo.$domain/)" = 200 ] || fail "control: another app"
+[ "$(code --path-as-is -b /tmp/https/door $at//open/x)" = 200 ] || fail "Ann can not open an odd path"
 [ "$(over6 -b /tmp/https/door $at/)" = 200 ] || fail "control: Ann is not in over IPv6"
 for header in "Sec-Fetch-Site: same-site" "Sec-Fetch-Site: cross-site" "Origin: https://echo.$domain" "Origin: null"; do
   [ "$(code -b /tmp/https/door -H "$header" $at/)" = 403 ] || fail "$header gets in"

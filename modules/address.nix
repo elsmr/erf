@@ -158,7 +158,11 @@ let
           ${dashboard}
         }
         ${lib.optionalString (paths != [ ]) ''
-          @open path ${toString paths}
+          @open {
+            path ${toString paths}
+            # Only as app.toml can write it: another way of writing a path may be another page for the app.
+            expression `{http.request.uri}.matches("^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+/?([?].*)?$")`
+          }
           handle @open {
             ${withoutCookie}
           }
