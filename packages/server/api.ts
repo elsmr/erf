@@ -86,6 +86,7 @@ import {
 import { addRemoteDevice, askRemote, changeAddress, dropRemoteDevices, remoteInfo, remoteNotices, turnOnWireguard } from "./remote.ts";
 import { answerDoor, type Door, openDoor } from "./door.ts";
 import { addressInfo, addressNotices, askAddress } from "./address.ts";
+import { homeDnsInfo, homeDnsNotices } from "./home-dns.ts";
 import { answerStranger, strangerNotices } from "./strangers.ts";
 import { changeTile, dropTiles, MAX_TILE_BODY, pictureAt, tileOf } from "./tiles.ts";
 import { answerApps, isForApps, isForServers } from "./oauth.ts";
@@ -138,6 +139,8 @@ import {
   type Reasons,
   recall,
   remember,
+  HOME_DNS,
+  type HomeDnsSetting,
   SHARED_FOLDER,
   type SharedFolder,
   type SharedFolderSetting,
@@ -197,7 +200,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   reasons?: Reasons;
 };
 /** `dataDir`: missing in checks on a Mac. */
-type Box = { version: number; hostName: string; names: string[]; /** With HTTPS. */ address?: string | null; dataDir?: string; sharedFolders?: unknown; apps: Record<string, App> };
+type Box = { version: number; hostName: string; names: string[]; /** With HTTPS. */ address?: string | null; dataDir?: string; homeDns?: HomeDnsSetting | null; sharedFolders?: unknown; apps: Record<string, App> };
 
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
 /** Another one restarts this server. */
@@ -467,7 +470,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   const observed = await observe(patience);
   const now = observed.at(-1)!;
   const before = observed.length > 1 ? observed[0] : undefined;
-  const { version, hostName, dataDir, apps } = readBox();
+  const { version, hostName, dataDir, homeDns, apps } = readBox();
   const disk = diskUsage();
   const mayKnow = mayDo(caller, "folders.manage");
   // In this order: a request moves from the queue to a status, so it is never in neither.
@@ -538,7 +541,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     hostName,
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
-    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices(), ...strangerNotices()]), isSure),
+    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices(), ...(await homeDnsNotices(homeDns)), ...strangerNotices()]), isSure),
     lastBackup: backups.lastBackup,
     ...(caller !== "root" && { me: meOf(caller), appOrder: appOrderOf(caller) }),
     ...(provider()?.tools && { canConnect: true }),
@@ -667,7 +670,7 @@ async function inputsOf(id: string, app: App): Promise<AppInput[]> {
 }
 
 /** What was asked and is not done yet. The queue first: a request moves from there to a status. */
-function changesOf(id: string, apps: Box["apps"]): AppPatch[] {
+function changesOf(id: string, apps = readBox().apps): AppPatch[] {
   const queued = pending(apps).filter(([one]) => one === id).map(([, patch]) => patch);
   const applying = statuses().flatMap(({ app, state, patch }) => (app === id && state === "applying" && patch ? [patch] : []));
   return [...applying, ...queued];
@@ -1213,6 +1216,16 @@ const withCookies = (response: Response, cookies: string[]) => {
 
 const refusal = ({ message, status, code, seconds }: Refused) => json({ error: message, code, seconds }, status);
 
+// --- DNS for the home ---
+
+const homeDnsPage = () => homeDnsInfo(readBox().homeDns, changesOf(HOME_DNS), statuses().findLast(({ app }) => app === HOME_DNS));
+
+async function switchHomeDns(isOn: boolean, by: By) {
+  const { ip } = await homeDnsPage();
+  if (isOn && ip === null) return json({ error: "the box is on no network" }, 409);
+  return queued(HOME_DNS, { homeDns: isOn ? { ip: ip! } : null }, by);
+}
+
 type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<string, unknown>; request: Request; keepOpen: () => void };
 /** Its own service does that, as root: see wifi-service.ts. */
 async function wifi(path: string, body?: Record<string, unknown>) {
@@ -1355,6 +1368,9 @@ const ROUTES: Record<string, Route> = {
   "POST address/again": { needs: "network.manage", run: ({ body, caller }) => switchAddress("again", body, caller) },
   "POST address/off": { needs: "network.manage", run: ({ body, caller }) => switchAddress("off", body, caller) },
   "POST address/tunnel": { needs: "network.manage", asksPassword: "now", run: ({ body, caller }) => switchAddress("tunnel", body, caller) },
+  "GET home-dns": { needs: "network.manage", run: homeDnsPage },
+  "POST home-dns/on": { needs: "network.manage", run: ({ caller }) => switchHomeDns(true, byOf(caller)) },
+  "POST home-dns/off": { needs: "network.manage", run: ({ caller }) => switchHomeDns(false, byOf(caller)) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
   "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },

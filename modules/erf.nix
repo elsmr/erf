@@ -108,6 +108,7 @@ in
     ./backup.nix
     ./egress.nix
     ./folders.nix
+    ./home-dns.nix
     ./remote.nix
     ./network.nix
     ./people.nix
@@ -197,6 +198,7 @@ in
         inherit (signInDoor) port;
       };
       inherit (cfg) address dataDir;
+      homeDns = if cfg.homeDns then cfg.state.homeDns else null;
       sharedFolders = cfg.state.folders or { };
       # Lowercase, as browsers send them.
       names = map lib.toLower (

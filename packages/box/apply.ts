@@ -77,6 +77,8 @@ import {
   closedAgain,
   nameIn,
   NO_ADDRESS,
+  HOME_DNS,
+  type HomeDnsSetting,
   OWN_ADDRESS,
   publicName,
   withoutPublic,
@@ -101,7 +103,7 @@ type Conf = {
   apps: Record<string, App>;
 };
 type Entry = AppPatch | undefined;
-type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string; /** Of own apps; see giveUids. */ uids?: Uids };
+type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string; homeDns?: HomeDnsSetting; /** Of own apps; see giveUids. */ uids?: Uids };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string; /** For the history, once it is known how it went. */ line?: Told & { by: By } };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
 type Wanted = { version: string; source: string; /** Who asked for it. */ by?: By };
@@ -369,6 +371,7 @@ function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequ
 function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["line"] {
   if (app.startsWith(PLACE)) return undefined;
   if (app === OWN_ADDRESS) return patch.address ? { what: "address-on", address: patch.address, by } : { what: "address-off", address: state.address ?? "", by };
+  if (app === HOME_DNS) return { what: patch.homeDns ? "home-dns-on" : "home-dns-off", by };
   const shared = foldersIn(state.folders);
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
@@ -531,9 +534,10 @@ async function claim(jobOf = newJob): Promise<Job | null> {
 
 const stateAt = (commit: string): State => JSON.parse(git("show", `${commit}:state.json`));
 
-/** `app` can also be PLACE and a name, SHARED_FOLDER and an id, or OWN_ADDRESS: these have their own part of the state. */
+/** `app` can also be PLACE and a name, SHARED_FOLDER and an id, OWN_ADDRESS or HOME_DNS: these have their own part of the state. */
 function entryOf(state: State, app: string): Entry {
   if (app === OWN_ADDRESS) return state.address ? { address: state.address } : undefined;
+  if (app === HOME_DNS) return state.homeDns ? { homeDns: state.homeDns } : undefined;
   if (app.startsWith(SHARED_FOLDER)) {
     const sharedFolder = state.folders?.[app.slice(SHARED_FOLDER.length)];
     return sharedFolder && { sharedFolder };
@@ -546,6 +550,10 @@ function withEntry(state: State, app: string, entry: Entry): State {
   if (app === OWN_ADDRESS) {
     const { address: _, ...others } = state;
     return entry?.address ? { ...others, address: entry.address } : { ...others, apps: withoutPublic(state.apps) };
+  }
+  if (app === HOME_DNS) {
+    const { homeDns: _, ...others } = state;
+    return entry?.homeDns ? { ...others, homeDns: entry.homeDns } : others;
   }
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
@@ -1404,7 +1412,7 @@ async function processJob(claimed: Job) {
   if (job.update) return processUpdate(job, job.update);
 
   // They can be from before a restart into a version without that app.
-  const isKnown = ({ app }: Claimed) => app === OWN_ADDRESS || app.startsWith(PLACE) || app.startsWith(SHARED_FOLDER) || Object.hasOwn(CONF.apps, app);
+  const isKnown = ({ app }: Claimed) => app === OWN_ADDRESS || app === HOME_DNS || app.startsWith(PLACE) || app.startsWith(SHARED_FOLDER) || Object.hasOwn(CONF.apps, app);
   for (const { id } of job.requests.filter((request) => !isKnown(request))) setStatus({ id, state: "rejected", reason: "unknown app" });
   const known = job.requests.filter(isKnown);
 

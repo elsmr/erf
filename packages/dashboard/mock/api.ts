@@ -49,6 +49,7 @@ import {
   type Permission,
   type Passkey,
   type PersonInfo,
+  type HomeDnsInfo,
   type RemoteInfo,
   type Proof,
   type RestoreInfo,
@@ -70,7 +71,7 @@ import { connections, destinations, eachOf, live, log, metrics, traffic } from "
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -249,6 +250,7 @@ const ASKING: Record<string, Omit<ConsentRequest, "query">> = {
 }
 
 const [NOOR, MUM, SAM] = [["p1", "Noor"], ["p2", "Mum"], ["p3", "Sam"]].map(([id, name]) => ({ id: id!, name: name! })) as [By & object, By & object, By & object]
+const HOME_DNS: HomeDnsInfo = { isOn: false, ip: "192.168.1.24", devices: null, problem: null, busy: null, failure: null }
 const REMOTE: Extract<RemoteInfo, { state: "on" }> = { state: "on", account: "noor@example.com", address: "maple.tail1234.ts.net", isConnected: true, ends: ago(-24 * 180), link: null }
 const TUNNEL: Extract<RemoteInfo, { state: "wireguard" }> = {
   state: "wireguard",
@@ -497,6 +499,13 @@ const SCENARIOS: Record<string, Scenario> = {
   remotewaiting: { ...fine, remote: { state: "waiting", link: "https://login.tailscale.com/a/1a2b3c" } },
   remoteon: { ...fine, remote: REMOTE },
   remoteends: { ...fine, remote: { ...REMOTE, ends: ago(-24 * 9) }, box: { ...box, notices: [{ kind: "remote-ends", id: "remote-ends", level: "warn", since: null, canDismiss: false }] } },
+  names: { ...fine, homeDns: { ...HOME_DNS, isOn: true, devices: 12 } },
+  namesnobody: { ...fine, homeDns: { ...HOME_DNS, isOn: true, devices: 0 } },
+  namescircle: {
+    ...fine,
+    homeDns: { ...HOME_DNS, isOn: true, devices: 12, problem: "circle" },
+    box: { ...box, notices: [{ kind: "home-dns", id: "home-dns-circle", problem: "circle", level: "warn", since: null, canDismiss: false }] },
+  },
   remoteoffline: { ...fine, remote: { ...REMOTE, isConnected: false } },
   wireguard: { ...fine, remote: TUNNEL },
   wireguardmoved: {
@@ -846,6 +855,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (resource === "folders" && !isOld) return json(sharedOf(state))
     if (resource === "wifi" && !isOld) return json(state.wifi)
     if (resource === "remote" && !isOld) return json(state.remote ?? { state: "off" })
+    if (resource === "home-dns" && !isOld) return json(state.homeDns ?? HOME_DNS)
     if (resource === "address" && !isOld) return json({ state: "on", domain: "maple.example.com", zone: "example.com", ip: "192.168.1.24", until: ago(-24 * 60), restarts: ["Immich"], closes: [], breaks: Object.values(state.box.apps).flatMap((one) => (one.needsHttps && one.enabled ? [one.name] : [])), ...(state.exposures.includes("public") && { hasTunnel: true }) } satisfies AddressPage)
     if (resource === "backups" && id === "disks" && !isOld) {
       return json([{ disk: "8f1c-22", label: "Photos", model: "Samsung T7", size: 1000 * GB }] satisfies BackupDisk[])
@@ -1016,6 +1026,12 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
     save({ remote: { ...TUNNEL, devices: [] } })
     return json({})
+  }
+  if (resource === "home-dns") {
+    const homeDns = state.homeDns ?? HOME_DNS
+    save({ homeDns: { ...homeDns, busy: id === "on" ? "on" : "off" } })
+    setTimeout(() => save({ homeDns: id === "on" ? { ...HOME_DNS, isOn: true, devices: 0 } : HOME_DNS }), 3000)
+    return json({}, 202)
   }
   if (resource === "remote") {
     if (id === "connect" && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)

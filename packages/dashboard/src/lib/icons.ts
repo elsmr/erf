@@ -28,6 +28,7 @@ export {
   RefreshCw as UpdatesIcon,
   ScrollText as LogIcon,
   Settings as SettingsIcon,
+  Signpost as HomeDnsIcon,
   SlidersHorizontal as InputsIcon,
   Smartphone as DevicesIcon,
   SunMoon as ModeIcon,

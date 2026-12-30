@@ -17,6 +17,8 @@ export type AppPatch = {
   signIn?: true;
   /** Not of an app: see OWN_ADDRESS. null takes it away. */
   address?: string | null;
+  /** Not of an app: see HOME_DNS. null turns it off. */
+  homeDns?: HomeDnsSetting | null;
   /** Names of what someone entered. Not kept in state.json, and the values nowhere but in the app's own secrets: see inputs.ts. */
   inputs?: string[];
   /** For good, and only of an app that is not installed, or together with removing it: its files, passwords and settings. */
@@ -52,6 +54,10 @@ export type PlaceSetting = { repository: string } | { disk: string } | { removed
 export const PLACE = "backup:";
 /** As the app of a request: the box's own address. Only address.ts asks for that, once it has a certificate. */
 export const OWN_ADDRESS = "address:";
+/** As the app of a request: whether the box answers DNS for the home. */
+export const HOME_DNS = "home-dns:";
+/** `ip`: where the box was when someone turned it on, so what they told the router. */
+export type HomeDnsSetting = { ip: string };
 
 /** As folders have it in app.toml. */
 export type FolderKind = "settings" | "data" | "media" | "cache";
@@ -127,6 +133,7 @@ export type Change =
   | { what: "wireguard-on" }
   | { what: "wireguard-add" | "wireguard-remove"; device: string }
   | { what: "address-on" | "address-off"; address: string }
+  | { what: "home-dns-on" | "home-dns-off" }
   | { what: "sign-in" | "claim"; device: string }
   | { what: "person-add"; person: string; role: string }
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
@@ -356,6 +363,22 @@ export type AddressProblem =
   | "switch"
   | "unknown";
 
+/** For the box when the router has nobody else to ask, and the second one that people give their router. */
+export const PUBLIC_DNS = ["8.8.8.8", "9.9.9.9"] as const;
+/**
+ * `GET /api/home-dns`: whether the box answers DNS for the home. `POST /api/home-dns/on` and `/off`. `ip`: where the box is, for
+ * the router; null without a network. `devices`: how many asked today, null if unknown. `circle`: everyone that the box could
+ * ask asks the box.
+ */
+export type HomeDnsInfo = {
+  isOn: boolean;
+  ip: string | null;
+  devices: number | null;
+  problem: "circle" | null;
+  busy: "on" | "off" | null;
+  failure: string | null;
+};
+
 /** `notes`: what changes, in plain words; `{box}` in them is the box's name. `restart`: the box restarts for it. */
 export type AvailableUpdate = { version: string; kind: "security" | "features" | "fixes"; notes: string[]; restart: boolean };
 /**
@@ -407,6 +430,9 @@ export type Notice = {
   | { kind: "ssh-key"; person: string; key: string }
   /** The home has another address on the internet than the devices with WireGuard know. */
   | { kind: "remote-moved" }
+  /** `moved`: the home asks where the box no longer is; `ip`: where it is. `circle`: see HomeDnsInfo. */
+  | { kind: "home-dns"; problem: "moved"; ip: string }
+  | { kind: "home-dns"; problem: "circle" }
   /** The certificate ends within two weeks, and renewing it fails. */
   | { kind: "address-ends" }
   /** What is open to everyone can't be reached. */
@@ -433,6 +459,7 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "backup-none": "backups.manage",
   "box-full": "apps.remove",
   "change-failed": "apps.run",
+  "home-dns": "network.manage",
   "remote-ends": "network.manage",
   "ssh-key": "people.manage",
   "remote-moved": "network.manage",
@@ -1482,6 +1509,8 @@ export const isPlaceSetting = (value: unknown): value is PlaceSetting => {
   return typeof repository === "string" && (SFTP.test(repository) || S3.test(repository));
 };
 
+const isHomeDns = (value: unknown): value is HomeDnsSetting => hasOnly(value, ["ip"]) && typeof value.ip === "string" && ADDRESS.test(value.ip);
+
 /** Throws on anything but a known app plus at least one change to it, or a backup place. */
 export function parseRequest(raw: string, isKnownApp: (app: string) => boolean): AppRequest {
   const body: unknown = JSON.parse(raw);
@@ -1499,6 +1528,11 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     const { address } = patch;
     if (keys.length !== 1 || !(address === null || (typeof address === "string" && DOMAIN.test(address)))) throw new Error("not an address");
     return { app, address };
+  }
+  if (app === HOME_DNS) {
+    const { homeDns } = patch;
+    if (keys.length !== 1 || !(homeDns === null || isHomeDns(homeDns))) throw new Error("not for DNS at home");
+    return { app, homeDns };
   }
   if (typeof app === "string" && app.startsWith(SHARED_FOLDER)) {
     const { sharedFolder } = patch;

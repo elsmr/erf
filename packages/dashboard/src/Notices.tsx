@@ -44,6 +44,10 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
       return { title: t("notice.sshKey", { person: notice.person, key: notice.key }), text: t("notice.sshKey.text", names) }
     case "remote-moved":
       return { title: t("notice.moved"), text: t("notice.moved.text", names) }
+    case "home-dns":
+      return notice.problem === "moved"
+        ? { title: t("notice.homeDns.moved", { box: boxName, ip: notice.ip }), text: t("notice.homeDns.moved.text", { ip: notice.ip }) }
+        : { title: t("notice.homeDns.circle"), text: t("homeDns.circle", names) }
     case "update-available":
       return { title: t("notice.update", names), text: t("notice.update.text", { version: notice.version }) }
     case "updating":
@@ -86,6 +90,8 @@ function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } 
       return { link: links.people, label: t("notice.sshKey.look") }
     case "remote-moved":
       return { link: links.remote, label: t("notice.moved.look") }
+    case "home-dns":
+      return { link: links.homeDns, label: t("notice.homeDns.look") }
     case "backup-none":
     case "backup-late":
       return { link: links.backups, label: t("notice.backup.look") }

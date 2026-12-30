@@ -31,6 +31,7 @@ export const links = {
   backupPlace: (name: string) => `#/settings/backups/place/${name}`,
   backupSheet: "#/settings/backups/sheet",
   remote: "#/settings/remote",
+  homeDns: "#/settings/home-dns",
   updates: "#/settings/updates",
   about: "#/settings/about",
   space: "#/settings/space",

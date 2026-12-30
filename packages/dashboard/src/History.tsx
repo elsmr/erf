@@ -66,6 +66,8 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
       return [t("history.remote-on", { who, box, account: line.account })]
     case "help-off":
     case "remote-off":
+    case "home-dns-on":
+    case "home-dns-off":
     case "wireguard-on":
     case "code-show":
     case "code-replace":

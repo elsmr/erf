@@ -20,6 +20,7 @@ import { Devices } from "./Devices.tsx"
 import { AddFolder, FolderPage, Folders, GiveFolder } from "./Folders.tsx"
 import { History } from "./History.tsx"
 import { Home } from "./Home.tsx"
+import { HomeDns } from "./HomeDns.tsx"
 import { LookPage } from "./LookPage.tsx"
 import { AddWifi, ChangeAddress, Network } from "./Network.tsx"
 import { NoticesMenu } from "./Notices.tsx"
@@ -268,6 +269,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         return <History box={box} boxName={boxName} />
       case "address":
         return <Address hostName={box.hostName} boxName={boxName} />
+      case "home-dns":
+        return <HomeDns boxName={boxName} send={send} />
       case "remote":
         return <Remote box={box} boxName={boxName} send={send} />
       case "network":
