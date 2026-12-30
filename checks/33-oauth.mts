@@ -1,6 +1,7 @@
 // An app that signs people in with the box, over plain http, and what someone could try with it. 33-oauth.sh starts the
 // server; `dir` is its directory. Each step is one line on what holds. Not .ts: CI runs those by themselves.
 import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 
 const dir = process.env.dir!;
@@ -448,6 +449,40 @@ step("apps hear who is an Admin for good, and get a name that nobody had before"
   const kim = await add(`Bob-${eve.slice(0, 8)}`);
   same((await known(`Bob-${eve.slice(0, 8)}`))[0], `bob-${eve.slice(0, 8)}-${kim.slice(0, 8)}`, "a name that was made for someone");
   for (const who of [eve, kim]) await ann.api(`people/${who}/remove`, {});
+});
+
+step("a name in apps ends in a letter or digit, but who has another one keeps it", async () => {
+  const { appNameOf } = await import(`${dir}/packages/contract/request.ts`);
+  const { nameAccount } = await import(`${dir}/packages/box/inputs.ts`);
+  same(["Ann S.", "ann_-.", "J.R. Smith", "...", "Zoë"].map(appNameOf), ["anns", "ann", "j.r.smith", "", "zoe"], "names");
+  // The name in the first account of an app that someone installs, with the box's sign-in and without.
+  const accounts = (by: unknown) =>
+    [{ canSignIn: true }, { account: { password: "PASSWORD" } }].map((app, index) => {
+      const secretsFile = `${dir}/names/${index}/secrets/app.env`;
+      nameAccount({ secretsFile, canSignIn: false, account: null, ...app }, by);
+      return readFileSync(secretsFile, "utf8").match(/^ACCOUNT_NAME=(.*)$/m)![1];
+    });
+  await ann.api("password/confirm", { password: PASSWORD });
+  for (const [name, isKnown, wanted] of [
+    ["Kim S.", false, () => "kims"],
+    ["Lou S.", true, () => "lous."],
+    ["Max S.", true, (id) => `maxs.-${id.slice(0, 8)}`],
+    ["Admin.", false, (id) => `admin-${id.slice(0, 8)}`],
+  ] as [string, boolean, (id: string) => string][]) {
+    const { body } = await ann.api("people/add", { name });
+    const theirs = new Browser();
+    same((await theirs.api("codes/use", { code: body.code, password: PASSWORD, device: "x" })).status, 200, `adding ${name}`);
+    const id = body.id as string;
+    const want = wanted(id);
+    // As a box from before wrote it down when an app heard it.
+    if (isKnown) sql("insert into erf_app_name values (?, ?)", new Bun.CryptoHasher("sha256").update(want).digest("hex"), id);
+    for (const time of ["first", "second"]) {
+      const { payload } = await jwtVerify((await exchange(await code(theirs))).id_token, await keys());
+      same(payload.preferred_username, want, `${name}, the ${time} time`);
+    }
+    same(accounts({ id, name, username: want }), [want, appNameOf(name) || "admin"], `${name} installs an app`);
+    await ann.api(`people/${id}/remove`, {});
+  }
 });
 
 step("a new password puts out who copied this device's cookies", async () => {

@@ -44,6 +44,7 @@ import {
   type By,
   type DeviceInfo,
   type Invite,
+  lettersForApps,
   type Me,
   MIN_PASSWORD,
   type Notice,
@@ -148,12 +149,14 @@ const IS_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** Their own name, unless an app may know someone else by it; or their id, when nothing else is left. In the letters of the first
  *  account that the box makes in an app: some apps give that to who comes with its name. */
 function usernameFor({ id, username }: { id: string; username: string }) {
-  const isTheirs = (name: string) => {
+  const isTheirs = (name: string) => db.query<{ person: string }, [string]>("select person from erf_app_name where hash = ?").get(hashOf(name))?.person === id;
+  const claim = (name: string) => {
     db.query("insert or ignore into erf_app_name values (?, ?)").run(hashOf(name), id);
-    return db.query<{ person: string }, [string]>("select person from erf_app_name where hash = ?").get(hashOf(name))!.person === id;
+    return isTheirs(name);
   };
-  const own = appNameOf(username);
-  return [own, `${own}-${id.slice(0, 8)}`].find((name) => own && !NOT_IN_APPS.includes(name) && !IS_ID.test(name) && isTheirs(name)) ?? id;
+  const namesOf = (own: string) => [own, `${own}-${id.slice(0, 8)}`].filter((name) => own && !NOT_IN_APPS.includes(name) && !IS_ID.test(name));
+  // Apps may know them by a name that ends in a dot, which nobody new gets. With another one they would get a second account.
+  return namesOf(lettersForApps(username)).find(isTheirs) ?? namesOf(appNameOf(username)).find(claim) ?? id;
 }
 
 const field = (type: "string" | "number" | "boolean", required = false) => ({ type, required, input: false }) as const;
