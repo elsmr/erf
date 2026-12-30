@@ -378,6 +378,8 @@ export const en = {
   "share.free": "{free} free of {total}",
   "share.left": "Free",
   "share.others": "Others",
+  "share.shared": "Shared folders it uses, not counted above",
+  "share.page": "{app}’s page",
   "usage.uptime": "On for",
   "usage.temperature": "Temperature",
   "usage.degrees": "{degrees} °C",
