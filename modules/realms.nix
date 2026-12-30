@@ -635,7 +635,69 @@ in
             RestartMaxDelaySec = "5min";
           };
         }
-      ) installed;
+      ) installed
+      // {
+        # What the dashboard knows of the parts of apps; see packages/box/parts.ts. The dashboard itself must not get to any Docker:
+        # who does controls the app.
+        erf-parts = {
+          wantedBy = [ "multi-user.target" ];
+          startLimitIntervalSec = 0;
+          # Or a switch starts it again only when all apps are done.
+          stopIfChanged = false;
+          serviceConfig = {
+            ExecStart = "${lib.getExe pkgs.bun} --no-install ${programs.box}/parts.ts ${
+              pkgs.writeText "erf-parts.json" (
+                builtins.toJSON (
+                  lib.mapAttrs (_: app: {
+                    inherit (app) uid;
+                    compose = "${app.compose}";
+                  }) installed
+                )
+              )
+            }";
+            Restart = "always";
+            RestartSec = 5;
+            Group = "erf";
+            UMask = "0027";
+            # Goes with it, so that nobody believes an old file.
+            RuntimeDirectory = "erf-parts";
+            RuntimeDirectoryMode = "0750";
+            # The sockets are the apps' own.
+            CapabilityBoundingSet = [ "CAP_DAC_OVERRIDE" ];
+            # Whoever broke into the Docker of an app can keep it busy.
+            CPUQuota = "20%";
+            MemoryMax = "200M";
+            InaccessiblePaths = [
+              "-${cfg.dataDir}"
+              "-/etc/nixos"
+              "-/home"
+              "-/root"
+              "-/var/lib/erf"
+            ];
+            LockPersonality = true;
+            NoNewPrivileges = true;
+            PrivateDevices = true;
+            PrivateNetwork = true;
+            PrivateTmp = true;
+            ProtectClock = true;
+            ProtectControlGroups = true;
+            ProtectHostname = true;
+            ProtectKernelLogs = true;
+            ProtectKernelModules = true;
+            ProtectKernelTunables = true;
+            ProtectSystem = "strict";
+            RestrictAddressFamilies = [ "AF_UNIX" ];
+            RestrictNamespaces = true;
+            RestrictRealtime = true;
+            RestrictSUIDSGID = true;
+            SystemCallArchitectures = "native";
+            SystemCallFilter = [
+              "@system-service"
+              "~@privileged"
+            ];
+          };
+        };
+      };
 
     systemd.targets = lib.mapAttrs' (
       id: app:

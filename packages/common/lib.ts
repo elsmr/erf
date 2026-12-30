@@ -46,6 +46,8 @@ export const CODE_SOCKET = "/run/erf-recovery-code.sock";
 export const RESTORE_SOCKET = "/run/erf-restore.sock";
 /** For the dashboard: start, stop or look at an app, or write a line in the history. See erf-run in modules/apply.nix. */
 export const RUN_SOCKET = "/run/erf-run.sock";
+/** By app, the parts that don't work: of box/parts.ts, for the dashboard. Gone when that is. */
+export const FAILING = "/run/erf-parts/failing.json";
 /** Of wifi-service.ts, for the dashboard and root. */
 export const WIFI_SOCKET = "/run/erf-wifi/socket";
 

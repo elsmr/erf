@@ -416,6 +416,8 @@ const SCENARIOS: Record<string, Scenario> = {
   },
   // With an address: Vaultwarden is there, which doesn't work without.
   https: { ...fine, box: { ...box, apps: { ...withUrls(apps), vaultwarden: { ...withUrls(apps).vaultwarden!, ...on } } } },
+  // Immich still answers, but its face recognition is down.
+  part: { ...fine, box: { ...box, apps: { ...apps, immich: { ...apps.immich, healthy: false, failing: ["immich-machine-learning"] } } } },
   // Two that look the same, and one that another app has. The Sonoff is plugged in a few seconds after someone looks.
   devices: { ...fine, given: [{ kind: "usb", id: "0403:6001", name: "Smart meter" }, { kind: "usb", id: "0bda:b85b", serial: "00e04c000001", name: "Bluetooth" }] },
   empty: { ...fine, box: { ...box, apps: {} } },

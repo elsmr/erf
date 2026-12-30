@@ -28,7 +28,7 @@ import {
 } from "@erf/common/backup-api.ts";
 import { historyOf, note } from "@erf/common/changes.ts";
 import { logOf } from "./journal.ts";
-import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "@erf/common/lib.ts";
+import { answerOver, answers, askOver, exec, FAILING, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, write } from "@erf/common/lib.ts";
 import { isFromBox, Refused, textOf } from "@erf/common/codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
@@ -219,13 +219,17 @@ const PATIENCE = 300;
 const RECENT = 10_000;
 
 /** What each app last said, and when it was asked that. */
-const health = new Map<string, { asked: number; isUp: boolean }>();
+const health = new Map<string, { asked: number; isUp: boolean; failing: string[] }>();
+/** Older says nothing: it is written every minute. */
+const FAILING_LASTS = 180_000;
+const failingNow = () => (Date.now() - (fs.statSync(FAILING, { throwIfNoEntry: false })?.mtimeMs ?? 0) < FAILING_LASTS ? readIfThere<Record<string, string[]>>(FAILING) : null);
 
+/** Whether its page answers. */
 async function ask(id: string, app: App) {
   const asked = Date.now();
   const isUp = await answers(app.port, app.path);
   // The answer to an older question can come later.
-  if (asked >= (health.get(id)?.asked ?? 0)) health.set(id, { asked, isUp });
+  if (asked >= (health.get(id)?.asked ?? 0)) health.set(id, { asked, isUp, failing: (isUp && failingNow()?.[id]) || [] });
   return isUp;
 }
 
@@ -234,7 +238,7 @@ function healthOf(id: string, changed: number) {
   const last = health.get(id);
   if (!last) return null;
   const counts = last.isUp ? Date.now() - last.asked < RECENT : last.asked >= changed;
-  return counts ? last.isUp : null;
+  return counts ? { isUp: last.isUp && last.failing.length === 0, failing: last.failing } : null;
 }
 
 function takeSample(): Sample {
@@ -472,9 +476,9 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
 
   const bytesOf = (size: string) => parseInt(size) * 1024 ** ("KMGT".indexOf(size.at(-1)!) + 1);
   const hasData = ({ dataDir }: App) => fs.existsSync(dataDir);
-  const info = ([id, app]: [string, App]): [string, AppInfo] => [
-    id,
-    {
+  const info = ([id, app]: [string, App]): [string, AppInfo] => {
+    const health = app.enabled && app.running ? healthOf(id, changed(id)) : null;
+    return [id, {
       name: app.name,
       description: app.description,
       icon: app.icon,
@@ -495,14 +499,15 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       enabled: app.enabled,
       running: app.running,
       ...(app.enabled && !app.running && waits[id] && { waitsFor: mayKnow ? waits[id] : [] }),
-      healthy: app.enabled && app.running ? healthOf(id, changed(id)) : null,
+      healthy: health && health.isUp,
+      ...(health && health.failing.length > 0 && { failing: mayDo(caller, "apps.logs") ? health.failing : [] }),
       ...using(id, app),
       disk: hasData(app) ? (disk.get(String(app.uid)) ?? null) : null,
       ...(!app.enabled && hasData(app) && mayDo(caller, "apps.remove") && { canDeleteData: true }),
       busy: busy(id, queued.get(id) ?? chosenInUpdate(id), last.get(id)),
       failure: failure(last.get(id), mayKnow) ?? ((lastNetwork.get(id)?.time ?? 0) >= (last.get(id)?.time ?? 0) ? failure(lastNetwork.get(id), mayKnow) : null),
-    },
-  ];
+    }];
+  };
   const running = versionNow();
   const updates = running && updatesInfo(all, running.version, apps);
   const seen = { full: isFull(), stuck: isStuck(), apps: Object.fromEntries(Object.entries(apps).map(info)), ...(updates && { updates }) };
