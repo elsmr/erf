@@ -399,9 +399,9 @@ const MANY: Record<string, AppInfo> = {
   sonarr: app("Sonarr", "Keeps your series complete", 8989),
 }
 const manyApps = (count: number) => {
-  const all = Object.entries({ ...apps, ...MANY }).filter(([, one]) => one.enabled)
+  const [all, others] = [true, false].map((enabled) => Object.entries<AppInfo>({ ...apps, ...MANY }).filter(([, one]) => one.enabled === enabled))
   const more = Array.from({ length: count }, (_, i) => [`extra${i}`, app(`Extra ${i + 1}`, "One more", 9000 + i)] as const)
-  return Object.fromEntries([...all, ...more].slice(0, count))
+  return Object.fromEntries([...[...all!, ...more].slice(0, count), ...others!])
 }
 const asMember = (people: PersonInfo[]) => people.map((person) => ({ ...person, isMe: person.role === "member" && person.name === "Mum" }))
 const SCENARIOS: Record<string, Scenario> = {

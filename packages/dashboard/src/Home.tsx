@@ -24,7 +24,9 @@ const SIGNS: Partial<Record<ReturnType<typeof stateOf>, { icon: LucideIcon; look
   "app.stopped": { icon: Pause, look: "bg-accent [&>svg]:size-3.5 [&>svg]:fill-current" },
 }
 
-function Sign({ icon: Icon, look, text, isBusy = false }: { icon: LucideIcon; look: string; text: string; isBusy?: boolean }) {
+type SignProps = { icon: LucideIcon; look: string; text: string; isBusy?: boolean }
+
+function Sign({ icon: Icon, look, text, isBusy = false }: SignProps) {
   return (
     <span title={text} className={cn("grid size-7 place-items-center rounded-full ring-2 ring-background", look)} aria-hidden>
       <Icon className={cn("size-4", isBusy && "animate-spin")} />
@@ -33,7 +35,7 @@ function Sign({ icon: Icon, look, text, isBusy = false }: { icon: LucideIcon; lo
 }
 
 /** Only what is not as usual, for someone who sees it and for someone who hears it. */
-function signsOf(app: AppInfo) {
+function signsOf(app: AppInfo): SignProps[] {
   const state = stateOf(app)
   const sign = app.busy ? { icon: LoaderCircle, look: "bg-accent", isBusy: true } : SIGNS[state]
   const isWhole = app.exposure === "whole"
@@ -45,7 +47,7 @@ function signsOf(app: AppInfo) {
   ]
 }
 
-type TileProps = { name: string; signs?: ReturnType<typeof signsOf>; children: ReactNode }
+type TileProps = { name: string; signs?: SignProps[]; children: ReactNode }
 
 /** What is in each of them, whatever it does when someone clicks on it. */
 function Tile({ name, signs = [], children }: TileProps) {
@@ -61,7 +63,8 @@ function Tile({ name, signs = [], children }: TileProps) {
       </span>
       <span className="line-clamp-2 max-w-full text-sm font-medium break-words sm:text-base">{name}</span>
       {signs.length > 0 && (
-        <span className="sr-only" role={signs.some(({ icon }) => icon === LoaderCircle) ? "status" : undefined}>
+        // Not role="status": that would leave the words out of the link's name.
+        <span className="sr-only" aria-live={signs.some(({ isBusy }) => isBusy) ? "polite" : undefined}>
           {signs.map(({ text }) => text).join(", ")}
         </span>
       )}
@@ -139,8 +142,14 @@ function Apps({ apps, add }: { apps: Entry[]; add?: () => void }) {
   const show = (i: number, behavior?: ScrollBehavior) => {
     scroller.current?.scrollTo({ left: i * scroller.current.clientWidth, behavior })
   }
-  const showFirst = useEffectEvent(() => show(page, "instant"))
-  useLayoutEffect(() => showFirst(), [])
+  const stay = useEffectEvent(() => show(page, "instant"))
+  useLayoutEffect(() => {
+    stay()
+    // Not every browser stays on the page when that gets another width.
+    const onResize = () => stay()
+    window.addEventListener("resize", onResize)
+    return () => window.removeEventListener("resize", onResize)
+  }, [])
   useEffect(() => sessionStorage.setItem(PAGE_KEY, `${page}`), [page])
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -256,7 +265,7 @@ function NoApps({ apps, canInstall, boxName, add }: { apps: Entry[]; canInstall:
             <Title>{t("home.first")}</Title>
             <Button onClick={add}>
               <Plus />
-              {t("home.first.all")}
+              {t("home.add")}
             </Button>
           </div>
         </>

@@ -48,7 +48,6 @@ export const en = {
   "home.admin": "{box} needs an Admin",
   "home.first.ask": "There is no app yet. An Admin can add one.",
   "home.first": "Add your first app",
-  "home.first.all": "All apps",
   "home.noCatalog": "There are no apps to choose from yet. Ask the person who set up {box}.",
   "home.add": "Add apps",
   "home.manage": "Manage {app}",

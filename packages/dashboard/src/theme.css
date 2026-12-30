@@ -1,5 +1,6 @@
 /*
- * Everything that makes this dashboard look like itself. No other file names a colour, a font or a corner.
+ * Everything that makes this dashboard look like itself. No other file names a colour, a font or a corner, but for the
+ * shape of an app's tile, in index.html.
  *
  * Each value has one role, so that a design kit (an Etikit kit.json) can set them all. An adapter then only has to write
  * this file, from the kit's roles:
