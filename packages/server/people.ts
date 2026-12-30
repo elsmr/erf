@@ -179,7 +179,7 @@ const authFor = (domain?: string) => betterAuth({
       verify: ({ hash, password }) => Bun.password.verify(password.normalize("NFKC"), hash),
     },
   },
-  user: { additionalFields: { role: field("string", true), endsAt: field("number"), support: field("boolean") } },
+  user: { additionalFields: { role: field("string", true), endsAt: field("number"), support: field("boolean"), appOrder: field("string") } },
   session: {
     expiresIn: COOKIE_DAYS * DAY,
     // With the cookie: see `callerOf`.
@@ -1164,6 +1164,19 @@ export async function changePerson(id: string, body: Record<string, unknown> | n
   // Apps only hear about another role when people sign in again.
   if (isOver || changed.role !== person.role) await endAccess(id);
   if (!changed) db.query("delete from user where id = ?").run(id);
+}
+
+/** On Home: ids, as BoxInfo has them. In their own row, so it goes when they do. */
+export function appOrderOf({ person }: Visitor): string[] | undefined {
+  const kept = db.query<{ appOrder: string | null }, [string]>("select appOrder from user where id = ?").get(person.id)?.appOrder;
+  return kept ? JSON.parse(kept) : undefined;
+}
+
+/** `known`: the apps that the box has. */
+export function changeAppOrder({ person }: Visitor, order: unknown, known: string[]) {
+  const isOrder = Array.isArray(order) && order.length <= known.length && new Set(order).size === order.length && order.every((id) => known.includes(id));
+  if (!isOrder) throw new Refused(400, "That is not an order of the apps here");
+  db.query("update user set appOrder = ? where id = ?").run(JSON.stringify(order), person.id);
 }
 
 /** Everything stays as it is: who they are is their id. */

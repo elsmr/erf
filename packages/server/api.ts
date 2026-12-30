@@ -41,6 +41,7 @@ import {
   type Caller,
   addSshKey,
   callerOf,
+  changeAppOrder,
   changeOwnName,
   changePassword,
   changePerson,
@@ -48,6 +49,7 @@ import {
   askPasskey,
   confirm,
   appCookieFor,
+  appOrderOf,
   firstCode,
   confirmWithPasskey,
   dropPasskey,
@@ -505,7 +507,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     health: healthOfBox(),
     notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices(), ...strangerNotices()]), isSure),
     lastBackup: backups.lastBackup,
-    ...(caller !== "root" && { me: meOf(caller) }),
+    ...(caller !== "root" && { me: meOf(caller), appOrder: appOrderOf(caller) }),
     ...(provider()?.tools && { canConnect: true }),
     ...(running?.version && {
       platform: { version: running.version, updated: all.findLast(({ version, state }) => version === running.version && state === "applied")?.time ?? null },
@@ -1449,6 +1451,10 @@ async function answerTo(
     if (name === "POST /api/me/name") {
       refuseUnconfirmed(caller, request);
       await changeOwnName(caller, body);
+      return json({});
+    }
+    if (name === "POST /api/me/app-order") {
+      changeAppOrder(caller, body.order, Object.keys(readBox().apps));
       return json({});
     }
   }

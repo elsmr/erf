@@ -50,6 +50,39 @@ async function check(browser) {
   await inside(mum, "Ann");
   expect((await mum.getByRole("button", { name: "Add apps" }).count()) > 0, "an Admin can't install");
 
+  // The apps on Home in another order, with the keyboard and the mouse.
+  {
+    const file = join(process.env.SERVER, "etc/apps.json");
+    const before = readFileSync(file, "utf8");
+    const box = JSON.parse(before);
+    const ids = Object.keys(box.apps).slice(0, 3);
+    for (const id of ids) box.apps[id].enabled = true;
+    writeFileSync(file, JSON.stringify(box));
+    const tiles = mum.locator("[data-app]");
+    const isOrder = async (order, how) => {
+      const seen = await tiles.evaluateAll((all) => all.map((tile) => tile.dataset.app));
+      expect(seen.join() === order.map((i) => ids[i]).join(), `${how}: ${seen}`);
+    };
+    const saved = () => mum.waitForResponse((response) => response.url().endsWith("/api/me/app-order") && response.ok());
+    await tiles.nth(2).waitFor();
+    await tiles.first().locator("a").first().focus();
+    await mum.keyboard.press("Space");
+    await mum.keyboard.press("ArrowRight");
+    await Promise.all([saved(), mum.keyboard.press("Space")]);
+    await mum.reload();
+    await tiles.nth(2).waitFor();
+    await isOrder([1, 0, 2], "with the keyboard");
+    const [from, to] = [await tiles.nth(2).boundingBox(), await tiles.first().boundingBox()];
+    await mum.mouse.move(from.x + 60, from.y + 50);
+    await mum.mouse.down();
+    await mum.mouse.move(to.x + 60, to.y + 50, { steps: 10 });
+    await mum.getByRole("status").getByText("Place 1 of 3").waitFor();
+    await Promise.all([saved(), mum.mouse.up()]);
+    await isOrder([2, 1, 0], "with the mouse");
+    expect(mum.url().startsWith(URL), "letting go opened an app");
+    writeFileSync(file, before);
+  }
+
   await openSettings(mum, "Ann");
   await mum.getByRole("link", { name: /^People/ }).first().click();
   await mum.getByRole("link", { name: "Add a person" }).click();

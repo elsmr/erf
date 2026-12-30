@@ -116,6 +116,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const [changes, setChanges] = useState<Record<string, Before>>({})
   const [palette, setPalette] = useState<PaletteMode | null>(null)
   const [range, setRange] = useState<MetricsRange>("day")
+  /** Until the box has it: what it says meanwhile can be from before. */
+  const [newOrder, setNewOrder] = useState<string[]>()
   const route = useRoute()
   const boxName = boxNameOf({ ...session, ...box?.look })
 
@@ -202,6 +204,11 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     // Shown as busy at once, so that a second click does nothing; `refresh` says what is really going on.
     setBox({ ...box, apps: { ...box.apps, [id]: { ...app, busy: { action, queued: false } } } })
     return send(`apps/${id}/${action}`, body, t(`cant.${action}`, { app: app.name }))
+  }
+
+  const arrange = (order: string[]) => {
+    setNewOrder(order)
+    void send("me/app-order", { order }, t("cant.order")).then(() => setNewOrder((now) => (now === order ? undefined : now)))
   }
 
   const dismiss = (id: string) => void send(`notices/${id}/dismiss`)
@@ -299,7 +306,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         </SettingsFrame>
       )
     }
-    return <Home box={box} boxName={boxName} isOffline={isOffline} add={() => setPalette("add")} />
+    return <Home box={box} boxName={boxName} isOffline={isOffline} order={newOrder ?? box.appOrder} arrange={arrange} add={() => setPalette("add")} />
   }
 
   const placeTitle = app?.name ?? settings.find(({ id }) => isSettings && id === second)?.title ?? (place && t(`nav.${place}`))

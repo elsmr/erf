@@ -48,7 +48,7 @@ good="correct horse battery"
 erf people remove --all; restart
 [ "$(erf people)" = nobody ] || fail "not empty: $(erf people)"
 for path in apps devices people claim-code nope apps/jackett; do expect 401 "signed out, GET $path" as stranger $path; done
-for path in apps/jackett/install apps/jackett/restart devices/x/{remove,rename} people/add people/x/{change,remove,invite,invite/withdraw} me/name password sign-out claim-code reset-people claim join nope; do
+for path in apps/jackett/install apps/jackett/restart devices/x/{remove,rename} people/add people/x/{change,remove,invite,invite/withdraw} me/name me/app-order password sign-out claim-code reset-people claim join nope; do
   expect 401 "signed out, POST $path" as stranger $path "{\"hours\":1,\"name\":\"x\"}"
 done
 for path in auth/sign-in/username auth/sign-up/email auth/get-session api/auth/sign-in/username; do
@@ -280,6 +280,19 @@ as sam devices >/dev/null
 expect 200 "a member renaming its own" as sam devices/$own/rename "{\"name\":\"Mine\"}"
 expect 404 "a member renaming another" as sam devices/$anns/rename "{\"name\":\"Mine\"}"
 expect 404 "a member signing out another" as sam devices/$anns/remove "{}"
+# The order of the apps on Home. Of one person, on all their devices.
+order() { as $1 me/app-order "{\"order\":$2}"; }
+order_of() { as $1 apps >/dev/null; body ".appOrder | @json"; }
+as sam apps >/dev/null; mine=$(body ".apps | keys | reverse | @json"); one=$(jq -c ".[:1]" <<<"$mine")
+[ "$(order_of sam)" = null ] || fail "an order before anyone chose one"
+expect 200 "an order" order sam "$mine"
+[ "$(order_of sam) $(order_of first)" = "$mine null" ] || fail "the order: $(order_of sam), and of Ann $(order_of first)"
+for wrong in null 1 "\"jackett\"" "{\"length\":0}" "[\"nope\"]" "[\"constructor\"]" "[1]" "[[\"jackett\"]]" "$(jq -c ". + ." <<<"$one")" "$(jq -c ". + [range(500) | tostring]" <<<"$mine")"; do
+  expect 400 "as an order, $wrong" order sam "$wrong"
+done
+restart; [ "$(order_of sam)" = "$mine" ] || fail "changed by what was refused, or gone after a restart: $(order_of sam)"
+expect 200 "on another device" in_as sam4 Sam; [ "$(order_of sam4)" = "$mine" ] || fail "another order on another device"
+expect 200 "another order" order sam4 "$one"; [ "$(order_of sam)" = "$one" ] || fail "the first device has $(order_of sam)"
 sam() { as first people/$sam/change "$1"; }
 sure first
 expect 200 "a new role" sam "{\"role\":\"admin\"}"

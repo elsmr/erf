@@ -252,6 +252,11 @@ export type BoxInfo = {
   stuck: boolean;
   /** Who is looking, as in Session; here it follows changes. Missing for root. */
   me?: Me;
+  /**
+   * Of who is looking, on Home: ids. Missing until they choose one; what is not in it comes last. `POST /api/me/app-order`
+   * `{ order }` replaces it, with only apps that the box has, each once.
+   */
+  appOrder?: string[];
   apps: Record<string, AppInfo>;
 };
 

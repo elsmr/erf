@@ -1,11 +1,13 @@
 import type { LucideIcon } from "lucide-react"
 import { ChevronLeft, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Pause, Plus, TriangleAlert } from "lucide-react"
-import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, ViewTransition } from "react"
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, ViewTransition } from "react"
+import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { appUrl, isHere } from "@/lib/app"
 import { AppsIcon, DiskIcon, MemoryIcon, ProcessorIcon } from "@/lib/icons"
 import { useLive } from "@/lib/live"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
+import { gentle, settle } from "@/lib/motion"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatBytes, formatShare, t } from "@/lib/text"
@@ -66,14 +68,20 @@ function Tile({ name, sign, children }: TileProps) {
 }
 const TILE = "group flex w-full cursor-pointer flex-col items-center gap-2.5 rounded-lg text-center"
 
-function AppTile({ id, app }: { id: string; app: AppInfo }) {
+const Face = ({ app }: { app: AppInfo }) => (
+  <Tile name={app.name} sign={signOf(app)}>
+    <AppIcon app={app} isOff={!app.running && !app.busy} className="size-full" />
+  </Tile>
+)
+
+type AppTileProps = { id: string; app: AppInfo; /** The id of the text that says how to move it. */ help?: string; className?: string; style?: CSSProperties }
+
+function AppTile({ id, app, help, className, style }: AppTileProps) {
   return (
-    <li className="group/app relative">
-      {/* The page of one that can't open says why. */}
-      <a href={isReady(app) ? appUrl(app) : links.app(id)} className={TILE}>
-        <Tile name={app.name} sign={signOf(app)}>
-          <AppIcon app={app} isOff={!app.running && !app.busy} className="size-full" />
-        </Tile>
+    <li data-app={id} className={cn("group/app relative", className)} style={style}>
+      {/* The page of one that can't open says why. Without what a phone does itself when someone holds a link. */}
+      <a href={isReady(app) ? appUrl(app) : links.app(id)} aria-describedby={help} className={cn(TILE, "select-none [-webkit-touch-callout:none]")}>
+        <Face app={app} />
       </a>
       <a
         href={links.app(id)}
@@ -96,6 +104,181 @@ const isBad = (app: AppInfo) => ["app.notAnswering", "app.waitsFor"].includes(st
 const PER_PAGE = 12
 /** For coming back from an app, which can be another site. */
 const PAGE_KEY = "homePage"
+
+const pageOfPlace = (place: number) => Math.floor(place / PER_PAGE)
+
+type Point = { x: number; y: number }
+const centerOf = (element: Element): Point => {
+  const { left, top, width, height } = element.getBoundingClientRect()
+  return { x: left + width / 2, y: top + height / 2 }
+}
+
+/**
+ * `from` and `to`: places in the order. Until it is put down the page keeps the old order, and tiles are only drawn in
+ * another place: a tile that goes to another page is made anew, and would lose the finger or the focus. `slots`: the middle
+ * of each place, in what scrolls. `hand`: with a mouse or finger, where that was and the tile it took.
+ */
+type Move = { id: string; from: number; to: number; slots: Point[]; hand?: Point & { left: number; top: number; width: number } }
+
+/** Milliseconds; before a phone does something with it itself. */
+const HOLD = 350
+/** Pixels that a finger or mouse moves without meaning it. */
+const SLACK = 8
+/** Pixels from the side, and for how many milliseconds, to turn the page. */
+const [EDGE, TURN_AFTER] = [32, 700]
+
+type MoveProps = {
+  apps: Entry[]
+  scroller: RefObject<HTMLDivElement | null>
+  show: (page: number, behavior?: ScrollBehavior) => void
+  arrange: (order: string[]) => void
+}
+
+function useMove({ apps, scroller, show, arrange }: MoveProps) {
+  const [move, setMove] = useState<Move>()
+  const [said, setSaid] = useState("")
+  const inHand = useRef<HTMLDivElement>(null)
+  // Something came or went.
+  if (move && (apps.length !== move.slots.length || apps[move.from]?.[0] !== move.id)) setMove(undefined)
+
+  const tiles = () => [...(scroller.current?.querySelectorAll<HTMLElement>("[data-app]") ?? [])]
+  const placing = (id: string, place: number) => ({ app: apps.find(([one]) => one === id)![1].name, place: place + 1, places: apps.length })
+
+  const lift = (tile: HTMLElement, at?: Point) => {
+    const all = tiles()
+    const [id, from] = [tile.dataset.app!, all.indexOf(tile)]
+    const { left, top } = scroller.current!.getBoundingClientRect()
+    const slots = all.map(centerOf).map(({ x, y }) => ({ x: x - left + scroller.current!.scrollLeft, y: y - top }))
+    const { left: tileLeft, top: tileTop, width } = tile.getBoundingClientRect()
+    // At once: letting go can be the next thing that happens.
+    flushSync(() => {
+      setMove({ id, from, to: from, slots, hand: at && { ...at, left: tileLeft, top: tileTop, width } })
+      setSaid(t("move.lifted", placing(id, from)))
+    })
+  }
+  const place = (to: number) => {
+    if (!move || to === move.to) return
+    setMove({ ...move, to })
+    setSaid([t("move.at", placing(move.id, to)), apps.length > PER_PAGE && t("home.page", { page: pageOfPlace(to) + 1, pages: pageOfPlace(apps.length - 1) + 1 })].filter(Boolean).join(", "))
+    if (!move.hand) show(pageOfPlace(to))
+  }
+  const finish = (isKept: boolean) => {
+    if (!move) return
+    const { id, from, to, hand } = move
+    const before = new Map(tiles().map((tile) => [tile.dataset.app, centerOf(tile.dataset.app === id && inHand.current ? inHand.current : tile)]))
+    flushSync(() => {
+      setMove(undefined)
+      setSaid(isKept ? t("move.done", placing(id, to)) : t("move.back", placing(id, from)))
+      if (isKept && to !== from) arrange(apps.map(([one]) => one).toSpliced(from, 1).toSpliced(to, 0, id))
+    })
+    // Not smoothly: a browser stops with that when what scrolls just changed.
+    show(pageOfPlace(isKept ? to : from), "instant")
+    // On another page it is a new one.
+    if (isKept && !hand) tiles()[to]?.querySelector("a")?.focus()
+    for (const tile of tiles()) {
+      const [was, is, isIt] = [before.get(tile.dataset.app), centerOf(tile), tile.dataset.app === id]
+      if (!was) continue
+      if (isIt || was.x !== is.x || was.y !== is.y) settle(tile, { translate: `${was.x - is.x}px ${was.y - is.y}px`, ...(isIt && { scale: "1.1" }) }, gentle)
+    }
+    if (!hand) return
+    // The click that comes with letting go would open an app.
+    const done = new AbortController()
+    window.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation() }, { capture: true, signal: done.signal })
+    window.addEventListener("pointerdown", () => done.abort(), { capture: true, signal: done.signal })
+    setTimeout(() => done.abort(), 100)
+  }
+
+  /** On each frame: what is below the hand also moves when the page turns or scrolls. */
+  const follow = useEffectEvent((at: Point) => {
+    const shown = scroller.current
+    if (!shown || !move?.hand || !inHand.current) return
+    inHand.current.style.translate = `${at.x - move.hand.x}px ${at.y - move.hand.y}px`
+    if (at.y < EDGE || at.y > innerHeight - EDGE) window.scrollBy(0, at.y < EDGE ? -8 : 8)
+    const page = shown.scrollLeft / shown.clientWidth
+    if (Math.abs(page - Math.round(page)) > 0.01) return
+    const [{ left, top }, { x, y }] = [shown.getBoundingClientRect(), centerOf(inHand.current)]
+    const distances = move.slots.map((slot, i) => (pageOfPlace(i) === Math.round(page) ? Math.hypot(slot.x - (x - left + shown.scrollLeft), slot.y - (y - top)) : Infinity))
+    place(distances.indexOf(Math.min(...distances)))
+  })
+  const turn = useEffectEvent((side: number) => {
+    const page = Math.round(scroller.current!.scrollLeft / scroller.current!.clientWidth) + side
+    if (page >= 0 && page <= pageOfPlace(apps.length - 1)) show(page)
+  })
+  const end = useEffectEvent(finish)
+
+  const [isMoving, hand] = [move !== undefined, move?.hand]
+  useLayoutEffect(() => {
+    if (!isMoving) return
+    const done = new AbortController()
+    const { signal } = done
+    window.addEventListener("resize", () => end(false), { signal })
+    window.addEventListener("keydown", (e) => e.key === "Escape" && end(false), { signal })
+    if (!hand) return () => done.abort()
+
+    const now = { at: { x: hand.x, y: hand.y }, side: 0, since: 0, frame: 0 }
+    const onFrame = (time: number) => {
+      now.frame = requestAnimationFrame(onFrame)
+      follow(now.at)
+      const { left, right } = scroller.current!.getBoundingClientRect()
+      const side = now.at.x < left + EDGE ? -1 : now.at.x > right - EDGE ? 1 : 0
+      if (side !== now.side || time - now.since > TURN_AFTER) {
+        if (side !== 0 && side === now.side) turn(side)
+        Object.assign(now, { side, since: time })
+      }
+    }
+    now.frame = requestAnimationFrame(onFrame)
+    window.addEventListener("pointermove", ({ isPrimary, clientX, clientY }) => isPrimary && (now.at = { x: clientX, y: clientY }), { signal })
+    window.addEventListener("pointerup", ({ isPrimary }) => isPrimary && end(true), { signal })
+    window.addEventListener("pointercancel", () => end(false), { signal })
+    window.addEventListener("contextmenu", (e) => e.preventDefault(), { signal })
+    return () => {
+      done.abort()
+      cancelAnimationFrame(now.frame)
+    }
+  }, [isMoving, hand, scroller])
+
+  // Or the finger that moves a tile scrolls as well. React's own can't stop that, and it has to be there before the finger is.
+  useEffect(() => {
+    const element = scroller.current
+    const onTouchMove = (e: TouchEvent) => inHand.current && e.cancelable && e.preventDefault()
+    element?.addEventListener("touchmove", onTouchMove, { passive: false })
+    return () => element?.removeEventListener("touchmove", onTouchMove)
+  }, [scroller])
+
+  /** A mouse takes a tile by moving it, a finger by holding it: moving that is for scrolling. */
+  const onPointerDown = ({ target, button, ctrlKey, isPrimary, pointerType, clientX: x, clientY: y }: PointerEvent) => {
+    const tile = (target as Element).closest<HTMLElement>("[data-app]")
+    if (!tile || move || button !== 0 || ctrlKey || !isPrimary || apps.length < 2) return
+    const isMouse = pointerType === "mouse"
+    const done = new AbortController()
+    const { signal } = done
+    const take = () => {
+      done.abort()
+      if (tile.isConnected) lift(tile, { x, y })
+    }
+    const timer = isMouse ? undefined : setTimeout(take, HOLD)
+    signal.addEventListener("abort", () => clearTimeout(timer))
+    const onMove = (e: globalThis.PointerEvent) => {
+      if (Math.hypot(e.clientX - x, e.clientY - y) < SLACK) return
+      if (isMouse) take()
+      else done.abort()
+    }
+    window.addEventListener("pointermove", onMove, { signal })
+    for (const name of ["pointerup", "pointercancel"]) window.addEventListener(name, () => done.abort(), { signal })
+  }
+
+  /** Where the tile at a place is drawn meanwhile. */
+  const drawn = (i: number): Pick<AppTileProps, "className" | "style"> => {
+    if (!move) return {}
+    const { from, to, slots, hand } = move
+    const now = i === from ? to : i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i
+    return {
+      className: cn("transition-[translate,scale] duration-(--gentle-time) ease-(--gentle-ease) motion-reduce:transition-none", i === from && (hand ? "opacity-0" : "z-10 scale-110")),
+      style: { translate: `${slots[now]!.x - slots[i]!.x}px ${slots[now]!.y - slots[i]!.y}px` },
+    }
+  }
+  return { move, said, inHand, lift, place, finish, onPointerDown, drawn }
+}
 
 type DotProps = { apps: Entry[]; label: string; isCurrent: boolean; show: () => void }
 
@@ -123,7 +306,7 @@ function Dot({ apps, label, isCurrent, show }: DotProps) {
 }
 
 /** Pages next to each other, as on a tablet. The browser moves them; this only says where to. */
-function Apps({ apps, add }: { apps: Entry[]; add?: () => void }) {
+function Apps({ apps, arrange, add }: { apps: Entry[]; arrange: MoveProps["arrange"]; add?: () => void }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState(() => Number(sessionStorage.getItem(PAGE_KEY)))
   const pages = Array.from({ length: Math.ceil(apps.length / PER_PAGE) }, (_, i) => apps.slice(i * PER_PAGE, (i + 1) * PER_PAGE))
@@ -145,16 +328,32 @@ function Apps({ apps, add }: { apps: Entry[]; add?: () => void }) {
   }, [])
   useEffect(() => sessionStorage.setItem(PAGE_KEY, `${page}`), [page])
 
+  const { move, said, inHand, lift, place, finish, onPointerDown, drawn } = useMove({ apps, scroller, show, arrange })
+  const help = useId()
+  const isByKeys = move && !move.hand
+  const taken = move?.hand && apps[move.from]?.[1]
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
     const tiles = [...e.currentTarget.querySelectorAll("li")]
-    const tile = tiles.findIndex((one) => one.contains(e.target as Node))
+    const focused = tiles.findIndex((one) => one.contains(e.target as Node))
+    if (e.key === " " && tiles[focused]?.dataset.app && apps.length > 1) {
+      e.preventDefault()
+      if (!e.repeat && !move) return lift(tiles[focused])
+    }
+    if (isByKeys && !e.repeat && (e.key === " " || e.key === "Enter")) {
+      e.preventDefault()
+      return finish(true)
+    }
+    const tile = isByKeys ? move.to : focused
     const columns = getComputedStyle(e.currentTarget.querySelector("ul")!).gridTemplateColumns.split(" ").length
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[e.key]
     const next = step && tiles[tile + step]
+    if (step && isByKeys) e.preventDefault()
     // Up and down stay on the page.
     if (!next || (Math.abs(step) > 1 && next.parentElement !== tiles[tile]!.parentElement)) return
     e.preventDefault()
+    if (isByKeys) return next.dataset.app ? place(tile + step) : undefined
     next.querySelector<HTMLElement>("a, button")?.focus()
   }
   const arrow = (to: number, Icon: LucideIcon, side: string) =>
@@ -176,14 +375,23 @@ function Apps({ apps, add }: { apps: Entry[]; add?: () => void }) {
   return (
     // Wider and higher than the tiles, so that what sticks out of them isn't cut off.
     <div className="-mt-4">
-      <div className="group/pages relative -mx-4 sm:-mx-6">
+      <p id={help} hidden>
+        {t("move.how")}
+      </p>
+      <p className="sr-only" role="status" aria-live="assertive">
+        {said}
+      </p>
+      {/* The browser drags links and pictures itself: also the one in the hand, when a mouse is fast. */}
+      <div onDragStart={(e) => e.preventDefault()} className="group/pages relative -mx-4 [--tile:5.5rem] sm:-mx-6 sm:[--tile:6.5rem]">
         <div
           ref={scroller}
           // Firefox lets the focus stop at what scrolls.
           tabIndex={-1}
           onKeyDown={onKeyDown}
+          onBlur={() => isByKeys && finish(false)}
+          onPointerDown={onPointerDown}
           onScroll={({ currentTarget: { scrollLeft, clientWidth } }) => setAt(Math.round(scrollLeft / clientWidth))}
-          className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth outline-none [--tile:5.5rem] [scrollbar-width:none] motion-reduce:scroll-auto sm:[--tile:6.5rem] [&::-webkit-scrollbar]:hidden"
+          className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth outline-none [scrollbar-width:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden"
         >
           {pages.map((shown, i) => (
             <ul
@@ -192,10 +400,10 @@ function Apps({ apps, add }: { apps: Entry[]; add?: () => void }) {
               onFocus={({ target }) => target.matches(":focus-visible") && show(i)}
               className="grid w-full shrink-0 snap-start snap-always grid-cols-3 content-start gap-x-3 gap-y-6 px-4 pt-4 pb-3 sm:grid-cols-4 sm:gap-y-8 sm:px-6 md:grid-cols-6"
             >
-              {shown.map(([id, app]) => (
+              {shown.map(([id, app], j) => (
                 // On another page it would move outside of this one, over the rest.
                 <ViewTransition key={id} default={i === page ? "auto" : "none"} enter={i === page ? "grow" : "none"} exit={i === page ? "shrink" : "none"}>
-                  <AppTile id={id} app={app} />
+                  <AppTile id={id} app={app} help={apps.length > 1 ? help : undefined} {...drawn(i * PER_PAGE + j)} />
                 </ViewTransition>
               ))}
               {add && i === last && !isLastFull && (
@@ -214,6 +422,16 @@ function Apps({ apps, add }: { apps: Entry[]; add?: () => void }) {
         </div>
         {arrow(page - 1, ChevronLeft, "left-1")}
         {arrow(page + 1, ChevronRight, "right-1")}
+        {taken && (
+          <div
+            ref={inHand}
+            className={cn(TILE, "fixed z-30 w-auto scale-110 cursor-grabbing transition-[scale] motion-reduce:transition-none starting:scale-100")}
+            style={{ left: move.hand!.left, top: move.hand!.top, width: move.hand!.width }}
+            aria-hidden
+          >
+            <Face app={taken} />
+          </div>
+        )}
       </div>
       {(hasPages || (add && isLastFull)) && (
         <div className="mt-2 flex items-center">
@@ -333,13 +551,18 @@ type Props = {
   box: BoxInfo
   boxName: string
   isOffline: boolean
+  /** Of the apps, as this person wants them: ids. */
+  order?: string[]
+  arrange: (order: string[]) => void
   /** Opens the list of what there is. */
   add: () => void
 }
 
-export function Home({ box, boxName, isOffline, add }: Props) {
+export function Home({ box, boxName, isOffline, order = [], arrange, add }: Props) {
   const all = Object.entries(box.apps)
-  const here = all.filter(([, app]) => isHere(app))
+  // One that is not in it comes last.
+  const placeOf = new Map(order.map((id, i) => [id, i]))
+  const here = all.filter(([, app]) => isHere(app)).toSorted(([a], [b]) => (placeOf.get(a) ?? order.length) - (placeOf.get(b) ?? order.length))
   const isFirst = here.length === 0
   const canInstall = may(box, "apps.install")
   return (
@@ -356,7 +579,7 @@ export function Home({ box, boxName, isOffline, add }: Props) {
       {isFirst ? (
         <NoApps apps={all} canInstall={canInstall} boxName={boxName} add={add} />
       ) : (
-        <Apps apps={here} add={canInstall ? add : undefined} />
+        <Apps apps={here} arrange={arrange} add={canInstall ? add : undefined} />
       )}
       {box.capacity && <Numbers capacity={box.capacity} isFull={box.full} />}
     </div>
