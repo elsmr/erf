@@ -173,6 +173,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "p
   sharesLinks?: boolean;
   canOpenWhole?: boolean;
   hasAccount?: boolean;
+  /** Missing then too. False when it only asks for a password. */
+  accountHasName?: boolean;
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
   /** What app.toml says about sharing its folders. */
@@ -480,6 +482,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       isOwn: app.isOwn,
       // Installed without data of before, it does from then on: as in packages/box/apply.ts.
       ...(app.signIn && (app.signsIn || (!app.enabled && !hasData(app))) && { signIn: true as const }),
+      ...(app.enabled && app.hasAccount && mayDo(caller, "apps.install") && { account: { hasName: app.accountHasName ?? true } }),
       port: app.port,
       path: app.path,
       url: app.url,

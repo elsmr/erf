@@ -238,9 +238,12 @@ function LastDestinations({ id }: { id: string }) {
   )
 }
 
-function Account({ id, name }: { id: string; name: string }) {
+/** `isWaiting`: for its name, which is still on its way. */
+type AccountProps = { name?: string; isWaiting?: boolean }
+function Account({ id, name: known, isWaiting }: { id: string } & AccountProps) {
   const [shown, setShown] = useState<AppAccount>()
   const [failure, setFailure] = useState<string>()
+  const name = known || shown?.name
   const show = () =>
     post<AppAccount>(`apps/${id}/account`).then(
       (account) => {
@@ -249,16 +252,16 @@ function Account({ id, name }: { id: string; name: string }) {
       },
       (cause: Error) => setFailure(cause.message),
     )
-  const field = (label: string, value: string) => (
+  const field = (label: string, value?: string) => (
     <div className="space-y-1.5">
       <p className="text-sm">{label}</p>
-      <CopyField label={label} value={value} />
+      {value ? <CopyField label={label} value={value} /> : <Waiting className="h-(--control-height)" />}
     </div>
   )
   return (
     <Section title={t("app.account")}>
       <div className="max-w-md space-y-4">
-        {name && field(t("app.account.name"), name)}
+        {(name || isWaiting) && field(t("app.account.name"), name)}
         {shown ? (
           field(t("app.account.password"), shown.password)
         ) : (
@@ -286,6 +289,7 @@ type OverviewProps = {
   address?: string
   detail?: AppDetail
   isLoading: boolean
+  account?: AccountProps
   folders?: SharedFolder[]
   isLoadingFolders: boolean
   box: BoxInfo
@@ -295,10 +299,9 @@ type OverviewProps = {
 }
 
 /** What only `detail` knows of comes below what is there at once, and what is below that waits for it. */
-function AppOverview({ id, address, detail, isLoading, folders, isLoadingFolders, box, boxName, range, setRange }: OverviewProps) {
+function AppOverview({ id, address, detail, isLoading, account, folders, isLoadingFolders, box, boxName, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
-  const account = detail?.account
   const zoom = useZoom(box, id)
   const all = { id, detail, isLoading, box, boxName, folders, zoom }
   // Zoomed in, there is a name below the bar for each folder.
@@ -308,6 +311,7 @@ function AppOverview({ id, address, detail, isLoading, folders, isLoadingFolders
   const memory = app?.running ? levelsOfApp({ ...all, what: "memory" }) : null
   return (
     <div className="space-y-8">
+      {account && <Account id={id} {...account} />}
       <div className="space-y-3">
         <RangeSwitch range={range} setRange={setRange} />
         <Charts metrics={metrics} range={range} icons={{ cpu: ProcessorIcon, memory: MemoryIcon, network: TrafficIcon, disk: DiskIcon }} />
@@ -326,7 +330,6 @@ function AppOverview({ id, address, detail, isLoading, folders, isLoadingFolders
           </div>
         </Section>
       )}
-      {account && !isSpaceLoading && <Account id={id} name={account.name} />}
       {address && !isSpaceLoading && (
         <Section title={t("app.forApps")}>
           <div className="max-w-md">
@@ -353,20 +356,21 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
   )
 }
 
-type Loaded = { detail?: AppDetail; status: "loading" | "done" | "failed" }
+/** `isOfInstalled`: only then it says what account the app has. */
+type Loaded = { detail?: AppDetail; status: "loading" | "done" | "failed"; isOfInstalled?: boolean }
 
 /** Again when the box is done with the app, which can have changed all of it. */
-function useDetail(id: string, mayLoad: boolean, isBusy: boolean) {
+function useDetail(id: string, mayLoad: boolean, isInstalled: boolean, isBusy: boolean) {
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" })
   const load = useCallback(
     () =>
       get<AppDetail>(`apps/${id}`).then(
-        (detail) => setLoaded({ detail, status: "done" }),
+        (detail) => setLoaded({ detail, status: "done", isOfInstalled: isInstalled }),
         // 404: a box that has no more to tell.
         (cause) =>
           setLoaded({ status: cause instanceof ApiError && cause.status === 404 ? "done" : "failed" }),
       ),
-    [id],
+    [id, isInstalled],
   )
   useEffect(() => void (mayLoad && load()), [load, mayLoad, isBusy])
   return { ...loaded, load }
@@ -599,13 +603,14 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
 }
 
 export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, change, setChange, range, setRange, tab, part, folder }: Props) {
-  const { detail, status, load } = useDetail(id, may(box, "apps.install"), app.busy !== null)
+  const { detail, status, isOfInstalled, load } = useDetail(id, may(box, "apps.install"), app.enabled, app.busy !== null)
   const { folders, isLoading: isLoadingFolders } = useFolders(box, may(box, "folders.manage"))
   // In memory only, as there can be a password in it.
   const [values, setValues] = useState<InputValues>({})
   const [missing, setMissing] = useState<string[]>([])
   const [isDeleting, setIsDeleting] = useState(false)
   const isLoading = status === "loading" && may(box, "apps.install")
+  const account = isOfInstalled ? detail?.account : app.account && { isWaiting: app.account.hasName && status !== "failed" }
   const { remove, question } = useRemove({ id, app, box, boxName, act, detail, folders })
   const isOnHome = isHere(app)
   const isChanging = (detail?.network?.isChanging || detail?.sharing?.isChanging) ?? false
@@ -673,7 +678,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} part={part} deeper={deeper} />
       default:
-        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} isLoading={isLoading} folders={folders} isLoadingFolders={isLoadingFolders} box={box} boxName={boxName} range={range} setRange={setRange} />
+        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} isLoading={isLoading} account={account} folders={folders} isLoadingFolders={isLoadingFolders} box={box} boxName={boxName} range={range} setRange={setRange} />
     }
   }
   // Then a phone shows that page, and only which app it is of.

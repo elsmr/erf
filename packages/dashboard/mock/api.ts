@@ -540,8 +540,8 @@ const SCENARIOS: Record<string, Scenario> = {
     },
   },
   down: { ...fine, isDown: true },
-  // Each answer takes a while, see `waitOf`. Jellyfin has an account.
-  slow: { ...fine, isSlow: true, box: { ...box, apps: { ...apps, jellyfin: { ...apps.jellyfin, ...on } } } },
+  // Each answer takes a while, see `waitOf`. Two more apps, that have an account.
+  slow: { ...fine, isSlow: true, box: { ...box, apps: { ...apps, jackett: { ...apps.jackett, ...on }, jellyfin: { ...apps.jellyfin, ...on } } } },
   // Nobody uses it yet: the code is 7K3M9-QTX4B.
   new: { ...fine, session: { state: "signed-out", hostName: "maple", isNew: true }, people: [] },
   // The password is "correct horse battery" for everyone; Zoë has an invite, ZOE2-4567.
@@ -554,6 +554,9 @@ const SCENARIOS: Record<string, Scenario> = {
   memberfolders: { ...fine, box: { ...box, apps: { ...apps, paperless: { ...apps.paperless, ...off, waitsFor: [] } } }, people: asMember(fine.people) },
   memberfirst: { ...fine, box: { ...box, apps: {} }, people: asMember(fine.people) },
 }
+
+/** The names of the accounts that the box made; Jackett only asks for a password. */
+const ACCOUNTS: Record<string, string> = { jackett: "", jellyfin: "sam" }
 
 const PASSWORD = "correct horse battery"
 /** Always the same for a name, so that it can be typed in a test: ZOE2-4567. */
@@ -858,7 +861,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(id === "jellyfin" && { account: { name: "sam" } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(id !== "homeassistant" && { update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } }) })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(id !== "homeassistant" && { update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } }) })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -877,7 +880,8 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const notices = noticesOf(box, [...addressNotices, ...backupNotices]).filter(({ id }) => !dismissed.includes(id))
     const running = Object.entries(box.apps).map(([key, app]) => {
       const { cpu } = metrics(key, "hour", box)
-      return [key, { ...app, cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
+      const account = app.enabled && ACCOUNTS[key] !== undefined && me.permissions.includes("apps.install") && { account: { hasName: ACCOUNTS[key] !== "" } }
+      return [key, { ...app, ...account, cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
     })
     return json(isOld ? { ...box, me } : { ...box, apps: Object.fromEntries(running), notices, lastBackup, me })
   }
@@ -1233,7 +1237,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     }
     if (action === "account") {
       if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
-      return json({ name: "sam", password: "mK4tRw8ZpQ2vLx7NbC3d", key: "4f1d8a0c96be4c5b8b0a7a3f5e2d1c90" } satisfies AppAccount)
+      return json({ name: ACCOUNTS[id] ?? "", password: "mK4tRw8ZpQ2vLx7NbC3d", key: "4f1d8a0c96be4c5b8b0a7a3f5e2d1c90" } satisfies AppAccount)
     }
     const asItCame = { icon: (SCENARIOS[name.split(".")[0]!] ?? fine).box.apps[id]?.icon, tile: undefined }
     if (action === "tile") {

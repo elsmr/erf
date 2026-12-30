@@ -233,6 +233,7 @@ in
         enabled = app.enable;
         inherit (app) signIn signsIn hasDoor;
         hasAccount = app.account != null;
+        accountHasName = (app.account.name or "") != "";
         ${if app.public.paths or [ ] != [ ] then "sharesLinks" else null} = true;
         inherit (app) canOpenWhole;
         ${if cfg.address != null then "url" else null} = "https://${id}.${cfg.address}";
