@@ -4,7 +4,7 @@ import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
 import { gentle, settle } from "@/lib/motion"
 import { formatClock, formatRate, formatShare, formatBytes, formatWeekday, formatWhen, t } from "@/lib/text"
 import { type Metrics, type MetricsRange, RANGES } from "@erf/contract/request.ts"
-import { Segments } from "./parts.tsx"
+import { Segments, Waiting } from "./parts.tsx"
 
 export function RangeSwitch({ range, setRange }: { range: MetricsRange; setRange: (range: MetricsRange) => void }) {
   return (
@@ -28,10 +28,12 @@ type ChartProps = {
   range: MetricsRange
   format: (value: number) => string
   unit: "share" | "bytes"
+  /** Nothing is known yet. */
+  isWaiting: boolean
 }
 
 /** The numbers are of now, or of the moment that someone points at. */
-function Chart({ icon: Icon, title, series, from, step, range, format, unit }: ChartProps) {
+function Chart({ icon: Icon, title, series, from, step, range, format, unit, isWaiting }: ChartProps) {
   const [at, setAt] = useState<number>()
   const count = series[0]?.values.length ?? 0
   const all = series.flatMap(({ values }) => values.filter((value) => value !== null))
@@ -64,12 +66,13 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit }: C
           {at === undefined ? t("chart.now") : formatWhen(timeOf(at))}
         </span>
       </figcaption>
-      <p className="mt-1 flex min-h-7 flex-wrap items-baseline gap-x-4 tabular-nums">
+      {/* Each has its own half, or one would move when the other gets another digit. */}
+      <p className="mt-1 grid min-h-7 auto-cols-fr grid-flow-col gap-x-4 tabular-nums">
         {series.map((one, i) => (
           <span key={one.label} className="text-lg font-medium">
-            {show(valueAt(one))}
+            {isWaiting ? <Waiting className="inline-block h-4 w-12 align-middle" /> : show(valueAt(one))}
             {series.length > 1 && (
-              <span className="ml-1.5 inline-flex items-center gap-1 text-xs font-normal text-muted-foreground">
+              <span className="flex items-center gap-1 text-xs font-normal text-muted-foreground">
                 <svg viewBox="0 0 14 2" className="h-0.5 w-3.5" aria-hidden>
                   <path
                     d="M0 1H14"
@@ -84,7 +87,9 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit }: C
           </span>
         ))}
       </p>
-      {all.length === 0 ? (
+      {isWaiting ? (
+        <Waiting className="mt-2 h-16 sm:h-24" />
+      ) : all.length === 0 ? (
         <p className="grid h-18 place-items-center sm:h-26 text-xs text-muted-foreground">{t("chart.nothing")}</p>
       ) : (
         <div
@@ -135,42 +140,37 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit }: C
         </div>
       )}
       <p className="mt-1.5 flex justify-between text-[0.6875rem] leading-4 text-muted-foreground tabular-nums" aria-hidden>
-        <span>{label(0)}</span>
-        <span>{label(Math.floor(count / 2))}</span>
+        <span>{!isWaiting && label(0)}</span>
+        <span>{!isWaiting && label(Math.floor(count / 2))}</span>
         <span>{t("chart.now")}</span>
       </p>
     </figure>
   )
 }
 
-type ChartsProps = { metrics: Metrics; range: MetricsRange; icons: Record<"cpu" | "memory" | "network" | "disk", LucideIcon> }
+const NOTHING: Metrics = { from: 0, step: 1, cpu: [], memory: [], received: [], sent: [], read: [], written: [] }
 
-/** The same four for the box and for one app. */
-export function Charts({ metrics, range, icons }: ChartsProps) {
+type ChartsProps = { /** Missing until they are there. */ metrics?: Metrics; range: MetricsRange; icons: Record<"cpu" | "memory" | "network" | "disk", LucideIcon> }
+
+/** The same four for the box and for one app, also without anything in them: the first number must not push the page away. */
+export function Charts({ metrics = NOTHING, range, icons }: ChartsProps) {
   const { from, step } = metrics
-  const same = { from, step, range }
-  // Four empty ones say no more than one line.
-  if (metrics.cpu.every((value) => value === null)) {
-    return <p className="rounded-lg border px-4 py-8 text-center text-sm text-muted-foreground">{t("chart.nothing")}</p>
-  }
+  const same = { from, step, range, isWaiting: metrics === NOTHING }
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Chart {...same} icon={icons.cpu} title={t("use.processor")} unit="share" format={formatShare} series={[{ label: t("use.processor"), values: metrics.cpu }]} />
       <Chart {...same} icon={icons.memory} title={t("use.memory")} unit="bytes" format={formatBytes} series={[{ label: t("use.memory"), values: metrics.memory }]} />
-      {/* Not every box can tell it per app. */}
-      {[...metrics.received, ...metrics.sent].some((value) => value !== null) && (
-        <Chart
-          {...same}
-          icon={icons.network}
-          title={t("chart.network")}
-          unit="bytes"
-          format={formatRate}
-          series={[
-            { label: t("chart.received"), values: metrics.received },
-            { label: t("chart.sent"), values: metrics.sent },
-          ]}
-        />
-      )}
+      <Chart
+        {...same}
+        icon={icons.network}
+        title={t("chart.network")}
+        unit="bytes"
+        format={formatRate}
+        series={[
+          { label: t("chart.received"), values: metrics.received },
+          { label: t("chart.sent"), values: metrics.sent },
+        ]}
+      />
       <Chart
         {...same}
         icon={icons.disk}

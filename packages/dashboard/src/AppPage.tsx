@@ -32,7 +32,7 @@ import type { Send } from "./Devices.tsx"
 import { BeforeInstalling, Installing } from "./Installing.tsx"
 import { CopyField } from "./InviteLink.tsx"
 import { Notices } from "./Notices.tsx"
-import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
+import { AppIcon, AppState, Back, Rows, Section, Title, Waiting, WaitingRows } from "./parts.tsx"
 import { SettingsFrame } from "./Settings.tsx"
 import { Share } from "./Share.tsx"
 import { DeleteData, goneText } from "./Space.tsx"
@@ -130,7 +130,10 @@ function Newest({ title, href, children }: { title: string; href: string; childr
 function NewestLines({ id, page }: { id: string; page?: LogPage }) {
   return (
     <Newest title={t("tab.log")} href={links.appTab(id, "log")}>
-      {page && (page.lines.length > 0 ? <Lines lines={page.lines.slice(-9)} isShort /> : <p className="text-sm">{t("log.empty")}</p>)}
+      {/* As high as eight lines and a date, also when there are fewer. */}
+      <div className="min-h-48">
+        {!page ? <Waiting className="h-48" /> : page.lines.length > 0 ? <Lines lines={page.lines.slice(-8)} isShort /> : <p className="text-sm">{t("log.empty")}</p>}
+      </div>
     </Newest>
   )
 }
@@ -140,12 +143,13 @@ function LastDestinations({ id }: { id: string }) {
   if (destinations === null) return null
   return (
     <Newest title={t("traffic.title")} href={links.appTab(id, "access")}>
-      {destinations &&
-        (destinations.length > 0 ? (
-          <Destinations destinations={destinations.slice(0, 4)} />
-        ) : (
-          <p className="text-sm">{t("traffic.none")}</p>
-        ))}
+      {!destinations ? (
+        <Waiting className="h-48" />
+      ) : destinations.length > 0 ? (
+        <Destinations destinations={destinations.slice(0, 4)} />
+      ) : (
+        <p className="text-sm">{t("traffic.none")}</p>
+      )}
     </Newest>
   )
 }
@@ -205,23 +209,38 @@ type OverviewProps = {
   setRange: (range: MetricsRange) => void
 }
 
+/** What only `detail` knows of comes below what is there at once, and what is below that waits for it. */
 function AppOverview({ id, address, detail, isLoading, folders, box, boxName, range, setRange }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
   const account = detail?.account
-  const all = { id, detail, isLoading, box, boxName, folders, zoom: useZoom(box, id) }
+  const zoom = useZoom(box, id)
+  const all = { id, detail, isLoading, box, boxName, folders, zoom }
   const disk = levelsOfApp({ ...all, what: "disk" })
   // A stopped app has none, so there is nothing to compare.
   const memory = app?.running ? levelsOfApp({ ...all, what: "memory" }) : null
   return (
     <div className="space-y-8">
-      {account && <Account id={id} name={account.name} />}
-      {metrics && (
-        <div className="space-y-3">
-          <RangeSwitch range={range} setRange={setRange} />
-          <Charts metrics={metrics} range={range} icons={{ cpu: ProcessorIcon, memory: MemoryIcon, network: TrafficIcon, disk: DiskIcon }} />
-        </div>
+      <div className="space-y-3">
+        <RangeSwitch range={range} setRange={setRange} />
+        <Charts metrics={metrics} range={range} icons={{ cpu: ProcessorIcon, memory: MemoryIcon, network: TrafficIcon, disk: DiskIcon }} />
+      </div>
+      {(disk || memory) && (
+        <Section title={t("space.title")}>
+          <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
+            {/* Zoomed in on its folders, there are as many names below it as it has folders. */}
+            {isLoading && zoom.steps[0] === id ? (
+              [disk, memory].map((levels, i) => levels && <Waiting key={i} className="h-22" />)
+            ) : (
+              <>
+                {disk && <Share icon={DiskIcon} title={t("use.disk")} levels={disk} />}
+                {memory && <Share icon={MemoryIcon} title={t("use.memory")} levels={memory} />}
+              </>
+            )}
+          </div>
+        </Section>
       )}
+      {account && <Account id={id} name={account.name} />}
       {address && (
         <Section title={t("app.forApps")}>
           <div className="max-w-md">
@@ -229,15 +248,7 @@ function AppOverview({ id, address, detail, isLoading, folders, box, boxName, ra
           </div>
         </Section>
       )}
-      {(disk || memory) && (
-        <Section title={t("space.title")}>
-          <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
-            {disk && <Share icon={DiskIcon} title={t("use.disk")} levels={disk} />}
-            {memory && <Share icon={MemoryIcon} title={t("use.memory")} levels={memory} />}
-          </div>
-        </Section>
-      )}
-      {may(box, "apps.logs") && (
+      {may(box, "apps.logs") && !isLoading && (
         <div className="grid gap-3 lg:grid-cols-2">
           <NewestLines id={id} page={log} />
           <LastDestinations id={id} />
@@ -424,7 +435,16 @@ function AboutApp({ id, app, box, boxName, act, detail, folders }: Pick<Settings
 function AppSettings({ id, app, box, boxName, act, send, part, detail, status, load, folders, deeper }: SettingsProps) {
   const { backups, load: loadBackups } = useBackups(may(box, "backups.manage"))
   // Until then it is not known which pages there are, and the first one is what opens.
-  if (status === "loading" && may(box, "apps.install")) return <p role="status">{t("loading")}</p>
+  if (status === "loading" && may(box, "apps.install")) {
+    return (
+      <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-14">
+        <WaitingRows count={6} />
+        <div className="max-lg:hidden">
+          <WaitingRows count={3} />
+        </div>
+      </div>
+    )
+  }
   const page = (one: string, title: string, icon: LucideIcon, isThere: unknown): Page[] => (isThere ? [{ id: one, link: links.appSettings(id, one), title, icon }] : [])
   const pages = [
     ...page("inputs", t("input.title"), InputsIcon, detail?.inputs),
@@ -483,6 +503,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
   const [values, setValues] = useState<InputValues>({})
   const [missing, setMissing] = useState<string[]>([])
   const [isDeleting, setIsDeleting] = useState(false)
+  const isLoading = status === "loading" && may(box, "apps.install")
   const isOnHome = isHere(app)
   const isChanging = (detail?.network?.isChanging || detail?.sharing?.isChanging) ?? false
   useEffect(() => {
@@ -508,7 +529,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
   const deeperPage = () => {
     if (tab !== "settings" || !part) return undefined
     if (isPart(part) && may(box, "apps.network") && !isOnlyShown) {
-      if (!detail?.network) return <p role="status">{t(status === "loading" ? "loading" : "tech.failed")}</p>
+      if (!detail?.network) return isLoading ? <WaitingRows count={3} /> : <p role="status">{t("tech.failed")}</p>
       const save = (changed: NetworkChange) => {
         if (isOnHome) return send(`apps/${id}/network`, changed, t("cant.network", names)).finally(load)
         setChange({ ...change, ...mergeChanges(change, changed) })
@@ -520,7 +541,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
     }
     if (part !== "folders" || !folder || !may(box, "folders.manage")) return undefined
     const own = detail?.sharing?.folders.find(({ path }) => path === folder)
-    if (!own || !folders) return <p role="status">{t(status === "loading" || (own && !folders) ? "loading" : "tech.failed")}</p>
+    if (!own || !folders) return isLoading || own ? <WaitingRows count={3} /> : <p role="status">{t("tech.failed")}</p>
     const { [folder]: chosen, ...others } = change.folders ?? {}
     return (
       <AppFolderPage
@@ -549,7 +570,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} part={part} deeper={deeper} />
       default:
-        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} isLoading={status === "loading" && may(box, "apps.install")} folders={folders} box={box} boxName={boxName} range={range} setRange={setRange} />
+        return <AppOverview id={id} address={detail?.network?.forApps} detail={detail} isLoading={isLoading} folders={folders} box={box} boxName={boxName} range={range} setRange={setRange} />
     }
   }
   // Then a phone shows that page, and only which app it is of.
@@ -578,8 +599,9 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                   </div>
                 </div>
                 <p className={cn("text-muted-foreground", notInside)}>{app.description}</p>
-                {(detail?.links?.website || detail?.links?.docs) && (
-                  <p className={cn("flex gap-4 text-sm text-muted-foreground", notInside)}>
+                {/* With its room, also for an app that has none: what is below it would move. */}
+                {may(box, "apps.install") && (
+                  <p className={cn("flex min-h-[1lh] gap-4 text-sm text-muted-foreground", notInside)}>
                     {(["website", "docs"] as const).map(
                       (kind) =>
                         detail?.links?.[kind] && (
@@ -619,7 +641,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                 {detail.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} chosen={change.folders} boxName={boxName} />}
               </>
             )}
-            {app.canDeleteData && !app.busy && (
+            {app.canDeleteData && !app.busy && !isLoading && (
               <Button variant="outline" onClick={() => setIsDeleting(true)}>
                 <RemoveIcon />
                 {t("space.deleteOne", names)}

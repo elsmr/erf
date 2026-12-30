@@ -20,7 +20,8 @@ export function Lines({ lines, isShort = false }: { lines: LogLine[]; isShort?: 
   return (
     <ol className="font-mono text-xs leading-relaxed">
       {lines.map(({ id, time, part, text }, i) => (
-        <Fragment key={id}>
+        // The newest few stay where they are, and get other words.
+        <Fragment key={isShort ? i : id}>
           {dayOf(time) !== dayOf(lines[i - 1]?.time) && <li className="font-medium">{formatDate(time)}</li>}
           <li className={cn("flex gap-3", toneOf(text))}>
             <time className="shrink-0 text-muted-foreground tabular-nums" dateTime={new Date(time * 1000).toISOString()}>
@@ -66,7 +67,8 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
         {choices.length > 1 && (
           <select
             aria-label={t("log.part")}
-            className="h-(--control-height) rounded-md border border-input bg-card px-2.5 text-sm"
+            // It comes later than the others.
+            className="h-(--control-height) rounded-md border border-input bg-card px-2.5 text-sm max-sm:order-last"
             value={filter.part}
             onChange={(e) => setFilter({ ...filter, part: e.target.value })}
           >
@@ -76,7 +78,7 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
             ))}
           </select>
         )}
-        <label className="flex items-center gap-2 text-sm sm:ml-auto">
+        <label className="flex min-h-(--control-height) items-center gap-2 text-sm sm:ml-auto">
           <Switch checked={isFollowing} onChange={(e) => setIsFollowing(e.target.checked)} />
           {t("log.follow")}
         </label>
@@ -93,7 +95,7 @@ export function AppLog({ id, parts }: { id: string; parts: string[] }) {
         }}
       >
         {!page || (isSearching && page.lines.length === 0) ? (
-          <p role="status">{t("loading")}</p>
+          <p role="status" className="late">{t("loading")}</p>
         ) : page.lines.length === 0 ? (
           <p className="text-muted-foreground">{t(page.isCut ? "log.cut" : filter.search || filter.part ? "log.nothingFound" : "log.empty")}</p>
         ) : (

@@ -66,6 +66,16 @@
   clip-path: url(#squircle);
 }
 
+/* For what stands in for something that is on its way: a box that is fast enough shows none of it. */
+@utility late {
+  animation: late 150ms 300ms backwards;
+}
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}
+
 /* What moves when an app or a message comes or goes; the classes are those of <ViewTransition>, the springs come from lib/motion.ts. */
 ::view-transition-group(*) {
   animation-duration: var(--gentle-time);

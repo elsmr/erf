@@ -290,7 +290,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   }
 
   const page = () => {
-    if (!box) return isOffline ? <Offline boxName={boxName} /> : <p role="status">{t("loading")}</p>
+    if (!box) return isOffline ? <Offline boxName={boxName} /> : <p role="status" className="late">{t("loading")}</p>
     if (app) {
       return (
         <AppPage
@@ -338,7 +338,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
             <p>{t(box.updates?.installing ? "offline.updating" : "offline.text", { box: boxName })}</p>
           </div>
         )}
-        <div key={app ? second : place}>{page()}</div>
+        <div key={!box ? "loading" : app ? second : place}>{page()}</div>
       </main>
       {box && <Palette box={box} mode={palette} onClose={() => setPalette(null)} />}
       {box?.me && <AskPassword me={box.me} />}

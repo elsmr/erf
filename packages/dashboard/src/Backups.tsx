@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils"
 import { type AppInfo, type AppSharing, type Backup, type BackupInfo, type BackupWarning, type BoxInfo, idIn, type RestoreInfo, type SharedFolder } from "@erf/contract/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
-import { AppIcon, Back, Rows, Section, Title } from "./parts.tsx"
+import { AppIcon, Back, Rows, Section, Title, WaitingRows } from "./parts.tsx"
 
 export function Callout({ title, text, action }: { title: string; text: ReactNode; action: ReactNode }) {
   return (
@@ -308,7 +308,7 @@ export function AppBackupSection({ id, name, boxName, backups, load, sharing, sh
   const [chosen, setChosen] = useState<Record<string, boolean>>({})
   const [leaving, setLeaving] = useState<string>()
   const backup = backups?.apps[id]
-  if (!backups || !backup) return <p role="status">{t("loading")}</p>
+  if (!backups || !backup) return <WaitingRows count={3} />
   if (Object.keys(backups.places).length === 0) return <NoPlace boxName={boxName} />
   const given = (sharing?.folders ?? []).filter(({ now }) => now !== null)
   const own = shownFolders(backup.folders).filter(([path]) => !given.some((one) => one.path === path))

@@ -12,7 +12,7 @@ import { formatBytes, formatShare, formatSpan, formatWhen, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { AppInfo, BoxInfo, MetricsRange } from "@erf/contract/request.ts"
 import { Charts, RangeSwitch } from "./Chart.tsx"
-import { AppIcon, AppState, Section, Title } from "./parts.tsx"
+import { AppIcon, AppState, Section, Title, Waiting } from "./parts.tsx"
 import { Share } from "./Share.tsx"
 
 function Fact({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
@@ -106,7 +106,10 @@ type Props = { box: BoxInfo; boxName: string; range: MetricsRange; setRange: (ra
 
 export function Usage({ box, boxName, range, setRange }: Props) {
   const { metrics } = useLive({ range })
-  const { folders } = useFolders(box, may(box, "folders.manage"))
+  const mayLoad = may(box, "folders.manage")
+  const { folders, hasFailed } = useFolders(box, mayLoad)
+  // They are parts in the bars, which are as high as all their names together.
+  const isLoading = mayLoad && !folders && !hasFailed
   const { health, lastBackup } = box
   const all = { box, boxName, folders, zoom: useZoom(box), page: links.usage }
   const [disk, memory] = [levelsOfBox({ ...all, what: "disk" }), levelsOfBox({ ...all, what: "memory" })]
@@ -115,7 +118,7 @@ export function Usage({ box, boxName, range, setRange }: Props) {
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Title>{t("nav.usage")}</Title>
-          {metrics && <RangeSwitch range={range} setRange={setRange} />}
+          <RangeSwitch range={range} setRange={setRange} />
         </div>
         {(health || lastBackup) && (
           <dl className="flex flex-wrap gap-x-8 gap-y-4 sm:gap-x-10">
@@ -136,19 +139,23 @@ export function Usage({ box, boxName, range, setRange }: Props) {
             )}
           </dl>
         )}
-        {metrics && (
-          <Charts metrics={metrics} range={range} icons={{ cpu: ProcessorIcon, memory: MemoryIcon, network: TrafficIcon, disk: DiskIcon }} />
-        )}
+        <Charts metrics={metrics} range={range} icons={{ cpu: ProcessorIcon, memory: MemoryIcon, network: TrafficIcon, disk: DiskIcon }} />
       </div>
       {(disk || memory) && (
         <Section title={t("space.title")}>
           <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
-            {disk && <Share icon={DiskIcon} title={t("use.disk")} levels={disk} />}
-            {memory && <Share icon={MemoryIcon} title={t("use.memory")} levels={memory} />}
+            {isLoading ? (
+              [disk, memory].map((levels, i) => levels && <Waiting key={i} className="h-22" />)
+            ) : (
+              <>
+                {disk && <Share icon={DiskIcon} title={t("use.disk")} levels={disk} />}
+                {memory && <Share icon={MemoryIcon} title={t("use.memory")} levels={memory} />}
+              </>
+            )}
           </div>
         </Section>
       )}
-      <WhatUsesIt box={box} />
+      {!isLoading && <WhatUsesIt box={box} />}
     </div>
   )
 }

@@ -19,8 +19,8 @@ const settings = (id: string, parts: string[]) => parts.map((part) => `#/apps/${
 /** Side by side, so that it doesn't take long. */
 const WALKS = [
   ["#/", "#/usage", "#/usage/disk/other-apps", "#/apps/immich", "#/apps/immich/log", "#/apps/immich/access", "#/apps/immich/settings", ...settings("immich", ["network", "folders", "backup", "updates"])],
-  // One with an account, and one that is stopped.
-  ["#/apps/jellyfin", "#/apps/skoop", "#/apps/immich/space", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
+  // One with an account, one that is stopped, and one that is not installed.
+  ["#/apps/jellyfin", "#/apps/skoop", "#/apps/navidrome", "#/apps/immich/space", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
 ];
 
 const dir = mkdtempSync(join(tmpdir(), "erf-238-"));
@@ -85,7 +85,8 @@ async function walk(pages: string[], size: keyof typeof SIZES, index: number) {
   for (const page of others) {
     await tab.evaluate(() => void (location.hash = "#/"));
     await loaded(url);
-    say(`${size} back to Home`, await shiftsOf(tab));
+    const atHome = await shiftsOf(tab);
+    if (atHome.length > 0) say(`${size} back to Home`, atHome);
     asked.set(url, new Map());
     await tab.evaluate((hash) => void (location.hash = hash), page);
     await loaded(url);

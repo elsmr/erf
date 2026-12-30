@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { get } from "@/lib/api"
 import { AppsIcon, BlockedIcon, HomeIcon, InternetIcon } from "@/lib/icons"
+import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatClock, formatDayMonth, formatWhen, t } from "@/lib/text"
 import { keyOf, type TrafficFilter, useTraffic } from "@/lib/traffic"
@@ -25,6 +26,7 @@ import {
   withPlace,
 } from "@erf/contract/request.ts"
 import type { Send } from "./Devices.tsx"
+import { WaitingRows } from "./parts.tsx"
 
 const ICONS: Record<Destination["to"], LucideIcon> = { internet: InternetIcon, lan: HomeIcon, app: AppsIcon }
 
@@ -215,13 +217,13 @@ export function TrafficLog({ id, box, send }: { id: string | null; box: BoxInfo;
             </ul>
           </section>
         ))}
-        {!page && <p role="status">{t("loading")}</p>}
+        {!page && <WaitingRows count={6} />}
         {page && lines.length === 0 && older === null && !isSearching && (
           <p className="text-muted-foreground">{t(filter.search.trim() ? "traffic.nothingFound" : filter.isRefused ? "traffic.noneBlocked" : "traffic.none")}</p>
         )}
         {older !== null && <More older={older} load={loadOlder} />}
       </div>
-      <p className="text-xs text-muted-foreground">{t("traffic.text")}</p>
+      {page && older === null && <p className="text-xs text-muted-foreground">{t("traffic.text")}</p>}
     </div>
   )
 }
@@ -231,14 +233,18 @@ type Props = { id: string; box: BoxInfo; network?: AppNetworkInfo; send: Send }
 export function AppTraffic({ id, box, network, send }: Props) {
   return (
     <div className="max-w-3xl space-y-5">
-      {network?.canChange && (
-        <Button variant="outline" asChild>
-          {network.now.egress.internet.mode === "open" ? (
-            <a href={links.onlySites(id)}>{t("traffic.onlySites")}</a>
-          ) : (
-            <a href={links.appNetwork(id, "internet")}>{t("traffic.sites")}</a>
+      {may(box, "apps.network") && (
+        <div className="min-h-(--control-height)">
+          {network?.canChange && (
+            <Button variant="outline" asChild>
+              {network.now.egress.internet.mode === "open" ? (
+                <a href={links.onlySites(id)}>{t("traffic.onlySites")}</a>
+              ) : (
+                <a href={links.appNetwork(id, "internet")}>{t("traffic.sites")}</a>
+              )}
+            </Button>
           )}
-        </Button>
+        </div>
       )}
       <TrafficLog id={id} box={box} send={send} />
     </div>

@@ -7,7 +7,7 @@ import { t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { AppDevices, AppInfo, Device } from "@erf/contract/request.ts"
 import { NamedRow, type Send } from "./Devices.tsx"
-import { Choice, Help, Rows, Section } from "./parts.tsx"
+import { Choice, Help, Rows, Section, WaitingRows } from "./parts.tsx"
 
 type Free = AppDevices["free"][number]
 type Given = AppDevices["given"][number]
@@ -146,9 +146,15 @@ type Props = { id: string; app: AppInfo; boxName: string; send: Send }
 export function DevicesSection({ id, app, boxName, send }: Props) {
   const { devices, load } = useAppDevices(id)
   const [isAdding, setIsAdding] = useState(false)
-  if (!devices) return null
-  const { given, free, isChanging, canChange } = devices
   const names = { app: app.name, box: boxName }
+  if (!devices) {
+    return (
+      <Section title={t("given.title")} help={t("given.help", names)}>
+        <WaitingRows count={2} />
+      </Section>
+    )
+  }
+  const { given, free, isChanging, canChange } = devices
   const save = (wanted: Device[]) => send(`apps/${id}/devices`, { devices: wanted.map(deviceOf) }, t("cant.devices", names)).finally(load)
   const add = canChange && !isAdding ? () => setIsAdding(true) : undefined
   const textOf = (device: Given) => {

@@ -16,7 +16,7 @@ import { formatBytes, formatShare, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { AppInfo, BoxInfo } from "@erf/contract/request.ts"
 import type { Act } from "./AppPage.tsx"
-import { AppIcon, Offline, Squircle, stateOf, Title } from "./parts.tsx"
+import { AppIcon, Offline, Squircle, stateOf, Title, Waiting } from "./parts.tsx"
 
 type Entry = [id: string, app: AppInfo]
 
@@ -609,7 +609,7 @@ function NoApps({ apps, canInstall, boxName, add }: { apps: Entry[]; canInstall:
   )
 }
 
-function Figure({ icon: Icon, name, value, children }: { icon: LucideIcon; name: string; value: string; children: ReactNode }) {
+function Figure({ icon: Icon, name, value, children }: { icon: LucideIcon; name: string; value: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center gap-3 rounded-lg border bg-card p-4 max-sm:py-3 sm:flex-col sm:items-stretch sm:justify-between">
       <dl className="min-w-0 flex-1">
@@ -635,8 +635,11 @@ function Line({ values, unit }: { values: (number | null)[]; unit: "share" | "by
 }
 
 function Numbers({ capacity, isFull }: { capacity: NonNullable<BoxInfo["capacity"]>; isFull: boolean }) {
-  const { metrics: { cpu, memory } = { cpu: [], memory: [] } } = useLive({ range: "day" })
-  const [cpuNow, memoryNow] = [lastOf(cpu), lastOf(memory)]
+  const { metrics } = useLive({ range: "day" })
+  const now = (values: (number | null)[], format: (value: number) => string) => {
+    const last = lastOf(values)
+    return last === null ? "–" : format(last)
+  }
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3">
@@ -647,11 +650,11 @@ function Numbers({ capacity, isFull }: { capacity: NonNullable<BoxInfo["capacity
         </a>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Figure icon={ProcessorIcon} name={t("use.processor")} value={cpuNow === null ? "–" : formatShare(cpuNow)}>
-          <Line values={cpu} unit="share" />
+        <Figure icon={ProcessorIcon} name={t("use.processor")} value={metrics ? now(metrics.cpu, formatShare) : <Waiting className="h-[1lh] w-10" />}>
+          {metrics ? <Line values={metrics.cpu} unit="share" /> : <Waiting className="h-10" />}
         </Figure>
-        <Figure icon={MemoryIcon} name={t("use.memory")} value={memoryNow === null ? "–" : formatBytes(memoryNow)}>
-          <Line values={memory} unit="bytes" />
+        <Figure icon={MemoryIcon} name={t("use.memory")} value={metrics ? now(metrics.memory, formatBytes) : <Waiting className="h-[1lh] w-14" />}>
+          {metrics ? <Line values={metrics.memory} unit="bytes" /> : <Waiting className="h-10" />}
         </Figure>
         <Figure icon={DiskIcon} name={t("use.disk")} value={t("home.free", { size: formatBytes(capacity.diskFree) })}>
           <div className="h-1.5 overflow-hidden rounded-full bg-accent" aria-hidden>

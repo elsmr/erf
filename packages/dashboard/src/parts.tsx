@@ -99,6 +99,26 @@ export function Back({ href, children }: { href: string; children: React.ReactNo
   )
 }
 
+/** Room for what is on its way, in the size of that. */
+export function Waiting({ className }: { className: string }) {
+  return <span className={cn("late block rounded-md bg-muted", className)} aria-hidden />
+}
+
+export function WaitingRows({ count }: { count: number }) {
+  return (
+    <div role="status">
+      <span className="sr-only">{t("loading")}</span>
+      <div className="late divide-y border-y" aria-hidden>
+        {Array.from({ length: count }, (_, i) => (
+          <div key={i} className="flex h-13 items-center">
+            <span className={cn("h-4 rounded-md bg-muted", i % 2 === 0 ? "w-2/5" : "w-1/4")} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function Rows({ children }: { children: React.ReactNode }) {
   return <ul className="divide-y border-y">{children}</ul>
 }
