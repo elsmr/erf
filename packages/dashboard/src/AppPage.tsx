@@ -614,7 +614,8 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
     const timer = setInterval(load, 1500)
     return () => clearInterval(timer)
   }, [isChanging, load])
-  const own = notices.filter((notice) => "app" in notice && notice.app === id)
+  // Its state says that it doesn't answer.
+  const own = notices.filter((notice) => "app" in notice && notice.app === id && notice.kind !== "app-down")
   const names = { app: app.name, box: boxName }
   const install = () => {
     const empty = missingIn(detail?.inputs ?? [], values).map((input) => input.id)
