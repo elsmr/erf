@@ -74,7 +74,7 @@ type Plan = {
 type Api = {
   stuck: boolean;
   full: boolean;
-  apps: Record<string, { enabled: boolean; running: boolean; healthy: boolean | null; failure: { reason?: string } | string | null }>;
+  apps: Record<string, { enabled: boolean; running: boolean; healthy: boolean | null; failing?: string[]; failure: { reason?: string } | string | null }>;
 };
 
 class Stop extends Error {}
@@ -606,7 +606,7 @@ function problemNow(box: string, target: Target, direct: boolean): string | null
   const { apps, stuck, full } = JSON.parse(out) as Api;
   if (stuck) return "a change that could not be undone is stuck, see journalctl -u erf-apply";
   if (full) return "the disk is full";
-  const down = Object.entries(apps).filter(([, app]) => app.enabled && app.running && !app.healthy);
+  const down = Object.entries(apps).filter(([, app]) => app.enabled && app.running && !app.healthy && !app.failing);
   if (down.length > 0) return `not up: ${down.map(([id, { failure }]) => `${id}${failure ? ` (${JSON.stringify(failure)})` : ""}`).join(", ")}`;
   const failed = onBox(box, target, "systemctl --failed --plain --no-legend | cut -d' ' -f1", quiet).out;
   return failed ? `failed units: ${failed.replaceAll("\n", ", ")}` : null;

@@ -14,7 +14,7 @@ export const lacksHttps = ({ needsHttps, url }: AppInfo) => needsHttps !== undef
 export const isHere = (app: AppInfo) => app.enabled || app.busy?.action === "install"
 
 /** Not only on, but also there when someone opens it. */
-export const isReady = (app: AppInfo) => app.enabled && app.running && app.healthy !== false && !app.busy && !lacksHttps(app)
+export const isReady = (app: AppInfo) => app.enabled && app.running && (app.healthy !== false || app.failing !== undefined) && !app.busy && !lacksHttps(app)
 
 /** `later`: not until the box is done with what it does now. */
 export function canDo(action: "start" | "stop" | "restart", { busy, enabled, running, waitsFor }: AppInfo, box: BoxInfo) {
@@ -39,7 +39,7 @@ export const actionsFor = (app: AppInfo, box: BoxInfo) =>
 
 /** What gets an app that is not working going again. */
 export const remedyFor = (app: AppInfo, box: BoxInfo) =>
-  actionsFor(app, box).find(({ action, can }) => can === "now" && (action === "start" || (action === "restart" && app.healthy === false)))
+  actionsFor(app, box).find(({ action, can }) => can === "now" && (action === "start" || (action === "restart" && app.healthy === false && !app.failing)))
 
 /** One of these, or it has no settings for this person. */
 export const SETTINGS_NEED = ["apps.network", "folders.manage", "backups.manage", "settings.manage", "apps.remove"] as const satisfies readonly Permission[]

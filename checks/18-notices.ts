@@ -17,6 +17,11 @@ assert.deepEqual(heard({ healthy: true, failure }), [], "works again");
 assert.deepEqual(heard({ healthy: true, failure: { ...failure, reverted: true } }), ["info change-failed-a-7"]);
 assert.deepEqual(heard({ healthy: false, failure: { ...failure, reverted: true } }), ["bad app-down-a"], "down for another reason");
 assert.deepEqual(heard({ healthy: false, failure: { ...failure, code: "downloading-again" } }), ["info change-failed-a-7"]);
+const part = { healthy: false, failing: ["database"] };
+assert.deepEqual(heardAs(part), [{ kind: "app-down", id: "app-down-a", level: "bad", since: null, canDismiss: false, app: "a", failing: ["database"] }]);
+assert.deepEqual(heard({ ...part, failure }), ["bad app-down-a"], "the change that failed has worked since");
+assert.deepEqual(heard({ ...part, failure: { ...failure, reverted: true } }), ["bad app-down-a", "info change-failed-a-7"], "both, as one says nothing about the other");
+assert.deepEqual(heard(part, { updates: { installing: { version: null } } }), ["info updating"], "an update stops parts as well");
 assert.deepEqual(heard({ healthy: false }, { stuck: true, full: true }), ["bad box-full", "bad app-down-a", "warn undo-stuck"]);
 
 // --- updates ---

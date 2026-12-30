@@ -218,16 +218,18 @@ export function AppIcon({ app: { icon: src, tile }, isOff, className }: { app: P
   )
 }
 
-export const stateOf = ({ busy, enabled, running, healthy, waitsFor }: AppInfo) => {
+export const stateOf = ({ busy, enabled, running, healthy, failing, waitsFor }: AppInfo) => {
   if (busy) return busy.queued ? "app.waiting" : (`doing.${busy.action}` as const)
   if (!enabled) return "app.notInstalled"
   if (!running) return waitsFor ? "app.waitsFor" : "app.stopped"
+  if (failing) return "app.partFails"
   return healthy === false ? "app.notAnswering" : "app.running"
 }
 
 function StateMark({ state, isBusy }: { state: ReturnType<typeof stateOf>; isBusy: boolean }) {
   if (isBusy) return <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
   if (state === "app.notAnswering") return <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden />
+  if (state === "app.partFails") return <TriangleAlert className="size-4 shrink-0 text-warning" aria-hidden />
   if (state === "app.waitsFor") return <Hourglass className="size-4 shrink-0 text-warning" aria-hidden />
   if (state === "app.notInstalled") return null
   return <span className={cn("size-2.5 shrink-0 rounded-full", state === "app.running" ? "bg-success" : "border-[1.5px] border-current")} aria-hidden />

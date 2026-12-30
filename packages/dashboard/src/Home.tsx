@@ -22,6 +22,7 @@ type Entry = [id: string, app: AppInfo]
 
 const SIGNS: Partial<Record<ReturnType<typeof stateOf>, { icon: LucideIcon; look: string }>> = {
   "app.notAnswering": { icon: TriangleAlert, look: "bg-destructive-fill text-destructive-foreground" },
+  "app.partFails": { icon: TriangleAlert, look: "bg-warning-soft text-warning" },
   "app.waitsFor": { icon: Hourglass, look: "bg-warning-soft text-warning" },
   "app.stopped": { icon: Pause, look: "bg-accent [&>svg]:size-3.5 [&>svg]:fill-current" },
 }
@@ -175,7 +176,7 @@ function AppTile({ id, app, box, act, help, isMoving, className, style }: AppTil
   )
 }
 
-const isBad = (app: AppInfo) => ["app.notAnswering", "app.waitsFor"].includes(stateOf(app))
+const isBad = (app: AppInfo) => ["app.notAnswering", "app.partFails", "app.waitsFor"].includes(stateOf(app))
 
 /** Six by two, four by three, or on a phone three by four: an app is on the same page everywhere. */
 const PER_PAGE = 12

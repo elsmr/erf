@@ -53,6 +53,7 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
         ? { title: t("notice.updateUndone", names), text: `${t("updates.back", names)} ${t(notice.hasOldData ? "updates.back.some" : "updates.back.same")}` }
         : { title: t("notice.updateFailed", names), text: t("updates.nothing", names) }
     case "app-down":
+      if (notice.failing) return { title: t("notice.part", { app: nameOf(box, notice.app) }), text: [notice.failing.length > 0 && t("notice.part.which", { parts: notice.failing.join(", ") }), t("notice.down.text", names)].filter(Boolean).join(" ") }
       return { title: t("notice.down", { app: nameOf(box, notice.app) }), text: t("notice.down.text", names) }
     case "change-failed": {
       const reason = notice.code ? t(`reason.${notice.code}`) : sentence(notice.reason)

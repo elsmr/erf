@@ -189,6 +189,11 @@ export type AppInfo = {
   waitsFor?: string[];
   /** null while the app is not supposed to run, or when it can't be told yet. */
   healthy: boolean | null;
+  /**
+   * The parts that don't work, while its page still answers: `healthy` is false then, and people can open it all the same.
+   * Names of compose.yml, and none for who doesn't get to see what an app writes.
+   */
+  failing?: string[];
   /** Share of the whole box, 0-1. */
   cpu: number | null;
   /** Bytes. Disk stays after a removal, which keeps the data. */
@@ -400,7 +405,7 @@ export type Notice = {
   | { kind: "tunnel-down" }
   /** Strangers keep trying passwords of an app that is open to everyone. */
   | { kind: "guessing"; app: string }
-  | { kind: "app-down"; app: string }
+  | { kind: "app-down"; app: string; /** As in AppInfo. */ failing?: string[] }
   | { kind: "update-available"; version: string }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
   | { kind: "update-failed"; version: string; reverted: boolean; hasOldData: boolean }
@@ -447,16 +452,19 @@ function aboutUpdates({ installing, last, available }: Updates, stuck: boolean):
  * than "it is down".
  */
 export function noticesOf({ stuck, full, apps, updates }: Pick<BoxInfo, "stuck" | "full" | "apps" | "updates">, others: Notice[] = []): Notice[] {
-  const ofApp = ([app, { healthy, busy, failure }]: [string, AppInfo]): Notice[] => {
+  const ofApp = ([app, { healthy, busy, failure, failing }]: [string, AppInfo]): Notice[] => {
     if (busy) return [];
-    if (failure && (failure.reverted ? healthy !== false : healthy !== true)) {
-      const level = healthy === false && failure.code !== "downloading-again" ? "bad" : "info";
-      const id = `change-failed-${app}-${failure.time}`;
-      return [{ kind: "change-failed", id, level, since: failure.time, canDismiss: level === "info", app, ...failure }];
-    }
     // An update stops and starts them.
-    if (healthy !== false || (updates?.installing && !stuck)) return [];
-    return [{ kind: "app-down", id: `app-down-${app}`, level: "bad", since: null, canDismiss: false, app }];
+    const isDown = healthy === false && !(updates?.installing && !stuck);
+    const down: Notice[] = isDown ? [{ kind: "app-down", id: `app-down-${app}`, level: "bad", since: null, canDismiss: false, app, ...(failing && { failing }) }] : [];
+    // Of one part, it says nothing about the change.
+    const works = failing ? true : healthy;
+    if (failure && (failure.reverted ? works !== false : works !== true)) {
+      const level = works === false && failure.code !== "downloading-again" ? "bad" : "info";
+      const id = `change-failed-${app}-${failure.time}`;
+      return [{ kind: "change-failed", id, level, since: failure.time, canDismiss: level === "info", app, ...failure }, ...(failing ? down : [])];
+    }
+    return down;
   };
   const ofBox: Notice[] = [
     ...(stuck ? [{ kind: "undo-stuck", id: "undo-stuck", level: "warn", since: null, canDismiss: false } as const] : []),
