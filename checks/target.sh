@@ -245,6 +245,23 @@ chooses_place() {
 }
 '
 
+# An address with a certificate of our own, after story_lib: 103-https.sh checks how the box gets one.
+read -r -d '' own_address_lib <<'EOL' || true
+domain=lab.brabo.test me=10.66.9.1 ca=/var/lib/erf/tls/box.pem
+# Another device at home, as check-home. Again after a restart.
+is_home() {
+  ip netns add check-home 2>/dev/null || true
+  ip link add checkhome type veth peer name eth0 netns check-home 2>/dev/null || true
+  ip addr replace $me/24 dev checkhome; ip link set checkhome up
+  ip -n check-home addr replace 10.66.9.2/24 dev eth0; ip -n check-home link set eth0 up
+}
+certifies() {
+  $(nix build --no-link --print-out-paths nixpkgs#openssl.bin)/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /tmp/own.key -out /tmp/own.pem -days 30 -subj /CN=$domain -addext "subjectAltName=DNS:$domain,DNS:*.$domain" 2>/dev/null
+  cat /tmp/own.pem /tmp/own.key > $ca; chgrp caddy $ca; chmod 640 $ca; rm /tmp/own.pem /tmp/own.key
+}
+EOL
+own_address_lib+=$'\n'
+
 # An address with HTTPS, after story_lib: a home network on the box, and a Cloudflare, DNS server and Let's Encrypt for it.
 read -r -d '' names_lib <<'EOL' || true
 domain=lab.brabo.test ca=/tmp/https/ca.pem me=10.66.9.1 me6=fd66:9::1 key=right-key-for-brabo-test

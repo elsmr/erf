@@ -4,6 +4,7 @@
 # A new app needs two functions here: <app>_fill and <app>_has. One with [inputs] three more: <app>_chooses and
 # <app>_replaces print what is entered when installing and after it, as JSON, and <app>_replaced looks whether it has that.
 # One with [account]: <app>_changes, if people can, gives it another password as someone does in the app, and <app>_has signs in.
+# One with [needs.https] is installed by Ann, on a box that gets an address for it, and she signs in with the box.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 app=${1:?usage: 182-catalog.sh <app>}
@@ -14,7 +15,7 @@ ok() { echo "ok: $1 ($((($(date +%s) - start) / 60)) min)"; }
 
 out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; exit 1; }
 
-lib="set -euo pipefail; app=$app; $realm_lib"'
+lib="app=$app; $realm_lib$story_lib$own_address_lib"'
 S=/var/lib/erf/secrets SOCK="--unix-socket /run/erf-dashboard/admin.sock"
 fail() { echo "FAIL: $1"; systemctl --no-pager -n 0 status erf-app-$app | head -n 5; journalctl -u erf-apply -u erf-backup -n 20 --no-pager -o cat; exit 1; }
 idle() { for _ in $(seq 1200); do [ -z "$(ls /run/erf/requests)" ] && [ ! -e /var/lib/erf/inflight.json ] && return; sleep 0.5; done; fail "erf-apply does not finish"; }
@@ -39,6 +40,22 @@ account() { curl -sf $SOCK -d "{}" localhost/api/apps/$app/account | jq -er ".$1
 has_account() { [ "$(jq -r .apps.$app.hasAccount /etc/erf/apps.json)" = true ]; }
 password() { cat /var/lib/check-182-password; }
 has_inputs() { declare -F ${app}_chooses > /dev/null; }
+
+needs_https() { jq -e .apps.$app.needsHttps /etc/erf/apps.json > /dev/null; }
+# lives_at <address or null> <name>: the name is what apps know the box by, as they would refuse our certificate.
+lives_at() {
+  jq --argjson address "$1" ".address = \$address" /etc/nixos/state.json > /root/state.json; cp /root/state.json /etc/nixos/state.json
+  echo "{ imports = [ ./host-182.nix ]; erf.oauth.address = \"http://$2\"; erf.extraNames = [ \"other.local\" ]; }" > /etc/nixos/host.nix
+  switch; until_true sees apps true
+}
+# at_home [curl option]...: as a browser there
+at_home() { ip netns exec check-home curl -sS --max-time 30 --cacert $ca --resolve "$app.$domain:443:$me" --resolve "$(hostname).local:80:$me" --resolve "other.local:80:$me" -b /root/check-182-cookies -c /root/check-182-cookies "$@"; }
+leads_to() { at_home -o /dev/null -w "%{redirect_url}" "$@"; }
+# enters_box <person>: at the name by which apps know it now
+enters_box() {
+  local at; at=$(jq -r .oauth.address /etc/erf/apps.json); rm -f /root/check-182-cookies
+  at_home -f -o /dev/null -H "Origin: $at" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"name\":\"$1\",\"password\":\"correct horse battery\",\"device\":\"phone\"}" $at/api/sign-in
+}
 
 hermes_sign_in() { post /auth/password-login "{\"provider\":\"basic\",\"username\":\"admin\",\"password\":\"$(password)\"}" -c /root/check-182-cookies > /dev/null; }
 hermes_fill() {
@@ -437,6 +454,94 @@ vikunja_fill() {
   vikunja_sign_in; post /api/v1/projects "{\"title\":\"Garden\"}" -X PUT > /dev/null
 }
 vikunja_has() { vikunja_sign_in; json /api/v1/projects | jq -e ".[] | select(.title == \"Garden\")" > /dev/null; }
+
+vaultwarden_sign_in() {
+  local proof_key challenge to; proof_key=$(printf "a%.0s" $(seq 50))
+  challenge=$(printf %s $proof_key | sha256sum | cut -c 1-64 | tr a-f A-F | basenc --base16 -d | basenc --base64url | tr -d =)
+  to=$(leads_to "https://$app.$domain/identity/connect/authorize?client_id=web&redirect_uri=web&state=check&code_challenge=$challenge&code_challenge_method=S256")
+  # Through the box, back to the app, and to its page.
+  to=$(leads_to "$to"); to=$(leads_to "$to")
+  at_home -H "Bitwarden-Client-Version: 2026.11.5" -d grant_type=authorization_code -d client_id=web -d "scope=api offline_access" -d "code=$(grep -oP "[?&]code=\K[^&]+" <<<"$to")" -d code_verifier=$proof_key \
+    -d device_identifier=5b0c6c1e-0000-4000-8000-000000000182 -d device_name=check -d device_type=9 https://$app.$domain/identity/connect/token > /root/check-182-token
+  jq -e .access_token /root/check-182-token > /dev/null || { cat /root/check-182-token; return 1; }
+}
+# vaultwarden_vault <fill|has>: as the Bitwarden apps, which never send the master password or what someone keeps.
+vaultwarden_vault() {
+  PORT=$port $(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun run - $1 <<"JS"
+import { createCipheriv, createDecipheriv, createHmac, generateKeyPairSync, pbkdf2Sync, randomBytes } from "node:crypto";
+const { access_token: token } = await Bun.file("/root/check-182-token").json();
+const { email } = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
+const [password, iterations] = ["garden shed purple 42", 600_000];
+const master = pbkdf2Sync(password, email, iterations, 32, "sha256");
+const wrapping = Buffer.concat(["enc", "mac"].map((what) => createHmac("sha256", master).update(`${what}\x01`).digest()));
+const sign = (key, iv, data) => createHmac("sha256", key.subarray(32)).update(iv).update(data).digest("base64");
+const lock = (key, text) => {
+  const iv = randomBytes(16);
+  const cipher = createCipheriv("aes-256-cbc", key.subarray(0, 32), iv);
+  const data = Buffer.concat([cipher.update(text), cipher.final()]);
+  return `2.${iv.toString("base64")}|${data.toString("base64")}|${sign(key, iv, data)}`;
+};
+const unlock = (key, locked) => {
+  const [iv, data, mac] = locked.slice(2).split("|").map((part) => Buffer.from(part, "base64"));
+  if (sign(key, iv, data) !== mac.toString("base64")) throw new Error("another key");
+  const cipher = createDecipheriv("aes-256-cbc", key.subarray(0, 32), iv);
+  return Buffer.concat([cipher.update(data), cipher.final()]);
+};
+const ask = async (path, body) => {
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const answer = await fetch(`http://localhost:${process.env.PORT}/api/${path}`, { headers, ...(body && { method: "POST", body: JSON.stringify(body) }) });
+  if (!answer.ok) throw new Error(`${path}: ${answer.status} ${await answer.text()}`);
+  return answer.json();
+};
+if (process.argv.at(-1) === "fill") {
+  const key = randomBytes(64);
+  const pair = generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "der" }, privateKeyEncoding: { type: "pkcs8", format: "der" } });
+  await ask("accounts/set-password", {
+    masterPasswordHash: pbkdf2Sync(master, password, 1, 32, "sha256").toString("base64"),
+    key: lock(wrapping, key),
+    keys: { publicKey: pair.publicKey.toString("base64"), encryptedPrivateKey: lock(key, pair.privateKey) },
+    kdf: 0,
+    kdfIterations: iterations,
+  });
+  await ask("ciphers", { type: 1, name: lock(key, "Garden"), login: { username: lock(key, "ann"), password: lock(key, "tomatoes") } });
+} else {
+  const { profile, ciphers } = await ask("sync");
+  const saved = unlock(unlock(wrapping, profile.key), ciphers[0].login.password).toString();
+  if (saved !== "tomatoes") throw new Error(`it has ${saved}`);
+}
+JS
+}
+vaultwarden_fill() {
+  curl -s -H "Content-Type: application/json" -d "{\"email\":\"eve@example.com\",\"name\":\"Eve\"}" localhost:$port/identity/accounts/register/send-verification-email | grep "Registration not allowed" > /dev/null || { echo "lets anyone make an account"; return 1; }
+  curl -s localhost:$port/admin | grep "admin panel is disabled" > /dev/null || { echo "has a page to manage it"; return 1; }
+  # Of the command that gives people another address of the box.
+  [ "$(d $app exec $app-$app-1 curl -s -o /dev/null -w "%{http_code}" 127.0.0.1:8099/alive)" = 000 ] || { echo "a second one still runs"; return 1; }
+  # With everyone gone the key of the box ended. It makes the next while it signs, and this one asked for its keys just before.
+  enters_box Ann && { vaultwarden_sign_in > /dev/null || vaultwarden_sign_in; } && vaultwarden_vault fill
+}
+vaultwarden_has() { vaultwarden_sign_in && vaultwarden_vault has; }
+
+actual_sign_in() {
+  local to; to=$(at_home -H "Content-Type: application/json" -d "{\"loginMethod\":\"openid\",\"returnUrl\":\"https://$app.$domain\"}" https://$app.$domain/account/login | jq -r .data.returnUrl)
+  # Through the box, back to the app, and to its page.
+  to=$(leads_to "$to"); to=$(leads_to "$to"); actual=${to#*token=}
+}
+actual_asks() { json "$@" -H "X-Actual-Token: $actual"; }
+# actual_is <person> <role>
+actual_is() { enters_box $1; actual_sign_in; actual_asks /account/validate | jq -e --arg role $2 ".data.permission == \$role" > /dev/null || { echo "$1 is not $2"; return 1; }; }
+actual_fill() {
+  curl -s -H "Content-Type: application/json" -d "{\"password\":\"eve\"}" localhost:$port/account/bootstrap | grep already-bootstrapped > /dev/null || { echo "lets anyone choose a password"; return 1; }
+  # Another app has the same name, at its own port.
+  ! curl -s -H "Content-Type: application/json" -d "{\"loginMethod\":\"openid\",\"returnUrl\":\"http://$app.$domain:8123\"}" localhost:$port/account/login | grep authorize > /dev/null || { echo "gives a session to another app"; return 1; }
+  # He comes first, and still does not manage it.
+  confirms; does people/add "{\"name\":\"Bob\",\"role\":\"member\"}"
+  curl -sf -o /dev/null -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$(jq -r .code /tmp/body)\",\"password\":\"correct horse battery\",\"device\":\"laptop\"}" localhost/api/codes/use
+  actual_is Bob BASIC || return; local bob=$actual; actual_is Ann ADMIN || return
+  head -c 300000 /dev/urandom > /root/check-182-file
+  actual_asks /sync/upload-user-file -H "Content-Type: application/encrypted-file" -H "X-Actual-File-Id: garden" -H "X-Actual-Name: Garden" -H "X-Actual-Format: 2" --data-binary @/root/check-182-file > /dev/null
+  [ "$(curl -s -o /dev/null -w "%{http_code}" -H "X-Actual-Token: $bob" -H "X-Actual-File-Id: garden" localhost:$port/sync/download-user-file)" = 403 ] || { echo "Bob opens the budget of Ann"; return 1; }
+}
+actual_has() { actual_sign_in && actual_asks /sync/download-user-file -H "X-Actual-File-Id: garden" | cmp - /root/check-182-file; }
 '
 box() { on_box bash -c "$lib$(cat)"; }
 
@@ -447,7 +552,7 @@ systemctl stop erf-backup erf-backup-config 2>/dev/null || true
 # A box that was never backed up, or it misses the backups it had.
 rm -rf /data/apps/$app /data/.backup /var/cache/erf-backup /var/lib/erf/backup/* /var/lib/check-182 $S/apps/$app.env $S/recovery-code* $S/.recovery* $S/*-backup-*; mkdir -p /var/lib/check-182/box
 echo key:secret > $S/$(hostname)-backup-s3; chmod 600 $S/$(hostname)-backup-s3
-cd /etc/nixos; cp host.nix host-base.nix
+cd /etc/nixos; cp host.nix host-base.nix; jq "del(.address)" state.json > /root/state.json; cp /root/state.json state.json
 cat > host.nix <<'NIX'
 { pkgs, ... }: {
   imports = [ ./host-base.nix ];
@@ -464,9 +569,14 @@ EOF
 ok "a box with a backup place"
 
 box <<'EOF'
+if needs_https; then
+  claims; [ "$(ann apps/$app/install "{}")" = 409 ] || fail "installs without an address"
+  cp /etc/nixos/host.nix /etc/nixos/host-182.nix; is_home; certifies; lives_at "\"$domain\"" $(hostname).local
+fi
 # As one that was there before it had the box's accounts: checks/209-sign-in.sh is about those.
-[ "$(jq -c .apps.$app.signIn /etc/erf/apps.json)" = null ] || btrfs subvolume create /data/apps/$app > /dev/null
-if has_inputs; then asks install "{\"enabled\":true,\"inputs\":$(${app}_chooses)}"; else set_enabled true; fi
+[ "$(jq -c .apps.$app.signIn /etc/erf/apps.json)" = null ] || needs_https || btrfs subvolume create /data/apps/$app > /dev/null
+if needs_https; then does apps/$app/install "{}"; until_true sees apps ".apps.$app | .busy == null and .healthy"
+elif has_inputs; then asks install "{\"enabled\":true,\"inputs\":$(${app}_chooses)}"; else set_enabled true; fi
 systemctl is-active -q erf-app-$app || fail "$app does not run"
 if has_account; then
   [[ $(account name) =~ ^(admin(@.*)?|)$ ]] || fail "another name than who installed it"
@@ -482,6 +592,12 @@ if has_account && declare -F ${app}_changes > /dev/null; then
   systemctl restart erf-app-$app || fail "$app does not start again"
   until_ 60 ${app}_has || fail "another password than someone chose"
 fi
+if needs_https; then
+  for to in "other.brabo.test other.local" "$domain $(hostname).local"; do
+    domain=${to% *}; certifies; lives_at "\"$domain\"" ${to#* }; until_true sees apps ".apps.$app.healthy"
+    enters_box Ann; until_ 60 ${app}_has || fail "gone when the box moved to $to"
+  done
+fi
 echo "memory: $(($(cat $(slice $app)/memory.peak) / 1048576)) MB at most"
 if has_inputs; then
   new=$(${app}_replaces) || fail "$app does not have what was chosen when installing"
@@ -495,6 +611,7 @@ ok "installed, with something in it"
 reboot_box
 box <<'EOF'
 until_ 600 systemctl is-active -q erf-app-$app || fail "$app does not start with the box"
+! needs_https || is_home
 until_ 60 ${app}_has || fail "gone after a restart"
 EOF
 ok "still there after a restart of the box"
@@ -513,11 +630,14 @@ EOF
 ok "restored"
 
 box <<'EOF'
+# It can answer before it has started.
+until_ 60 systemctl is-active -q erf-app-$app
 systemctl stop erf-app-$app.target "user@$uid.service"
 rm -rf /data/apps/$app
 erf-backup restore $app > /tmp/out 2>&1 || { cat /tmp/out; fail "does not restore to a box without its data"; }
 until_ 300 ${app}_has || fail "gone after restoring to a box without its data"
 set_enabled false
+! needs_https || lives_at null $(hostname).local
 EOF
 ok "restored to a box without its data"
 echo PASS
