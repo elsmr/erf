@@ -271,7 +271,7 @@ navidrome_changes() {
 }
 navidrome_has() { navidrome_asks download "&id=$(navidrome_song)" | cmp - /root/check-182-file; }
 
-# arr <path> [curl option]...: of Sonarr, Radarr and Prowlarr, with the key that the page shows
+# arr <path> [curl option]...: of Sonarr, Radarr, Lidarr and Prowlarr, with the key that the page shows
 arr() { json "$@" -H "Content-Type: application/json" -H "X-Api-Key: $(account key)"; }
 # Its page has the key, for who signed in.
 arr_sign_in() {
@@ -283,12 +283,27 @@ arr_changes() { arr $1/config/host | jq --arg new "$2" ".password = \$new | .pas
 sonarr_changes() { arr_changes /api/v3 "$1"; }
 radarr_changes() { arr_changes /api/v3 "$1"; }
 prowlarr_changes() { arr_changes /api/v1 "$1"; }
+lidarr_changes() { arr_changes /api/v1 "$1"; }
 sonarr_fill() { arr /api/v3/rootfolder -d "{\"path\":\"/series\"}" > /dev/null; }
 sonarr_has() { arr_sign_in && arr /api/v3/rootfolder | jq -e ".[0] | (.path | startswith(\"/series\")) and .accessible" > /dev/null; }
 radarr_fill() { arr /api/v3/rootfolder -d "{\"path\":\"/films\"}" > /dev/null; }
 radarr_has() { arr_sign_in && arr /api/v3/rootfolder | jq -e ".[0] | (.path | startswith(\"/films\")) and .accessible" > /dev/null; }
+lidarr_fill() { arr /api/v1/rootfolder -d "{\"name\":\"Music\",\"path\":\"/music\",\"defaultQualityProfileId\":1,\"defaultMetadataProfileId\":1}" > /dev/null; }
+lidarr_has() { arr_sign_in && arr /api/v1/rootfolder | jq -e ".[0] | (.path | startswith(\"/music\")) and .accessible" > /dev/null; }
 prowlarr_fill() { arr /api/v1/tag -d "{\"label\":\"garden\"}" > /dev/null; }
 prowlarr_has() { arr_sign_in && arr /api/v1/tag | jq -e ".[0].label == \"garden\"" > /dev/null; }
+
+# bazarr_asks <path> [curl option]...: with the key that the page has for who signed in
+bazarr_asks() { json "$@" -H "X-API-KEY: $(account key)"; }
+bazarr_page_key() { page / | grep -oP "\"apiKey\": ?\"\K[^\"]+"; }
+bazarr_sign_in() {
+  scheme=None; rm -f /root/check-182-cookies
+  ! bazarr_page_key > /dev/null || { echo "open to anyone"; return 1; }
+  page /api/system/account -d action=login -d username=admin -d "password=$(password)" && [ "$(bazarr_page_key)" = "$(account key)" ]
+}
+bazarr_changes() { bazarr_asks /api/system/settings -d "settings-auth-password=$1"; }
+bazarr_fill() { bazarr_asks /api/system/settings -d settings-general-instance_name=Garden; }
+bazarr_has() { bazarr_sign_in && bazarr_asks /api/system/settings | jq -e ".general.instance_name == \"Garden\" and .auth.type == \"form\" and .sonarr.ip == \"sonarr\" and .analytics.enabled == false" > /dev/null; }
 
 qbittorrent_sign_in() {
   # An empty Bearer is a wrong key.
@@ -393,6 +408,21 @@ changedetection_sign_in() {
 }
 changedetection_fill() { changedetection_sign_in; post /api/v1/watch "{\"url\":\"https://nixos.org/\"}" -H "x-api-key: $key" > /dev/null; }
 changedetection_has() { changedetection_sign_in && json /api/v1/watch -H "x-api-key: $key" | jq -e "any(.[]; .url == \"https://nixos.org/\")" > /dev/null; }
+
+# Browsers that signed up for messages need the same key.
+ntfy_key() { json /config.js | grep -oP "web_push_public_key\": ?\"\K[^\"]+"; }
+ntfy_sign_in() {
+  [ "$(curl -s -o /dev/null -w "%{http_code}" -d hello localhost:$port/garden)$(curl -s -o /dev/null -w "%{http_code}" "localhost:$port/garden/json?poll=1")" = 403403 ] || { echo "open to anyone"; return 1; }
+  scheme=Basic token=$(printf "admin:%s" "$(password)" | base64); json /v1/account | jq -e ".role == \"admin\"" > /dev/null
+}
+ntfy_fill() {
+  ntfy_sign_in; ntfy_key > /root/check-182-file
+  json /garden -d "The beans are up" > /dev/null
+  json "/garden/json?poll=1" | jq -e ".message == \"The beans are up\"" > /dev/null || { echo "no message"; return 1; }
+  post /v1/account/subscription "{\"base_url\":\"http://localhost\",\"topic\":\"garden\"}" > /dev/null
+}
+ntfy_changes() { ntfy_sign_in; post /v1/account/password "{\"password\":\"$(password)\",\"new_password\":\"$1\"}" > /dev/null; }
+ntfy_has() { ntfy_sign_in && ntfy_key | cmp - /root/check-182-file && json /v1/account | jq -e ".subscriptions[0].topic == \"garden\"" > /dev/null && json "/garden/json?poll=1" | jq -e ".message == \"The beans are up\"" > /dev/null; }
 
 openwebui_sign_in() { token=$(post /api/v1/auths/signin "{\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -er .token); }
 openwebui_fill() {
