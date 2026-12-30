@@ -1,0 +1,47 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
+manifestVersion = 2
+version = "1.38.0-1"
+name = "Vaultwarden"
+description = "Your passwords, in the Bitwarden apps. At first you choose a master password, which nobody can give back to you"
+# Its user on the box; never changes.
+uid = 38222
+
+[ports.web]
+port = 8222
+# Straight to the sign-in of the box: its first page wants an email address, that the box made up.
+path = "/#/sso?identifier=00000000-01DC-01DC-01DC-000000000000"
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[needs.https]
+reason = "Browsers only let it lock and unlock your passwords at an address with HTTPS."
+
+[links]
+website = "https://github.com/dani-garcia/vaultwarden"
+docs = "https://github.com/dani-garcia/vaultwarden/wiki"
+source = "https://github.com/dani-garcia/vaultwarden"
+releases = "https://github.com/dani-garcia/vaultwarden/releases"
+compose = "https://github.com/dani-garcia/vaultwarden/blob/main/README.md"
+
+[signIn]
+callbacks = ["/identity/connect/oidc-signin"]
+part = "vaultwarden"
+# It knows people by the address of the box, and at another one lets none of them in. So it forgets who they were there, and
+# then goes by the email address that the box gives them. Only its administration can do that, which it doesn't have: a
+# second one does, for a moment, that only this command gets to.
+command = ["sh", "-ec", '''
+export ROCKET_ADDRESS=127.0.0.1 ROCKET_PORT=8099 DISABLE_ADMIN_TOKEN=true JOB_POLL_INTERVAL_MS=0
+/vaultwarden > /dev/null & trap 'kill $!' EXIT
+users=http://127.0.0.1:8099/admin/users
+all=$(curl -fs --max-time 40 --retry 30 --retry-delay 1 --retry-connrefused $users)
+for id in $(echo "$all" | grep -oE '"id":"[0-9a-f-]{36}"' | cut -d '"' -f 4); do
+  curl -fsS --max-time 10 -X DELETE -H 'Content-Type: application/json' $users/$id/sso
+done
+''']
+
+[folders.data]
+kind = "data"
+name = "Passwords and accounts"
+share = "risky"

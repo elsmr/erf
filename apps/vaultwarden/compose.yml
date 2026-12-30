@@ -1,0 +1,36 @@
+# The maker's: https://github.com/dani-garcia/vaultwarden/blob/main/README.md
+# What is new: https://github.com/dani-garcia/vaultwarden/releases
+name: vaultwarden
+services:
+  vaultwarden:
+    image: docker.io/vaultwarden/server:1.38.0@sha256:56a42f2a8c00a9cdc4ba9e4bcbbe752799d2fa602544b380aa487ca1013ff950
+    restart: unless-stopped
+    ports: ["8222:80"]
+    volumes: ["./data:/data"]
+    # Nobody answers it, as it may reach no website. It looks up the box as well, and must hear at once that there is no answer:
+    # after ten seconds nobody can sign in.
+    dns: ["127.0.0.1"]
+    environment:
+      DOMAIN: ${APP_URL}
+      # Only who has an account on the box gets one here. There is no ADMIN_TOKEN, and so no /admin.
+      SIGNUPS_ALLOWED: "false"
+      INVITATIONS_ALLOWED: "false"
+      SSO_ENABLED: ${SIGN_IN_ID:+true}
+      SSO_ONLY: ${SIGN_IN_ID:+true}
+      SSO_AUTHORITY: ${SIGN_IN_URL}
+      SSO_CLIENT_ID: ${SIGN_IN_ID}
+      SSO_CLIENT_SECRET: ${SIGN_IN_SECRET}
+      # So a device stays signed in when its person is gone from the box. With the sessions of the box, which are short, the
+      # apps renew them all the time, and one answer that gets lost would take the passwords off a phone.
+      SSO_AUTH_ONLY_NOT_SESSION: ${SIGN_IN_ID:+true}
+      # It knows people by it when the box has another address: see the command in app.toml.
+      EMAIL_CHANGE_ALLOWED: "false"
+      # It would visit every website that someone has a password for.
+      DISABLE_ICON_DOWNLOAD: "true"
+      IP_HEADER: X-Forwarded-For
+    healthcheck:
+      test: ["CMD", "/healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s
