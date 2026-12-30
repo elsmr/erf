@@ -45,7 +45,7 @@ function Actions({ app, box, act }: ActionsProps) {
   const isBusy = app.busy !== null
   const button = (action: "install" | "start" | "stop" | "restart", isMain = false) => (
     // A change that waits for something else must not keep anyone from stopping the app.
-    <Button variant={isMain ? "default" : "outline"} disabled={isBusy && !(action === "stop" && app.busy?.queued && app.busy.action === "restart")} onClick={() => act(action)}>
+    <Button variant={isMain ? "default" : "ghost"} disabled={isBusy && !(action === "stop" && app.busy?.queued && app.busy.action === "restart")} onClick={() => act(action)}>
       {t(`do.${action}`)}
     </Button>
   )
@@ -511,21 +511,25 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
           <div className="flex min-w-0 items-center gap-4">
             <AppIcon src={app.icon} isOff={app.enabled && !app.running && !app.busy} className="size-16 p-2.5" />
             <div className="min-w-0 space-y-0.5">
-              <Title>{app.name}</Title>
+              <div className="flex flex-wrap items-center gap-x-3">
+                <Title>{app.name}</Title>
+                <div className="text-sm">
+                  <AppState app={app} />
+                </div>
+              </div>
               <p className="text-muted-foreground">{app.description}</p>
               {(detail?.links?.website || detail?.links?.docs) && (
-                <p className="flex gap-4 text-sm">
+                <p className="flex gap-4 text-sm text-muted-foreground">
                   {(["website", "docs"] as const).map(
                     (kind) =>
                       detail?.links?.[kind] && (
-                        <a key={kind} className="rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={detail.links[kind]} rel="noreferrer">
+                        <a key={kind} className="rounded-md underline decoration-input underline-offset-3 hover:text-foreground" href={detail.links[kind]} rel="noreferrer">
                           {t(`app.${kind}`)}
                         </a>
                       ),
                   )}
                 </p>
               )}
-              {(isOnHome || app.busy) && <AppState app={app} />}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">

@@ -1,4 +1,4 @@
-import { ChevronLeft, CircleQuestionMark, LoaderCircle } from "lucide-react"
+import { ChevronLeft, CircleAlert, CircleQuestionMark, LoaderCircle } from "lucide-react"
 import { Popover } from "radix-ui"
 import { useId, useState, ViewTransition } from "react"
 import { links } from "@/lib/route"
@@ -118,13 +118,22 @@ const stateOf = ({ busy, enabled, running, healthy, waitsFor }: AppInfo) => {
   return healthy === false ? "app.notAnswering" : "app.running"
 }
 
+const TONES: Partial<Record<ReturnType<typeof stateOf>, string>> = { "app.notAnswering": "text-destructive", "app.waitsFor": "text-warning" }
+
+function StateMark({ state, isBusy }: { state: ReturnType<typeof stateOf>; isBusy: boolean }) {
+  if (isBusy) return <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
+  if (TONES[state]) return <CircleAlert className="size-4 shrink-0" aria-hidden />
+  if (state === "app.notInstalled") return null
+  return <span className={cn("size-2 shrink-0 rounded-full border border-current", state === "app.running" && "bg-current")} aria-hidden />
+}
+
 export function AppState({ app }: { app: AppInfo }) {
   const state = stateOf(app)
   return (
-    <p className={state === "app.notAnswering" ? "text-destructive" : "text-muted-foreground"} role={app.busy ? "status" : undefined}>
+    <p className={TONES[state] ?? "text-muted-foreground"} role={app.busy ? "status" : undefined}>
       <ViewTransition key={state} default="none" enter="grow" exit="auto">
-        <span className="inline-flex items-center gap-2">
-          {app.busy && <LoaderCircle className="size-4 shrink-0 animate-spin" />}
+        <span className="inline-flex items-center gap-1.5 align-bottom">
+          <StateMark state={state} isBusy={app.busy !== null} />
           {t(state)}
         </span>
       </ViewTransition>
