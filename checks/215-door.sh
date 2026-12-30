@@ -90,6 +90,13 @@ address ".address = \"$domain\""
 ! home -o /dev/null http://$me:$port/ || fail "its port is open"
 enters Ann; until_true is_in $at -b /tmp/door/Ann
 [ "$(code -b /tmp/door/Ann -H "Sec-Fetch-Site: same-site" $at/)" = 403 ] || fail "the page of another app gets in"
+if [ $app = searxng ]; then
+  # Its pages hide their referrer, and then a browser says that a form comes from nowhere.
+  saves() { code -b /tmp/door/Ann -c /tmp/door/saved -H "Origin: null" -H "Sec-Fetch-Site: $1" -d simple_style=dark $at/preferences; }
+  [ "$(saves cross-site)" = 403 ] || fail "a form of another site gets in"
+  [ "$(saves same-origin)" = 302 ] || fail "its own form does not get in"
+  home -b /tmp/door/saved $at/ | grep "theme-dark" > /dev/null || fail "it does not save its preferences"
+fi
 enters Ben; if is_for_all; then is_in $at -b /tmp/door/Ben; else [ "$(jq -r .code /tmp/door/to)" = app-for-admins ] && ! is_in $at -b /tmp/door/Ben; fi || fail "Ben: $(cat /tmp/door/to)"
 enters Cas; is_in $at -b /tmp/door/Cas || fail "Cas is not in"
 if [ $app = uptimekuma ]; then
