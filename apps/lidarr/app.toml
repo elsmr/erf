@@ -1,0 +1,74 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "3.1.6.5079-ls55-1"
+name = "Lidarr"
+description = "Finds the music that you want"
+# Its user on the box; never changes.
+uid = 38686
+
+[ports.web]
+port = 8686
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[links]
+website = "https://lidarr.audio"
+docs = "https://wiki.servarr.com/lidarr"
+source = "https://github.com/Lidarr/Lidarr"
+releases = "https://github.com/linuxserver/docker-lidarr/releases"
+compose = "https://github.com/linuxserver/docker-lidarr#docker-compose-recommended-click-here-for-more-info"
+
+[secrets]
+PASSWORD = "${password:20}"
+API_KEY = "${hex:16}"
+
+# `open`: with its key, for phone apps.
+[signIn]
+door = true
+open = ["/api/", "/feed/"]
+
+[account]
+password = "PASSWORD"
+key = "API_KEY"
+part = "lidarr"
+command = ["bash", "-c", '''
+set -o pipefail
+url=http://localhost:8686
+ask() { curl -fsS --max-time 30 -H @<(echo "X-Api-Key: $API_KEY") -H "Content-Type: application/json" "$@"; }
+now=$(ask $url/api/v1/config/host) || exit
+[ -n "$(jq -r .username <<< "$now")" ] ||
+  jq '.username = env.ACCOUNT_NAME | .password = env.PASSWORD | .passwordConfirmation = env.PASSWORD' <<< "$now" | ask $url/api/v1/config/host/1 -X PUT -d @- > /dev/null || exit
+to=$(echo -n "username=$ACCOUNT_NAME&password=$PASSWORD" | curl -fsS -o /dev/null -w '%{redirect_url}' -d @- $url/login)
+[[ $to = $url/ ]] || { echo "signing in goes to $to"; exit 1; }
+''']
+
+[folders.music]
+kind = "media"
+name = "Music"
+share = "useful"
+
+[folders.downloads]
+kind = "media"
+name = "Downloads"
+share = "useful"
+
+[folders.config]
+kind = "data"
+name = "Your list of artists, and settings"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["acoustid.org", "lidarr.audio", "servarr.com"]
+reason = "Names, dates and pictures of artists and albums, and which song a new file is, by its sound."
+
+[egress.apps.prowlarr]
+reason = "To search with it."
+
+[egress.apps.jackett]
+reason = "To search with it."
+
+[egress.apps.qbittorrent]
+reason = "To download with it."
