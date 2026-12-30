@@ -76,7 +76,7 @@ restart; claim=$(claim)
 erf people add Tom >/dev/null; refused code-refused 403 "that code, with someone on the box" use first $claim "$good" Eve
 erf people remove Tom; restart; [ "$(claim)" = "$claim" ] || fail "another code after a restart"
 for name in Ann Eve; do echo "$(use race$name $claim "$good" $name)" > $work/won$name & done; wait
-[ "$(sort $work/wonAnn $work/wonEve | paste -sd" ") $(sql "select count(*) from user")" = "200 403 1" ] || fail "two at once: $(cat $work/wonAnn $work/wonEve)"
+[ "$(sort $work/wonAnn $work/wonEve | paste -sd" " -) $(sql "select count(*) from user")" = "200 403 1" ] || fail "two at once: $(cat $work/wonAnn $work/wonEve)"
 erf people remove --all; restart; [ "$(claim)" != "$claim" ] || fail "a used code comes back"
 claim=$(claim)
 for from in http://evil.example $url:8080; do
