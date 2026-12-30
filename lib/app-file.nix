@@ -489,6 +489,11 @@ let
             example = "5G";
             description = "Its images and its own data, about, without people's own files.";
           };
+          https = mkOption {
+            type = types.nullOr (types.submodule { options = { inherit reason; }; });
+            default = null;
+            description = "When it is there, the app only works at an https address: a box without one doesn't install it, and Open goes there. Not for an app of which only a part needs that; say so in its description. Since manifestVersion 2.";
+          };
         };
         folders = mkOption {
           type = named plainPaths (

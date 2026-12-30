@@ -38,6 +38,9 @@ YML
 # One that has the box's sign-in in front.
 mkdir -p ${app%echo}front; sed "s/50103/50104/; s/Echo/Front/; s/3103/3104/; s|^signIn.*|signIn = { door = true, open = [\"/open/\"] }|" $app/app.toml > ${app%echo}front/app.toml
 sed "s/^name: echo/name: front/; s/3103/3104/g; s|\"SIGN_IN=.*\"|\"DOOR=\${SIGN_IN_DOOR}\"|; s|mkdir -p /www/cgi-bin;|mkdir -p /www/cgi-bin /www/open; echo hi > /www/open/x;|" $app/compose.yml > ${app%echo}front/compose.yml
+# One that only works with HTTPS.
+mkdir -p ${app%echo}locked; printf "%s\n" "manifestVersion = 2" "version = \"1.0-1\"" "uid = 50105" "name = \"Locked\"" "ports.web.port = 3105" "needs.https.reason = \"It keeps passwords.\"" > ${app%echo}locked/app.toml
+printf "name: locked\nservices: { web: { image: \"%s\", init: true, command: [httpd, -f, -p, \"3105\", -h, /etc], ports: [\"3105:3105\"] } }\n" "$(image busybox)" > ${app%echo}locked/compose.yml
 switch
 does apps/front/install "{}"; until_true sees apps ".apps.front.busy == null"; sees apps ".apps.front | .failure == null and .healthy" || fail "$(jq -c .apps.front /tmp/body)"
 [ "$(home http://$me:3104)" = hi ] || fail "the port of an app that wants the sign-in in front is closed without an address"
@@ -45,6 +48,15 @@ does apps/front/install "{}"; until_true sees apps ".apps.front.busy == null"; s
 does apps/echo/install "{}"; until_true sees apps ".apps.echo.busy == null"; sees apps ".apps.echo | .failure == null and .healthy" || fail "$(jq -c .apps.echo /tmp/body)"
 in_app echo env | grep -q "^AT=http://$(hostname).local:3103$" || fail "echo has another address: $(in_app echo env)"
 did "installs an app"
+
+sees apps ".apps.locked | .needsHttps.reason == \"It keeps passwords.\" and .url == null" || fail "the page does not know: $(jq -c .apps.locked /tmp/body)"
+[ "$(ann apps/locked/install "{}")" = 409 ] && grep -q "only works with HTTPS" /tmp/body || fail "it installs without an address: $(cat /tmp/body)"
+# Past the dashboard, as someone who broke into it could.
+asked=check-locked-$(date +%s); echo "{\"app\":\"locked\",\"enabled\":true}" | runuser -u erf -- sh -c "cat > /run/erf/requests/.$asked && mv /run/erf/requests/.$asked /run/erf/requests/$asked.json"
+until_true [ -e /var/lib/erf/apply/$asked.json ]
+jq -e ".state == \"failed\" and (.reason | contains(\"only works with HTTPS\"))" /var/lib/erf/apply/$asked.json > /dev/null || fail "root installs it: $(cat /var/lib/erf/apply/$asked.json)"
+[ "$(jq ".apps.locked.enabled // false" /etc/nixos/state.json)" = false ] || fail "it is in state.json"
+did "can not install one that only works with HTTPS yet"
 
 refuses "not a domain" $key domain-wrong
 refuses $domain 1234567890abcdef1234567890abcdef12345 key-global
@@ -83,6 +95,10 @@ grep -qx "AT=https://echo.$domain" /tmp/https/env && grep -qx "SIGN_IN=https://$
 ! grep -q erf- /tmp/https/env || fail "the app gets a cookie of the dashboard"
 [ "$(curl -s localhost:3103)" = hi ] || fail "the port is closed"
 [ "$(curl -s -o /dev/null -w "%{http_code}" localhost/)" = 200 ] || fail "the old address is gone"
+sees address ".breaks == []" || fail "what breaks without the address: $(jq -c .breaks /tmp/body)"
+does apps/locked/install "{}"; until_true sees apps ".apps.locked.busy == null"
+sees apps ".apps.locked | .failure == null and .healthy and .url == \"https://locked.$domain\"" || fail "$(jq -c .apps.locked /tmp/body)"
+[ "$(code --resolve "locked.$domain:443:$me" https://locked.$domain/hostname)" = 200 ] || fail "it is not at its https address"
 did "is at the new address, and her app at its own"
 
 in_app echo wget -q --no-check-certificate -O - https://$domain/auth/.well-known/openid-configuration > /tmp/https/meta || fail "the app can not ask the box who signed in"
@@ -265,8 +281,10 @@ EOF
 fi
 
 box <<'EOF'
-
+sees address ".breaks == [\"Locked\"]" || fail "it does not say what stops working: $(cat /tmp/body)"
 does address/off "{}"; reaches off
+sees apps ".apps.locked | .enabled and .needsHttps != null and .url == null" || fail "$(jq -c .apps.locked /tmp/body)"
+acts locked remove
 [ "$(jq -c .apps.echo.ingress /etc/nixos/state.json)" = null ] || fail "it would be open again with the next address"
 [ ! -e /var/lib/erf/secrets/tunnel.json ] && ! systemctl -q is-active erf-tunnel || fail "the tunnel is left"
 [ "$(now)" = null ] && [ ! -e $setup ] && [ ! -e /var/lib/erf/tls/box.pem ] || fail "something is left"

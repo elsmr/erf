@@ -166,6 +166,8 @@ export type AppInfo = {
   category?: Category;
   /** Bytes, about: in ordinary use, without people's own files. Without what its app.toml doesn't say. */
   needs?: { memory?: number; disk?: number };
+  /** It only works at `url`: without an address the box doesn't install it. `reason`: as in Reasons. */
+  needsHttps?: { reason: string | null };
   /** Put on the box by its owner, not from the catalog: nobody looked at it for them. */
   isOwn?: boolean;
   /** People sign in with their account of the box, or will once it is installed. */
@@ -313,8 +315,13 @@ export type AddressInfo =
   | { state: "failed"; domain: string; problem: AddressProblem; about?: string }
   /** `zone`: what the key can change. `until`: Unix seconds, the end of the certificate. `problem`: with keeping it. */
   | { state: "on"; domain: string; zone: string; ip: string; until: number | null; problem?: AddressProblem; about?: string; /** Apps can open to everyone. */ hasTunnel?: true };
-/** `GET /api/address`. `restarts`: the apps that have to know their address, by name. `closes`: those that then only open there. */
-export type AddressPage = AddressInfo & { restarts: string[]; closes: string[] };
+/**
+ * `GET /api/address`. `restarts`: the apps that have to know their address, by name. `closes`: those that then only open there.
+ * `breaks`: those that stop working without the one there is.
+ */
+export type AddressPage = AddressInfo & { restarts: string[]; closes: string[]; breaks: string[] };
+/** Why the box doesn't install an app with `needsHttps`. */
+export const NO_ADDRESS = "the app only works with HTTPS: first give the box an address, in Settings";
 export type AddressStep = "names" | "certificate" | "router" | "switch" | "remove";
 /** `others`: domains that the key can change as well. Neither: it has begun. */
 export type AddressAnswer = { problem?: AddressProblem; about?: string; others?: string[] };

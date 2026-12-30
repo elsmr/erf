@@ -106,7 +106,7 @@ const apps = {
   jackett: app("Jackett", "Searches torrent sites for Skoop", 9117, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, icon: "apps/jackett/icon.png", category: "media" }),
   jellyfin: app("Jellyfin", "Your own films and series, on every screen", 8096, { ...available, needs: { memory: 2 * GB, disk: 3 * GB }, category: "media" }),
   navidrome: app("Navidrome", "Your music", 4533, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, disk: 2.1 * GB, category: "media", canDeleteData: true }),
-  vaultwarden: app("Vaultwarden", "Passwords, on every phone and computer", 8222, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, category: "tools" }),
+  vaultwarden: app("Vaultwarden", "Passwords, on every phone and computer", 8222, { ...available, needsHttps: { reason: "Browsers only let it open your passwords over HTTPS." }, needs: { memory: 500 * MB, disk: 1 * GB }, category: "tools" }),
   nextcloud: app("Nextcloud", "Files, calendars and contacts", 8443, { ...available, needs: { memory: 2 * GB, disk: 5 * GB }, category: "documents" }),
   syncthing: app("Syncthing", "The same folders on all your computers", 8384, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, category: "documents" }),
   freshrss: app("FreshRSS", "News from sites you follow", 8081, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, category: "tools" }),
@@ -404,6 +404,7 @@ const manyApps = (count: number) => {
   const more = Array.from({ length: count }, (_, i) => [`extra${i}`, app(`Extra ${i + 1}`, "One more", 9000 + i)] as const)
   return Object.fromEntries([...[...all!, ...more].slice(0, count), ...others!])
 }
+const withUrls = (all: Record<string, AppInfo>) => Object.fromEntries(Object.entries(all).map(([id, one]) => [id, { ...one, url: `https://${id}.maple.example.com` }]))
 const asMember = (people: PersonInfo[]) => people.map((person) => ({ ...person, isMe: person.role === "member" && person.name === "Mum" }))
 const SCENARIOS: Record<string, Scenario> = {
   fine,
@@ -413,6 +414,8 @@ const SCENARIOS: Record<string, Scenario> = {
     backups: { ...noBackups, apps: {} },
     box: { ...box, apps: Object.fromEntries(Object.entries(apps).map(([id, info]) => [id, { ...info, ...available }])) },
   },
+  // With an address: Vaultwarden is there, which doesn't work without.
+  https: { ...fine, box: { ...box, apps: { ...withUrls(apps), vaultwarden: { ...withUrls(apps).vaultwarden!, ...on } } } },
   // Two that look the same, and one that another app has. The Sonoff is plugged in a few seconds after someone looks.
   devices: { ...fine, given: [{ kind: "usb", id: "0403:6001", name: "Smart meter" }, { kind: "usb", id: "0bda:b85b", serial: "00e04c000001", name: "Bluetooth" }] },
   empty: { ...fine, box: { ...box, apps: {} } },
@@ -832,7 +835,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     if (resource === "folders" && !isOld) return json(sharedOf(state))
     if (resource === "wifi" && !isOld) return json(state.wifi)
     if (resource === "remote" && !isOld) return json(state.remote ?? { state: "off" })
-    if (resource === "address" && !isOld) return json({ state: "on", domain: "maple.example.com", zone: "example.com", ip: "192.168.1.24", until: ago(-24 * 60), restarts: [], closes: [], ...(state.exposures.includes("public") && { hasTunnel: true }) } satisfies AddressPage)
+    if (resource === "address" && !isOld) return json({ state: "on", domain: "maple.example.com", zone: "example.com", ip: "192.168.1.24", until: ago(-24 * 60), restarts: ["Immich"], closes: [], breaks: Object.values(state.box.apps).flatMap((one) => (one.needsHttps && one.enabled ? [one.name] : [])), ...(state.exposures.includes("public") && { hasTunnel: true }) } satisfies AddressPage)
     if (resource === "backups" && id === "disks" && !isOld) {
       return json([{ disk: "8f1c-22", label: "Photos", model: "Samsung T7", size: 1000 * GB }] satisfies BackupDisk[])
     }

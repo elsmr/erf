@@ -186,6 +186,8 @@ function State({ page, hostName, boxName, ask, isBusy }: Props) {
       <>
         <p>{page.domain}</p>
         <Progress step={page.step} />
+        {/* On a box that came back from a backup, cancelling takes the address away. */}
+        {page.step !== "remove" && page.breaks.length > 0 && <p>{t("https.cancel.breaks", { apps: page.breaks.join(", ") })}</p>}
         {page.step !== "remove" && page.step !== "switch" && (
           <Button variant="outline" disabled={isBusy} onClick={() => void ask("off")}>
             {t("cancel")}
@@ -216,6 +218,13 @@ function State({ page, hostName, boxName, ask, isBusy }: Props) {
     )
   }
   const { domain, zone, problem, about, until, hasTunnel = false } = page
+  const restarts = page.restarts.filter((app) => !page.breaks.includes(app))
+  const removal = [
+    page.breaks.length > 0 && t("https.breaks", { apps: page.breaks.join(", ") }),
+    t("https.remove.text", { box: boxName, address: `http://${hostName}.local` }),
+    restarts.length > 0 && t("https.restarts", { apps: restarts.join(", ") }),
+    hasTunnel && t("https.open.left"),
+  ]
   return (
     <>
       <CopyField label={t("https.title")} value={`https://${domain}`} />
@@ -243,7 +252,7 @@ function State({ page, hostName, boxName, ask, isBusy }: Props) {
         isOpen={isAsking}
         onClose={() => setIsAsking(false)}
         title={t("https.remove.title", { domain })}
-        text={[t("https.remove.text", { box: boxName, address: `http://${hostName}.local` }), page.restarts.length > 0 && t("https.restarts", { apps: page.restarts.join(", ") }), hasTunnel && t("https.open.left")].filter(Boolean).join(" ")}
+        text={removal.filter(Boolean).join(" ")}
         yes={t("https.remove")}
         onYes={() => void ask("off")}
       />

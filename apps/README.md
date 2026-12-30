@@ -40,6 +40,8 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
      `command` in one of its parts, that does what its first page does. Both leave an account that is there as it is. The
      command ends with signing in: someone at home can have been faster, and then the install has to fail.
    - `[needs]`: `memory` and `disk` as people will see them, such as `"2G"`: round, and rather too much than too little.
+   - `[needs.https]` with a `reason` when nothing of it works at an http address: a box without an address refuses it, and Open
+     goes to https. When only a part needs it, say that in `description` instead.
    - `egress` as small as it can be, with a `reason` that people understand. `devices`, `hostNetwork` and folders take one too.
 3. **`icon.svg`** or `icon.png`, from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) or
    [selfh.st/icons](https://github.com/selfhst/icons).

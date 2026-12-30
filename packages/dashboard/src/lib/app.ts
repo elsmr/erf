@@ -4,14 +4,17 @@ import { may } from "./people"
 import { formatBytes, t } from "./text"
 
 /** On whatever name or address this page was opened with, unless it only opens at its own. */
-export const appUrl = ({ port, path, url, hasDoor }: AppInfo) =>
-  `${(location.protocol === "https:" || hasDoor) && url ? url : `http://${location.hostname}:${port}`}${path}`
+export const appUrl = ({ port, path, url, hasDoor, needsHttps }: AppInfo) =>
+  `${(location.protocol === "https:" || hasDoor || needsHttps) && url ? url : `http://${location.hostname}:${port}`}${path}`
+
+/** It can't work here before the box has an address. */
+export const lacksHttps = ({ needsHttps, url }: AppInfo) => needsHttps !== undefined && url === undefined
 
 /** On the box, or about to be: that is where people look for it. */
 export const isHere = (app: AppInfo) => app.enabled || app.busy?.action === "install"
 
 /** Not only on, but also there when someone opens it. */
-export const isReady = (app: AppInfo) => app.enabled && app.running && app.healthy !== false && !app.busy
+export const isReady = (app: AppInfo) => app.enabled && app.running && app.healthy !== false && !app.busy && !lacksHttps(app)
 
 /** `later`: not until the box is done with what it does now. */
 export function canDo(action: "start" | "stop" | "restart", { busy, enabled, running, waitsFor }: AppInfo, box: BoxInfo) {

@@ -417,6 +417,20 @@
           "pattern": "^([1-9][0-9]*[KMGT])$",
           "type": "string"
         },
+        "https": {
+          "additionalProperties": false,
+          "description": "When it is there, the app only works at an https address: a box without one doesn't install it, and Open goes there. Not for an app of which only a part needs that; say so in its description. Since manifestVersion 2.",
+          "properties": {
+            "reason": {
+              "description": "Why the app needs this: one line in plain words, for the box's people.",
+              "maxLength": 300,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
         "memory": {
           "description": "What all of the app takes in ordinary use, about.",
           "pattern": "^([1-9][0-9]*[KMGT])$",
