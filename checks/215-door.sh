@@ -23,6 +23,8 @@ enters() {
   local to; to=$(jq -r ".to // empty" /tmp/door/to); [ -n "$to" ] || return 0
   page -b /tmp/door/$1 -c /tmp/door/$1 -o /dev/null "$to"
 }
+# Without a sign-in of its own, so for everyone.
+is_for_all() { [[ $app = @(stirlingpdf|searxng) ]]; }
 # Whether whoever asks it without a password is in: at <address>, with more for curl.
 is_in() {
   local to=$1; shift
@@ -39,6 +41,9 @@ is_in() {
       home "$@" -o /dev/null -d 40 "$to/socket.io/?EIO=4&transport=polling&sid=$sid"; sleep 1
       home "$@" "$to/socket.io/?EIO=4&transport=polling&sid=$sid" | grep -q autoLogin ;;
     stirlingpdf) home "$@" $to/ | grep -qi "stirling" ;;
+    searxng) [ "$(home "$@" $to/healthz)" = OK ] ;;
+    # Anyone else goes to its page for signing in.
+    changedetection) [ "$(code "$@" $to/settings)" = 200 ] ;;
   esac
 }
 # With the password that the box shows.
@@ -49,6 +54,9 @@ knows_password() {
     qbittorrent) curl -s -o /dev/null -w "%{http_code}" --data-urlencode "username=$name" --data-urlencode "password=$password" localhost:$port/api/v2/auth/login | grep -q "^20" ;;
     jackett) curl -s -L -b "" -o /dev/null "localhost:$port/UI/Login?cookiesChecked=1" --next -s -b "" -o /dev/null -w "%{redirect_url}" -d "password=$password" localhost:$port/UI/Dashboard | grep -qv "Login" ;;
     syncthing) [ "$(curl -s -o /dev/null -w "%{http_code}" -u "$name:$password" localhost:$port/meta.js)" = 200 ] ;;
+    changedetection)
+      local csrf; csrf=$(curl -s -c jar localhost:$port/login | grep -o "name=\"csrf_token\" value=\"[^\"]*" | head -n 1 | cut -d "\"" -f 4)
+      [ "$(curl -s -b jar -o /dev/null -w "%{redirect_url}" -d "csrf_token=$csrf" --data-urlencode "password=$password" localhost:$port/login)" = http://localhost:$port/ ] ;;
     uptimekuma) [ "$(d $app exec $app-uptimekuma-1 sqlite3 data/kuma.db "select username from user")" = "$name" ] ;;
   esac
 }
@@ -72,7 +80,7 @@ confirms; does people/add "{\"name\":\"$person\",\"role\":\"$([ $person = Ben ] 
 [ "$(curl -s -o /dev/null -w "%{http_code}" -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$(jq -r .code /tmp/body)\",\"password\":\"correct horse battery\",\"device\":\"laptop\"}" localhost/api/codes/use)" = 200 ] || fail "$person"
 done
 does apps/$app/install "{}"; settles
-[ $app = stirlingpdf ] || ! is_in http://$me:$port || fail "it is open to all at home"
+is_for_all || ! is_in http://$me:$port || fail "it is open to all at home"
 home -o /dev/null http://$me:$port/ || fail "its port is closed"
 did "installs $app"
 
@@ -82,7 +90,7 @@ address ".address = \"$domain\""
 ! home -o /dev/null http://$me:$port/ || fail "its port is open"
 enters Ann; until_true is_in $at -b /tmp/door/Ann
 [ "$(code -b /tmp/door/Ann -H "Sec-Fetch-Site: same-site" $at/)" = 403 ] || fail "the page of another app gets in"
-enters Ben; if [ $app = stirlingpdf ]; then is_in $at -b /tmp/door/Ben; else [ "$(jq -r .code /tmp/door/to)" = app-for-admins ] && ! is_in $at -b /tmp/door/Ben; fi || fail "Ben: $(cat /tmp/door/to)"
+enters Ben; if is_for_all; then is_in $at -b /tmp/door/Ben; else [ "$(jq -r .code /tmp/door/to)" = app-for-admins ] && ! is_in $at -b /tmp/door/Ben; fi || fail "Ben: $(cat /tmp/door/to)"
 enters Cas; is_in $at -b /tmp/door/Cas || fail "Cas is not in"
 if [ $app = uptimekuma ]; then
   stays() { ip netns exec check-home timeout 60 curl -sN --http1.1 --cacert $ca --resolve "$app.$domain:443:$me" -b /tmp/door/$1 -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==" "$at/socket.io/?EIO=4&transport=websocket" > /tmp/door/stream; }
@@ -95,15 +103,16 @@ did "is in it with her account of the box, Ben as he may, and Cas until he is re
 
 address "del(.address)"
 home -o /dev/null http://$me:$port/ || fail "its port stays closed"
-[ $app = stirlingpdf ] || { ! is_in http://$me:$port || fail "it is open to all at home after that"; knows_password || fail "its own password is gone"; }
+is_for_all || { ! is_in http://$me:$port || fail "it is open to all at home after that"; knows_password || fail "its own password is gone"; }
 did "has it with its own sign-in again"
 
 confirms; does apps/$app/remove "{\"deleteData\":true}"; until_true sees apps ".apps.$app | .busy == null and (.enabled | not)"
 address_now() { jq ".address = \"$domain\"" /etc/nixos/state.json > state; cp state /etc/nixos/state.json; switch; }
-address_now; does apps/$app/install "{}"; settles
+# The dashboard starts again with it.
+address_now; until_true sees apps true; does apps/$app/install "{}"; settles
 enters Ann; until_true is_in $at -b /tmp/door/Ann
 address "del(.address)"
-[ $app = stirlingpdf ] || { ! is_in http://$me:$port || fail "installed at its address, it is open to all without"; knows_password || fail "installed at its address, its own password is not there"; }
+is_for_all || { ! is_in http://$me:$port || fail "installed at its address, it is open to all without"; knows_password || fail "installed at its address, its own password is not there"; }
 did "installs it at its address too"
 rm /var/lib/erf/tls/box.pem
 EOF
