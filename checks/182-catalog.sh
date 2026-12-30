@@ -444,7 +444,11 @@ ntfy_has() { ntfy_sign_in && ntfy_key | cmp - /root/check-182-file && json /v1/a
 openwebui_sign_in() { token=$(post /api/v1/auths/signin "{\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -er .token); }
 openwebui_fill() {
   post /api/v1/auths/signup "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -e ".role == \"admin\"" > /dev/null || { echo "the first does not manage it"; return 1; }
-  openwebui_sign_in; post /api/v1/chats/new "{\"chat\":{\"title\":\"Garden\",\"messages\":[]}}" > /dev/null
+  openwebui_sign_in
+  # Broken JSON in compose.yml only gives a line in its log.
+  json /ollama/config | jq -e ".ENABLE_OLLAMA_API and .OLLAMA_BASE_URLS == [\"http://ollama:11434\"]" > /dev/null &&
+    json /openai/config | jq -e ".OPENAI_API_BASE_URLS[1] == \"http://llamacpp/v1\" and .OPENAI_API_CONFIGS[\"1\"].provider == \"llama.cpp\"" > /dev/null || { echo "does not look for Ollama and llama.cpp"; return 1; }
+  post /api/v1/chats/new "{\"chat\":{\"title\":\"Garden\",\"messages\":[]}}" > /dev/null
 }
 openwebui_has() { openwebui_sign_in; json /api/v1/chats/ | jq -e ".[] | select(.title == \"Garden\")" > /dev/null; }
 

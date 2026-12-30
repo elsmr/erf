@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "0.14.3-1"
+version = "0.14.3-2"
 name = "Open WebUI"
 description = "Chat with the AI models that you choose"
 # Its user on the box; never changes.
@@ -41,3 +41,9 @@ share = "risky"
 [egress.internet]
 mode = "open"
 reason = "For the AI models that you choose, whose makers get your chats, and to read websites."
+
+[egress.apps.ollama]
+reason = "To chat with the AI models that it runs."
+
+[egress.apps.llamacpp]
+reason = "To chat with the AI models that it runs."

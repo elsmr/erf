@@ -11,8 +11,11 @@ services:
       # Or everyone is signed out at each update.
       WEBUI_SECRET_KEY: ${SECRET_KEY}
       WEBUI_URL: ${APP_URL}
-      # It would look for one on the box. People can still add theirs.
-      ENABLE_OLLAMA_API: "false"
+      # Only for its first start: after that its own settings count. Without these apps it just shows no models of them.
+      OLLAMA_BASE_URLS: http://ollama:11434
+      OPENAI_API_BASE_URLS: https://api.openai.com/v1;http://llamacpp/v1
+      # By their place in that list.
+      OPENAI_API_CONFIGS: '{"1": {"provider": "llama.cpp", "connection_type": "local"}}'
       ENABLE_VERSION_UPDATE_CHECK: "false"
       OPENID_PROVIDER_URL: ${SIGN_IN_URL}/.well-known/openid-configuration
       OPENID_REDIRECT_URI: ${APP_URL}/oauth/oidc/login/callback
