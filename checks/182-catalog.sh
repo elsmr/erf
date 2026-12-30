@@ -20,7 +20,7 @@ S=/var/lib/erf/secrets SOCK="--unix-socket /run/erf-dashboard/admin.sock"
 fail() { echo "FAIL: $1"; systemctl --no-pager -n 0 status erf-app-$app | head -n 5; journalctl -u erf-apply -u erf-backup -n 20 --no-pager -o cat; exit 1; }
 idle() { for _ in $(seq 1200); do [ -z "$(ls /run/erf/requests)" ] && [ ! -e /var/lib/erf/inflight.json ] && return; sleep 0.5; done; fail "erf-apply does not finish"; }
 backups() { curl -sf $SOCK localhost/api/backups | jq -e "$1" > /dev/null; }
-port=$(jq -r .apps.$app.port /etc/erf/apps.json) uid=$(id -u erf-$app)
+port=$(jq -r ".apps.$app | .port // first(.ports[].port)" /etc/erf/apps.json) uid=$(id -u erf-$app)
 # json <path> [curl option]...: of the app, signed in once there is a $token
 scheme=Bearer token=
 json() { local path=$1; shift; curl -sSf --max-time 120 -H "Authorization: $scheme $token" "$@" "localhost:$port$path"; }
@@ -448,6 +448,15 @@ openwebui_fill() {
 }
 openwebui_has() { openwebui_sign_in; json /api/v1/chats/ | jq -e ".[] | select(.title == \"Garden\")" > /dev/null; }
 
+# Models can be downloaded again, so the box only backs them up for who wants that. `restored` below does.
+models_stay_out() { backups ".apps.$app.folders.models | .policy == \"optional\" and .on == false" || { echo "backs up models by itself"; return 1; }; }
+ollama_fill() {
+  models_stay_out || return
+  post /api/pull "{\"model\":\"smollm2:135m\",\"stream\":false}" --max-time 900 | jq -e ".status == \"success\"" > /dev/null
+}
+# It downloads nothing by itself.
+ollama_has() { post /api/generate "{\"model\":\"smollm2:135m\",\"prompt\":\"Name a colour.\",\"stream\":false,\"options\":{\"num_predict\":20}}" | jq -e ".response | length > 0" > /dev/null; }
+
 vikunja_sign_in() { token=$(post /api/v1/login "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -er .token); }
 vikunja_fill() {
   post /api/v1/register "{\"username\":\"ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" > /dev/null
@@ -552,7 +561,7 @@ systemctl stop erf-backup erf-backup-config 2>/dev/null || true
 # A box that was never backed up, or it misses the backups it had.
 rm -rf /data/apps/$app /data/.backup /var/cache/erf-backup /var/lib/erf/backup/* /var/lib/check-182 $S/apps/$app.env $S/recovery-code* $S/.recovery* $S/*-backup-*; mkdir -p /var/lib/check-182/box
 echo key:secret > $S/$(hostname)-backup-s3; chmod 600 $S/$(hostname)-backup-s3
-cd /etc/nixos; cp host.nix host-base.nix; jq "del(.address)" state.json > /root/state.json; cp /root/state.json state.json
+cd /etc/nixos; cp host.nix host-base.nix; jq "del(.address, .apps.$app.backup)" state.json > /root/state.json; cp /root/state.json state.json
 cat > host.nix <<'NIX'
 { pkgs, ... }: {
   imports = [ ./host-base.nix ];

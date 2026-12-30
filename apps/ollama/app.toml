@@ -1,0 +1,39 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
+manifestVersion = 2
+version = "0.40.26-1"
+name = "Ollama"
+description = "AI models at home, for your other apps such as Open WebUI. Without a sign-in: if you open it at home, anyone there can use it and delete models."
+# Its user on the box; never changes.
+uid = 41434
+
+[ports.api]
+port = 11434
+type = "api"
+name = "For apps and programs"
+
+[ingress]
+from = "apps"
+
+[needs]
+memory = "4G"
+disk = "15G"
+
+[links]
+website = "https://ollama.com"
+docs = "https://docs.ollama.com"
+source = "https://github.com/ollama/ollama"
+releases = "https://github.com/ollama/ollama/releases"
+compose = "https://github.com/ollama/ollama/blob/main/docs/docker.mdx"
+
+[limits]
+# A model has to fit as a whole.
+memory = "75%"
+
+[folders.models]
+kind = "media"
+name = "Models"
+
+[egress.internet]
+mode = "listed"
+names = ["registry.ollama.ai", "r2.cloudflarestorage.com", "huggingface.co", "hf.co"]
+reason = "To download models, from Ollama's own collection and from Hugging Face."

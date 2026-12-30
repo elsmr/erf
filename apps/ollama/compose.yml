@@ -1,0 +1,21 @@
+# The maker's: https://github.com/ollama/ollama/blob/main/docs/docker.mdx
+# What is new: https://github.com/ollama/ollama/releases
+name: ollama
+services:
+  ollama:
+    image: docker.io/ollama/ollama:0.40.26@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+    restart: unless-stopped
+    ports: ["11434:11434"]
+    volumes: ["./models:/models"]
+    environment:
+      # Its usual folder also has a key, which is only for an account at Ollama.
+      OLLAMA_MODELS: /models
+      OLLAMA_MAX_LOADED_MODELS: 1
+      # Models that run at Ollama instead of here.
+      OLLAMA_NO_CLOUD: 1
+    healthcheck:
+      test: ["CMD", "ollama", "ls"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s
