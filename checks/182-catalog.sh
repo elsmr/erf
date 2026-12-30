@@ -361,6 +361,13 @@ radicale_fill() {
 # As a phone looks for calendars that are new to it.
 radicale_has() { radicale_sign_in && json /admin/ -X PROPFIND -H "Depth: 1" | grep "/admin/garden/" > /dev/null && json /admin/garden/plant.ics | grep "SUMMARY:Plant beans" > /dev/null; }
 
+# It keeps only its settings. Not a search: that depends on what others answer.
+searxng_fill() {
+  printf "general:\n  instance_name: Garden\n" | d $app exec -i $app-$app-1 sh -c "cat >> /etc/searxng/settings.yml"
+  d $app restart $app-$app-1 > /dev/null
+}
+searxng_has() { json /config | jq -e ".instance_name == \"Garden\"" > /dev/null; }
+
 openwebui_sign_in() { token=$(post /api/v1/auths/signin "{\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -er .token); }
 openwebui_fill() {
   post /api/v1/auths/signup "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -e ".role == \"admin\"" > /dev/null || { echo "the first does not manage it"; return 1; }

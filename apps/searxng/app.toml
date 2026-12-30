@@ -1,0 +1,40 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "2026.12.29-66aa12c6f-1"
+name = "SearXNG"
+description = "Searches the web with many search engines, without a profile of you"
+# Its user on the box; never changes.
+uid = 38084
+
+[ports.web]
+port = 8084
+
+[links]
+website = "https://docs.searxng.org"
+docs = "https://docs.searxng.org/user/index.html"
+source = "https://github.com/searxng/searxng"
+# It has no releases: each change is a version.
+releases = "https://github.com/searxng/searxng/commits/master"
+compose = "https://github.com/searxng/searxng/blob/master/container/docker-compose.yml"
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[secrets]
+SECRET_KEY = "${hex:32}"
+
+[signIn]
+door = true
+
+[folders.config]
+kind = "data"
+name = "Settings"
+
+[folders.cache]
+kind = "cache"
+name = "What it can fetch again"
+
+[egress.internet]
+mode = "open"
+reason = "The search engines, of which there are many, and pictures from the sites that they find."
