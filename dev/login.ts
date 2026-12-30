@@ -32,7 +32,8 @@ const dir = fs.mkdtempSync("/tmp/erf-login.");
 const children: Bun.Subprocess[] = [];
 process.on("exit", () => {
   for (const child of children) child.kill();
-  if (fs.existsSync(`${dir}/pid`)) Bun.spawnSync(["kill", fs.readFileSync(`${dir}/pid`, "utf8").trim()]);
+  // It still writes when it stops.
+  if (fs.existsSync(`${dir}/pid`)) Bun.spawnSync(["bash", "-c", `. "${repo}/checks/local-box.sh"; dir=${dir}; local_box_functions; stop`]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(0));
@@ -43,7 +44,9 @@ async function onBox(what: string) {
     build() { rm -f "$dir/packages/server/node_modules"; move_paths "$dir" "$dir"; bundle "$dir"; }
     ${what}`;
   const env = { ...process.env, repo, dir, port: String(SERVER), ERF_OWN_ADDRESS: ADDRESS };
-  return (await Bun.spawn(["bash", "-c", script], { env, stdin: "ignore", stdout: "inherit", stderr: "inherit" }).exited) === 0;
+  const child = Bun.spawn(["bash", "-c", script], { env, stdio: ["ignore", "inherit", "inherit"] });
+  children.push(child);
+  return (await child.exited) === 0;
 }
 // The server itself listens to the whole network, as a box should.
 const START = `BUN_OPTIONS="--preload=$dir/here.ts"`;
@@ -81,6 +84,12 @@ async function addPeople() {
   const added = await post("people/add", { name: MEMBER }, asAdmin);
   const member = await join(added.body.code!);
   for (const { cookie } of [admin, member]) await post("sign-out", {}, { headers: { cookie } });
+}
+
+/** What root answers on a box, as far as signing in and out needs it. */
+const answerAsRoot = (line: string) => (line.startsWith("note ") ? "done" : line.startsWith("account ") ? JSON.stringify({ name: "admin", password: "made-up" }) : "{}");
+function listenAsRoot() {
+  for (const name of ["erf-run", "erf-address-ask"]) Bun.listen({ unix: `${dir}/run/${name}.sock`, socket: { data: (socket, line) => void socket.end(answerAsRoot(line.toString())) } });
 }
 
 /** One after the other: a change can come while the server restarts. */
@@ -238,6 +247,7 @@ try {
   process.exit(1);
 }
 writeBox();
+listenAsRoot();
 if (!(await onBox(`build; ${START} start`))) process.exit(1);
 await addPeople();
 const vite = Bun.spawn(["node_modules/.bin/vite", "--host", "127.0.0.1", "--port", String(FIRST), "--strictPort", "--clearScreen", "false", "--logLevel", "warn"], {
