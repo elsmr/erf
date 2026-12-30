@@ -62,7 +62,11 @@ export function answerDoor(request: Request, door: Door, address: string): Respo
   const asked = (name: string) => request.headers.get(name);
   const isPage = asked("x-forwarded-method") === "GET" && (asked("sec-fetch-mode") ?? "navigate") === "navigate" && (asked("accept") ?? "").includes("text/html");
   // Browsers send the cookie along for the page of another app too, as that is under the same domain.
-  const isElsewhere = ["same-site", "cross-site"].includes(asked("sec-fetch-site") ?? "") || (asked("origin") ?? door.url) !== door.url;
+  const [from, origin] = [asked("sec-fetch-site"), asked("origin") ?? door.url];
+  // `null` is also what a page of the app sends that hides its referrer. A sandboxed frame does too, but is cross-site then:
+  // https://www.w3.org/TR/fetch-metadata/#sec-fetch-site-header
+  const isOwn = origin === door.url || (origin === "null" && from === "same-origin");
+  const isElsewhere = from === "same-site" || from === "cross-site" || !isOwn;
   if (isElsewhere && !isPage) return refuse(403);
   const visitor = visitorOf(request, door);
   if (visitor && mayEnter(visitor, door)) return refuse(200);

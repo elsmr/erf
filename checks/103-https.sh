@@ -126,6 +126,15 @@ for header in "Sec-Fetch-Site: same-site" "Sec-Fetch-Site: cross-site" "Origin: 
   [ "$(code -b /tmp/https/door -H "$header" $at/)" = 403 ] || fail "$header gets in"
 done
 [ "$(code -b /tmp/https/door -H "Origin: $at" -d x=y $at/)" != 403 ] || fail "its own page can not send anything"
+# From a page that sends no referrer, browsers call its own origin null too.
+sends() { code -H "Origin: null" -d x=y "$@" $at/cgi-bin/env; }
+[ "$(sends -b /tmp/https/door -H "Sec-Fetch-Site: same-origin")" = 200 ] || fail "its own page without a referrer can not send anything"
+[ "$(sends -H "Sec-Fetch-Site: same-origin")" = 401 ] || fail "Origin: null gets in without signing in"
+[ "$(sends -b /tmp/https/door)" = 403 ] || fail "Origin: null gets in when the browser does not say from where"
+for from in same-site cross-site none "same-origin, cross-site"; do
+  [ "$(sends -b /tmp/https/door -H "Sec-Fetch-Site: $from")" = 403 ] || fail "Origin: null from $from gets in"
+done
+[ "$(code -b /tmp/https/door -H "Origin: https://echo.$domain" -H "Sec-Fetch-Site: same-origin" -d x=y $at/cgi-bin/env)" = 403 ] || fail "another origin gets in as same-origin"
 for forged in "X-Forwarded-Uri: /open/x" "X-Forwarded-Method: GET" "X-Forwarded-Host: $domain"; do [ "$(code -H "$forged" $at/)" = 401 ] || fail "$forged gets in"; done
 home -b /tmp/https/jar -c /tmp/https/jar -o /dev/null -H "Origin: https://$domain" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{}" https://$domain/api/sign-out
 [ "$(code -b /tmp/https/door $at/)" = 401 ] || fail "still in after signing out"
