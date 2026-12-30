@@ -50,7 +50,7 @@ async function check(browser) {
   await inside(mum, "Ann");
   expect((await mum.getByRole("button", { name: "Add apps" }).count()) > 0, "an Admin can't install");
 
-  // The apps on Home in another order, with the keyboard and the mouse.
+  // The apps on Home in another order, with the keyboard and the mouse, and the page of one.
   {
     const file = join(process.env.SERVER, "etc/apps.json");
     const before = readFileSync(file, "utf8");
@@ -80,6 +80,18 @@ async function check(browser) {
     await Promise.all([saved(), mum.mouse.up()]);
     await isOrder([2, 1, 0], "with the mouse");
     expect(mum.url().startsWith(URL), "letting go opened an app");
+    // Held without moving it, or from its menu: its page.
+    await mum.mouse.move(to.x + 60, to.y + 50);
+    await mum.mouse.down();
+    await mum.getByText("Details", { exact: true }).waitFor();
+    await mum.mouse.up();
+    await mum.waitForURL(`**/#/apps/${ids[2]}`);
+    await mum.goBack();
+    await tiles.first().click({ button: "right" });
+    await mum.getByRole("menuitem", { name: "Details" }).click();
+    await mum.waitForURL(`**/#/apps/${ids[2]}`);
+    await mum.goBack();
+    await tiles.first().waitFor();
     writeFileSync(file, before);
   }
 
