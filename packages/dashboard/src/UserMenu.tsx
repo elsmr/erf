@@ -1,19 +1,16 @@
-import { Check, LogOut } from "lucide-react"
+import { LogOut } from "lucide-react"
 import { DropdownMenu } from "radix-ui"
 import { useState } from "react"
 import { keepProof, post } from "@/lib/api"
-import { AccountIcon, DevicesIcon } from "@/lib/icons"
-import { type Mode, MODES, setMode, useMode } from "@/lib/mode"
-import { may, roleName } from "@/lib/people"
+import { SettingsIcon } from "@/lib/icons"
+import { roleName } from "@/lib/people"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
-import type { BoxInfo, Me } from "@erf/contract/request.ts"
+import type { Me } from "@erf/contract/request.ts"
 
 const item = "flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent"
 
-/** What is of the person, or of this browser, close by. All of it is under Settings too. */
-export function UserMenu({ box, me, onSignedOut }: { box: BoxInfo; me: Me; onSignedOut: () => void }) {
-  const mode = useMode()
+export function UserMenu({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   const [problem, setProblem] = useState<string>()
   const signOut = () =>
     void post("sign-out").then(
@@ -32,43 +29,24 @@ export function UserMenu({ box, me, onSignedOut }: { box: BoxInfo; me: Me; onSig
           {[...me.name][0]}
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content align="end" sideOffset={6} className="z-50 w-60 rounded-lg border bg-popover p-1.5 shadow-lg">
+          <DropdownMenu.Content
+            align="end"
+            sideOffset={6}
+            className="z-50 w-60 rounded-lg border bg-popover p-1.5 shadow-lg"
+            // The heading of the page that was chosen can have the focus by now.
+            onCloseAutoFocus={(e) => document.activeElement !== document.body && e.preventDefault()}
+          >
             <DropdownMenu.Label className="px-2.5 pt-1.5 pb-2.5">
               <span className="block font-medium break-words">{me.name}</span>
               <span className="block text-xs text-muted-foreground">{roleName(me.role)}</span>
             </DropdownMenu.Label>
             <DropdownMenu.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
-            <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">{t("me.theme")}</DropdownMenu.Label>
-            <DropdownMenu.RadioGroup
-              value={mode}
-              onValueChange={(value) => setMode(value as Mode)}
-            >
-              {MODES.map((one) => (
-                <DropdownMenu.RadioItem key={one} value={one} className={item} onSelect={(e) => e.preventDefault()}>
-                  <span className="grid size-4 place-items-center">
-                    <DropdownMenu.ItemIndicator>
-                      <Check className="size-4" />
-                    </DropdownMenu.ItemIndicator>
-                  </span>
-                  {t(`mode.${one}`)}
-                </DropdownMenu.RadioItem>
-              ))}
-            </DropdownMenu.RadioGroup>
-            <DropdownMenu.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
             <DropdownMenu.Item asChild className={item}>
-              <a href={links.account}>
-                <AccountIcon className="size-4 text-muted-foreground" aria-hidden />
-                {t("account.title")}
+              <a href={links.settings}>
+                <SettingsIcon className="size-4 text-muted-foreground" aria-hidden />
+                {t("nav.settings")}
               </a>
             </DropdownMenu.Item>
-            {may(box, "devices.own") && (
-              <DropdownMenu.Item asChild className={item}>
-                <a href={links.myDevices}>
-                  <DevicesIcon className="size-4 text-muted-foreground" aria-hidden />
-                  {t("me.devices")}
-                </a>
-              </DropdownMenu.Item>
-            )}
             <DropdownMenu.Item
               className={item}
               onSelect={(e) => {

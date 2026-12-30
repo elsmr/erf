@@ -5,6 +5,7 @@ import { ApiError, get, post } from "@/lib/api"
 import { isHere } from "@/lib/app"
 import { may } from "@/lib/people"
 import { settingsFor } from "@/lib/settings"
+import { SettingsIcon } from "@/lib/icons"
 import { links, useRoute } from "@/lib/route"
 import { boxNameOf, t } from "@/lib/text"
 import { type BoxInfo, type Look, type MetricsRange, NOTICE_NEEDS, noticesOf, type Session } from "@erf/contract/request.ts"
@@ -35,9 +36,8 @@ import { UserMenu } from "./UserMenu.tsx"
 const PLACES = [
   { place: "home", link: links.home },
   { place: "overview", link: links.overview },
-  { place: "settings", link: links.settings },
 ] as const
-type Place = (typeof PLACES)[number]["place"]
+type Place = (typeof PLACES)[number]["place"] | "settings"
 
 type HeaderProps = { box?: BoxInfo; boxName: string; place?: Place; search: () => void; onSignedOut: () => void }
 
@@ -67,7 +67,14 @@ function Header({ box, boxName, place, search, onSignedOut }: HeaderProps) {
             <Search />
           </Button>
         )}
-        {box?.me && <UserMenu box={box} me={box.me} onSignedOut={onSignedOut} />}
+        {box?.me && <UserMenu me={box.me} onSignedOut={onSignedOut} />}
+        {box && !box.me && (
+          <Button asChild variant="ghost" size="icon">
+            <a href={links.settings} aria-label={t("nav.settings")} title={t("nav.settings")} aria-current={place === "settings" ? "page" : undefined}>
+              <SettingsIcon />
+            </a>
+          </Button>
+        )}
       </div>
     </header>
   )

@@ -13,7 +13,6 @@ const subscribe = (onChange: () => void) => {
   window.addEventListener("modechange", onChange)
   return () => window.removeEventListener("modechange", onChange)
 }
-/** The menu and the page under Settings both show it. */
 export const useMode = () => useSyncExternalStore(subscribe, readMode)
 
 export function setMode(mode: Mode) {
