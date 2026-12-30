@@ -45,7 +45,7 @@ function WhatUsesIt({ box }: { box: BoxInfo }) {
   if (apps.length === 0) return null
   const highest = Math.max(...apps.map(([, app]) => app[column] ?? 0))
   return (
-    <Section title={t("overview.apps")}>
+    <Section title={t("usage.apps")}>
       <table className="w-full table-fixed">
         <thead className="text-xs text-muted-foreground">
           <tr>
@@ -69,7 +69,7 @@ function WhatUsesIt({ box }: { box: BoxInfo }) {
             <tr key={id}>
               <th scope="row" className="py-2.5 text-left font-normal">
                 <a href={links.app(id)} className="flex items-center gap-3 rounded-md font-medium underline-offset-3 hover:underline max-sm:text-sm">
-                  <AppIcon src={app.icon} isOff={!app.running && !app.busy} className="size-8 rounded-md p-1 max-sm:hidden" />
+                  <AppIcon app={app} isOff={!app.running && !app.busy} className="size-8 max-sm:hidden" />
                   <span className="line-clamp-2 min-w-0 break-words">{app.name}</span>
                 </a>
               </th>
@@ -104,33 +104,33 @@ function WhatUsesIt({ box }: { box: BoxInfo }) {
 
 type Props = { box: BoxInfo; boxName: string; range: MetricsRange; setRange: (range: MetricsRange) => void }
 
-export function Overview({ box, boxName, range, setRange }: Props) {
+export function Usage({ box, boxName, range, setRange }: Props) {
   const { metrics } = useLive({ range })
   const { folders } = useFolders(box, may(box, "folders.manage"))
   const { health, lastBackup } = box
-  const all = { box, boxName, folders, zoom: useZoom(box), page: links.overview }
+  const all = { box, boxName, folders, zoom: useZoom(box), page: links.usage }
   const [disk, memory] = [levelsOfBox({ ...all, what: "disk" }), levelsOfBox({ ...all, what: "memory" })]
   return (
     <div className="space-y-10">
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Title>{t("overview.title")}</Title>
+          <Title>{t("nav.usage")}</Title>
           {metrics && <RangeSwitch range={range} setRange={setRange} />}
         </div>
         {(health || lastBackup) && (
           <dl className="flex flex-wrap gap-x-8 gap-y-4 sm:gap-x-10">
             {health && (
-              <Fact icon={UptimeIcon} name={t("overview.uptime")}>
+              <Fact icon={UptimeIcon} name={t("usage.uptime")}>
                 {formatSpan(health.bootedAt)}
               </Fact>
             )}
             {health?.temperature != null && (
-              <Fact icon={TemperatureIcon} name={t("overview.temperature")}>
-                {t("overview.degrees", { degrees: Math.round(health.temperature) })}
+              <Fact icon={TemperatureIcon} name={t("usage.temperature")}>
+                {t("usage.degrees", { degrees: Math.round(health.temperature) })}
               </Fact>
             )}
             {lastBackup && (
-              <Fact icon={BackupsIcon} name={t("overview.backup")}>
+              <Fact icon={BackupsIcon} name={t("usage.backup")}>
                 {formatWhen(lastBackup)}
               </Fact>
             )}

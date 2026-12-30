@@ -59,7 +59,7 @@ export function Space({ box, boxName, act }: { box: BoxInfo; boxName: string; ac
                 const [id, app] = entry
                 return (
                   <li key={id} className="flex min-h-13 items-center gap-3 py-3">
-                    <AppIcon src={app.icon} isOff className="size-8 rounded-md p-1" />
+                    <AppIcon app={app} isOff className="size-8" />
                     <div className="min-w-0 flex-1">
                       <a href={links.app(id)} className="rounded-md font-medium break-words underline-offset-3 hover:underline">
                         {app.name}

@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react"
 // After the #, because the box only serves "/".
 export const links = {
   home: "#/",
-  overview: "#/overview",
+  usage: "#/usage",
   add: "#/add",
   settings: "#/settings",
   account: "#/settings/account",
@@ -58,13 +58,13 @@ const subscribe = (onChange: () => void) => {
   return () => window.removeEventListener("hashchange", onHashChange)
 }
 
-/** Where we are, as "/apps/immich". */
-export const useRoute = () => useSyncExternalStore(subscribe, () => location.hash.slice(1) || "/")
+/** Where we are, as "/apps/immich". Usage was at /overview, which people can have kept. */
+export const useRoute = () => useSyncExternalStore(subscribe, () => location.hash.slice(1).replace(/^\/overview(?=\/|$)/, "/usage") || "/")
 
-const ZOOMED = /^(\/overview|\/settings\/space|\/apps\/[^/]+(?=\/space))\/(.+)$/
+const ZOOMED = /^(\/usage|\/settings\/space|\/apps\/[^/]+(?=\/space))\/(.+)$/
 /** Zooming in on storage or memory stays on the same page. */
 export const pageOf = (route: string) => ZOOMED.exec(route)?.[1] ?? route
-/** "/overview/disk/other-apps/immich" is ["disk", "other-apps", "immich"], and "/apps/immich/space" is ["disk", "immich"]. */
+/** "/usage/disk/other-apps/immich" is ["disk", "other-apps", "immich"], and "/apps/immich/space" is ["disk", "immich"]. */
 export const zoomOf = (route: string) => {
   const [, page = "", path = ""] = ZOOMED.exec(route) ?? []
   if (path === "space") return ["disk", page.slice("/apps/".length)]

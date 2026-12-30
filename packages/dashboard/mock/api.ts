@@ -381,6 +381,28 @@ const CHOSEN: Scenario["networks"] = Object.fromEntries(
     skoop: { ...NOTHING, egress: { internet: { mode: "listed", names: ["themoviedb.org"] }, lan: { mode: "listed", devices: [{ id: "tv", name: "Living room TV" }] }, apps: ["jackett"] } },
   } satisfies Record<string, AppNetwork>).map(([id, now]) => [id, { now, isChanging: false }]),
 )
+const on = { enabled: true, running: true, healthy: true, cpu: 0.01, memory: 0.4 * GB, disk: 2.3 * GB }
+const MANY: Record<string, AppInfo> = {
+  immich: { ...apps.immich, exposure: "public" },
+  jackett: { ...apps.jackett, ...on },
+  jellyfin: { ...apps.jellyfin, ...on, exposure: "whole" },
+  karakeep: { ...apps.karakeep, ...on },
+  navidrome: { ...apps.navidrome, ...on },
+  freshrss: { ...apps.freshrss, ...on },
+  syncthing: { ...apps.syncthing, ...on },
+  hermes: { ...apps.hermes, ...on },
+  n8n: app("n8n", "Lets your apps and services do things by themselves", 5678),
+  forgejo: app("Forgejo", "Your code and its history, as on GitHub", 3001),
+  kavita: app("Kavita", "Books, comics and manga, to read in the browser", 5001, { healthy: false }),
+  vikunja: app("Vikunja", "To-do lists, together", 3456, { ...off, busy: { action: "start", queued: false } }),
+  uptimekuma: app("Uptime Kuma", "Tells you when a website is down", 3002),
+  sonarr: app("Sonarr", "Keeps your series complete", 8989),
+}
+const manyApps = (count: number) => {
+  const all = Object.entries({ ...apps, ...MANY }).filter(([, one]) => one.enabled)
+  const more = Array.from({ length: count }, (_, i) => [`extra${i}`, app(`Extra ${i + 1}`, "One more", 9000 + i)] as const)
+  return Object.fromEntries([...all, ...more].slice(0, count))
+}
 const asMember = (people: PersonInfo[]) => people.map((person) => ({ ...person, isMe: person.role === "member" && person.name === "Mum" }))
 const SCENARIOS: Record<string, Scenario> = {
   fine,
@@ -444,6 +466,11 @@ const SCENARIOS: Record<string, Scenario> = {
       },
     },
   },
+  one: { ...fine, box: { ...box, apps: { ...apps, ...Object.fromEntries(Object.entries(apps).map(([id, info]) => [id, id === "immich" ? info : { ...info, ...available }])) } } },
+  // One of each: open to everyone, only its links, starting, not answering, stopped.
+  many: { ...fine, box: { ...box, apps: { ...apps, ...MANY } } },
+  // More than one page of them.
+  ...Object.fromEntries([12, 13, 24, 40].map((count) => [`apps${count}`, { ...fine, box: { ...box, apps: manyApps(count) } }])),
   update: { ...fine, box: { ...box, updates: newer } },
   // It is undone the first time, and works the second.
   badupdate: { ...fine, box: { ...box, updates: { ...newer, last: null } } },

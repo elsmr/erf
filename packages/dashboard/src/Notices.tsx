@@ -69,7 +69,7 @@ function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } 
     case "guessing":
       return { link: links.appNetwork(notice.app, "exposure"), label: t("notice.guessing.look") }
     case "box-full":
-      return { link: links.overview, label: t("notice.full.look") }
+      return { link: links.usage, label: t("notice.full.look") }
     case "address-taken":
       return { link: links.address, label: t("notice.address.look") }
     case "tunnel-down":

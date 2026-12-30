@@ -1,6 +1,7 @@
 import { ChevronLeft, CircleAlert, CircleQuestionMark, LoaderCircle } from "lucide-react"
 import { Popover } from "radix-ui"
 import { useId, useState, ViewTransition } from "react"
+import { AppsIcon } from "@/lib/icons"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
 import { cn } from "@/lib/utils"
@@ -101,17 +102,58 @@ export function Rows({ children }: { children: React.ReactNode }) {
   return <ul className="divide-y border-y">{children}</ul>
 }
 
-export function AppIcon({ src, isOff, className }: { src?: string; isOff?: boolean; className?: string }) {
+/** With a hairline, so that a white one shows on a white page. */
+export function Squircle({ className, children }: { className?: string; children?: React.ReactNode }) {
   return (
-    <img
-      src={src}
-      alt=""
-      className={cn("size-11 shrink-0 rounded-lg bg-logo object-contain p-1.5", isOff && "opacity-50 grayscale", className)}
-    />
+    <span className="grid size-full bg-border p-px clip-squircle">
+      <span className={cn("grid min-h-0 min-w-0 place-items-center clip-squircle", className)}>{children}</span>
+    </span>
   )
 }
 
-const stateOf = ({ busy, enabled, running, healthy, waitsFor }: AppInfo) => {
+/** Icons that would be lost on white, by address: what was found out once is right at once the next time. */
+const whiteIcons = new Set<string>()
+
+/** Of what is drawn, on average nearly white. */
+function isWhite(icon: HTMLImageElement) {
+  const size = 32
+  const context = Object.assign(document.createElement("canvas"), { width: size, height: size }).getContext("2d")
+  if (!context) return false
+  context.drawImage(icon, 0, 0, size, size)
+  const { data } = context.getImageData(0, 0, size, size)
+  const [light, drawn] = Array.from({ length: size * size }, (_, i) => data.subarray(i * 4, i * 4 + 4)).reduce(
+    ([light, drawn], [r = 0, g = 0, b = 0, a = 0]) => [light + Math.min(r, g, b) * a, drawn + a],
+    [0, 0],
+  )
+  return drawn > 0 && light / drawn > 230
+}
+
+/** The one place that says how an app's icon looks. */
+export function AppIcon({ app: { icon: src }, isOff, className }: { app: Pick<AppInfo, "icon">; isOff?: boolean; className?: string }) {
+  const [, setFound] = useState<string>()
+  return (
+    <span className={cn("block size-11 shrink-0", isOff && "opacity-50 grayscale", className)}>
+      <Squircle className={src && whiteIcons.has(src) ? "bg-logo-dark" : "bg-logo"}>
+        {src ? (
+          <img
+            src={src}
+            alt=""
+            className="size-[64%] object-contain"
+            onLoad={({ currentTarget }) => {
+              if (whiteIcons.has(src) || !isWhite(currentTarget)) return
+              whiteIcons.add(src)
+              setFound(src)
+            }}
+          />
+        ) : (
+          <AppsIcon className="size-1/2 text-logo-dark" aria-hidden />
+        )}
+      </Squircle>
+    </span>
+  )
+}
+
+export const stateOf = ({ busy, enabled, running, healthy, waitsFor }: AppInfo) => {
   if (busy) return busy.queued ? "app.waiting" : (`doing.${busy.action}` as const)
   if (!enabled) return "app.notInstalled"
   if (!running) return waitsFor ? "app.waitsFor" : "app.stopped"

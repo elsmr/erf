@@ -55,9 +55,15 @@
   --color-series-4: var(--series-4);
   --color-scrim: var(--scrim);
   --color-logo: var(--logo);
+  --color-logo-dark: var(--logo-dark);
 
   --shadow-*: initial;
   --shadow-lg: var(--shadow-overlay);
+}
+
+/* As the icons on a phone; no border-radius has this curve. The path is in index.html. */
+@utility clip-squircle {
+  clip-path: url(#squircle);
 }
 
 /* What moves when an app or a message comes or goes; the classes are those of <ViewTransition>, the springs come from lib/motion.ts. */

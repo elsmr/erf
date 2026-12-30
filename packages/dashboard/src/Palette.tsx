@@ -33,7 +33,7 @@ function groupsFor(box: BoxInfo, mode: PaletteMode, isSearching: boolean): Group
     text: app.disk !== null && !app.enabled ? t("add.kept", { size: formatBytes(app.disk) }) : app.description,
     needs: isHere(app) ? undefined : needsOf(app),
     note: app.isOwn ? t("add.own") : app.category && !app.enabled ? t(`category.${app.category}`) : undefined,
-    icon: <AppIcon src={app.icon} isOff={app.enabled && !app.running} className="size-9 rounded-md p-1" />,
+    icon: <AppIcon app={app} isOff={app.enabled && !app.running} className="size-9" />,
     words: `${app.name} ${app.description} ${app.category ? t(`category.${app.category}`) : ""}`,
   })
   const toAdd = may(box, "apps.install") ? apps.filter(([, app]) => !isHere(app)) : []
@@ -51,7 +51,7 @@ function groupsFor(box: BoxInfo, mode: PaletteMode, isSearching: boolean): Group
       title: t("palette.go"),
       items: [
         page("home", links.home, t("nav.home"), HomeIcon),
-        page("overview", links.overview, t("nav.overview"), OverviewIcon),
+        page("usage", links.usage, t("nav.usage"), OverviewIcon),
         ...settings.map(({ id, link, title, icon }) => page(id, link, title, icon)),
         // Only when someone types: with them the list would start with four lines per app.
         ...(isSearching && settings.length > 0

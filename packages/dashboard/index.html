@@ -10,6 +10,12 @@
     <link rel="stylesheet" href="/theme.css" vite-ignore />
   </head>
   <body>
+    <!-- The shape of an app's tile, for `clip-squircle`. Here, because the box lets no style load a picture from itself (data:). -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <clipPath id="squircle" clipPathUnits="objectBoundingBox">
+        <path d="M.5 0C.994 0 1 .006 1 .5S.994 1 .5 1 0 .994 0 .5 .006 0 .5 0Z" />
+      </clipPath>
+    </svg>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

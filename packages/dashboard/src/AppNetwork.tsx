@@ -170,7 +170,7 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
         </div>
         <div className={cn("ml-[calc(1.5rem-1px)] h-5 w-0.5 sm:ml-0 sm:h-0.5 sm:w-8 sm:shrink-0", isPublic ? "bg-warning" : "bg-foreground")} aria-hidden />
         <div className="flex items-center gap-3">
-          <AppIcon src={app.icon} className="size-12 p-2 sm:size-14" />
+          <AppIcon app={app} className="size-12 sm:size-14" />
           <span className="min-w-0 font-medium [overflow-wrap:anywhere] sm:sr-only">{app.name}</span>
         </div>
         <div className="flex sm:min-w-0 sm:flex-1">

@@ -7,7 +7,7 @@ import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatBytes, formatDate, formatWhen, isOlderThan, type PlainKey, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
-import { type AppSharing, type Backup, type BackupInfo, type BackupWarning, type BoxInfo, idIn, type RestoreInfo, type SharedFolder } from "@erf/contract/request.ts"
+import { type AppInfo, type AppSharing, type Backup, type BackupInfo, type BackupWarning, type BoxInfo, idIn, type RestoreInfo, type SharedFolder } from "@erf/contract/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { AppIcon, Back, Rows, Section, Title } from "./parts.tsx"
@@ -31,9 +31,9 @@ export function Callout({ title, text, action }: { title: string; text: ReactNod
 /** That there is no new one says nothing about this one while a place fails. */
 const isExplained = (warning: BackupWarning | null, isPlaceFailing: boolean) => isPlaceFailing && (warning?.code === "old" || warning?.code === "never")
 
-type AppRowProps = { name: string; icon?: string; link?: string; backup: AppBackup; isPlaceFailing: boolean }
+type AppRowProps = { name: string; app?: AppInfo; link?: string; backup: AppBackup; isPlaceFailing: boolean }
 
-function AppRow({ name, icon, link, backup, isPlaceFailing }: AppRowProps) {
+function AppRow({ name, app, link, backup, isPlaceFailing }: AppRowProps) {
   const folders = Object.entries(backup.folders)
   const left = folders.filter(([, folder]) => !folder.on && folder.policy !== "none")
   const size = folders.reduce((total, [, folder]) => total + (folder.on ? (folder.size ?? 0) : 0), 0)
@@ -46,7 +46,7 @@ function AppRow({ name, icon, link, backup, isPlaceFailing }: AppRowProps) {
   return (
     <Line
       name={name}
-      icon={icon}
+      app={app}
       link={link}
       detail={left.length === folders.length ? t("backup.off") : left.length > 0 ? t("backup.without", { folders: names }) : undefined}
       size={size || (backup.backups[0]?.size ?? null)}
@@ -72,7 +72,7 @@ function FolderRow({ id, backup, isPlaceFailing }: { id: string; backup: FolderB
 
 type LineProps = {
   name: string
-  icon?: string
+  app?: AppInfo
   link?: string
   detail?: string
   size: number | null
@@ -81,10 +81,10 @@ type LineProps = {
   trouble: PlainKey | null
 }
 
-function Line({ name, icon, link, detail, size, time, trouble }: LineProps) {
+function Line({ name, app, link, detail, size, time, trouble }: LineProps) {
   return (
     <li className="flex min-h-13 items-center gap-3 py-3">
-      {icon && <AppIcon src={icon} className="size-8 rounded-md p-1" />}
+      {app && <AppIcon app={app} className="size-8" />}
       <div className="min-w-0 flex-1">
         {link ? (
           <a href={link} className="rounded-md font-medium break-words underline-offset-3 hover:underline">
@@ -263,7 +263,7 @@ export function Backups({ box, boxName, send }: { box: BoxInfo; boxName: string;
           <Section title={t("backup.what")}>
             <Rows>
               {Object.entries(apps).map(([id, backup]) => (
-                <AppRow key={id} name={box.apps[id]?.name ?? id} icon={box.apps[id]?.icon} link={box.apps[id] && links.app(id)} backup={backup} isPlaceFailing={failing.length > 0} />
+                <AppRow key={id} name={box.apps[id]?.name ?? id} app={box.apps[id]} link={box.apps[id] && links.app(id)} backup={backup} isPlaceFailing={failing.length > 0} />
               ))}
               {Object.entries(folders).map(([id, backup]) => (
                 <FolderRow key={id} id={id} backup={backup} isPlaceFailing={failing.length > 0} />

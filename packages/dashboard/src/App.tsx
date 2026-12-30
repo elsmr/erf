@@ -20,7 +20,6 @@ import { History } from "./History.tsx"
 import { Home } from "./Home.tsx"
 import { LookPage } from "./LookPage.tsx"
 import { AddWifi, ChangeAddress, Network } from "./Network.tsx"
-import { Overview } from "./Overview.tsx"
 import { Palette, type PaletteMode } from "./Palette.tsx"
 import { Mark, Offline } from "./parts.tsx"
 import { AddPerson, People, PersonPage } from "./People.tsx"
@@ -31,11 +30,12 @@ import { About, ModePage, SettingsFrame } from "./Settings.tsx"
 import { AccountPage, AppRefused, type AppRequest, AskPassword, BackToApp, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
 import { Space } from "./Space.tsx"
 import { Updates } from "./Updates.tsx"
+import { Usage } from "./Usage.tsx"
 import { UserMenu } from "./UserMenu.tsx"
 
 const PLACES = [
   { place: "home", link: links.home },
-  { place: "overview", link: links.overview },
+  { place: "usage", link: links.usage },
 ] as const
 type Place = (typeof PLACES)[number]["place"] | "settings"
 
@@ -207,10 +207,10 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const app = first === "apps" && box && Object.hasOwn(box.apps, second) ? box.apps[second] : undefined
   const settings = box ? settingsFor(box) : []
   // Anything else, also an address from someone who may do more, is Home.
-  const isOverview = first === "overview"
+  const isUsage = first === "usage"
   const isSettings = first === "settings"
-  const isHome = !app && !isOverview && !isSettings
-  const place: Place | undefined = isOverview ? "overview" : isSettings ? "settings" : isHome || app ? "home" : undefined
+  const isHome = !app && !isUsage && !isSettings
+  const place: Place | undefined = isUsage ? "usage" : isSettings ? "settings" : isHome || app ? "home" : undefined
   const all = box ? (box.notices ?? noticesOf(box)) : []
   const notices = all.filter(({ kind }) => box && may(box, NOTICE_NEEDS[kind]))
   const needsAdmin = all.some((notice) => notice.level !== "info" && !notices.includes(notice))
@@ -288,7 +288,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         />
       )
     }
-    if (isOverview) return <Overview box={box} boxName={boxName} range={range} setRange={setRange} />
+    if (isUsage) return <Usage box={box} boxName={boxName} range={range} setRange={setRange} />
     if (isSettings) return <SettingsFrame box={box} current={second}>{(id) => setting(id, box)}</SettingsFrame>
     return (
       <Home

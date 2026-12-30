@@ -313,7 +313,7 @@ function UseRow({ id, box, text, wait, children }: UseRowProps) {
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3">
       <div className="flex min-w-56 flex-1 items-center gap-3">
-        <AppIcon src={app.icon} isOff={!app.running && !app.busy} className="size-8 rounded-md p-1" />
+        <AppIcon app={app} isOff={!app.running && !app.busy} className="size-8" />
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <a href={links.app(id)} className="rounded-md font-medium underline-offset-3 hover:underline">
             {app.name}

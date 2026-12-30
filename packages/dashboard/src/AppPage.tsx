@@ -509,7 +509,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5">
           <div className="flex min-w-0 items-center gap-4">
-            <AppIcon src={app.icon} isOff={app.enabled && !app.running && !app.busy} className="size-16 p-2.5" />
+            <AppIcon app={app} isOff={app.enabled && !app.running && !app.busy} className="size-16" />
             <div className="min-w-0 space-y-0.5">
               <div className="flex flex-wrap items-center gap-x-3">
                 <Title>{app.name}</Title>
