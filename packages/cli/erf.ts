@@ -276,6 +276,8 @@ function checkName(box: string) {
 function create(box: string, home: string, apps: string[]) {
   const unknown = apps.filter((app) => !/^[a-z0-9]+$/.test(app) || !fs.existsSync(join(ERF, "apps", app)));
   if (unknown.length > 0) stop(`not in the catalog: ${unknown.join(", ")}`);
+  const locked = apps.filter((app) => (Bun.TOML.parse(fs.readFileSync(join(ERF, "apps", app, "app.toml"), "utf8")) as { needs?: { https?: object } }).needs?.https);
+  if (locked.length > 0) stop(`only works with HTTPS, so install it once the box has an address: ${locked.join(", ")}`);
   const dir = join(FLEET, "boxes", box);
   if (fs.existsSync(dir)) stop(`${dir} exists already`);
 

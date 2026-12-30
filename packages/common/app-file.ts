@@ -164,6 +164,9 @@ function canBeDefault({ kind, options = {}, default: value }: Input) {
   return kind === "text" || (kind === "yes-no" && ["true", "false"].includes(value));
 }
 
+const SINCE_2: Path[] = [["runtime"], ["vm"], ["needs", "https"]];
+const isIn = (table: unknown, [name, ...rest]: Path): boolean => name === undefined || (isTable(table) && Object.hasOwn(table, name) && isIn(table[name], rest));
+
 const rule = (isRight: boolean, path: Path, text: string): Mistake[] => (isRight ? [] : [{ path, text }]);
 
 function brokenInVm(app: Right): Mistake[] {
@@ -306,7 +309,7 @@ export function check(schema: Schema, id: string, text: string | null, ports = B
   };
   // In a newer version, other fields are to be expected.
   if (Number.isInteger(manifestVersion) && (manifestVersion as number) > NEWEST) return { ...rest, isNewer: true, mistake: "it needs a newer version" };
-  const since2 = ["runtime", "vm"].flatMap((name) => rule(manifestVersion !== 1 || !Object.hasOwn(app, name), [name], "it needs manifestVersion = 2"));
+  const since2 = SINCE_2.flatMap((path) => rule(manifestVersion !== 1 || !isIn(app, path), path, "it needs manifestVersion = 2"));
   const found = [...since2, ...wrongIn(schema, content, [])];
   const [first] = found.length > 0 ? found : brokenRules(app as Right, id, ports);
   if (!first) return { app };

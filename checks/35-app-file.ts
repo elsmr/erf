@@ -70,6 +70,8 @@ const V2 = "manifestVersion = 2";
 right("a virtual machine", file(V2, MACHINE));
 right("another port inside it", file(V2, `ports.web.inside = [80, 3100]\n${MACHINE}`));
 right("containers that say so", file(V2, 'runtime = "compose"'));
+for (const line of ['needs.https.reason = "Your browser keeps the passwords shut without it."', 'needs.https = {}\nneeds.memory = "2G"']) right(line, file(V2, line));
+first('needs.https.reason = "x"', "line 1: needs.https: it needs manifestVersion = 2");
 last(MACHINE, "runtime: it needs manifestVersion = 2");
 for (const [text, says] of [
   ['runtime = "docker"', 'runtime: it has to be "compose" or "vm", not "docker"'],
@@ -82,6 +84,8 @@ for (const [text, says] of [
   ...['devices."/dev/dri" = {}', "hostNetwork = {}", "user = 911", 'settings.A = "b"', 'leaveOut = ["docker.sock"]', "secrets.P = '${password:20}'", 'folders.a.kind = "data"', "signIn.door = true"].map((line) => [`${line}\n${MACHINE}`, "a virtual machine can't have this"]),
   [`limits.memory = "50%"\n${MACHINE}`, "limits.memory: it follows from vm.memory"],
   [`ports.more = { port = 3101, protocol = "udp" }\n${MACHINE}`, "ports.more: a virtual machine can't have a udp port"],
+  ["needs.https = true", "needs.https: it has to be a table, not true"],
+  ['needs.https.level = "some"', "needs.https.level: there is no such field"],
   ["ports.web.inside = [80]", 'ports.web.inside: it is only for an app with runtime = "vm"'],
   [`ports.web.inside = []\n${MACHINE}`, "ports.web.inside: it has to be one port, or for web more"],
 ] as [string, string][]) wrong(file(V2, text), says);

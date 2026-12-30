@@ -123,6 +123,7 @@ import {
   isAboutNetwork,
   isSetting,
   type AddressPage,
+  NO_ADDRESS,
   type NetworkChange,
   networkAfter,
   type Notice,
@@ -149,7 +150,7 @@ import {
 import { describe, find, givenIn, isInMachine, overlap, type Plugged, pluggedIn } from "@erf/common/devices.ts";
 import { currentVersion, type Found, isNewer } from "@erf/common/versions.ts";
 
-type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "port" | "path" | "url" | "hasDoor" | "enabled" | "running"> & {
+type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps" | "port" | "path" | "url" | "hasDoor" | "enabled" | "running"> & {
   target: string;
   slice: string;
   /** Missing for one that is `refused`. */
@@ -479,6 +480,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       icon: app.icon,
       ...tileOf(id),
       needs: app.needs && Object.fromEntries(Object.entries(app.needs).map(([what, size]) => [what, bytesOf(size)])),
+      needsHttps: app.needsHttps,
       isOwn: app.isOwn,
       // Installed without data of before, it does from then on: as in packages/box/apply.ts.
       ...(app.signIn && (app.signsIn || (!app.enabled && !hasData(app))) && { signIn: true as const }),
@@ -856,7 +858,7 @@ async function changeInputs(id: string, body: Record<string, unknown>, by: By): 
 }
 
 async function change(id: string, action: Action | "restart", by: By, body: Record<string, unknown> = {}, confirm?: () => void): Promise<Response> {
-  const { apps } = readBox();
+  const { apps, address } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
   if (action === "restart") {
@@ -872,6 +874,7 @@ async function change(id: string, action: Action | "restart", by: By, body: Reco
     await work(id, app, action, by);
     return json({}, 202);
   }
+  if (action === "install" && app.needsHttps && !address) return json({ error: NO_ADDRESS }, 409);
   if (action === "install" && isDeletingData(id, apps)) return json({ error: DELETING }, 409);
   const deleteData = action === "remove" && body.deleteData === true && { deleteData: true as const };
   if (deleteData) confirm?.();
@@ -1077,8 +1080,11 @@ async function changePersonHere(id: string, body: Record<string, unknown> | null
 function addressPage(): AddressPage {
   const wantsDoor = ({ signIn }: App) => signIn?.door === true && !signIn.header;
   const knowsIt = (app: App) => app.signsIn || wantsDoor(app) || fs.readFileSync(join(app.compose, "compose.json"), "utf8").includes("APP_URL");
-  const running = Object.values(readBox().apps).filter(({ enabled, running, compose }) => enabled && running && fs.existsSync(join(compose, "compose.json")));
-  return { ...addressInfo(), restarts: running.filter(knowsIt).map(({ name }) => name), closes: running.filter(wantsDoor).map(({ name }) => name) };
+  const { address, apps } = readBox();
+  const installed = Object.values(apps).filter(({ enabled }) => enabled);
+  const running = installed.filter(({ running, compose }) => running && fs.existsSync(join(compose, "compose.json")));
+  const names = (apps: App[]) => apps.map(({ name }) => name);
+  return { ...addressInfo(), restarts: names(running.filter(knowsIt)), closes: names(running.filter(wantsDoor)), breaks: address ? names(installed.filter(({ needsHttps }) => needsHttps)) : [] };
 }
 
 async function switchAddress(action: "on" | "again" | "off" | "tunnel", { domain, key, goOn }: Record<string, unknown>, caller: Caller) {

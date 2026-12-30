@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
-import { actionsFor, appUrl, hasSettings, isHere, isReady, SETTINGS_NEED } from "@/lib/app"
+import { actionsFor, appUrl, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
@@ -151,7 +151,7 @@ function MoreMenu({ id, app, box, remove }: { id: string; app: AppInfo; box: Box
 type ActionsProps = StateButtonProps & { id: string; install: () => void; remove: () => void }
 
 function Actions({ id, app, box, act, install, remove }: ActionsProps) {
-  if (!app.enabled && !app.busy && may(box, "apps.install")) return <Button onClick={install}>{t("do.install")}</Button>
+  if (!app.enabled && !app.busy && may(box, "apps.install") && !lacksHttps(app)) return <Button onClick={install}>{t("do.install")}</Button>
   return (
     <>
       <StateButton app={app} box={box} act={act} />
@@ -170,6 +170,10 @@ function WaitsForFiles({ app, folders }: { app: AppInfo; folders?: SharedFolder[
       action={ids[0] && <a href={links.folder(ids[0])}>{t("app.waitsFor.look")}</a>}
     />
   )
+}
+
+function NeedsAddress({ app, box }: { app: AppInfo; box: BoxInfo }) {
+  return <Callout title={t("app.needsHttps", { app: app.name })} text={reasonLine(app.needsHttps?.reason)} action={may(box, "network.manage") && <a href={links.https}>{t("app.needsHttps.set")}</a>} />
 }
 
 const TABS = [
@@ -384,7 +388,7 @@ function Facts({ app, boxName, detail }: { app: AppInfo; boxName: string; detail
   const because = (reason: string | null) => reason && <span className="block font-sans text-muted-foreground">{reasonLine(reason)}</span>
   return (
     <dl className="space-y-3 border-y py-4 text-sm">
-      <Fact name={t("tech.address")}>{appUrl(app)}</Fact>
+      {!lacksHttps(app) && <Fact name={t("tech.address")}>{appUrl(app)}</Fact>}
       {detail && (
         <>
           {detail.version && <Fact name={t("tech.version")}>{detail.version}</Fact>}
@@ -726,6 +730,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
               {question}
             </div>
           </div>
+          {lacksHttps(app) && !app.busy && <NeedsAddress app={app} box={box} />}
           {app.waitsFor && !app.busy && <WaitsForFiles app={app} folders={folders} />}
           {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
         </div>

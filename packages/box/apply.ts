@@ -72,6 +72,7 @@ import {
   isSetting,
   mergePatch,
   nameIn,
+  NO_ADDRESS,
   OWN_ADDRESS,
   publicName,
   withoutPublic,
@@ -237,7 +238,7 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
     if (line) record({ ...line, failure: { reason, reverted: false } });
     return null;
   };
-  const cant = (await machineProblem(request)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state);
+  const cant = (await machineProblem(request)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state);
   if (cant) return refuse(cant);
   if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
   if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
@@ -257,7 +258,7 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
   return { id, app, patch: { ...withoutValues(request), ...signIn, ...closed, ...opened }, by: userName(uid), ...(line && { line }) };
 }
 
-type Running = { name: string; enabled: boolean; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
+type Running = { name: string; enabled: boolean; needsHttps?: object; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
 /** As the running system has it. */
 const boxNow = () => readJson<{ dataDir: string; apps: Record<string, Running> }>("/etc/erf/apps.json");
 const appsNow = () => boxNow().apps;
@@ -324,6 +325,8 @@ function publicProblem({ app, ingress }: AppRequest, state: State): string | nul
   if (!(ingress.whole ? canOpenWhole : sharesLinks)) return "the app doesn't say what strangers need of it";
   return state.address && tunnelNow() ? null : "the box has no tunnel for that yet";
 }
+
+const httpsProblem = ({ app, enabled }: AppRequest, { address }: State) => (enabled && !address && appsNow()[app]?.needsHttps ? NO_ADDRESS : null);
 
 /** What the dashboard said already, unless something changed since; and it can't be trusted. */
 function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequest, state: State): string | null {
