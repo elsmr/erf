@@ -1,8 +1,8 @@
 // bun checks/34-history.ts   What the graphs are made of: packages/server/history.ts and the counting in packages/server/metrics.ts.
 import assert from "node:assert/strict";
 import { reachChanged } from "@erf/common/changes.ts";
-import { emptyHistory, metricsOf, type Numbers, pack, record, unpack } from "@erf/server/history.ts";
-import { numbersOf, pathOfSlice } from "@erf/server/metrics.ts";
+import { emptyHistory, listsOf, metricsOf, numbersNow, type Numbers, pack, record, unpack } from "@erf/server/history.ts";
+import { kindsIn, numbersOf, pathOfSlice } from "@erf/server/metrics.ts";
 import { type Exposure, publicName, withoutPublic } from "@erf/contract/request.ts";
 
 const numbers = (cpu: number | null): Numbers => ({ cpu, memory: 1000, received: null, sent: 5, read: 0, written: 0 });
@@ -22,6 +22,9 @@ const full = run(emptyHistory(), T, 8 * 8640, () => 0.25);
 for (const range of ["hour", "day", "week"] as const) assert(metricsOf(full, "a", range).cpu.every((value) => value === 0.25), `${range} is full, without old values`);
 assert.equal(full.subjects.get("a")!.byteLength, 984 * 6 * 4, "it doesn't grow");
 assert.deepEqual(known(metricsOf(full, "nobody", "day").cpu), []);
+assert.deepEqual(listsOf(full, "a", "day", ["sent"]), { sent: metricsOf(full, "a", "day").sent }, "only what was asked for");
+assert.deepEqual(numbersNow(full, "a", "day", ["cpu", "received"]), { cpu: 0.25, received: null });
+assert.deepEqual(["", "each=sent,cpu", "each=nope"].map((query) => kindsIn(new URLSearchParams(query))), [[], ["cpu", "sent"], undefined]);
 
 const wave = run(emptyHistory(), T, 60, (i) => (i <= 30 ? 0.2 : 0.4));
 assert.deepEqual(known(metricsOf(wave, "a", "day").cpu), [0.2, 0.4], "a step of the day is the average of its thirty");

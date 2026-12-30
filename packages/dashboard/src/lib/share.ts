@@ -101,8 +101,8 @@ function fillsOfBox(box: BoxInfo, users: User[]) {
   return fillsOf(users, (user) => Math.max(user.disk / (wholes.disk?.total ?? Infinity), user.memory / (wholes.memory?.total ?? Infinity)))
 }
 /** Which of the series each app has in the bars, by its id: 0 for the first. */
-export const seriesInBars = (box: BoxInfo, folders?: SharedFolder[]) =>
-  Object.fromEntries([...fillsOfBox(box, usersOf(box, folders ?? []))].map(([{ id }, fill]) => [id, SERIES.indexOf(fill)]))
+export const seriesInBars = (box: BoxInfo, folders: SharedFolder[] = []) =>
+  Object.fromEntries([...fillsOfBox(box, usersOf(box, folders))].flatMap(([{ id }, fill]) => (Object.hasOwn(box.apps, id) ? [[id, SERIES.indexOf(fill)]] : [])))
 
 type Of = { box: BoxInfo; boxName: string; what: What; folders?: SharedFolder[]; zoom: Zoom }
 
