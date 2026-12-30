@@ -32,19 +32,20 @@ const BIGGEST = 4
 const OTHERS = "other-apps"
 const BOX = "box:"
 
-/** The one it has in the storage bar, or else the first that is free. */
-function colorsFor(ids: string[], inBars: Record<string, number>) {
-  const known = ids.slice(0, BIGGEST + 1).filter((id) => inBars[id] !== undefined)
-  return [...known, ...ids.filter((id) => !known.includes(id))].reduce<Record<string, string>>((colors, id, i) => {
-    const taken = Object.values(colors)
-    const own = COLORS[inBars[id] ?? -1]
-    const color = own && !taken.includes(own) ? own : (COLORS.find((one) => !taken.includes(one)) ?? COLORS[i % COLORS.length]!)
-    return { ...colors, [id]: color }
-  }, {})
+/** `biggest`: the apps with a colour from the start. `inBars`: which one some have in the storage bar. */
+type Start = { biggest: string[]; inBars: Record<string, number> }
+
+/** The one it has in the storage bar, or else one that no other app has there, as long as there are any. */
+function colorsFor(ids: string[], { biggest, inBars }: Start) {
+  const takenBy = (i: number) => Object.keys(inBars).find((id) => inBars[id] === i)
+  const rank = (i: number) => (takenBy(i) === undefined ? 0 : biggest.includes(takenBy(i)!) ? 2 : 1)
+  const free = [...COLORS.keys()].toSorted((a, b) => rank(a) - rank(b))
+  const others = ids.filter((id) => inBars[id] === undefined)
+  return Object.fromEntries(ids.map((id) => [id, COLORS[inBars[id] ?? free[others.indexOf(id) % free.length]!]!]))
 }
 
 type Layer = { id: string; name: string; color: string; values: Values }
-/** `look`: undefined for one line. */
+/** `isPlain`: one line, of the first layer. `lit`: the layer that stands out. */
 type StackProps = { title: string; kind: MetricsKind; range: MetricsRange; metrics?: Metrics; layers: Layer[]; isPlain: boolean; lit?: string }
 
 const MOST_NAMES = 8
@@ -60,6 +61,7 @@ const KEYS: Record<string, (at: number, last: number) => number> = {
 /** The first layer is at the bottom. With the keyboard, the arrows go along the time. */
 function Stack({ title, kind, range, metrics, layers, isPlain, lit }: StackProps) {
   const [at, setAt] = useState<number>()
+  const [isNarrow, setIsNarrow] = useState(false)
   const graph = useRef<HTMLDivElement>(null)
   const { from, step } = metrics ?? { from: 0, step: 1 }
   const whole = metrics?.[kind] ?? []
@@ -71,7 +73,10 @@ function Stack({ title, kind, range, metrics, layers, isPlain, lit }: StackProps
   const show = (value: number | null = null) => (value === null ? "–" : format(value))
   const timeOf = (i: number) => from + i * step
   const label = (part: number) => (range === "week" ? formatWeekday : formatClock)(timeOf(Math.floor(whole.length * part)))
-  const look = (i: number) => setAt(Math.max(0, Math.min(last, i)))
+  const look = (i: number) => {
+    setAt(Math.max(0, Math.min(last, i)))
+    setIsNarrow(graph.current!.clientWidth < 560)
+  }
   const lookBelow = ({ clientX }: { clientX: number }) => {
     const { left, width } = graph.current!.getBoundingClientRect()
     look(Math.round(((clientX - left) / width) * last))
@@ -135,10 +140,7 @@ function Stack({ title, kind, range, metrics, layers, isPlain, lit }: StackProps
                 <path
                   key={id}
                   d={pathFor(stack[i]!.tops, top, true, stack[i]!.base)}
-                  strokeWidth="1"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
-                  className={cn(color, "fill-current stroke-card transition-opacity motion-reduce:transition-none", lit !== undefined && lit !== id && "opacity-30")}
+                  className={cn(color, "fill-current transition-opacity motion-reduce:transition-none", lit !== undefined && lit !== id && "opacity-30")}
                 />
               ))}
           </svg>
@@ -148,7 +150,7 @@ function Stack({ title, kind, range, metrics, layers, isPlain, lit }: StackProps
               isOpen
               onClose={(e) => !graph.current?.contains(e.target as Node) && setAt(undefined)}
               // On a phone there is no room beside it, and below it is a finger.
-              side={(graph.current?.clientWidth ?? 0) < 560 ? "top" : "right"}
+              side={isNarrow ? "top" : "right"}
               text={
                 <span className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-0.5 text-left">
                   <span className="col-span-3 font-medium">{formatWhen(timeOf(at))}</span>
@@ -198,7 +200,7 @@ export function UsageGraph({ box, boxName, kind, range, setRange }: Props) {
   const [lit, setLit] = useState<string>()
   // Not in another order while someone is about to click.
   const [held, setHeld] = useState<string[]>()
-  const [start, setStart] = useState<{ of: string; biggest: string[]; inBars: Record<string, number> }>()
+  const [start, setStart] = useState<Start & { of: string }>()
   // Usage and the pages of apps show the same time.
   useEffect(() => setRange(range), [range, setRange])
 
@@ -219,7 +221,7 @@ export function UsageGraph({ box, boxName, kind, range, setRange }: Props) {
   const biggest = (start?.biggest ?? []).filter((id) => ids.includes(id))
   const small = ids.filter((id) => !biggest.includes(id))
   const own = [...biggest, ...picked.filter((id) => small.includes(id))]
-  const colors: Record<string, string> = { ...colorsFor(own, start?.inBars ?? {}), [OTHERS]: "text-muted-foreground", [BOX]: "text-input" }
+  const colors: Record<string, string> = { ...(start && colorsFor(own, start)), [OTHERS]: "text-muted-foreground", [BOX]: "text-input" }
   const all = [...biggest, OTHERS, BOX]
   const visible = shown ?? all
   const isShown = (id: string) => visible.includes(id)

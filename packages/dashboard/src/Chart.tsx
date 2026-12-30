@@ -76,7 +76,7 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit, isW
         <span className="flex items-center gap-2 text-sm text-muted-foreground">
           <Icon className="size-4 shrink-0" aria-hidden />
           {link ? (
-            <a href={link} draggable={false} className="outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-ring">
+            <a href={link} draggable={false} className="outline-none after:absolute after:inset-0 after:z-10 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-ring">
               {title}
             </a>
           ) : (

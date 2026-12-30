@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withPoint } from "@erf/dashboard/src/lib/metrics.ts";
+import { pathFor, restOf, stackOf, sumOf, withPoint } from "@erf/dashboard/src/lib/metrics.ts";
 import type { Metering } from "@erf/server/metrics.ts";
 import type { LiveEvents, LogLine, Metrics } from "@erf/contract/request.ts";
 
@@ -140,6 +140,7 @@ await until("what was written meanwhile", () => goneOn.ids().at(-1) === written.
 assert.equal(goneOn.ids().length, 3);
 goneOn.stop();
 assert.throws(() => listen("range=year"), /unknown range/);
+assert.throws(() => listen("range=hour&each=cpu,nothing"), /unknown numbers/);
 
 const list = [1, 2, 3];
 const metrics: Metrics = { from: 100, step: 10, cpu: list, memory: list, received: list, sent: list, read: list, written: list };
@@ -149,5 +150,12 @@ assert.deepEqual([withPoint(metrics, point(130)).cpu, withPoint(metrics, point(1
 assert.deepEqual(withPoint(metrics, point(140)).cpu, [3, null, 9], "a hole for what is missing");
 assert.deepEqual(withPoint(metrics, point(10_000)).cpu, [null, null, 9]);
 assert.equal(withPoint(metrics, point(110)), metrics);
+
+const byApp = withPoint({ ...metrics, apps: { a: { cpu: [1, 1, 1] }, gone: { cpu: [1, 1, 1] } } }, { ...point(130), apps: { a: { cpu: 5 }, fresh: { cpu: 2 } } });
+assert.deepEqual(byApp.apps, { a: { cpu: [1, 1, 5] }, gone: { cpu: [1, 1, null] }, fresh: { cpu: [null, null, 2] } }, "each app moves along, also a new one and one that is gone");
+const [whole, a, b] = [[10, 10, null], [4, null, null], [7, 1, null]];
+assert.deepEqual([sumOf([a, b]), restOf(whole, [a, b])], [[11, 1, null], [0, 9, null]], "never less than nothing, and a hole when the box was off");
+assert.deepEqual(stackOf([a, b]), [{ base: [0, 0, 0], tops: [4, null, null] }, { base: [4, 0, 0], tops: [11, 1, null] }], "an app that was off has a hole, and the next lies on what is there");
+assert.equal(pathFor([2, 2], 4, true, [1, 1]), "M0.0000 0.5000L1.0000 0.5000L1.0000 0.7500L0.0000 0.7500Z");
 console.log("ok");
 process.exit();
