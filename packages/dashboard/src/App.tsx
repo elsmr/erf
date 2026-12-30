@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react"
 import { type ReactNode, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
 import { isHere } from "@/lib/app"
 import { may } from "@/lib/people"
@@ -64,9 +65,11 @@ function Header({ box, boxName, place, search, onSignedOut, children }: HeaderPr
           ))}
         </nav>
         {box && (
-          <Button variant="ghost" size="icon" className="max-sm:-mx-1.5" aria-label={t("palette.title")} title={`${t("palette.title")} (${SHORTCUT})`} onClick={search}>
-            <Search />
-          </Button>
+          <Tooltip text={`${t("palette.title")} (${SHORTCUT})`} side="bottom">
+            <Button variant="ghost" size="icon" className="max-sm:-mx-1.5" aria-label={t("palette.title")} onClick={search}>
+              <Search />
+            </Button>
+          </Tooltip>
         )}
         {children}
         {box?.me && <UserMenu me={box.me} onSignedOut={onSignedOut} />}
