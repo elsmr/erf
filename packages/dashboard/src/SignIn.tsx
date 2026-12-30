@@ -80,7 +80,7 @@ export function Password({ label, value, set, kind }: PasswordProps) {
           type="button"
           variant="ghost"
           size="icon"
-          className="absolute inset-y-0 right-0 text-muted-foreground"
+          className="absolute inset-y-0 right-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
           aria-label={t(isShown ? "password.hide" : "password.show")}
           onClick={() => setIsShown(!isShown)}
         >
