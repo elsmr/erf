@@ -1,0 +1,37 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
+manifestVersion = 2
+version = "26.12.0-1"
+name = "Actual Budget"
+description = "What comes in, what goes out, and what you want to do with it"
+# Its user on the box; never changes.
+uid = 35006
+
+[ports.web]
+port = 5006
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[needs.https]
+reason = "Browsers only let it keep your budget on your device at an address with HTTPS."
+
+[links]
+website = "https://actualbudget.org"
+docs = "https://actualbudget.org/docs/"
+source = "https://github.com/actualbudget/actual"
+releases = "https://github.com/actualbudget/actual/releases"
+compose = "https://github.com/actualbudget/actual/blob/master/packages/sync-server/docker-compose.yml"
+
+[signIn]
+callbacks = ["/openid/callback"]
+
+[folders.data]
+kind = "data"
+name = "Budgets and accounts"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["gocardless.com", "enablebanking.com", "simplefin.org", "pluggy.ai", "akahu.io"]
+reason = "To get what you spent from your bank, through the service that you choose for that. Without one it asks nothing there."

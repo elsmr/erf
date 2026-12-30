@@ -1,0 +1,52 @@
+# The maker's: https://github.com/actualbudget/actual/blob/master/packages/sync-server/docker-compose.yml
+# What is new: https://github.com/actualbudget/actual/releases
+name: actual
+services:
+  actual:
+    image: docker.io/actualbudget/actual-server:26.12.0@sha256:8d54b6672b0f006b24280899baa16feb84f68b4e79b14040aaaed4227ebe3316
+    restart: unless-stopped
+    ports: ["5006:5006"]
+    volumes: ["./data:/data"]
+    # Whoever is first would manage it, also a Member. And with its own settings for this it lets anyone choose a password when
+    # the box doesn't answer at its first start. So both are in its database before it listens. And after signing in it would
+    # send someone's session to any port of the box that a page asks for, so also to another app: only to itself, or to its
+    # program on someone's computer or phone.
+    entrypoint:
+      - /usr/bin/tini
+      - -g
+      - --
+      - node
+      - -e
+      - |
+        const { ACCOUNT_NAME, APP_URL, SIGN_IN_URL, SIGN_IN_ID, SIGN_IN_SECRET } = process.env;
+        if (!SIGN_IN_ID || !ACCOUNT_NAME) throw new Error("it needs the sign-in of the box, and who installed it");
+        require("node:child_process").execFileSync("node", ["scripts/run-migrations.js"], { stdio: "inherit" });
+        const db = require("better-sqlite3")("/data/server-files/account.sqlite");
+        const box = { issuer: SIGN_IN_URL + "/.well-known/openid-configuration", client_id: SIGN_IN_ID, client_secret: SIGN_IN_SECRET, server_hostname: APP_URL };
+        db.transaction(() => {
+          db.prepare("delete from auth").run();
+          db.prepare("insert into auth (method, display_name, extra_data, active) values ('openid', 'OpenID', ?, 1)").run(JSON.stringify(box));
+          db.prepare("insert into users (id, user_name, display_name, enabled, owner, role) select ?, ?, '', 1, 1, 'ADMIN' where not exists (select 1 from users where user_name <> '')").run(crypto.randomUUID(), ACCOUNT_NAME);
+          db.exec("drop trigger if exists only_here");
+          db.exec("create trigger only_here before insert on pending_openid_requests when new.return_url <> '" + new URL(APP_URL).origin + "' and new.return_url <> 'actualbudget://localhost' and new.return_url not glob 'http://localhost:[0-9]*' begin select raise(abort, 'it only goes back to itself'); end");
+        })();
+        db.close();
+        // As it does with settings of its own. Otherwise the box has 3.5 seconds for an answer, and making a key can take longer.
+        require("openid-client").custom.setHttpOptionsDefaults({ timeout: 20_000 });
+        import("/app/app.js");
+    environment:
+      APP_URL: ${APP_URL}
+      # Who installed it.
+      ACCOUNT_NAME: ${ACCOUNT_NAME}
+      SIGN_IN_URL: ${SIGN_IN_URL}
+      SIGN_IN_ID: ${SIGN_IN_ID}
+      SIGN_IN_SECRET: ${SIGN_IN_SECRET}
+      ACTUAL_USER_CREATION_MODE: login
+      # A week, in seconds: it never hears that someone is gone from the box.
+      ACTUAL_TOKEN_EXPIRATION: "604800"
+    healthcheck:
+      test: ["CMD", "node", "scripts/health-check.js"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 2s
