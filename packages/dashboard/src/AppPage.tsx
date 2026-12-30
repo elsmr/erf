@@ -1,9 +1,12 @@
 import type { LucideIcon } from "lucide-react"
-import { type ReactNode, useCallback, useEffect, useState } from "react"
+import { ChevronDown, Ellipsis } from "lucide-react"
+import { DropdownMenu } from "radix-ui"
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
-import { appUrl, canDo, isHere, SETTINGS_NEED } from "@/lib/app"
+import { actionsFor, appUrl, hasSettings, isHere, isReady, remedyFor, SETTINGS_NEED } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
@@ -32,7 +35,7 @@ import type { Send } from "./Devices.tsx"
 import { BeforeInstalling, Installing } from "./Installing.tsx"
 import { CopyField } from "./InviteLink.tsx"
 import { Notices } from "./Notices.tsx"
-import { AppIcon, AppState, Back, Rows, Section, Title, Waiting, WaitingRows } from "./parts.tsx"
+import { AppIcon, AppState, Back, MenuContent, MenuItem, MenuLine, Rows, Section, Title, Waiting, WaitingRows } from "./parts.tsx"
 import { SettingsFrame } from "./Settings.tsx"
 import { Share } from "./Share.tsx"
 import { DeleteData, goneText } from "./Space.tsx"
@@ -43,32 +46,113 @@ export type Act = (id: string, action: Busy["action"], body?: Record<string, unk
 /** What someone chose before installing. */
 export type Before = NetworkChange & { folders?: Chosen }
 
-type ActionsProps = { app: AppInfo; box: BoxInfo; act: (action: Busy["action"]) => void }
+type StateButtonProps = { app: AppInfo; box: BoxInfo; act: (action: "start" | "stop" | "restart") => void }
 
-function Actions({ app, box, act }: ActionsProps) {
-  const isBusy = app.busy !== null
-  const button = (action: "install" | "start" | "stop" | "restart", isMain: boolean, isDisabled: boolean) => (
-    <Button variant={isMain ? "default" : "ghost"} disabled={isDisabled} onClick={() => act(action)}>
-      {t(`do.${action}`)}
-    </Button>
+/** How the app is, and next to it what someone can do about that now. */
+function StateButton({ app, box, act }: StateButtonProps) {
+  const whole = useRef<HTMLDivElement>(null)
+  const main = remedyFor(app, box)
+  const others = actionsFor(app, box).filter(({ action, can }) => can === "now" && action !== main?.action)
+  const othersText = others[1] ? t("app.restartOrStop", { app: app.name }) : others[0] && t(`home.${others[0].action}`, { app: app.name })
+  return (
+    <div ref={whole} role="group" aria-label={app.name} tabIndex={-1} className="flex min-w-0 rounded-md max-sm:flex-1">
+      <div className="flex h-(--control-height) min-w-0 flex-1 items-center rounded-l-md border border-r-0 border-input bg-muted px-3 text-sm whitespace-nowrap last:rounded-r-md last:border-0">
+        <AppState app={app} isLive />
+      </div>
+      {main && (
+        <Button
+          aria-label={t(`home.${main.action}`, { app: app.name })}
+          className="rounded-l-none not-last:rounded-r-none focus-visible:z-10"
+          onClick={() => {
+            // It goes away now, and would take the focus with it.
+            whole.current?.focus()
+            act(main.action)
+          }}
+        >
+          <main.Icon className={cn("max-[22rem]:hidden", main.action === "start" && "size-3.5 fill-current")} aria-hidden />
+          {t(`do.${main.action}`)}
+        </Button>
+      )}
+      {othersText && (
+        <DropdownMenu.Root>
+          <Tooltip text={othersText}>
+            <DropdownMenu.Trigger asChild aria-label={othersText}>
+              <Button variant={main ? "default" : "outline"} size="icon" className={cn("rounded-l-none focus-visible:z-10 aria-expanded:bg-accent", main && "border-l-primary-foreground/30 aria-expanded:bg-primary-hover")}>
+                <ChevronDown aria-hidden />
+              </Button>
+            </DropdownMenu.Trigger>
+          </Tooltip>
+          <MenuContent
+            align="end"
+            sideOffset={6}
+            onCloseAutoFocus={(e) => {
+              // The arrow is gone after most choices.
+              e.preventDefault()
+              const arrow = whole.current?.querySelector<HTMLElement>("[aria-haspopup]")
+              ;(arrow ?? whole.current)?.focus()
+            }}
+          >
+            {others.map(({ action, Icon }) => (
+              <MenuItem key={action} icon={Icon} text={t(`do.${action}`)} onSelect={() => act(action)} />
+            ))}
+          </MenuContent>
+        </DropdownMenu.Root>
+      )}
+    </div>
   )
-  const ifAllowed = (action: "start" | "stop" | "restart", isMain = false) => {
-    const can = canDo(action, app, box)
-    return can && button(action, isMain, can === "later")
-  }
-  if (!app.enabled) return may(box, "apps.install") && button("install", true, isBusy)
-  const isDown = app.healthy === false
+}
+
+function MoreMenu({ id, app, box, remove }: { id: string; app: AppInfo; box: BoxInfo; remove: () => void }) {
+  const dots = useRef<HTMLButtonElement>(null)
+  const isRemoving = useRef(false)
+  if (!hasSettings(app, box)) return null
+  const text = t("home.menu", { app: app.name })
+  return (
+    <DropdownMenu.Root>
+      <Tooltip text={text}>
+        <DropdownMenu.Trigger asChild aria-label={text}>
+          <Button ref={dots} variant="outline" size="icon" className="aria-expanded:bg-accent">
+            <Ellipsis aria-hidden />
+          </Button>
+        </DropdownMenu.Trigger>
+      </Tooltip>
+      <MenuContent
+        align="end"
+        sideOffset={6}
+        onCloseAutoFocus={() => {
+          if (!isRemoving.current) return
+          isRemoving.current = false
+          // Asked only now: the question gives the focus back to what had it, and the menu is gone by then.
+          dots.current?.focus()
+          remove()
+        }}
+      >
+        <MenuItem icon={SettingsIcon} text={t("tab.settings")} href={links.appTab(id, "settings")} />
+        {may(box, "settings.manage") && <MenuItem icon={LookIcon} text={t("tile.change")} href={links.appSettings(id, "icon")} />}
+        {may(box, "apps.remove") && (
+          <>
+            <MenuLine />
+            <MenuItem icon={RemoveIcon} text={t("do.remove")} disabled={app.busy !== null} onSelect={() => void (isRemoving.current = true)} />
+          </>
+        )}
+      </MenuContent>
+    </DropdownMenu.Root>
+  )
+}
+
+type ActionsProps = StateButtonProps & { id: string; install: () => void; remove: () => void }
+
+function Actions({ id, app, box, act, install, remove }: ActionsProps) {
+  if (!app.enabled && !app.busy && may(box, "apps.install")) return <Button onClick={install}>{t("do.install")}</Button>
   return (
     <>
-      {app.running && !isDown && !isBusy && (
+      {isReady(app) && (
         <Button asChild>
           <a href={appUrl(app)}>{t("app.open")}</a>
         </Button>
       )}
-      {ifAllowed("restart", isDown)}
-      {ifAllowed("start", true)}
-      {!app.running && !app.waitsFor && !may(box, "apps.run") && !isBusy && <p>{t("app.askAdmin")}</p>}
-      {ifAllowed("stop")}
+      <StateButton app={app} box={box} act={act} />
+      <MoreMenu id={id} app={app} box={box} remove={remove} />
     </>
   )
 }
@@ -386,50 +470,59 @@ function AppUpdates({ id, app, boxName, send, detail, update, load }: Pick<Setti
   )
 }
 
-function AboutApp({ id, app, box, boxName, act, detail, folders }: Pick<SettingsProps, "id" | "app" | "box" | "boxName" | "act" | "detail" | "folders">) {
+type RemoveProps = Pick<SettingsProps, "id" | "app" | "box" | "boxName" | "act" | "detail" | "folders">
+
+/** Asks before removing the app, and whether its data goes too. */
+function useRemove({ id, app, box, boxName, act, detail, folders }: RemoveProps) {
   const [isRemoving, setIsRemoving] = useState(false)
   const [withData, setWithData] = useState(false)
   const { backups } = useBackups(isRemoving)
   const names = { app: app.name, box: boxName }
   const given = [...new Set((detail?.sharing?.folders ?? []).flatMap(({ now }) => (now ? [nameOf(now, folders)] : [])))].join(", ")
+  const remove = () => {
+    setWithData(false)
+    setIsRemoving(true)
+  }
+  const question = (
+    <Confirm
+      isOpen={isRemoving}
+      onClose={() => setIsRemoving(false)}
+      title={t("remove.title", names)}
+      text={[
+        withData ? goneText([id, app], boxName, backups) : app.disk === null ? t("remove.text", names) : t("remove.textSize", { ...names, size: formatBytes(app.disk) }),
+        given && `${t("remove.folders", { folders: given })} ${takeText({ id, folder: given, folders: folders ?? [], box, boxName, isRemoving: true })}`,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      yes={t("remove.yes")}
+      onYes={() => {
+        void act(id, "remove", withData ? { deleteData: true } : {}).then((isTaken) => isTaken && go(links.home))
+      }}
+    >
+      <label className="flex cursor-pointer items-center gap-3 text-sm">
+        <input type="checkbox" className="size-4.5 shrink-0 accent-primary" checked={withData} onChange={(e) => setWithData(e.target.checked)} />
+        {t("remove.data")}
+      </label>
+    </Confirm>
+  )
+  return { remove, question }
+}
+
+function AboutApp(props: RemoveProps) {
+  const { app, box, boxName, detail } = props
+  const { remove, question } = useRemove(props)
   return (
     <div className="space-y-8">
       <Section title={t("about.title")}>
         <Facts app={app} boxName={boxName} detail={detail} />
       </Section>
       {may(box, "apps.remove") && (
-        <Button
-          variant="outline"
-          disabled={app.busy !== null}
-          onClick={() => {
-            setWithData(false)
-            setIsRemoving(true)
-          }}
-        >
+        <Button variant="outline" disabled={app.busy !== null} onClick={remove}>
           <RemoveIcon />
-          {t("app.remove", names)}
+          {t("app.remove", { app: app.name })}
         </Button>
       )}
-      <Confirm
-        isOpen={isRemoving}
-        onClose={() => setIsRemoving(false)}
-        title={t("remove.title", names)}
-        text={[
-          withData ? goneText([id, app], boxName, backups) : app.disk === null ? t("remove.text", names) : t("remove.textSize", { ...names, size: formatBytes(app.disk) }),
-          given && `${t("remove.folders", { folders: given })} ${takeText({ id, folder: given, folders: folders ?? [], box, boxName, isRemoving: true })}`,
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        yes={t("remove.yes")}
-        onYes={() => {
-          void act(id, "remove", withData ? { deleteData: true } : {}).then((isTaken) => isTaken && go(links.home))
-        }}
-      >
-        <label className="flex cursor-pointer items-center gap-3 text-sm">
-          <input type="checkbox" className="size-4.5 shrink-0 accent-primary" checked={withData} onChange={(e) => setWithData(e.target.checked)} />
-          {t("remove.data")}
-        </label>
-      </Confirm>
+      {question}
     </div>
   )
 }
@@ -513,6 +606,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
   const [missing, setMissing] = useState<string[]>([])
   const [isDeleting, setIsDeleting] = useState(false)
   const isLoading = status === "loading" && may(box, "apps.install")
+  const { remove, question } = useRemove({ id, app, box, boxName, act, detail, folders })
   const isOnHome = isHere(app)
   const isChanging = (detail?.network?.isChanging || detail?.sharing?.isChanging) ?? false
   useEffect(() => {
@@ -597,16 +691,11 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       )}
       <div className="space-y-6">
         <div className={cn("space-y-6", deeper && notInside)}>
-          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5 sm:flex-nowrap">
             <div className="flex min-w-0 items-center gap-4">
               <AppIcon app={app} isOff={app.enabled && !app.running && !app.busy} className={cn("size-16", isInside && "max-lg:size-10")} />
               <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-x-3">
-                  <Title>{app.name}</Title>
-                  <div className="text-sm">
-                    <AppState app={app} />
-                  </div>
-                </div>
+                <Title>{app.name}</Title>
                 <p className={cn("text-muted-foreground", notInside)}>{app.description}</p>
                 {/* With its room, also for an app that has none: what is below it would move. */}
                 {may(box, "apps.install") && (
@@ -623,8 +712,9 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                 )}
               </div>
             </div>
-            <div className={cn("flex flex-wrap gap-2", notInside)}>
-              <Actions app={app} box={box} act={(action) => (action === "install" ? install() : void act(id, action))} />
+            <div className={cn("flex shrink-0 gap-2 max-sm:w-full", notInside)}>
+              <Actions id={id} app={app} box={box} act={(action) => void act(id, action)} install={install} remove={remove} />
+              {question}
             </div>
           </div>
           {app.waitsFor && !app.busy && <WaitsForFiles app={app} folders={folders} />}

@@ -83,13 +83,14 @@ step("uses it", async () => {
 step("stops it", async () => {
   await ann.goto(HOME);
   await seesDetails(ann);
-  await button(ann, "Stop").click();
-  await button(ann, "Start").and(ann.locator(":enabled")).waitFor();
+  await button(ann, "Restart or stop FreshRSS").click();
+  await ann.getByRole("menuitem", { name: "Stop" }).click();
+  await button(ann, "Start FreshRSS").waitFor();
   expect(await answers(await open(), NEWS)).toBe(false);
 });
 
 step("starts it again, with what was in it", async () => {
-  await button(ann, "Start").click();
+  await button(ann, "Start FreshRSS").click();
   await ann.getByRole("link", { name: "Open", exact: true }).waitFor();
   await readsNews();
 });

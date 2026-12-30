@@ -1,11 +1,11 @@
 import type { LucideIcon } from "lucide-react"
-import { AppWindow, ChevronLeft, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Pause, Play, Plus, RotateCw, Square, TriangleAlert } from "lucide-react"
+import { AppWindow, ChevronLeft, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Pause, Plus, TriangleAlert } from "lucide-react"
 import { DropdownMenu } from "radix-ui"
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, ViewTransition } from "react"
 import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
-import { appUrl, canDo, isHere, SETTINGS_NEED } from "@/lib/app"
+import { actionsFor, appUrl, hasSettings, isHere, isReady, remedyFor } from "@/lib/app"
 import { AboutIcon, AppsIcon, DiskIcon, MemoryIcon, ProcessorIcon, SettingsIcon } from "@/lib/icons"
 import { useLive } from "@/lib/live"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
@@ -16,11 +16,9 @@ import { formatBytes, formatShare, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { AppInfo, BoxInfo } from "@erf/contract/request.ts"
 import type { Act } from "./AppPage.tsx"
-import { AppIcon, Offline, Squircle, stateOf, Title, Waiting } from "./parts.tsx"
+import { AppIcon, MenuContent, MenuItem, MenuLine, Offline, Squircle, stateOf, Title, Waiting } from "./parts.tsx"
 
 type Entry = [id: string, app: AppInfo]
-
-const isReady = (app: AppInfo) => app.enabled && app.running && app.healthy !== false && !app.busy
 
 const SIGNS: Partial<Record<ReturnType<typeof stateOf>, { icon: LucideIcon; look: string }>> = {
   "app.notAnswering": { icon: TriangleAlert, look: "bg-destructive-fill text-destructive-foreground" },
@@ -83,8 +81,9 @@ type DoProps = { app: AppInfo; box: BoxInfo; act: (action: "start" | "stop" | "r
 
 /** Over the sign of an app that is not working, for who can do something about it. */
 function SignButton({ app, box, act }: DoProps) {
-  const action = stateOf(app) === "app.stopped" ? "start" : stateOf(app) === "app.notAnswering" ? "restart" : undefined
-  if (!action || canDo(action, app, box) !== "now") return null
+  const remedy = remedyFor(app, box)
+  if (!remedy) return null
+  const { action, Icon } = remedy
   const text = t(`home.${action}`, { app: app.name })
   return (
     <Tooltip text={text} side="bottom">
@@ -102,28 +101,14 @@ function SignButton({ app, box, act }: DoProps) {
           action === "start" ? "bg-primary text-primary-foreground hover:bg-primary-hover" : "bg-destructive-fill text-destructive-foreground hover:bg-destructive-fill-hover",
         )}
       >
-        {action === "start" ? <Play className="size-3.5 fill-current" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
+        <Icon className={action === "start" ? "size-3.5 fill-current" : "size-4"} aria-hidden />
       </button>
     </Tooltip>
   )
 }
 
-const ITEM = "flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none data-disabled:cursor-default data-disabled:opacity-50 data-highlighted:bg-accent any-pointer-coarse:py-3 [&>svg]:size-4 [&>svg]:text-muted-foreground"
-const DO_ICONS = { start: Play, stop: Square, restart: RotateCw }
-
 function AppMenu({ id, app, box, act, isOpen, setIsOpen }: DoProps & { id: string; isOpen: boolean; setIsOpen: (isOpen: boolean) => void }) {
-  const actions = (["start", "stop", "restart"] as const).flatMap((action) => {
-    const can = canDo(action, app, box)
-    return can ? [{ action, can, Icon: DO_ICONS[action] }] : []
-  })
-  const link = (href: string, Icon: LucideIcon, text: string) => (
-    <DropdownMenu.Item asChild className={ITEM}>
-      <a href={href}>
-        <Icon aria-hidden />
-        {text}
-      </a>
-    </DropdownMenu.Item>
-  )
+  const actions = actionsFor(app, box)
   return (
     <DropdownMenu.Root open={isOpen} onOpenChange={setIsOpen}>
       <DropdownMenu.Trigger
@@ -138,28 +123,19 @@ function AppMenu({ id, app, box, act, isOpen, setIsOpen }: DoProps & { id: strin
           <Ellipsis className="size-4" aria-hidden />
         </span>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          align="start"
-          collisionPadding={8}
-          className="z-50 w-44 rounded-lg border bg-popover p-1.5 shadow-lg"
-          // Letting go of the right button that opened it, over one of these, would choose that.
-          onPointerUpCapture={(e) => (e.button !== 0 || e.ctrlKey) && e.stopPropagation()}
-          // The heading of the page that was chosen can have the focus by now.
-          onCloseAutoFocus={(e) => document.activeElement !== document.body && e.preventDefault()}
-        >
-          {isReady(app) && link(appUrl(app), AppWindow, t("app.open"))}
-          {actions.map(({ action, can, Icon }) => (
-            <DropdownMenu.Item key={action} className={ITEM} disabled={can === "later"} onSelect={() => act(action)}>
-              <Icon aria-hidden />
-              {t(`do.${action}`)}
-            </DropdownMenu.Item>
-          ))}
-          {(isReady(app) || actions.length > 0) && <DropdownMenu.Separator className="-mx-1.5 my-1.5 h-px bg-border" />}
-          {link(links.app(id), AboutIcon, t("home.details"))}
-          {app.enabled && SETTINGS_NEED.some((permission) => may(box, permission)) && link(links.appTab(id, "settings"), SettingsIcon, t("tab.settings"))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
+      <MenuContent
+        align="start"
+        // Letting go of the right button that opened it, over one of these, would choose that.
+        onPointerUpCapture={(e) => (e.button !== 0 || e.ctrlKey) && e.stopPropagation()}
+      >
+        {isReady(app) && <MenuItem icon={AppWindow} text={t("app.open")} href={appUrl(app)} />}
+        {actions.map(({ action, can, Icon }) => (
+          <MenuItem key={action} icon={Icon} text={t(`do.${action}`)} disabled={can === "later"} onSelect={() => act(action)} />
+        ))}
+        {(isReady(app) || actions.length > 0) && <MenuLine />}
+        <MenuItem icon={AboutIcon} text={t("home.details")} href={links.app(id)} />
+        {hasSettings(app, box) && <MenuItem icon={SettingsIcon} text={t("tab.settings")} href={links.appTab(id, "settings")} />}
+      </MenuContent>
     </DropdownMenu.Root>
   )
 }

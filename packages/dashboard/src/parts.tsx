@@ -1,6 +1,7 @@
+import type { LucideIcon } from "lucide-react"
 import { ChevronLeft, CircleAlert, CircleQuestionMark, LoaderCircle } from "lucide-react"
-import { Popover } from "radix-ui"
-import { useId, useState, ViewTransition } from "react"
+import { DropdownMenu, Popover } from "radix-ui"
+import { type ComponentProps, useId, useState, ViewTransition } from "react"
 import { AppsIcon } from "@/lib/icons"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
@@ -119,6 +120,44 @@ export function WaitingRows({ count }: { count: number }) {
   )
 }
 
+/** What a button opens, within a `DropdownMenu.Root`. */
+export function MenuContent({ onCloseAutoFocus, ...props }: Omit<ComponentProps<typeof DropdownMenu.Content>, "className">) {
+  return (
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content
+        collisionPadding={8}
+        className="z-50 w-44 rounded-lg border bg-popover p-1.5 shadow-lg"
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e)
+          // The heading of the page that was chosen can have the focus by now.
+          if (document.activeElement !== document.body) e.preventDefault()
+        }}
+        {...props}
+      />
+    </DropdownMenu.Portal>
+  )
+}
+
+type MenuItemProps = Pick<ComponentProps<typeof DropdownMenu.Item>, "disabled" | "onSelect"> & { icon: LucideIcon; text: string; href?: string }
+
+export function MenuItem({ icon: Icon, text, href, ...props }: MenuItemProps) {
+  const Row = href === undefined ? "div" : "a"
+  return (
+    <DropdownMenu.Item
+      asChild
+      className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none data-disabled:cursor-default data-disabled:opacity-50 data-highlighted:bg-accent any-pointer-coarse:py-3 [&>svg]:size-4 [&>svg]:text-muted-foreground"
+      {...props}
+    >
+      <Row href={href}>
+        <Icon aria-hidden />
+        {text}
+      </Row>
+    </DropdownMenu.Item>
+  )
+}
+
+export const MenuLine = () => <DropdownMenu.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
+
 export function Rows({ children }: { children: React.ReactNode }) {
   return <ul className="divide-y border-y">{children}</ul>
 }
@@ -195,10 +234,12 @@ function StateMark({ state, isBusy }: { state: ReturnType<typeof stateOf>; isBus
   return <span className={cn("size-2 shrink-0 rounded-full border border-current", state === "app.running" && "bg-current")} aria-hidden />
 }
 
-export function AppState({ app }: { app: AppInfo }) {
+/** `isLive`: says every change, and of which app. In a list only what someone waits for. */
+export function AppState({ app, isLive = false }: { app: AppInfo; isLive?: boolean }) {
   const state = stateOf(app)
   return (
-    <p className={TONES[state] ?? "text-muted-foreground"} role={app.busy ? "status" : undefined}>
+    <p className={TONES[state] ?? "text-muted-foreground"} role={app.busy || isLive ? "status" : undefined}>
+      {isLive && <span className="sr-only">{app.name}: </span>}
       <ViewTransition key={state} default="none" enter="grow" exit="auto">
         <span className="inline-flex items-center gap-1.5 align-bottom">
           <StateMark state={state} isBusy={app.busy !== null} />
