@@ -38,7 +38,7 @@ function routerAddress(): Promise<string | null> {
 /** Someone outside has to say where the box comes from. */
 async function findOutside() {
   found.at = performance.now();
-  const seen = await fetch("https://1.1.1.1/cdn-cgi/trace", { signal: AbortSignal.timeout(5000) }).then((answer) => answer.text(), () => "");
+  const seen = await fetch("https://ipv4.icanhazip.com/cdn-cgi/trace", { signal: AbortSignal.timeout(5000) }).then((answer) => answer.text(), () => "");
   const address = /^ip=(\S+)$/m.exec(seen)?.[1] ?? null;
   if (!address || isIP(address) !== 4) return found.now;
   const router = await routerAddress();

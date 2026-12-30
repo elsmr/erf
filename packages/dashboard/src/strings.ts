@@ -956,7 +956,7 @@ export const en = {
   "https.router.fritz": "FRITZ!Box: Home Network, Network, Network Settings, DNS Rebind Protection",
   "https.router.opnsense": "OPNsense: Services, Unbound DNS, Advanced, Private Domains",
   "https.router.openwrt": "OpenWrt: Network, DNS, Filter, Domain whitelist",
-  "https.router.google": "Google Wifi: set other DNS servers, such as 1.1.1.1",
+  "https.router.google": "Google Wifi: set other DNS servers, such as 9.9.9.9",
 
   "remote.title": "Remote access",
   "remote.off": "Use {box} away from home.",

@@ -292,7 +292,7 @@ serves_names() {
   cat /etc/ssl/certs/ca-certificates.crt $dir/root.pem > $ca
   for unit in erf-address erf-address-ask@ erf-apply; do
     mkdir -p /run/systemd/system/$unit.service.d
-    printf "[Service]\nEnvironment=%s\n" "LEGO_SERVER=https://127.0.0.1:14000/dir LEGO_CA_CERTIFICATES=$dir/cert.pem LEGO_DNS_RESOLVERS=127.0.0.1:5533 LEGO_DNS_PROPAGATION_DISABLE_ANS=true CLOUDFLARE_BASE_URL=http://127.0.0.1:8053 SSL_CERT_FILE=$ca" > /run/systemd/system/$unit.service.d/check.conf
+    printf "[Service]\nEnvironment=%s\n" "LEGO_SERVER=https://127.0.0.1:14000/dir LEGO_CA_CERTIFICATES=$dir/cert.pem LEGO_DNS_RESOLVERS=127.0.0.1:5534,127.0.0.1:5533 LEGO_DNS_PROPAGATION_DISABLE_ANS=true CLOUDFLARE_BASE_URL=http://127.0.0.1:8053 SSL_CERT_FILE=$ca" > /run/systemd/system/$unit.service.d/check.conf
   done
   systemctl daemon-reload
 }

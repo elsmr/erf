@@ -221,9 +221,11 @@ const knows = async (servers: string[], domain: string, ip: string) => {
 
 /** Many routers leave out an answer that is an address at home. */
 async function askRouter(domain: string, ip: string) {
-  const publicly = process.env.LEGO_DNS_RESOLVERS!;
+  const publicly = process.env.LEGO_DNS_RESOLVERS!.split(",");
+  // Each on its own: the resolver stops at the first one that answers, also with an error.
+  const isKnown = async () => (await Promise.all(publicly.map((server) => knows([server], domain, ip)))).some(Boolean);
   // Before that the router could remember for half an hour that there is no such name.
-  if (await wait(async () => ((await knows([publicly], domain, ip)) ? null : "not yet"), 60)) throw new Problem("name-not-found", domain);
+  if (await wait(async () => ((await isKnown()) ? null : "not yet"), 60)) throw new Problem("name-not-found", domain);
   const routers = [...fs.readFileSync("/etc/resolv.conf", "utf8").matchAll(/^nameserver ([0-9.]+)$/gm)].map((found) => found[1]!);
   if (routers.length > 0 && (await wait(async () => ((await knows(routers, domain, ip)) ? null : "not yet"), 10))) throw new Problem("router-blocks", domain);
 }

@@ -219,8 +219,18 @@ let
   };
 
   bun = "${lib.getExe pkgs.bun} --no-install ${programs.box}/address.ts";
+  # Not 1.1.1.1, also not as the last one: it answers with an error in Belgium, and lego believes the last server when the
+  # others have no such record.
+  resolvers = [
+    "9.9.9.9"
+    "8.8.8.8"
+  ];
   # The unit's, which a check can change.
-  environment.LEGO_DNS_RESOLVERS = "1.1.1.1:53";
+  environment = {
+    LEGO_DNS_RESOLVERS = lib.concatMapStringsSep "," (server: "${server}:53") resolvers;
+    # Or lego waits until every one of them knows the record. It still asks the name servers of the domain itself.
+    LEGO_DNS_PROPAGATION_DISABLE_RNS = "true";
+  };
 in
 {
   options.erf.address = lib.mkOption {
@@ -379,7 +389,7 @@ in
             "AF_UNIX"
           ];
           # Not the router, for the same reason.
-          BindReadOnlyPaths = [ "${pkgs.writeText "resolv.conf" "nameserver 1.1.1.1\nnameserver 1.0.0.1\n"}:/etc/resolv.conf" ];
+          BindReadOnlyPaths = [ "${pkgs.writeText "resolv.conf" (lib.concatMapStrings (server: "nameserver ${server}\n") resolvers)}:/etc/resolv.conf" ];
           InaccessiblePaths = [
             "-/run/erf"
             "-/run/erf-dashboard"
