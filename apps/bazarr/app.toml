@@ -1,0 +1,72 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "1.6.3-ls379-1"
+name = "Bazarr"
+description = "Finds subtitles for what Sonarr and Radarr have"
+# Its user on the box; never changes.
+uid = 36767
+
+[ports.web]
+port = 6767
+
+[needs]
+memory = "512M"
+disk = "1G"
+
+[links]
+website = "https://www.bazarr.media"
+docs = "https://wiki.bazarr.media"
+source = "https://github.com/morpheus65535/bazarr"
+releases = "https://github.com/linuxserver/docker-bazarr/releases"
+compose = "https://github.com/linuxserver/docker-bazarr#docker-compose-recommended-click-here-for-more-info"
+
+[secrets]
+PASSWORD = "${password:20}"
+API_KEY = "${hex:16}"
+
+# Without `open = ["/api/"]`: the box also takes /x/../api/ for that, and Bazarr answers it with its page, which has the key.
+[signIn]
+door = true
+
+[account]
+password = "PASSWORD"
+key = "API_KEY"
+part = "bazarr"
+command = ["bash", "-c", '''
+set -o pipefail
+url=http://localhost:6767
+ask() { curl -fsS --max-time 30 -H @<(echo "X-API-KEY: $API_KEY") "$@"; }
+now=$(ask $url/api/system/settings) || exit
+[ -n "$(jq -r .auth.username <<< "$now")" ] ||
+  echo -n "settings-auth-username=$ACCOUNT_NAME&settings-auth-password=$PASSWORD" | ask $url/api/system/settings -d @- || exit
+# Behind the box's sign-in nobody can sign in here, nor could anyone else have made this account.
+[ "${DYNACONF_AUTH__TYPE:-}" != @none ] || exit 0
+echo -n "action=login&username=$ACCOUNT_NAME&password=$PASSWORD" | curl -fsS -d @- $url/api/system/account
+''']
+
+[folders.films]
+kind = "media"
+name = "Films"
+share = "useful"
+reason = "The one of Radarr: subtitles go next to the films."
+
+[folders.series]
+kind = "media"
+name = "Series"
+share = "useful"
+reason = "The one of Sonarr: subtitles go next to the episodes."
+
+[folders.config]
+kind = "data"
+name = "Settings, and which subtitles it found"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "The sites with subtitles that you pick can be anywhere."
+
+[egress.apps.sonarr]
+reason = "To know which series you have."
+
+[egress.apps.radarr]
+reason = "To know which films you have."
