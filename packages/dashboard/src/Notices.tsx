@@ -1,6 +1,9 @@
 import { ChevronDown, CircleAlert, Info, X } from "lucide-react"
-import { useState, ViewTransition } from "react"
+import { Popover } from "radix-ui"
+import { useEffect, useRef, useState, ViewTransition } from "react"
 import { Button } from "@/components/ui/button"
+import { MessagesIcon } from "@/lib/icons"
+import { settle, snappy } from "@/lib/motion"
 import { links } from "@/lib/route"
 import { formatTime, formatWhen, sentence, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
@@ -97,22 +100,18 @@ function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } 
 }
 
 const TONES = { bad: "text-destructive", warn: "text-warning", info: "text-muted-foreground" }
-/** More than this is a wall; the most urgent come first. */
-const SHOWN = 3
+const SOFT = { bad: "bg-destructive-soft", warn: "bg-warning-soft", info: "text-muted-foreground" }
 
 type Props = { notices: Notice[]; box: BoxInfo; boxName: string; dismiss: (id: string) => void; isAppPage?: boolean }
 
 /** One box with a line for each. What it means and what to do opens under the line. */
 export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: Props) {
-  const [isAll, setIsAll] = useState(false)
   if (notices.length === 0) return null
-  // Never "1 more": the line itself is as short.
-  const shown = isAll || notices.length <= SHOWN + 1 ? notices : notices.slice(0, SHOWN)
   return (
     <ViewTransition enter="slide" exit="slide">
-      <div className="rounded-lg border">
+      <div className={cn(isAppPage && "rounded-lg border")}>
         <ul className="divide-y">
-          {shown.map((notice) => {
+          {notices.map((notice) => {
             const { title, text } = wordsFor(notice, box, boxName)
             const step = isAppPage ? null : stepFor(notice, box)
             const Icon = notice.level === "info" ? Info : CircleAlert
@@ -155,16 +154,91 @@ export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: P
             )
           })}
         </ul>
-        {shown.length < notices.length && (
-          <button
-            type="button"
-            className="w-full rounded-b-lg border-t px-4 py-2.5 text-left text-sm text-muted-foreground -outline-offset-2 hover:text-foreground"
-            onClick={() => setIsAll(true)}
-          >
-            {t("notice.more", { count: notices.length - shown.length })}
-          </button>
-        )}
       </div>
     </ViewTransition>
+  )
+}
+
+type MenuProps = Omit<Props, "isAppPage"> & {
+  /** There is something that only an Admin can solve. */
+  needsAdmin: boolean
+}
+
+/** In the bar, as long as there is something to say. */
+export function NoticesMenu({ notices, needsAdmin, box, boxName, dismiss }: MenuProps) {
+  const [isOpen, setIsOpen] = useState(false)
+  const [heard, setHeard] = useState("")
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const admin = needsAdmin ? [{ id: "admin", level: "warn" as const, title: t("notice.admin", { box: boxName }) }] : []
+  const lines = [...admin, ...notices.map((notice) => ({ id: notice.id, level: notice.level, title: wordsFor(notice, box, boxName).title }))]
+  const level = (["bad", "warn"] as const).find((one) => lines.some((line) => line.level === one)) ?? "info"
+
+  const shape = JSON.stringify(lines)
+  const known = useRef(shape)
+  useEffect(() => {
+    const before: typeof lines = JSON.parse(known.current)
+    const now: typeof lines = JSON.parse(shape)
+    known.current = shape
+    const fresh = now.filter(({ id }) => !before.some((line) => line.id === id))
+    // Empty when one goes, so that the same one is heard again when it comes back.
+    setHeard(fresh.map(({ title }) => title).join(". "))
+    if (trigger.current && fresh.some((line) => line.level !== "info")) settle(trigger.current, { scale: 1.3 }, snappy)
+    // Or the next one would open it.
+    if (now.length === 0) setIsOpen(false)
+  }, [shape])
+
+  const Icon = level === "info" ? MessagesIcon : CircleAlert
+  const label = t(level === "info" ? "notice.count" : "notice.count.wrong", { count: lines.length })
+  return (
+    <>
+      <span className="sr-only" role="status">
+        {heard}
+      </span>
+      {lines.length > 0 && (
+        <Popover.Root open={isOpen} onOpenChange={setIsOpen}>
+          <Popover.Trigger asChild>
+            <Button ref={trigger} variant="ghost" className={cn("gap-1.5 px-2 tabular-nums", SOFT[level])} aria-label={label} title={label}>
+              <Icon className={TONES[level]} />
+              {lines.length}
+            </Button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              ref={panel}
+              aria-label={t("notice.list")}
+              align="end"
+              sideOffset={6}
+              collisionPadding={12}
+              className="z-50 max-h-(--radix-popover-content-available-height) w-104 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-lg border bg-popover shadow-lg outline-none"
+              onClick={(e) => e.target instanceof Element && e.target.closest("a") && setIsOpen(false)}
+              onCloseAutoFocus={(e) => {
+                // The heading of the page that was chosen can have the focus by now.
+                if (document.activeElement !== document.body) return e.preventDefault()
+                // The icon goes with the last message.
+                if (!trigger.current) document.querySelector("h1")?.focus()
+              }}
+            >
+              {admin.map(({ id, title }) => (
+                <p key={id} className="flex items-center gap-3 px-4 py-2.5 text-sm not-last:border-b">
+                  <CircleAlert className={cn("size-4 shrink-0", TONES.warn)} aria-hidden />
+                  {title}
+                </p>
+              ))}
+              <Notices
+                notices={notices}
+                box={box}
+                boxName={boxName}
+                dismiss={(id) => {
+                  dismiss(id)
+                  // The button that has it goes away.
+                  panel.current?.focus()
+                }}
+              />
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+    </>
   )
 }

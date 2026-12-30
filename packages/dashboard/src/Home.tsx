@@ -4,9 +4,8 @@ import { Button } from "@/components/ui/button"
 import { appUrl, isHere, needsOf } from "@/lib/app"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
-import { formatWhen, t } from "@/lib/text"
-import type { AppInfo, BoxInfo, Notice } from "@erf/contract/request.ts"
-import { Notices } from "./Notices.tsx"
+import { t } from "@/lib/text"
+import type { AppInfo, BoxInfo } from "@erf/contract/request.ts"
 import { AppIcon, AppState, Offline, Title } from "./parts.tsx"
 
 /** Enough to start with; the rest is one click away. */
@@ -62,62 +61,34 @@ function FirstApps({ apps }: { apps: [string, AppInfo][] }) {
 type Props = {
   box: BoxInfo
   boxName: string
-  notices: Notice[]
-  /** There is something that only an Admin can solve. */
-  needsAdmin: boolean
   isOffline: boolean
-  dismiss: (id: string) => void
   /** Opens the list of what there is. */
   add: () => void
 }
 
-export function Home({ box, boxName, notices, needsAdmin, isOffline, dismiss, add }: Props) {
+export function Home({ box, boxName, isOffline, add }: Props) {
   const all = Object.entries(box.apps)
   const here = all.filter(([, app]) => isHere(app))
-  const needs = notices.filter(({ level }) => level !== "info").length
   const isFirst = here.length === 0
-  const isPublic = here.filter(([, app]) => app.exposure === "public" || app.exposure === "whole")
   const canInstall = may(box, "apps.install")
-  const heading = () => {
-    if (needs > 0) return t("home.needs", { box: boxName, count: needs })
-    if (needsAdmin) return t("home.admin", { box: boxName })
-    return t(isFirst ? "home.first" : "home.fine", { box: boxName })
-  }
   return (
     <div className="space-y-8 sm:space-y-10">
       {isOffline ? (
         <Offline boxName={boxName} isUpdating={box.updates?.installing != null} />
       ) : (
-        <div className="space-y-4">
-          <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0 space-y-1">
-            <Title>{heading()}</Title>
-            {!isFirst && box.lastBackup && (
-              <p className="text-muted-foreground">{t("home.backup", { when: formatWhen(box.lastBackup) })}</p>
-            )}
-            {isPublic.length > 0 && (
-              <p className="text-muted-foreground">
-                {isPublic.map(([id, app]) => (
-                  <a key={id} href={links.app(id)} className="mr-3 underline decoration-input underline-offset-3 hover:decoration-current">
-                    {t(app.exposure === "whole" ? "home.whole" : "home.public", { app: app.name })}
-                  </a>
-                ))}
-              </p>
-            )}
+        <div className="flex items-start justify-between gap-4">
+          <div className={isFirst ? "min-w-0 space-y-1" : "sr-only"}>
+            <Title>{isFirst ? t("home.first", { box: boxName }) : t("palette.apps")}</Title>
             {isFirst && !(canInstall && all.length > 0) && (
               <p className="text-muted-foreground">{canInstall ? t("home.noCatalog", { box: boxName }) : t("home.first.ask")}</p>
             )}
           </div>
           {canInstall && all.length > 0 && (
-            <Button variant={isFirst ? "default" : "outline"} onClick={add}>
+            <Button variant={isFirst ? "default" : "outline"} className="ml-auto" onClick={add}>
               <Plus />
               {t("home.add")}
             </Button>
           )}
-          </div>
-          <div className="space-y-3 empty:hidden">
-            <Notices notices={notices} box={box} boxName={boxName} dismiss={dismiss} />
-          </div>
         </div>
       )}
       {isFirst ? (

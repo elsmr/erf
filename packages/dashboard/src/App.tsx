@@ -1,5 +1,5 @@
 import { Search, X } from "lucide-react"
-import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { type ReactNode, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ApiError, get, post } from "@/lib/api"
 import { isHere } from "@/lib/app"
@@ -20,6 +20,7 @@ import { History } from "./History.tsx"
 import { Home } from "./Home.tsx"
 import { LookPage } from "./LookPage.tsx"
 import { AddWifi, ChangeAddress, Network } from "./Network.tsx"
+import { NoticesMenu } from "./Notices.tsx"
 import { Overview } from "./Overview.tsx"
 import { Palette, type PaletteMode } from "./Palette.tsx"
 import { Mark, Offline } from "./parts.tsx"
@@ -39,9 +40,9 @@ const PLACES = [
 ] as const
 type Place = (typeof PLACES)[number]["place"] | "settings"
 
-type HeaderProps = { box?: BoxInfo; boxName: string; place?: Place; search: () => void; onSignedOut: () => void }
+type HeaderProps = { box?: BoxInfo; boxName: string; place?: Place; search: () => void; onSignedOut: () => void; children: ReactNode }
 
-function Header({ box, boxName, place, search, onSignedOut }: HeaderProps) {
+function Header({ box, boxName, place, search, onSignedOut, children }: HeaderProps) {
   const places = box ? PLACES : []
   return (
     <header className="border-b print:hidden">
@@ -67,6 +68,7 @@ function Header({ box, boxName, place, search, onSignedOut }: HeaderProps) {
             <Search />
           </Button>
         )}
+        {children}
         {box?.me && <UserMenu me={box.me} onSignedOut={onSignedOut} />}
         {box && !box.me && (
           <Button asChild variant="ghost" size="icon">
@@ -290,24 +292,16 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     }
     if (isOverview) return <Overview box={box} boxName={boxName} range={range} setRange={setRange} />
     if (isSettings) return <SettingsFrame box={box} current={second}>{(id) => setting(id, box)}</SettingsFrame>
-    return (
-      <Home
-        box={box}
-        boxName={boxName}
-        notices={notices}
-        needsAdmin={needsAdmin}
-        isOffline={isOffline}
-        dismiss={dismiss}
-        add={() => setPalette("add")}
-      />
-    )
+    return <Home box={box} boxName={boxName} isOffline={isOffline} add={() => setPalette("add")} />
   }
 
   const placeTitle = app?.name ?? settings.find(({ id }) => isSettings && id === second)?.title ?? (place && t(`nav.${place}`))
   return (
     <>
       <title>{isHome ? boxName : `${placeTitle} · ${boxName}`}</title>
-      <Header box={box} boxName={boxName} place={place} search={() => setPalette("all")} onSignedOut={onSignedOut} />
+      <Header box={box} boxName={boxName} place={place} search={() => setPalette("all")} onSignedOut={onSignedOut}>
+        {box && <NoticesMenu notices={notices} needsAdmin={needsAdmin} box={box} boxName={boxName} dismiss={dismiss} />}
+      </Header>
       <main className="mx-auto max-w-5xl px-4 pt-7 pb-24 sm:px-6 sm:pt-10">
         {!isHome && box && isOffline && (
           <div className="mb-10 max-w-2xl rounded-lg bg-destructive-soft px-5 py-4" role="alert">
