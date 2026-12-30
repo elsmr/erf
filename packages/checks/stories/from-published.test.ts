@@ -190,8 +190,8 @@ test("Ann gets a version that can't start, and is back on hers with all of it", 
   await onBox("serves_place");
   expect(await runs()).toBe(published.version);
   await until("it says that this was undone", async () => {
-    const { last } = (await ann.seesBox()).updates!;
-    return last?.version === BAD && last.failure?.reverted;
+    const { installing, last } = (await ann.seesBox()).updates!;
+    return installing === null && last?.version === BAD && last.failure?.reverted;
   });
   const { notices } = await ann.seesBox();
   expect(notices!.map(({ kind }) => kind)).toEqual(["update-failed"]);
