@@ -3,6 +3,9 @@
   "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "react/forbid-dom-props": ["error", { "forbid": [{ "propName": "title", "message": "Use Tooltip, or text that everyone sees." }] }],
+    "react/forbid-component-props": ["error", { "forbid": [{ "propName": "title", "disallowedFor": ["Button", "Input", "Switch"], "message": "Use Tooltip, or text that everyone sees." }] }]
+  },
+  "overrides": [{ "files": ["src/Home.tsx", "src/Share.tsx"], "rules": { "react/forbid-dom-props": "off" } }]
 }

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { EVERYTHING, type LogFilter, useLive } from "@/lib/live"
-import { formatClock, formatTime, t } from "@/lib/text"
+import { formatClock, formatDate, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { LogLine } from "@erf/contract/request.ts"
 
@@ -13,17 +13,23 @@ const toneOf = (text: string) => {
   return /\bwarn(ing)?\b/i.test(text) ? "text-warning" : undefined
 }
 
+const dayOf = (seconds = Date.now() / 1000) => new Date(seconds * 1000).toDateString()
+
+/** With the date where another day begins, and at the top when that isn't today. */
 export function Lines({ lines, isShort = false }: { lines: LogLine[]; isShort?: boolean }) {
   return (
     <ol className="font-mono text-xs leading-relaxed">
-      {lines.map(({ id, time, part, text }) => (
-        <li key={id} className={cn("flex gap-3", toneOf(text))}>
-          <time className="shrink-0 text-muted-foreground tabular-nums" dateTime={new Date(time * 1000).toISOString()} title={formatTime(time)}>
-            {formatClock(time, true)}
-          </time>
-          {!isShort && <span className="w-16 shrink-0 truncate text-muted-foreground max-sm:hidden">{part}</span>}
-          <span className={cn("min-w-0", isShort ? "truncate" : "[overflow-wrap:anywhere]")}>{text}</span>
-        </li>
+      {lines.map(({ id, time, part, text }, i) => (
+        <Fragment key={id}>
+          {dayOf(time) !== dayOf(lines[i - 1]?.time) && <li className="font-medium">{formatDate(time)}</li>}
+          <li className={cn("flex gap-3", toneOf(text))}>
+            <time className="shrink-0 text-muted-foreground tabular-nums" dateTime={new Date(time * 1000).toISOString()}>
+              {formatClock(time, true)}
+            </time>
+            {!isShort && <span className="w-16 shrink-0 truncate text-muted-foreground max-sm:hidden">{part}</span>}
+            <span className={cn("min-w-0", isShort ? "truncate" : "[overflow-wrap:anywhere]")}>{text}</span>
+          </li>
+        </Fragment>
       ))}
     </ol>
   )

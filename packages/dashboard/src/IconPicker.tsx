@@ -122,7 +122,6 @@ export function IconPicker({ choose }: { choose: (icon: SVGSVGElement) => void }
               aria-selected={first + i === at}
               aria-setsize={found.length}
               aria-posinset={first + i + 1}
-              title={name}
               className={cn("grid cursor-pointer place-items-center rounded-md", first + i === at && "bg-accent")}
               onPointerMove={() => first + i !== at && setAt(first + i)}
               onClick={() => chooseAt(first + i)}
