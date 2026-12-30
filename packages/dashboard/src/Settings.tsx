@@ -25,7 +25,7 @@ export function SettingsFrame({ label, title, pages, current, children }: Props)
     <nav aria-label={label} className="space-y-6">
       {shown === undefined && title}
       {groups.map((group) => (
-        <div key={group}>
+        <div key={group ?? ""}>
           {group && <h2 className="pb-1 text-xs text-muted-foreground lg:px-2.5">{t(`settings.${group}`)}</h2>}
           <ul className="max-lg:divide-y max-lg:border-y lg:space-y-0.5">
             {pages
