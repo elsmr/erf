@@ -29,6 +29,10 @@ async function open() {
 const ann = await open();
 const inside = (page: Page) => button(page, "Menu of Ann").waitFor();
 const answers = (page: Page, url: string) => page.goto(url, { timeout: 5000 }).then((response) => response!.ok(), () => false);
+const seesDetails = async (page: Page) => {
+  await button(page, "Menu of FreshRSS").click();
+  await page.getByRole("menuitem", { name: "Details" }).click();
+};
 const seesNews = (page: Page) => page.getByRole("link", { name: "Subscription management" }).first().waitFor();
 /** On a computer that was never there, so that only the account can let her in. */
 async function readsNews() {
@@ -78,7 +82,7 @@ step("uses it", async () => {
 
 step("stops it", async () => {
   await ann.goto(HOME);
-  await ann.getByRole("link", { name: "Manage FreshRSS" }).click();
+  await seesDetails(ann);
   await button(ann, "Stop").click();
   await button(ann, "Start").and(ann.locator(":enabled")).waitFor();
   expect(await answers(await open(), NEWS)).toBe(false);
@@ -94,7 +98,7 @@ step("restarts the box, and all is still there", async () => {
   await restart();
   await until("the dashboard answers", () => answers(ann, HOME));
   await inside(ann);
-  await ann.getByRole("link", { name: "Manage FreshRSS" }).click();
+  await seesDetails(ann);
   await ann.getByRole("link", { name: "Open", exact: true }).waitFor();
   await readsNews();
 });

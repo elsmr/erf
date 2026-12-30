@@ -274,7 +274,7 @@ function useMove({ apps, scroller, show, arrange }: MoveProps) {
     const before = new Map(tiles().map((tile) => [tile.dataset.app, centerOf(tile.dataset.app === id && inHand.current ? inHand.current : tile)]))
     flushSync(() => {
       setMove(undefined)
-      setSaid(isKept ? t("move.done", placing(id, to)) : t("move.back", placing(id, from)))
+      setSaid(isForDetails ? "" : isKept ? t("move.done", placing(id, to)) : t("move.back", placing(id, from)))
       if (isKept && to !== from) arrange(apps.map(([one]) => one).toSpliced(from, 1).toSpliced(to, 0, id))
     })
     // Not smoothly: a browser stops with that when what scrolls just changed.

@@ -1,5 +1,5 @@
 import { Search, X } from "lucide-react"
-import { type ReactNode, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { type ReactNode, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
@@ -9,7 +9,7 @@ import { settingsFor } from "@/lib/settings"
 import { SettingsIcon } from "@/lib/icons"
 import { links, pageOf, useRoute } from "@/lib/route"
 import { boxNameOf, t } from "@/lib/text"
-import { type BoxInfo, type Look, type MetricsRange, NOTICE_NEEDS, noticesOf, type Session } from "@erf/contract/request.ts"
+import { type BoxInfo, type Busy, type Look, type MetricsRange, NOTICE_NEEDS, noticesOf, type Session } from "@erf/contract/request.ts"
 import { reloadTheme } from "@/lib/look"
 import { type Act, AppPage, type Before } from "./AppPage.tsx"
 import { Backups } from "./Backups.tsx"
@@ -113,7 +113,7 @@ const shapeOf = (box: BoxInfo) =>
 type SignedIn = Extract<Session, { state: "signed-in" }>
 
 function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: () => void }) {
-  const [box, setBox] = useState<BoxInfo>()
+  const [loaded, setLoaded] = useState<BoxInfo>()
   const [isOffline, setIsOffline] = useState(false)
   const [problem, setProblem] = useState<string>()
   const [changes, setChanges] = useState<Record<string, Before>>({})
@@ -121,6 +121,13 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const [range, setRange] = useState<MetricsRange>("day")
   /** Until the box has it: what it says meanwhile can be from before. */
   const [newOrder, setNewOrder] = useState<string[]>()
+  /** The same, by app. */
+  const [started, setStarted] = useState<Record<string, Busy>>({})
+  const box = useMemo(() => {
+    if (!loaded) return undefined
+    const apps = Object.entries(loaded.apps).map(([id, app]) => [id, started[id] ? { ...app, busy: started[id] } : app] as const)
+    return { ...loaded, apps: Object.fromEntries(apps) }
+  }, [loaded, started])
   const route = useRoute()
   const boxName = boxNameOf({ ...session, ...box?.look })
 
@@ -139,8 +146,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
           const isCovered = document.querySelector("[role=dialog], [role=alertdialog], [role=menu]") !== null
           const isMoving = lastShape.current !== undefined && lastShape.current !== shape && !isCovered
           lastShape.current = shape
-          if (isMoving) startTransition(() => setBox(loaded))
-          else setBox(loaded)
+          if (isMoving) startTransition(() => setLoaded(loaded))
+          else setLoaded(loaded)
           setIsOffline(false)
         },
         (cause) => (cause instanceof ApiError && cause.status === 401 ? onSignedOut() : setIsOffline(true)),
@@ -204,9 +211,12 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const act: Act = (id, action, body = {}) => {
     const app = box?.apps[id]
     if (!box || !app) return Promise.resolve(false)
-    // Shown as busy at once, so that a second click does nothing; `refresh` says what is really going on.
-    setBox({ ...box, apps: { ...box.apps, [id]: { ...app, busy: { action, queued: false } } } })
-    return send(`apps/${id}/${action}`, body, t(`cant.${action}`, { app: app.name }))
+    // Shown as busy at once, so that a second click does nothing.
+    setStarted((all) => ({ ...all, [id]: { action, queued: false } }))
+    return send(`apps/${id}/${action}`, body, t(`cant.${action}`, { app: app.name })).finally(() =>
+      // Not before what `refresh` got, which can be in a transition too.
+      startTransition(() => setStarted((all) => Object.fromEntries(Object.entries(all).filter(([one]) => one !== id)))),
+    )
   }
 
   const arrange = (order: string[]) => {
