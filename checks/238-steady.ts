@@ -17,7 +17,7 @@ const HEIGHT = 2600;
 const settings = (id: string, parts: string[]) => parts.map((part) => `#/apps/${id}/settings/${part}`);
 /** Side by side, so that it doesn't take long. */
 const WALKS = [
-  ["#/", "#/usage", "#/usage/disk/other-apps", "#/apps/immich", "#/apps/immich/log", "#/apps/immich/access", "#/apps/immich/settings", ...settings("immich", ["network", "folders", "backup", "updates"])],
+  ["#/", "#/usage", "#/usage/disk/other-apps", "#/usage/graph/memory/day", "#/usage/graph/received/week", "#/apps/immich", "#/apps/immich/log", "#/apps/immich/access", "#/apps/immich/settings", ...settings("immich", ["network", "folders", "backup", "updates"])],
   // One with an account, one with only a password, one that is stopped, and one that is not installed.
   ["#/apps/jellyfin", "#/apps/jackett", "#/apps/skoop", "#/apps/navidrome", "#/apps/immich/space", "#/apps/immich/space/disk/other-apps", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
 ];

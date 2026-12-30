@@ -32,7 +32,7 @@ import { answerOver, answers, askOver, exec, FOUND, INFLIGHT, INSTALL_ASKED, isS
 import { isFromBox, Refused, textOf } from "@erf/common/codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
-import { capacityOf, healthOfBox, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
+import { capacityOf, healthOfBox, kindsIn, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
 import { startNetworkLog } from "./network-log.ts";
 import {
   addPasskey,
@@ -487,6 +487,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       path: app.path,
       url: app.url,
       ...(app.hasDoor && { hasDoor: true as const }),
+      // Only these say which devices they were given.
+      ...(app.devices !== undefined && { isMachine: true as const }),
       exposure: opennessOf(networkNow(id, apps).ingress),
       enabled: app.enabled,
       running: app.running,
@@ -545,7 +547,9 @@ process.on("SIGTERM", () => {
 function metricsFor(id: string | null, query: URLSearchParams) {
   if (id !== null && !Object.hasOwn(readBox().apps, id)) return json({ error: "unknown app" }, 404);
   const range = RANGES.find((one) => one === (query.get("range") ?? "day"));
-  return range ? metrics.of(id, range) : json({ error: "unknown range" }, 400);
+  const kinds = kindsIn(query);
+  if (!kinds) return json({ error: "unknown numbers" }, 400);
+  return range ? metrics.of(id, range, kinds) : json({ error: "unknown range" }, 400);
 }
 
 const isKnown = (id: string) => Object.hasOwn(readBox().apps, id);

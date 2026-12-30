@@ -65,7 +65,7 @@ import {
   type SshKey,
 } from "@erf/contract/request.ts"
 import { themeCss } from "@erf/contract/look.ts"
-import { connections, destinations, live, log, metrics, traffic } from "./history.ts"
+import { connections, destinations, eachOf, live, log, metrics, traffic } from "./history.ts"
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
@@ -101,7 +101,7 @@ const apps = {
   paperless: app("Paperless", "Scanned letters and invoices", 8000, { cpu: 0.01, memory: 0.6 * GB, disk: 6.4 * GB }),
   audiobookshelf: app("Audiobookshelf", "Audiobooks and podcasts", 13378, { disk: 88 * GB }),
   actual: app("Actual", "The household budget", 5006, { memory: 0.09 * GB, disk: 0.04 * GB }),
-  homeassistant: app("Home Assistant", "Runs your lights, sensors and everything else in a smart home.", 8123, { icon: "apps/homeassistant/icon.svg", cpu: 0.02, memory: 2.1 * GB, disk: 5.2 * GB }),
+  homeassistant: app("Home Assistant", "Runs your lights, sensors and everything else in a smart home.", 8123, { isMachine: true, icon: "apps/homeassistant/icon.svg", cpu: 0.02, memory: 2.1 * GB, disk: 5.2 * GB }),
   skoop: app("Skoop", "Movies and shows", 5700, { ...off, disk: 0.6 * GB }),
   jackett: app("Jackett", "Searches torrent sites for Skoop", 9117, { ...available, needs: { memory: 500 * MB, disk: 1 * GB }, icon: "apps/jackett/icon.png", category: "media" }),
   jellyfin: app("Jellyfin", "Your own films and series, on every screen", 8096, { ...available, needs: { memory: 2 * GB, disk: 3 * GB }, category: "media" }),
@@ -847,7 +847,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       const ids = Object.keys(state.box.apps).filter((one) => state.box.apps[one]!.enabled)
       return json({ ...traffic(ids, asked), egress: Object.fromEntries(ids.map((one) => [one, networkOf(one, state).now.egress])) })
     }
-    if (resource?.startsWith("metrics") && !isOld) return json(metrics("box", range, box))
+    if (resource?.startsWith("metrics") && !isOld) return json(metrics(null, range, box, eachOf(asked)))
     if (resource === "apps" && id && action && !isOld) {
       const [what] = action.split("?")
       if (what === "devices") {
@@ -879,7 +879,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       : []
     const notices = noticesOf(box, [...addressNotices, ...backupNotices]).filter(({ id }) => !dismissed.includes(id))
     const running = Object.entries(box.apps).map(([key, app]) => {
-      const { cpu } = metrics(key, "hour", box)
+      const { cpu } = metrics(key, "hour", box, [], 1)
       const account = app.enabled && ACCOUNTS[key] !== undefined && me.permissions.includes("apps.install") && { account: { hasName: ACCOUNTS[key] !== "" } }
       return [key, { ...app, ...account, cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
     })

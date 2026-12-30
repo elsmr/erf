@@ -3,9 +3,9 @@
 
 import { Refused } from "@erf/common/codes.ts";
 import { fits, follow, logOf, PAGE } from "./journal.ts";
-import type { Metering } from "./metrics.ts";
+import { kindsIn, type Metering } from "./metrics.ts";
 import { type Caller, mayDo, stillThere } from "./people.ts";
-import { type LiveEvents, type LogLine, type LogPage, type MetricsRange, RANGES } from "@erf/contract/request.ts";
+import { type LiveEvents, type LogLine, type LogPage, type MetricsKind, type MetricsRange, RANGES } from "@erf/contract/request.ts";
 
 const ALIVE_EVERY = 15_000;
 // A browser opens six connections to the box; the others are for what people do.
@@ -30,9 +30,11 @@ type Ask = { caller: Caller; query: URLSearchParams; request: Request; metering:
 export function openLive({ caller, query, request, metering, sliceOf }: Ask): Response {
   const [app, wantsLog] = [query.get("app"), query.has("log")];
   const range = query.has("range") ? RANGES.find((one) => one === query.get("range")) : null;
+  const kinds = kindsIn(query);
   const slice = app === null ? undefined : sliceOf(app);
   if (app !== null && slice === undefined) throw new Refused(404, "unknown app");
   if (range === undefined) throw new Refused(400, "unknown range");
+  if (kinds === undefined) throw new Refused(400, "unknown numbers");
   const isAllowed = (who: Caller) => mayDo(who, "status.read") && (!wantsLog || mayDo(who, "apps.logs"));
   if (!isAllowed(caller)) throw new Refused(403, "You can’t do that here. Ask an Admin");
   if (viewers.size >= MAX_VIEWERS) throw new Refused(503, "Too many people are looking. Try again in a moment");
@@ -73,7 +75,7 @@ export function openLive({ caller, query, request, metering, sliceOf }: Ask): Re
         own.end = end;
         request.signal.addEventListener("abort", end);
 
-        if (range) sendNumbers(send, whenDone, metering, app, range);
+        if (range) sendNumbers(send, whenDone, metering, app, range, kinds);
         if (wantsLog && app !== null && slice !== undefined) {
           sendLog(send, whenDone, app, slice, query, gone.signal, end).catch((error: unknown) => {
             // It connects again by itself, and goes on after its last line.
@@ -91,9 +93,9 @@ export function openLive({ caller, query, request, metering, sliceOf }: Ask): Re
   });
 }
 
-function sendNumbers(send: Send, whenDone: WhenDone, metering: Metering, app: string | null, range: MetricsRange) {
-  send("metrics", metering.of(app, range));
-  whenDone(metering.listen(() => send("point", metering.newest(app, range))));
+function sendNumbers(send: Send, whenDone: WhenDone, metering: Metering, app: string | null, range: MetricsRange, kinds: MetricsKind[]) {
+  send("metrics", metering.of(app, range, kinds));
+  whenDone(metering.listen(() => send("point", metering.newest(app, range, kinds))));
 }
 
 async function sendLog(

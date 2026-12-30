@@ -6,11 +6,20 @@ export const TooltipProvider = Primitive.Provider
 /** Whether it is a button of which the menu is open: the tooltip would be in front of that. */
 const isExpanded = ({ currentTarget }: SyntheticEvent) => currentTarget.getAttribute("aria-expanded") === "true"
 
+type Props = {
+  text: ReactNode
+  side?: "top" | "right" | "bottom" | "left"
+  /** For one that follows something, and is there by touch too. `onClose`: on Escape, or a click somewhere else. */
+  isOpen?: boolean
+  onClose?: (e: Event) => void
+  children: ReactElement<{ "aria-label"?: string }>
+}
+
 /** On hover and keyboard focus, never by touch: what is only in here has to be in reach some other way too. */
-export function Tooltip({ text, side = "top", children }: { text: ReactNode; side?: "top" | "right" | "bottom" | "left"; children: ReactElement<{ "aria-label"?: string }> }) {
+export function Tooltip({ text, side = "top", isOpen, onClose, children }: Props) {
   if (!text) return children
   return (
-    <Primitive.Root>
+    <Primitive.Root open={isOpen}>
       <Primitive.Trigger
         asChild
         onPointerMove={(e) => isExpanded(e) && e.preventDefault()}
@@ -24,6 +33,9 @@ export function Tooltip({ text, side = "top", children }: { text: ReactNode; sid
           side={side}
           sideOffset={6}
           collisionPadding={8}
+          updatePositionStrategy={isOpen === undefined ? "optimized" : "always"}
+          onEscapeKeyDown={onClose}
+          onPointerDownOutside={onClose}
           className="z-50 max-w-64 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-balance shadow-lg animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none"
         >
           {/* The description of what it is about. Empty when that has the same words for a name, or they are read twice. */}

@@ -5,7 +5,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { FolderIcon } from "@/lib/icons"
 import { go } from "@/lib/route"
 import type { Level, Part } from "@/lib/share"
-import { formatBytes, formatShare, t } from "@/lib/text"
+import { formatBytes, formatPart, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 
 /** `levels`: a whole, and what is zoomed in on. `hasRows`: a line for each part, instead of all of them close together. */
@@ -13,7 +13,7 @@ type Props = { icon: LucideIcon; title: string; levels: Level[]; hasRows?: boole
 
 const allOf = ({ parts, free }: Level["whole"]): Part[] => [...parts, ...(free === undefined ? [] : [{ name: t("share.left"), size: free, fill: "bg-accent" }])]
 const shareOf = (size: number, total: number) => (total > 0 ? size / total : 0)
-const shareText = (size: number, total: number) => (size > 0 && shareOf(size, total) < 0.01 ? "< 1%" : formatShare(shareOf(size, total)))
+const shareText = (size: number, total: number) => formatPart(shareOf(size, total))
 
 /** Which part stands out, in the bar and in the list. */
 type Lit = { lit?: number; setLit: (lit?: number) => void }

@@ -15,7 +15,7 @@
  *   input                           control        control-height         app-height
  *   ring                            focus          text-*                 small, label, body, heading, app-title
  *   primary, -hover, -foreground    primary, -hover, on-primary           shadow-overlay  the same
- *   series-1 to -4                  data-1 to -4
+ *   series-1 to -4                  data-1 to -4; -5 to -8 are made of these
  *
  * scrim, logo and logo-dark have no role in a kit: they stay as they are. Text on a soft colour is always foreground. A theme must
  * keep text at 4.5:1 on background, card, muted, accent and the soft colours, and input and the series at 3:1.
@@ -66,6 +66,10 @@
   --series-2: light-dark(oklch(0.62 0.13 50), oklch(0.76 0.12 60));
   --series-3: light-dark(oklch(0.57 0.1 165), oklch(0.75 0.1 165));
   --series-4: light-dark(oklch(0.55 0.14 330), oklch(0.73 0.12 330));
+  --series-5: color-mix(in oklab, var(--series-1) 55%, var(--foreground));
+  --series-6: color-mix(in oklab, var(--series-2) 55%, var(--foreground));
+  --series-7: color-mix(in oklab, var(--series-3) 55%, var(--foreground));
+  --series-8: color-mix(in oklab, var(--series-4) 55%, var(--foreground));
   --scrim: light-dark(oklch(0 0 0 / 40%), oklch(0 0 0 / 60%));
   --shadow-overlay: 0 12px 32px light-dark(oklch(0 0 0 / 16%), oklch(0 0 0 / 60%));
   /* Behind an app's own logo, in light and dark: most are drawn for a light page. The dark one is for a white logo. */

@@ -4,10 +4,11 @@ import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
 import { isHere } from "@/lib/app"
+import { GRAPH_TITLES } from "@/lib/metrics"
 import { may } from "@/lib/people"
 import { settingsFor } from "@/lib/settings"
 import { SettingsIcon } from "@/lib/icons"
-import { links, pageOf, useRoute } from "@/lib/route"
+import { graphIn, links, pageOf, useRoute } from "@/lib/route"
 import { boxNameOf, t } from "@/lib/text"
 import { type BoxInfo, type Busy, type Look, type MetricsRange, NOTICE_NEEDS, noticesOf, type Session } from "@erf/contract/request.ts"
 import { reloadTheme } from "@/lib/look"
@@ -33,6 +34,7 @@ import { AccountPage, AppRefused, type AppRequest, AskPassword, BackToApp, First
 import { Space } from "./Space.tsx"
 import { Updates } from "./Updates.tsx"
 import { Usage } from "./Usage.tsx"
+import { UsageGraph } from "./UsageGraph.tsx"
 import { UserMenu } from "./UserMenu.tsx"
 
 const PLACES = [
@@ -233,6 +235,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const settings = box ? settingsFor(box) : []
   // Anything else, also an address from someone who may do more, is Home.
   const isUsage = first === "usage"
+  const graph = graphIn(route)
   const isSettings = first === "settings"
   const isHome = !app && !isUsage && !isSettings
   const place: Place | undefined = isUsage ? "usage" : isSettings ? "settings" : isHome || app ? "home" : undefined
@@ -313,6 +316,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         />
       )
     }
+    if (graph) return <UsageGraph {...graph} box={box} boxName={boxName} setRange={setRange} />
     if (isUsage) return <Usage box={box} boxName={boxName} range={range} setRange={setRange} />
     if (isSettings) {
       return (
@@ -324,7 +328,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     return <Home box={box} boxName={boxName} isOffline={isOffline} order={newOrder ?? box.appOrder} arrange={arrange} act={act} add={() => setPalette("add")} />
   }
 
-  const placeTitle = app?.name ?? settings.find(({ id }) => isSettings && id === second)?.title ?? (place && t(`nav.${place}`))
+  const placeTitle = app?.name ?? (graph && t(GRAPH_TITLES[graph.kind])) ?? settings.find(({ id }) => isSettings && id === second)?.title ?? (place && t(`nav.${place}`))
   return (
     <>
       <title>{isHome ? boxName : `${placeTitle} · ${boxName}`}</title>

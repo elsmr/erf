@@ -1,9 +1,12 @@
 import type { LucideIcon } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { useLayoutEffect, useRef, useState } from "react"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
 import { gentle, settle } from "@/lib/motion"
+import { links } from "@/lib/route"
 import { formatClock, formatRate, formatShare, formatBytes, formatWeekday, formatWhen, t } from "@/lib/text"
-import { type Metrics, type MetricsRange, RANGES } from "@erf/contract/request.ts"
+import { type Metrics, type MetricsKind, type MetricsRange, RANGES } from "@erf/contract/request.ts"
+import { cn } from "@/lib/utils"
 import { Segments, Waiting } from "./parts.tsx"
 
 export function RangeSwitch({ range, setRange }: { range: MetricsRange; setRange: (range: MetricsRange) => void }) {
@@ -30,15 +33,18 @@ type ChartProps = {
   unit: "share" | "bytes"
   /** Nothing is known yet. */
   isWaiting: boolean
+  /** To its own page. */
+  link?: string
 }
 
 /** The numbers are of now, or of the moment that someone points at. */
-function Chart({ icon: Icon, title, series, from, step, range, format, unit, isWaiting }: ChartProps) {
+function Chart({ icon: Icon, title, series, from, step, range, format, unit, isWaiting, link }: ChartProps) {
   const [at, setAt] = useState<number>()
   const count = series[0]?.values.length ?? 0
   const all = series.flatMap(({ values }) => values.filter((value) => value !== null))
   const highest = Math.max(0, ...all)
   const top = ceilingFor(highest, unit)
+  const graph = useRef<HTMLDivElement>(null)
   const lines = useRef<SVGGElement>(null)
   const last = useRef({ from, step, top })
   useLayoutEffect(() => {
@@ -56,14 +62,30 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit, isW
   const show = (value: number | null) => (value === null ? "–" : format(value))
   const highestAt = series.flatMap(({ values }) => values).indexOf(highest) % Math.max(count, 1)
   return (
-    <figure className="min-w-0 rounded-lg border bg-card p-4">
+    <figure
+      className={cn("relative min-w-0 touch-pan-y rounded-lg border bg-card p-4", link && "transition-colors hover:border-input")}
+      // Not on the graph itself: the link lies over it.
+      onPointerMove={({ clientX, clientY }) => {
+        const { left, width, top = Infinity, bottom = 0 } = graph.current?.getBoundingClientRect() ?? {}
+        if (left === undefined || width === undefined || clientY < top || clientY > bottom) return setAt(undefined)
+        setAt(Math.max(0, Math.min(count - 1, Math.round(((clientX - left) / width) * (count - 1)))))
+      }}
+      onPointerLeave={() => setAt(undefined)}
+    >
       <figcaption className="flex items-start justify-between gap-3">
         <span className="flex items-center gap-2 text-sm text-muted-foreground">
           <Icon className="size-4 shrink-0" aria-hidden />
-          {title}
+          {link ? (
+            <a href={link} draggable={false} className="outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-ring">
+              {title}
+            </a>
+          ) : (
+            title
+          )}
         </span>
-        <span className="text-xs whitespace-nowrap text-muted-foreground">
+        <span className="flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
           {at === undefined ? t("chart.now") : formatWhen(timeOf(at))}
+          {link && <ChevronRight className="-mr-1 size-4" aria-hidden />}
         </span>
       </figcaption>
       {/* Each has its own half, or one would move when the other gets another digit. */}
@@ -92,14 +114,7 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit, isW
       ) : all.length === 0 ? (
         <p className="grid h-18 place-items-center sm:h-26 text-xs text-muted-foreground">{t("chart.nothing")}</p>
       ) : (
-        <div
-          className="relative mt-2 h-16 touch-pan-y sm:h-24"
-          onPointerMove={({ clientX, currentTarget }) => {
-            const { left, width } = currentTarget.getBoundingClientRect()
-            setAt(Math.max(0, Math.min(count - 1, Math.round(((clientX - left) / width) * (count - 1)))))
-          }}
-          onPointerLeave={() => setAt(undefined)}
-        >
+        <div ref={graph} className="relative mt-2 h-16 sm:h-24">
           <svg
             viewBox="0 0 1 1"
             preserveAspectRatio="none"
@@ -150,18 +165,20 @@ function Chart({ icon: Icon, title, series, from, step, range, format, unit, isW
 
 const NOTHING: Metrics = { from: 0, step: 1, cpu: [], memory: [], received: [], sent: [], read: [], written: [] }
 
-type ChartsProps = { /** Missing until they are there. */ metrics?: Metrics; range: MetricsRange; icons: Record<"cpu" | "memory" | "network" | "disk", LucideIcon> }
+type ChartsProps = { /** Missing until they are there. */ metrics?: Metrics; range: MetricsRange; icons: Record<"cpu" | "memory" | "network" | "disk", LucideIcon>; /** Each opens its own page. */ hasPages?: boolean }
 
 /** The same four for the box and for one app, also without anything in them: the first number must not push the page away. */
-export function Charts({ metrics = NOTHING, range, icons }: ChartsProps) {
+export function Charts({ metrics = NOTHING, range, icons, hasPages = false }: ChartsProps) {
   const { from, step } = metrics
   const same = { from, step, range, isWaiting: metrics === NOTHING }
+  const linkTo = (kind: MetricsKind) => (hasPages ? links.graph(kind, range) : undefined)
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <Chart {...same} icon={icons.cpu} title={t("use.processor")} unit="share" format={formatShare} series={[{ label: t("use.processor"), values: metrics.cpu }]} />
-      <Chart {...same} icon={icons.memory} title={t("use.memory")} unit="bytes" format={formatBytes} series={[{ label: t("use.memory"), values: metrics.memory }]} />
+      <Chart {...same} link={linkTo("cpu")} icon={icons.cpu} title={t("use.processor")} unit="share" format={formatShare} series={[{ label: t("use.processor"), values: metrics.cpu }]} />
+      <Chart {...same} link={linkTo("memory")} icon={icons.memory} title={t("use.memory")} unit="bytes" format={formatBytes} series={[{ label: t("use.memory"), values: metrics.memory }]} />
       <Chart
         {...same}
+        link={linkTo("received")}
         icon={icons.network}
         title={t("chart.network")}
         unit="bytes"
@@ -173,6 +190,7 @@ export function Charts({ metrics = NOTHING, range, icons }: ChartsProps) {
       />
       <Chart
         {...same}
+        link={linkTo("read")}
         icon={icons.disk}
         title={t("chart.disk")}
         unit="bytes"
