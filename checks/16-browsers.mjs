@@ -29,6 +29,10 @@ async function check(browser) {
   const inside = (page, name) => page.getByRole("button", { name: `Menu of ${name}` }).waitFor();
   const field = (page, name) => page.getByLabel(name, { exact: true });
   const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+  const openSettings = async (page, name) => {
+    await press(page, `Menu of ${name}`);
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+  };
 
   const mum = await open();
   await mum.goto(URL);
@@ -45,7 +49,7 @@ async function check(browser) {
   await inside(mum, "Ann");
   expect((await mum.getByRole("button", { name: "Add apps" }).count()) > 0, "an Admin can't install");
 
-  await mum.getByRole("link", { name: "Settings" }).click();
+  await openSettings(mum, "Ann");
   await mum.getByRole("link", { name: /^People/ }).first().click();
   await mum.getByRole("link", { name: "Add a person" }).click();
   await field(mum, "Username").fill("Sam");
@@ -83,12 +87,11 @@ async function check(browser) {
   expect(!phone.url().includes("invite"), "the invite stays in the address");
   expect(!asked.some((url) => url.includes(invite.slice(-9))), "the invite was sent as part of an address");
   expect((await phone.getByRole("button", { name: "Add apps" }).count()) === 0, "a Member sees Add apps");
-  await phone.getByRole("link", { name: "Settings" }).click();
+  await openSettings(phone, "Sam");
   await phone.getByRole("link", { name: "My account" }).waitFor();
   const settings = await phone.getByRole("navigation", { name: "Settings" }).getByRole("link").allInnerTexts();
   expect(settings.join() === "My account,My signed-in devices,Light or dark,About", `a Member's settings: ${settings}`);
-  await press(phone, "Menu of Sam");
-  await phone.getByRole("menuitem", { name: "My signed-in devices" }).click();
+  await phone.getByRole("link", { name: "My signed-in devices" }).click();
   await phone.getByText("This device. Signed in today.").waitFor();
   expect((await phone.getByLabel(/^Sign out /).count()) === 1, "a Member sees more than their own devices");
   const late = await open();
@@ -125,8 +128,8 @@ async function check(browser) {
   expect((await me()) === "Ann", `signed in as Ann, but is ${await me()}`);
 
   // One's own password, which signs out the other devices.
-  await press(other, "Menu of Ann");
-  await other.getByRole("menuitem", { name: "My account" }).click();
+  await openSettings(other, "Ann");
+  await other.getByRole("link", { name: "My account" }).click();
   await field(other, "Password you have now").fill("wrong horse battery");
   await field(other, "New password").fill(`${PASSWORD} two`);
   await press(other, "Change password");
@@ -138,8 +141,8 @@ async function check(browser) {
 
   // One's own name, which a cookie alone can't change, and signing in with it.
   await phone.reload();
-  await press(phone, "Menu of Sam");
-  await phone.getByRole("menuitem", { name: "My account" }).click();
+  await openSettings(phone, "Sam");
+  await phone.getByRole("link", { name: "My account" }).click();
   const ownName = phone.getByLabel("Username", { exact: true });
   await ownName.fill("ann");
   await press(phone, "Change username");

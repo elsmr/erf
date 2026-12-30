@@ -17,7 +17,6 @@ export const en = {
   "palette.add": "Add apps",
   "palette.appSettings": "{app}: settings",
   "me.menu": "Menu of {name}",
-  "me.theme": "Light or dark on this device",
   "mode.title": "Light or dark",
   "mode.text": "Only on this device.",
   "mode.system": "Like the device",
