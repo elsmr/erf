@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "0.28.0-beta-2"
+version = "0.28.0-beta-1"
 name = "Norish"
 description = "Recipes and meal planning"
 # Its user on the box; never changes.
