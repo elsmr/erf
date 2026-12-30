@@ -5,7 +5,8 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathFor, restOf, stackOf, sumOf, withPoint } from "@erf/dashboard/src/lib/metrics.ts";
-import type { Metering } from "@erf/server/metrics.ts";
+import { emptyHistory, pack, record } from "@erf/server/history.ts";
+import { type Metering, startMetrics } from "@erf/server/metrics.ts";
 import type { LiveEvents, LogLine, Metrics } from "@erf/contract/request.ts";
 
 const dir = fs.mkdtempSync(join(tmpdir(), "erf-34-"));
@@ -141,6 +142,15 @@ assert.equal(goneOn.ids().length, 3);
 goneOn.stop();
 assert.throws(() => listen("range=year"), /unknown range/);
 assert.throws(() => listen("range=hour&each=cpu,nothing"), /unknown numbers/);
+
+const history = emptyHistory();
+const some = { cpu: 0.5, memory: 7, received: null, sent: 1, read: 1, written: 1 };
+record(history, Date.now() / 1000, new Map([["box:", some], ["a", some], ["b", some]]));
+fs.writeFileSync(join(dir, "metrics.json"), JSON.stringify(pack(history)));
+const kept = startMetrics(dir, () => new Map());
+assert.deepEqual(kept.newest(null, "week", ["cpu", "received"]).apps, { a: { cpu: 0.5, received: null }, b: { cpu: 0.5, received: null } }, "of each app what was asked for, and not the box");
+assert.deepEqual(Object.entries(kept.of(null, "week", ["memory"]).apps!).map(([id, lists]) => [id, Object.keys(lists), lists.memory!.at(-1)]), [["a", ["memory"], 7], ["b", ["memory"], 7]]);
+assert(!("apps" in kept.of(null, "week")) && !("apps" in kept.of("a", "week", ["cpu"])), "only when someone asks, and only of the box");
 
 const list = [1, 2, 3];
 const metrics: Metrics = { from: 100, step: 10, cpu: list, memory: list, received: list, sent: list, read: list, written: list };
