@@ -4,6 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@12.5.1",
   "scripts": {
+    "dev": "pnpm --filter @erf/dashboard dev",
     "check": "turbo run check lint",
     "rules": "turbo boundaries"
   },
