@@ -55,6 +55,7 @@ import {
   installerOf,
   invite,
   isConfirmed,
+  isSignedIn,
   listDevices,
   listPeople,
   listSshKeys,
@@ -84,6 +85,7 @@ import { addRemoteDevice, askRemote, changeAddress, dropRemoteDevices, remoteInf
 import { answerDoor, type Door, openDoor } from "./door.ts";
 import { addressInfo, addressNotices, askAddress } from "./address.ts";
 import { answerStranger, strangerNotices } from "./strangers.ts";
+import { changeTile, dropTiles, MAX_TILE_BODY, pictureAt, tileOf } from "./tiles.ts";
 import { answerApps, isForApps, isForServers } from "./oauth.ts";
 import { provider } from "./oauth-config.ts";
 import {
@@ -445,6 +447,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   // In this order: a request moves from the queue to a status, so it is never in neither.
   const queued = new Map(pending(apps).filter(([, patch]) => !isSetting(patch)));
   const all = statuses();
+  dropTiles(all);
   const last = new Map(all.filter(({ patch }) => !isSetting(patch ?? {})).map((status) => [status.app, status]));
   // Beside that: one of these doesn't make the app busy, and that it worked says nothing about the app.
   const lastNetwork = new Map(all.filter(({ patch }) => isSetting(patch ?? {}) && isAboutNetwork(patch ?? {})).map((status) => [status.app, status]));
@@ -470,6 +473,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       name: app.name,
       description: app.description,
       icon: app.icon,
+      ...tileOf(id),
       needs: app.needs && Object.fromEntries(Object.entries(app.needs).map(([what, size]) => [what, bytesOf(size)])),
       isOwn: app.isOwn,
       // Installed without data of before, it does from then on: as in packages/box/apply.ts.
@@ -824,6 +828,13 @@ async function checkInputs(id: string, app: App, asked: unknown, isInstall: bool
   return inputs;
 }
 
+function changeLook(id: string, body: Record<string, unknown>): Response {
+  if (!isKnown(id)) return json({ error: "unknown app" }, 404);
+  if (!readBox().apps[id]!.enabled) return json({ error: "the app is not installed" }, 409);
+  changeTile(id, body, isFull);
+  return json({});
+}
+
 async function changeInputs(id: string, body: Record<string, unknown>, by: By): Promise<Response> {
   const app = readBox().apps[id];
   if (!isKnown(id) || !app) return json({ error: "unknown app" }, 404);
@@ -1082,11 +1093,13 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 // Inline styles: menus and dialogs add a <style> that locks scrolling.
-// With its own address, to see whether this browser gets there.
+// With its own address, to see whether this browser gets there. blob: for a picture that someone chooses here.
 const PAGE_CSP =
-  `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'${ADDRESS ? ` https://${ADDRESS}` : ""}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; connect-src 'self'${ADDRESS ? ` https://${ADDRESS}` : ""}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 // Icons come with the apps. Opened on its own, an SVG is a document that could run scripts as the dashboard.
 const ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+// Another picture has another address.
+const PICTURE_HEADERS = { "content-type": "image/png", "content-security-policy": ICON_CSP, "x-content-type-options": "nosniff", "cache-control": "private, max-age=31536000, immutable" };
 
 // Small, so all in memory; a request can then never name a path outside of it.
 const site = new Map(
@@ -1237,6 +1250,7 @@ const ROUTES: Record<string, Route> = {
   },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
+  "POST apps/:id/tile": { needs: "settings.manage", run: ({ id, body }) => changeLook(id, body) },
   // Whoever has the cookie could give an app what the box's people use themselves.
   "GET apps/:id/devices": { needs: "apps.install", run: ({ id, caller }) => devicesOf(id, caller) },
   "POST apps/:id/devices": { needs: "apps.network", asksPassword: true, run: ({ id, body, caller }) => changeDevices(id, body, byOf(caller)) },
@@ -1454,31 +1468,54 @@ async function answerTo(
 /** At the box's own address there is only https, so its cookies are never sent where someone can read along. */
 const isOwnAddress = (hostname: string) => ADDRESS !== undefined && (hostname === ADDRESS || hostname.endsWith(`.${ADDRESS}`));
 
-async function handle(request: Request, client: Client): Promise<Response> {
+const MAX_BODY = 16_384;
+const TILE = /^\/api\/apps\/[^/]+\/tile$/;
+
+/** Bun has one limit for all requests, that of a picture. Only someone who is signed in may send one; anything else is small. */
+async function withinLimit(request: Request, url: URL, isAdmin: boolean): Promise<Request | null> {
+  if (!request.body || (TILE.test(url.pathname) && (isAdmin || isSignedIn(request)))) return request;
+  const length = request.headers.get("content-length");
+  if (length !== null) return Number(length) <= MAX_BODY ? request : null;
+  // Sent in pieces, without saying how much it is.
+  const pieces: Uint8Array[] = [];
+  for await (const piece of request.body) {
+    pieces.push(piece);
+    if (pieces.reduce((sum, { length }) => sum + length, 0) > MAX_BODY) return null;
+  }
+  return new Request(request.url, { method: request.method, headers: request.headers, body: Buffer.concat(pieces), signal: request.signal });
+}
+
+async function handle(sent: Request, client: Client): Promise<Response> {
   // Without a log line: anyone could fill the log with them.
-  if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);
-  const url = new URL(request.url);
+  if (!URL.canParse(sent.url)) return json({ error: "bad request" }, 400);
+  const url = new URL(sent.url);
   if (url.protocol === "http:" && isOwnAddress(url.hostname)) return Response.redirect(`https://${url.hostname}${url.pathname}${url.search}`, 308);
   const isApi = url.pathname.startsWith("/api/");
   if (!isAllowedHost(url.hostname)) return isApi ? json({ error: "not allowed" }, 403) : otherName();
+  const request = await withinLimit(sent, url, client.isAdmin);
+  if (!request) return json({ error: "That is too large" }, 413);
   if (isApi) return api(request, url, client);
   if (isForApps(url.pathname)) return client.isAdmin ? json({ error: "not found" }, 404) : answerApps(request, url, client.address);
   if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method not allowed" }, 405);
   const file = site.get(url.pathname);
-  return file ? new Response(file.body, { headers: file.headers }) : json({ error: "not found" }, 404);
+  if (file) return new Response(file.body, { headers: file.headers });
+  const picture = pictureAt(url.pathname);
+  return picture ? new Response(picture, { headers: PICTURE_HEADERS }) : json({ error: "not found" }, 404);
 }
 
 const options = {
   development: false,
-  maxRequestBodySize: 16_384,
+  maxRequestBodySize: MAX_BODY,
   error(error: Error) {
     console.error(error);
     return json({ error: "internal error" }, 500);
   },
 } as const;
-Bun.serve({ ...options, unix: join(process.env.RUNTIME_DIRECTORY!, "admin.sock"), fetch: (request, server) => handle(request, { isAdmin: true, keepOpen: () => server.timeout(request, 0) }) });
+/** For those that go through `handle`, which has a limit of its own. */
+const forPages = { ...options, maxRequestBodySize: MAX_TILE_BODY } as const;
+Bun.serve({ ...forPages, unix: join(process.env.RUNTIME_DIRECTORY!, "admin.sock"), fetch: (request, server) => handle(request, { isAdmin: true, keepOpen: () => server.timeout(request, 0) }) });
 Bun.serve({
-  ...options,
+  ...forPages,
   port: PORT,
   fetch: (request, server) => handle(request, { isAdmin: false, address: server.requestIP(request)?.address ?? "unknown", keepOpen: () => server.timeout(request, 0) }),
 });
@@ -1491,7 +1528,7 @@ if (ADDRESS) {
   const path = "/run/erf-https/dashboard.sock";
   fs.rmSync(path, { force: true });
   Bun.serve({
-    ...options,
+    ...forPages,
     unix: path,
     fetch(request, server) {
       if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);

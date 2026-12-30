@@ -58,6 +58,7 @@ import {
   type SharedFolder,
   type SharedFolderSetting,
   takenAway,
+  type TileChange,
   type Updates,
   type ErrorBody,
   type WifiInfo,
@@ -721,7 +722,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
   if (resource === "apps" && action && /^(log|destinations|traffic|connections)/.test(action)) return "apps.logs"
   if (resource === "apps" && method === "GET") return "apps.install"
   if (resource === "folders" || (resource === "apps" && action === "folders")) return "folders.manage"
-  if (resource === "apps" && action === "keep-version") return "settings.manage"
+  if (resource === "apps" && (action === "keep-version" || action === "tile")) return "settings.manage"
   if (resource === "apps") {
     if (action === "network" || action === "devices") return "apps.network"
     if (action === "restart") return "apps.restart"
@@ -1210,6 +1211,20 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
       return json({ name: "sam", password: "mK4tRw8ZpQ2vLx7NbC3d", key: "4f1d8a0c96be4c5b8b0a7a3f5e2d1c90" } satisfies AppAccount)
     }
+    const asItCame = { icon: (SCENARIOS[name.split(".")[0]!] ?? fine).box.apps[id]?.icon, tile: undefined }
+    if (action === "tile") {
+      const { color, picture } = body as TileChange
+      const { icon, tile } = state.box.apps[id]
+      const after = {
+        color: color === undefined ? tile?.color : (color ?? undefined),
+        picture: picture === undefined ? tile?.picture : picture?.shape,
+      }
+      saveApp(id, {
+        icon: picture === undefined ? icon : picture ? `data:image/png;base64,${picture.png}` : asItCame.icon,
+        tile: after.color || after.picture ? after : undefined,
+      })
+      return json({})
+    }
     if (action === "keep-version") {
       save({ kept: [...state.kept.filter((other) => other !== id), ...(body.isKept ? [id] : [])] })
       return json({}, 202)
@@ -1282,7 +1297,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const patch = action === "restart" ? {} : ACTIONS[action as Action]
     if (action === "delete-data") {
       saveApp(id, { busy: { action, queued: false } })
-      setTimeout(() => saveApp(id, { busy: null, disk: null, canDeleteData: false }), 2000)
+      setTimeout(() => saveApp(id, { busy: null, disk: null, canDeleteData: false, ...asItCame }), 2000)
       return json({}, 202)
     }
     const finish = () => {
@@ -1290,7 +1305,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       const isOn = after.enabled && after.running
       const isGone = body.deleteData === true
       const use = action === "remove" ? { ...off, disk: isGone ? null : after.disk, canDeleteData: !isGone } : isOn ? { healthy: true, cpu: 0.02, memory: 0.3 * GB, disk: after.disk ?? 0.02 * GB } : off
-      saveApp(id, { ...after, ...use, running: after.running, busy: null, failure: null })
+      saveApp(id, { ...after, ...use, ...(isGone && asItCame), running: after.running, busy: null, failure: null })
     }
     if (action !== "install") {
       saveApp(id, { busy: { action: action as Action, queued: false } })

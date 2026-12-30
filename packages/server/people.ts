@@ -371,6 +371,9 @@ export function callerOf(request: Request, secure: boolean): { caller?: Visitor;
   return { caller: { person, device: { ...device, used: now } }, cookies: cookiesFor(token, secure) };
 }
 
+/** Changes nothing, unlike `callerOf`. */
+export const isSignedIn = (request: Request) => findVisitor(cookiesOf(request, COOKIE).map((token) => hashOf(hashOf(token)))) !== undefined;
+
 /** For an answer that goes on: who it is by now, and nobody once they are signed out. */
 export const stillThere = ({ device }: Visitor) => visitorOn(device.id);
 

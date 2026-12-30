@@ -151,8 +151,10 @@ export type Category = "documents" | "food" | "home" | "media" | "money" | "phot
 export type AppInfo = {
   name: string;
   description: string;
-  /** Missing for an app without one. */
+  /** Its address: of the picture that someone chose, or else the app's own. Missing for an app without one. */
   icon?: string;
+  /** What someone chose for its tile. */
+  tile?: Tile;
   /** Where it answers, on whatever name or address the dashboard was opened with. */
   port: number;
   path: string;
@@ -190,6 +192,15 @@ export type AppInfo = {
   /** The last change, if it did not work out. `reverted`: the app is as it was before. */
   failure: Failure | null;
 };
+/**
+ * `POST /api/apps/<id>/tile` changes any of these, null for how the app came. `color`: the background, as "#0b5cad".
+ * `picture`: "fills" the tile, or "fits" with room around it. It is sent as TilePicture.
+ */
+export type Tile = { color?: string; picture?: TilePicture["shape"] };
+/** `png`: in base64, a PNG of TILE_SIDE by TILE_SIDE. The page makes that of whatever someone chooses. */
+export type TilePicture = { png: string; shape: "fits" | "fills" };
+export type TileChange = { color?: string | null; picture?: TilePicture | null };
+export const TILE_SIDE = 512;
 export type Busy = {
   action: Action | "restart" | "delete-data";
   queued: boolean;

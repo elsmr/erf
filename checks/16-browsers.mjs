@@ -1,6 +1,7 @@
 // The pages of signing in, in one browser (chromium, webkit or firefox), with an "app" on another port that plants a
 // cookie. 16-sign-in.sh starts the server, at URL, and this; SERVER is that server's directory.
 import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -161,6 +162,33 @@ async function check(browser) {
   await press(phone, "Menu of Samuel");
   await phone.getByRole("menuitem", { name: "Sign out" }).click();
   await phone.getByRole("heading", { name: /^Sign in to / }).waitFor();
+
+  // A picture for an app. This one doesn't say how large it is.
+  const file = join(process.env.SERVER, "etc/apps.json");
+  const box = JSON.parse(readFileSync(file, "utf8"));
+  box.apps.jackett.enabled = true;
+  writeFileSync(file, JSON.stringify(box));
+  await other.goto(`${URL}/#/apps/jackett/settings/icon`);
+  const icon = other.locator("main img").last();
+  const isShown = (address) => icon.and(other.locator(`[src^="${address}"]`)).waitFor();
+  const choose = (name, text) => other.locator("input[type=file]").setInputFiles({ name, mimeType: "image/svg+xml", buffer: Buffer.from(text) });
+  await isShown("apps/jackett/icon.");
+  await choose("no-picture.svg", "no picture");
+  await other.getByRole("alert").getByText("This browser can’t open that as a picture.").waitFor();
+  await choose("picture.svg", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"><path fill="#00f" d="M4 4h16v16H4z"/></svg>`);
+  await other.getByRole("button", { name: "Back to its own" }).waitFor();
+  const seen = await icon.evaluate(async (image) => {
+    await image.decode();
+    const context = Object.assign(document.createElement("canvas"), { width: 512, height: 512 }).getContext("2d");
+    context.drawImage(image, 0, 0);
+    return [image.naturalWidth, ...[[0, 0], [128, 256], [384, 256]].map(([x, y]) => context.getImageData(x, y, 1, 1).data.join())].join(" ");
+  });
+  expect(seen === "512 0,0,0,0 0,0,255,255 0,0,0,0", `another picture: ${seen}`);
+  await other.getByRole("radio", { name: "Red" }).check();
+  await other.reload();
+  await other.getByRole("radio", { name: "Red", checked: true }).waitFor();
+  await press(other, "Back to its own");
+  await isShown("apps/jackett/icon.");
 }
 
 const name = process.argv[2];

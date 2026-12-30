@@ -103,10 +103,12 @@ export function Rows({ children }: { children: React.ReactNode }) {
 }
 
 /** With a hairline, so that a white one shows on a white page. */
-export function Squircle({ className, children }: { className?: string; children?: React.ReactNode }) {
+export function Squircle({ className, color, children }: { className?: string; color?: string; children?: React.ReactNode }) {
   return (
     <span className="grid size-full bg-border p-px clip-squircle">
-      <span className={cn("grid min-h-0 min-w-0 place-items-center clip-squircle", className)}>{children}</span>
+      <span className={cn("grid min-h-0 min-w-0 place-items-center clip-squircle", className)} style={{ backgroundColor: color }}>
+        {children}
+      </span>
     </span>
   )
 }
@@ -129,16 +131,16 @@ function isWhite(icon: HTMLImageElement) {
 }
 
 /** The one place that says how an app's icon looks. */
-export function AppIcon({ app: { icon: src }, isOff, className }: { app: Pick<AppInfo, "icon">; isOff?: boolean; className?: string }) {
+export function AppIcon({ app: { icon: src, tile }, isOff, className }: { app: Pick<AppInfo, "icon" | "tile">; isOff?: boolean; className?: string }) {
   const [, setFound] = useState<string>()
   return (
     <span className={cn("block size-11 shrink-0", isOff && "opacity-50 grayscale", className)}>
-      <Squircle className={src && whiteIcons.has(src) ? "bg-logo-dark" : "bg-logo"}>
+      <Squircle className={src && whiteIcons.has(src) ? "bg-logo-dark" : "bg-logo"} color={tile?.color}>
         {src ? (
           <img
             src={src}
             alt=""
-            className="size-[64%] object-contain"
+            className={tile?.picture === "fills" ? "size-full" : "size-[64%] object-contain"}
             onLoad={({ currentTarget }) => {
               if (whiteIcons.has(src) || !isWhite(currentTarget)) return
               whiteIcons.add(src)

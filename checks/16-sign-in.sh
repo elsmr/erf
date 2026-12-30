@@ -498,6 +498,64 @@ expect 200 "others" as known apps
 erf people remove --all; rm -rf $work
 cp $dir/server/api.good.js $dir/server/api.js; restart
 echo "ok: a last day that passes ends access"
+
+# A picture and a colour for an app.
+work=$(mktemp -d); proof=
+use known $(claim) "$good" Ann >/dev/null; use sam $(erf people add Sam | found) "$good" >/dev/null
+box() { jq "$1" $dir/etc/apps.json > $work/box; cat $work/box > $dir/etc/apps.json; }
+# picture <file> <side> [noise]: as large as such a PNG can get
+picture() {
+  bun -e "const [side, noise] = [$2, ${3:-0}], { deflateSync, crc32 } = require(\"node:zlib\");
+    const part = (name, data) => { const all = Buffer.concat([Buffer.from(name), data]), ends = Buffer.alloc(8); ends.writeUInt32BE(data.length); ends.writeUInt32BE(crc32(all), 4); return Buffer.concat([ends.subarray(0, 4), all, ends.subarray(4)]); };
+    const head = Buffer.alloc(13); head.writeUInt32BE(side); head.writeUInt32BE(side, 4); head.set([8, 6], 8);
+    const pixels = noise ? require(\"node:crypto\").randomBytes(side * (4 * side + 1)) : Buffer.alloc(side * (4 * side + 1), 200); for (let y = 0; y < side; y++) pixels[y * (4 * side + 1)] = 0;
+    process.stdout.write(Buffer.concat([Buffer.from(\"89504e470d0a1a0a\", \"hex\"), part(\"IHDR\", head), part(\"IDAT\", deflateSync(pixels)), part(\"IEND\", Buffer.alloc(0))]))" > $work/$1
+  sent $1
+}
+# sent <file> [shape]: what a page sends of it
+sent() { printf "{\"picture\":{\"shape\":\"${2-fills}\",\"png\":\"%s\"}}" "$(base64 < $work/$1 | tr -d "\n")" > $work/$1.json; }
+tile() { as $1 apps/jackett/tile "$2"; }
+now() { as sam apps > /dev/null; body ".apps.jackett | $1"; }
+picture good.png 512 1; picture other.png 512; picture small.png 511
+expect 409 "an app that is not installed" tile known "{\"color\":\"#0b5cad\"}"
+box ".apps.jackett += { enabled: true, icon: \"apps/jackett/icon.png\" }"
+expect 401 "a stranger" tile stranger "{\"color\":\"#0b5cad\"}"
+expect 413 "a stranger, with a picture" tile stranger @$work/good.png.json
+expect 403 "a member" tile sam @$work/good.png.json
+expect 413 "a picture for something else" as known me/name @$work/good.png.json
+expect 413 "the same, without saying how much it is" ask -H "Transfer-Encoding: chunked" -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d @$work/good.png.json $url/api/sign-in
+expect 401 "a little, without saying how much it is" ask -H "Transfer-Encoding: chunked" -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{}" $url/api/apps/jackett/restart
+for color in blue "#0B5CAD" "#0b5cad;x" "url(x)"; do expect 400 "the colour $color" tile known "{\"color\":\"$color\"}"; done
+expect 400 "nothing" tile known "{}"
+expect 400 "a small one" tile known @$work/small.png.json
+echo "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>" > $work/x.png; sent x.png; expect 400 "an SVG that is called PNG" tile known @$work/x.png.json
+head -c 1200000 /dev/zero | cat $work/other.png - > $work/large.png; sent large.png; expect 413 "a large one" tile known @$work/large.png.json
+sent other.png wide; expect 400 "another shape" tile known @$work/other.png.json; sent other.png fits
+[ "$(now "[.icon, .tile] | @json")" = "[\"apps/jackett/icon.png\",null]" ] || fail "changed by what was refused: $(now .)"
+expect 200 "a colour" tile known "{\"color\":\"#0b5cad\"}"
+expect 200 "a picture" tile known @$work/good.png.json
+[ "$(now ".tile | @json")" = "{\"color\":\"#0b5cad\",\"picture\":\"fills\"}" ] || fail "a member sees $(now .tile)"
+icon=$(now .icon); curl -s -D $work/headers -o $work/got "$url/$icon"
+cmp $work/got $work/good.png || fail "another picture"
+for line in "content-type: image/png" "x-content-type-options: nosniff" "content-security-policy: .*sandbox"; do tr -d "\r" < $work/headers | has -ix "$line" || fail "no $line: $(cat $work/headers)"; done
+restart; [ "$(now .icon)" = "$icon" ] || fail "gone after a restart"
+# The same statement as in erf-backup, which keeps this table.
+sql "vacuum into \"$work/backup.sqlite\""; [ "$(sqlite3 $work/backup.sqlite "$(tr "\042" "\047" <<<"select length(value) from erf_setting where name = \"picture:jackett\"")")" = $(wc -c < $work/good.png | xargs) ] || fail "not whole in the backup"
+sed -i.bak "s/MIN_FREE = [^;]*;/MIN_FREE = Infinity;/" $dir/server/api.js; restart
+expect 507 "a picture on a full box" tile known @$work/other.png.json; [ "$(now .icon)" = "$icon" ] || fail "a full box loses the picture"
+cp $dir/server/api.good.js $dir/server/api.js; restart
+expect 200 "another picture" tile known @$work/other.png.json
+[ "$(now .tile.picture)" = fits ] && expect 404 "the one before" ask $url/$icon || fail "still the one before"
+expect 200 "back to its own" tile known "{\"picture\":null,\"color\":null}"
+[ "$(now "[.icon, .tile] | @json")" = "[\"apps/jackett/icon.png\",null]" ] || fail "not back: $(now .)"
+expect 200 "a picture" tile known @$work/good.png.json; icon=$(now .icon)
+status() { echo "{\"id\":\"x\",\"app\":\"jackett\",\"time\":$(($(date +%s) + $1)),\"state\":\"$2\",\"patch\":$3}" > $dir/lib/apply/x.json; }
+box ".apps.jackett.enabled = false"
+for other in "1 applied {\"enabled\":false}" "1 failed {\"deleteData\":true}" "-100 applied {\"deleteData\":true}"; do status $other; [ "$(now .icon)" = "$icon" ] || fail "gone after $other"; done
+status 1 applied "{\"deleteData\":true}"
+[ "$(now "[.icon, .tile] | @json")" = "[\"apps/jackett/icon.png\",null]" ] && expect 404 "its picture" ask $url/$icon && [ "$(sql "select count(*) from erf_setting where name like \"%:jackett\"")" = 0 ] || fail "left after its data was deleted"
+erf people remove --all; rm -rf $work $dir/lib/apply/x.json; restart
+echo "ok: a picture and a colour for an app"
 '
 
 . "$repo/checks/local-box.sh"

@@ -6,7 +6,7 @@ import { ApiError, get, post } from "@/lib/api"
 import { appUrl, isHere } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
-import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
+import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
 import { missingIn, toSend } from "@/lib/inputs"
 import { EVERYTHING, useLive } from "@/lib/live"
 import { isPart, mergeChanges, reasonLine } from "@/lib/network"
@@ -23,6 +23,7 @@ import { DevicesSection } from "./AppDevices.tsx"
 import { InputsBefore, InputsSection } from "./AppInputs.tsx"
 import { AppLog, Lines } from "./AppLog.tsx"
 import { NetworkPage, NetworkSection } from "./AppNetwork.tsx"
+import { TileSection } from "./AppTile.tsx"
 import { AppTraffic, Destinations } from "./AppTraffic.tsx"
 import { AppBackupSection, Callout } from "./Backups.tsx"
 import { Charts, RangeSwitch } from "./Chart.tsx"
@@ -428,6 +429,7 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
     ...page("devices", t("given.title"), UsbIcon, detail?.canHaveDevices),
     ...page("backup", t("backup.section"), BackupsIcon, may(box, "backups.manage") && (backups === undefined || backups?.apps[id])),
     ...page("updates", t("update.title"), UpdatesIcon, detail?.update && may(box, "settings.manage")),
+    ...page("icon", t("tile.title"), LookIcon, may(box, "settings.manage")),
     ...page("about", t("about.title"), AboutIcon, true),
   ]
   const content = (shown: string) => {
@@ -450,6 +452,8 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
         return <AppBackupSection id={id} name={app.name} boxName={boxName} backups={backups} load={loadBackups} sharing={detail?.sharing} sharedFolders={folders} send={send} />
       case "updates":
         return detail?.update && <AppUpdates id={id} app={app} boxName={boxName} send={send} detail={detail} update={detail.update} load={load} />
+      case "icon":
+        return <TileSection id={id} app={app} boxName={boxName} send={send} />
       default:
         return <AboutApp id={id} app={app} box={box} boxName={boxName} act={act} detail={detail} folders={folders} />
     }
