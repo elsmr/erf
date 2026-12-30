@@ -71,11 +71,11 @@ step("installs an app", async () => {
   await ann.getByRole("combobox").fill("freshrss");
   await ann.keyboard.press("Enter");
   await button(ann, "Install").click();
-  await ann.getByRole("link", { name: "Open", exact: true }).waitFor({ timeout: 120_000 });
+  await ann.getByRole("link", { name: "Open FreshRSS" }).waitFor({ timeout: 120_000 });
 });
 
 step("uses it", async () => {
-  await ann.getByRole("link", { name: "Open", exact: true }).click();
+  await ann.getByRole("link", { name: "Open FreshRSS" }).click();
   await seesNews(ann);
   await readsNews();
 });
@@ -83,15 +83,16 @@ step("uses it", async () => {
 step("stops it", async () => {
   await ann.goto(HOME);
   await seesDetails(ann);
-  await button(ann, "Restart or stop FreshRSS").click();
+  await button(ann, "Running").click();
   await ann.getByRole("menuitem", { name: "Stop" }).click();
-  await button(ann, "Start FreshRSS").waitFor();
+  await button(ann, "Stopped").waitFor();
   expect(await answers(await open(), NEWS)).toBe(false);
 });
 
 step("starts it again, with what was in it", async () => {
-  await button(ann, "Start FreshRSS").click();
-  await ann.getByRole("link", { name: "Open", exact: true }).waitFor();
+  await button(ann, "Stopped").click();
+  await ann.getByRole("menuitem", { name: "Start" }).click();
+  await ann.getByRole("link", { name: "Open FreshRSS" }).waitFor();
   await readsNews();
 });
 
@@ -100,6 +101,6 @@ step("restarts the box, and all is still there", async () => {
   await until("the dashboard answers", () => answers(ann, HOME));
   await inside(ann);
   await seesDetails(ann);
-  await ann.getByRole("link", { name: "Open", exact: true }).waitFor();
+  await ann.getByRole("link", { name: "Open FreshRSS" }).waitFor();
   await readsNews();
 });

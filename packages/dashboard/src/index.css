@@ -47,6 +47,7 @@
   --color-destructive-fill: var(--destructive-fill);
   --color-destructive-fill-hover: var(--destructive-fill-hover);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-series-1: var(--series-1);

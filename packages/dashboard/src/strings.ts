@@ -77,7 +77,7 @@ export const en = {
   "app.notInstalled": "Not installed",
   "app.waiting": "Waiting for its turn…",
   "app.open": "Open",
-  "app.restartOrStop": "Restart or stop {app}",
+  "app.openIt": "Open {app}",
   "app.website": "Website",
   "app.docs": "How to use it",
   "app.account": "Sign in",

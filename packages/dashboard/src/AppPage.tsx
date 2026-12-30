@@ -1,12 +1,12 @@
 import type { LucideIcon } from "lucide-react"
-import { ChevronDown, Ellipsis } from "lucide-react"
+import { ChevronDown, Ellipsis, SquareArrowOutUpRight } from "lucide-react"
 import { DropdownMenu } from "radix-ui"
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
-import { actionsFor, appUrl, hasSettings, isHere, isReady, remedyFor, SETTINGS_NEED } from "@/lib/app"
+import { actionsFor, appUrl, hasSettings, isHere, isReady, SETTINGS_NEED } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
@@ -35,7 +35,7 @@ import type { Send } from "./Devices.tsx"
 import { BeforeInstalling, Installing } from "./Installing.tsx"
 import { CopyField } from "./InviteLink.tsx"
 import { Notices } from "./Notices.tsx"
-import { AppIcon, AppState, Back, MenuContent, MenuItem, MenuLine, Rows, Section, Title, Waiting, WaitingRows } from "./parts.tsx"
+import { AppIcon, Back, MenuContent, MenuItem, MenuLine, Rows, Section, StateLabel, stateOf, Title, Waiting, WaitingRows } from "./parts.tsx"
 import { SettingsFrame } from "./Settings.tsx"
 import { Share } from "./Share.tsx"
 import { DeleteData, goneText } from "./Space.tsx"
@@ -48,55 +48,63 @@ export type Before = NetworkChange & { folders?: Chosen }
 
 type StateButtonProps = { app: AppInfo; box: BoxInfo; act: (action: "start" | "stop" | "restart") => void }
 
-/** How the app is, and next to it what someone can do about that now. */
+/** How the app is. When someone can do something about that now, it opens a menu with it. */
 function StateButton({ app, box, act }: StateButtonProps) {
   const whole = useRef<HTMLDivElement>(null)
-  const main = remedyFor(app, box)
-  const others = actionsFor(app, box).filter(({ action, can }) => can === "now" && action !== main?.action)
-  const othersText = others[1] ? t("app.restartOrStop", { app: app.name }) : others[0] && t(`home.${others[0].action}`, { app: app.name })
+  const actions = actionsFor(app, box).filter(({ can }) => can === "now")
   return (
     <div ref={whole} role="group" aria-label={app.name} tabIndex={-1} className="flex min-w-0 rounded-md max-sm:flex-1">
-      <div className="flex h-(--control-height) min-w-0 flex-1 items-center rounded-l-md border border-r-0 border-input bg-muted px-3 text-sm whitespace-nowrap last:rounded-r-md last:border-0">
-        <AppState app={app} isLive />
-      </div>
-      {main && (
-        <Button
-          aria-label={t(`home.${main.action}`, { app: app.name })}
-          className="rounded-l-none not-last:rounded-r-none focus-visible:z-10"
-          onClick={() => {
-            // It goes away now, and would take the focus with it.
-            whole.current?.focus()
-            act(main.action)
-          }}
-        >
-          <main.Icon className={cn("max-[22rem]:hidden", main.action === "start" && "size-3.5 fill-current")} aria-hidden />
-          {t(`do.${main.action}`)}
-        </Button>
-      )}
-      {othersText && (
+      {/* Always here, or a change of it is not read out. */}
+      <p role="status" className="sr-only">
+        {t("home.wrong", { app: app.name, state: t(stateOf(app)) })}
+      </p>
+      {actions.length === 0 ? (
+        <div aria-hidden className="flex h-(--control-height) items-center text-sm font-medium whitespace-nowrap sm:px-2">
+          <StateLabel app={app} />
+        </div>
+      ) : (
         <DropdownMenu.Root>
-          <Tooltip text={othersText}>
-            <DropdownMenu.Trigger asChild aria-label={othersText}>
-              <Button variant={main ? "default" : "outline"} size="icon" className={cn("rounded-l-none focus-visible:z-10 aria-expanded:bg-accent", main && "border-l-primary-foreground/30 aria-expanded:bg-primary-hover")}>
-                <ChevronDown aria-hidden />
-              </Button>
-            </DropdownMenu.Trigger>
-          </Tooltip>
+          <DropdownMenu.Trigger asChild>
+            <Button variant="outline" className="aria-expanded:bg-accent max-sm:flex-1 max-sm:justify-between">
+              <StateLabel app={app} />
+              <ChevronDown aria-hidden />
+            </Button>
+          </DropdownMenu.Trigger>
           <MenuContent
             align="end"
             sideOffset={6}
             onCloseAutoFocus={(e) => {
-              // The arrow is gone after most choices.
+              // The button is gone after most choices.
               e.preventDefault()
-              const arrow = whole.current?.querySelector<HTMLElement>("[aria-haspopup]")
-              ;(arrow ?? whole.current)?.focus()
+              const button = whole.current?.querySelector<HTMLElement>("[aria-haspopup]")
+              ;(button ?? whole.current)?.focus()
             }}
           >
-            {others.map(({ action, Icon }) => (
+            {actions.map(({ action, Icon }) => (
               <MenuItem key={action} icon={Icon} text={t(`do.${action}`)} onSelect={() => act(action)} />
             ))}
           </MenuContent>
         </DropdownMenu.Root>
+      )}
+    </div>
+  )
+}
+
+/** Its icon, which opens the app when it is there. */
+function OpeningIcon({ app, className }: { app: AppInfo; className?: string }) {
+  return (
+    <div className={cn("relative shrink-0", className)}>
+      <AppIcon app={app} isOff={app.enabled && !app.running && !app.busy} className="size-full" />
+      {isReady(app) && (
+        <a href={appUrl(app)} aria-label={t("app.openIt", { app: app.name })} className="group absolute inset-0 rounded-xl">
+          <span className="grid size-full place-items-center bg-logo-dark/65 text-logo opacity-0 transition-opacity clip-squircle group-hover:opacity-100 group-focus-visible:opacity-100">
+            <SquareArrowOutUpRight className="size-2/5" aria-hidden />
+          </span>
+          {/* Without hover, nothing else says that it opens. */}
+          <span className="absolute -right-1.5 -bottom-1.5 rounded-full border border-input bg-background p-1 group-focus-visible:hidden [@media(hover:hover)]:hidden">
+            <SquareArrowOutUpRight className="size-3" aria-hidden />
+          </span>
+        </a>
       )}
     </div>
   )
@@ -146,11 +154,6 @@ function Actions({ id, app, box, act, install, remove }: ActionsProps) {
   if (!app.enabled && !app.busy && may(box, "apps.install")) return <Button onClick={install}>{t("do.install")}</Button>
   return (
     <>
-      {isReady(app) && (
-        <Button asChild>
-          <a href={appUrl(app)}>{t("app.open")}</a>
-        </Button>
-      )}
       <StateButton app={app} box={box} act={act} />
       <MoreMenu id={id} app={app} box={box} remove={remove} />
     </>
@@ -699,7 +702,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
         <div className={cn("space-y-6", deeper && notInside)}>
           <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5 sm:flex-nowrap">
             <div className="flex min-w-0 items-center gap-4">
-              <AppIcon app={app} isOff={app.enabled && !app.running && !app.busy} className={cn("size-16", isInside && "max-lg:size-10")} />
+              <OpeningIcon app={app} className={cn("size-16", isInside && "max-lg:size-10")} />
               <div className="min-w-0 space-y-0.5">
                 <Title>{app.name}</Title>
                 <p className={cn("text-muted-foreground", notInside)}>{app.description}</p>

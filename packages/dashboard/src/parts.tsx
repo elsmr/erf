@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react"
-import { ChevronLeft, CircleAlert, CircleQuestionMark, LoaderCircle } from "lucide-react"
+import { ChevronLeft, CircleQuestionMark, Hourglass, LoaderCircle, TriangleAlert } from "lucide-react"
 import { DropdownMenu, Popover } from "radix-ui"
 import { type ComponentProps, useId, useState, ViewTransition } from "react"
 import { AppsIcon } from "@/lib/icons"
@@ -225,27 +225,31 @@ export const stateOf = ({ busy, enabled, running, healthy, waitsFor }: AppInfo) 
   return healthy === false ? "app.notAnswering" : "app.running"
 }
 
-const TONES: Partial<Record<ReturnType<typeof stateOf>, string>> = { "app.notAnswering": "text-destructive", "app.waitsFor": "text-warning" }
-
 function StateMark({ state, isBusy }: { state: ReturnType<typeof stateOf>; isBusy: boolean }) {
   if (isBusy) return <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
-  if (TONES[state]) return <CircleAlert className="size-4 shrink-0" aria-hidden />
+  if (state === "app.notAnswering") return <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden />
+  if (state === "app.waitsFor") return <Hourglass className="size-4 shrink-0 text-warning" aria-hidden />
   if (state === "app.notInstalled") return null
-  return <span className={cn("size-2 shrink-0 rounded-full border border-current", state === "app.running" && "bg-current")} aria-hidden />
+  return <span className={cn("size-2.5 shrink-0 rounded-full", state === "app.running" ? "bg-success" : "border-[1.5px] border-current")} aria-hidden />
 }
 
-/** `isLive`: says every change, and of which app. In a list only what someone waits for. */
-export function AppState({ app, isLive = false }: { app: AppInfo; isLive?: boolean }) {
+/** Only the sign has a colour, not the words. */
+export function StateLabel({ app }: { app: AppInfo }) {
   const state = stateOf(app)
   return (
-    <p className={TONES[state] ?? "text-muted-foreground"} role={app.busy || isLive ? "status" : undefined}>
-      {isLive && <span className="sr-only">{app.name}: </span>}
-      <ViewTransition key={state} default="none" enter="grow" exit="auto">
-        <span className="inline-flex items-center gap-1.5 align-bottom">
-          <StateMark state={state} isBusy={app.busy !== null} />
-          {t(state)}
-        </span>
-      </ViewTransition>
+    <ViewTransition key={state} default="none" enter="grow" exit="auto">
+      <span className="inline-flex items-center gap-1.5 align-bottom">
+        <StateMark state={state} isBusy={app.busy !== null} />
+        {t(state)}
+      </span>
+    </ViewTransition>
+  )
+}
+
+export function AppState({ app }: { app: AppInfo }) {
+  return (
+    <p role={app.busy ? "status" : undefined}>
+      <StateLabel app={app} />
     </p>
   )
 }
