@@ -368,6 +368,17 @@ searxng_fill() {
 }
 searxng_has() { json /config | jq -e ".instance_name == \"Garden\"" > /dev/null; }
 
+# Its settings show the key for the rest, to who signed in.
+changedetection_key() { page /settings | grep -oP "id=\"api-key\"[^>]*>\K[^<]+"; }
+changedetection_sign_in() {
+  scheme=None; rm -f /root/check-182-cookies
+  ! changedetection_key > /dev/null || { echo "open to anyone"; return 1; }
+  page /login -d "csrf_token=$(page /login | grep -oP "name=\"csrf_token\" value=\"\K[^\"]+" | head -n 1)" -d "password=$(password)" > /dev/null
+  key=$(changedetection_key)
+}
+changedetection_fill() { changedetection_sign_in; post /api/v1/watch "{\"url\":\"https://nixos.org/\"}" -H "x-api-key: $key" > /dev/null; }
+changedetection_has() { changedetection_sign_in && json /api/v1/watch -H "x-api-key: $key" | jq -e "any(.[]; .url == \"https://nixos.org/\")" > /dev/null; }
+
 openwebui_sign_in() { token=$(post /api/v1/auths/signin "{\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -er .token); }
 openwebui_fill() {
   post /api/v1/auths/signup "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" | jq -e ".role == \"admin\"" > /dev/null || { echo "the first does not manage it"; return 1; }
@@ -419,7 +430,7 @@ fi
 ${app}_fill || fail "cannot fill $app"
 until_ 120 ${app}_has || fail "$app does not have what was put in it"
 d $app ps --format "{{.Names}} {{.Status}}"
-# In Hermes and Radicale nobody can change it.
+# In Hermes, Radicale and changedetection.io nobody can change it.
 if has_account && declare -F ${app}_changes > /dev/null; then
   ${app}_changes "Second-horse-2" || fail "cannot change the password"
   echo "Second-horse-2" > /var/lib/check-182-password

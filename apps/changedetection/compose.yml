@@ -1,0 +1,41 @@
+# The maker's: https://github.com/dgtlmoon/changedetection.io/blob/master/docker-compose.yml
+# What is new: https://github.com/dgtlmoon/changedetection.io/releases
+name: changedetection
+services:
+  # Without the maker's browser: pages that only show something with JavaScript look empty to it.
+  changedetection:
+    image: ghcr.io/dgtlmoon/changedetection.io:0.71.5@sha256:ec6510a6f983c9e472f88ab063c2b74b50d498b39ca57d0a1dd9c6051222b9be
+    restart: unless-stopped
+    ports: ["5001:5000"]
+    volumes: ["./data:/datastore"]
+    # Without a password it is open to all, and it only takes a hash of one. Behind the box's sign-in it needs none.
+    entrypoint:
+      - python3
+      - -c
+      - |
+        import base64, hashlib, os, pathlib
+        password = os.environ.pop("PASSWORD").encode()
+        if not os.environ.pop("DOOR", ""):
+            # The same at each start, or everyone would be signed out.
+            salt = hashlib.sha256(password).digest()
+            os.environ["SALTED_PASS"] = base64.b64encode(salt + hashlib.pbkdf2_hmac("sha256", password, salt, 100000)).decode()
+        # A power cut during its first start can leave this empty, and then nobody gets in.
+        secret = pathlib.Path("/datastore/secret.txt")
+        if secret.exists() and not secret.read_text():
+            secret.unlink()
+        os.execv("/docker-entrypoint.sh", ["/docker-entrypoint.sh", "python", "./changedetection.py", "-d", "/datastore"])
+    environment:
+      PASSWORD: ${PASSWORD}
+      DOOR: ${SIGN_IN_DOOR}
+      # Or a power cut can leave an empty file in the place of what it saved, with which it doesn't start.
+      FORCE_FSYNC_DATA_IS_CRITICAL: "true"
+      # For the links in its messages.
+      BASE_URL: ${APP_URL}
+      # It would also tell how many pages someone watches.
+      DISABLE_VERSION_CHECK: "true"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as web; web.urlopen('http://127.0.0.1:5000/login', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      start_interval: 3s

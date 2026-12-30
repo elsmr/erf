@@ -1,0 +1,41 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
+manifestVersion = 1
+version = "0.71.5-1"
+name = "changedetection.io"
+description = "Tells you when something on a web page changes"
+# Its user on the box; never changes.
+uid = 35001
+
+[ports.web]
+port = 5001
+
+[links]
+website = "https://changedetection.io"
+docs = "https://github.com/dgtlmoon/changedetection.io/wiki"
+source = "https://github.com/dgtlmoon/changedetection.io"
+releases = "https://github.com/dgtlmoon/changedetection.io/releases"
+compose = "https://github.com/dgtlmoon/changedetection.io/blob/master/docker-compose.yml"
+
+[needs]
+memory = "1G"
+disk = "2G"
+
+[secrets]
+PASSWORD = "${password:20}"
+
+# Nothing in `open`: its settings can turn off the key that its API asks for.
+[signIn]
+door = true
+
+[account]
+name = ""
+password = "PASSWORD"
+
+[folders.data]
+kind = "data"
+name = "The pages that you picked, their history and settings"
+share = "risky"
+
+[egress.internet]
+mode = "open"
+reason = "The pages that you pick can be anywhere, as can the service that sends you a message."
