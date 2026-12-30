@@ -77,6 +77,7 @@ export const en = {
   "app.notInstalled": "Not installed",
   "app.waiting": "Waiting for its turn…",
   "app.needsHttps": "{app} only works with HTTPS",
+  "app.needsHttps.ask": "Ask an Admin to set up an address.",
   "app.needsHttps.set": "Set up an address",
   "app.open": "Open",
   "app.openIt": "Open {app}",

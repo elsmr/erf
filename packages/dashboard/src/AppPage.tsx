@@ -17,7 +17,7 @@ import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import type { Page } from "@/lib/settings"
 import { levelsOfApp, useZoom } from "@/lib/share"
-import { formatBytes, t } from "@/lib/text"
+import { formatBytes, sentence, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
 import { cn } from "@/lib/utils"
 import type { AppAccount, AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "@erf/contract/request.ts"
@@ -173,7 +173,14 @@ function WaitsForFiles({ app, folders }: { app: AppInfo; folders?: SharedFolder[
 }
 
 function NeedsAddress({ app, box }: { app: AppInfo; box: BoxInfo }) {
-  return <Callout title={t("app.needsHttps", { app: app.name })} text={reasonLine(app.needsHttps?.reason)} action={may(box, "network.manage") && <a href={links.https}>{t("app.needsHttps.set")}</a>} />
+  const [reason, canSet] = [reasonLine(app.needsHttps?.reason), may(box, "network.manage")]
+  return (
+    <Callout
+      title={t("app.needsHttps", { app: app.name })}
+      text={[reason && sentence(reason), !canSet && t("app.needsHttps.ask")].filter(Boolean).join(" ")}
+      action={canSet && <a href={links.https}>{t("app.needsHttps.set")}</a>}
+    />
+  )
 }
 
 const TABS = [
