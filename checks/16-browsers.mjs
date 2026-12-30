@@ -29,7 +29,7 @@ async function check(browser) {
   const open = async () => (await browser.newContext()).newPage();
   const inside = (page, name) => page.getByRole("button", { name: `Menu of ${name}` }).waitFor();
   const field = (page, name) => page.getByLabel(name, { exact: true });
-  const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+  const press = (page, name, options) => page.getByRole("button", { name, exact: true }).click(options);
   const openSettings = async (page, name) => {
     await press(page, `Menu of ${name}`);
     await page.getByRole("menuitem", { name: "Settings" }).click();
@@ -187,6 +187,21 @@ async function check(browser) {
   await other.getByRole("radio", { name: "Red" }).check();
   await other.reload();
   await other.getByRole("radio", { name: "Red", checked: true }).waitFor();
+  await press(other, "Back to its own");
+  await isShown("apps/jackett/icon.");
+
+  // One of the ready-made icons, black or white after the colour of its tile.
+  await press(other, "Choose an icon…");
+  await other.getByRole("combobox", { name: "Search icons" }).fill("home");
+  await other.getByRole("option", { name: "house", exact: true, selected: true }).waitFor();
+  await other.keyboard.press("Enter");
+  await press(other, "Back to its own", { trial: true });
+  const isWhite = () => icon.evaluate((image) => getComputedStyle(image).filter === "invert(1)");
+  expect(!(await isWhite()), "a white icon on white");
+  await other.getByRole("radio", { name: "Blue" }).check();
+  await other.reload();
+  await other.getByRole("radio", { name: "Blue", checked: true }).waitFor();
+  expect(await isWhite(), "a black icon on blue");
   await press(other, "Back to its own");
   await isShown("apps/jackett/icon.");
 }

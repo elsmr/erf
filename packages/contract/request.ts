@@ -194,11 +194,13 @@ export type AppInfo = {
 };
 /**
  * `POST /api/apps/<id>/tile` changes any of these, null for how the app came. `color`: the background, as "#0b5cad".
- * `picture`: "fills" the tile, or "fits" with room around it. It is sent as TilePicture.
+ * `picture`: "fills" the tile, or "fits" with room around it. "lines" fits too, and is one black drawing on nothing: shown in
+ * white where the colour is dark. It is sent as TilePicture.
  */
 export type Tile = { color?: string; picture?: TilePicture["shape"] };
 /** `png`: in base64, a PNG of TILE_SIDE by TILE_SIDE. The page makes that of whatever someone chooses. */
-export type TilePicture = { png: string; shape: "fits" | "fills" };
+export type TilePicture = { png: string; shape: (typeof TILE_SHAPES)[number] };
+export const TILE_SHAPES = ["fits", "fills", "lines"] as const;
 export type TileChange = { color?: string | null; picture?: TilePicture | null };
 export const TILE_SIDE = 512;
 export type Busy = {

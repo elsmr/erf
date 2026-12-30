@@ -5,6 +5,7 @@ import { AppsIcon } from "@/lib/icons"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
 import { cn } from "@/lib/utils"
+import { isDark } from "@erf/contract/look.ts"
 import type { AppInfo } from "@erf/contract/request.ts"
 
 export function Mark() {
@@ -140,7 +141,10 @@ export function AppIcon({ app: { icon: src, tile }, isOff, className }: { app: P
           <img
             src={src}
             alt=""
-            className={tile?.picture === "fills" ? "size-full" : "size-[64%] object-contain"}
+            className={cn(
+              tile?.picture === "fills" ? "size-full" : "size-[64%] object-contain",
+              tile?.picture === "lines" && tile.color && isDark(tile.color) && "invert",
+            )}
             onLoad={({ currentTarget }) => {
               if (whiteIcons.has(src) || !isWhite(currentTarget)) return
               whiteIcons.add(src)

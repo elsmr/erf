@@ -2,7 +2,7 @@
 // comes from outside: only a PNG of one size gets in, and it is never served as anything else.
 import { hashOf, Refused, textOf } from "@erf/common/codes.ts";
 import { COLOR } from "@erf/contract/look.ts";
-import { type AppInfo, type ApplyStatus, type Tile, TILE_SIDE } from "@erf/contract/request.ts";
+import { type AppInfo, type ApplyStatus, type Tile, TILE_SHAPES, TILE_SIDE } from "@erf/contract/request.ts";
 import { db } from "./people.ts";
 
 /** `file`: the name of its picture. `time`: Unix seconds, of the last change. */
@@ -37,12 +37,13 @@ export function pictureAt(path: string): Uint8Array<ArrayBuffer> | undefined {
 }
 
 function parsePicture(sent: unknown) {
-  const { png: base64, shape } = (sent ?? {}) as Record<string, unknown>;
+  const { png: base64, shape: wanted } = (sent ?? {}) as Record<string, unknown>;
+  const shape = TILE_SHAPES.find((one) => one === wanted);
   const png = Buffer.from(textOf(base64), "base64");
   if (png.length > MAX_PNG) throw new Refused(413, "That picture is too large");
   const isPicture = png.length > 24 && png.subarray(0, 16).equals(PNG_START) && png.readUInt32BE(16) === TILE_SIDE && png.readUInt32BE(20) === TILE_SIDE;
-  if (!isPicture || (shape !== "fits" && shape !== "fills")) throw new Refused(400, "That is not a picture that works here");
-  return { png, shape } as const;
+  if (!isPicture || !shape) throw new Refused(400, "That is not a picture that works here");
+  return { png, shape };
 }
 
 export function changeTile(id: string, { color, picture }: Record<string, unknown>, isFull: () => boolean) {

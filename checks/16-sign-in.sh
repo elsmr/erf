@@ -530,7 +530,7 @@ expect 400 "nothing" tile known "{}"
 expect 400 "a small one" tile known @$work/small.png.json
 echo "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>" > $work/x.png; sent x.png; expect 400 "an SVG that is called PNG" tile known @$work/x.png.json
 head -c 1200000 /dev/zero | cat $work/other.png - > $work/large.png; sent large.png; expect 413 "a large one" tile known @$work/large.png.json
-sent other.png wide; expect 400 "another shape" tile known @$work/other.png.json; sent other.png fits
+for shape in wide toString; do sent other.png $shape; expect 400 "the shape $shape" tile known @$work/other.png.json; done; sent other.png fits
 [ "$(now "[.icon, .tile] | @json")" = "[\"apps/jackett/icon.png\",null]" ] || fail "changed by what was refused: $(now .)"
 expect 200 "a colour" tile known "{\"color\":\"#0b5cad\"}"
 expect 200 "a picture" tile known @$work/good.png.json
@@ -544,7 +544,8 @@ sql "vacuum into \"$work/backup.sqlite\""; [ "$(sqlite3 $work/backup.sqlite "$(t
 sed -i.bak "s/MIN_FREE = [^;]*;/MIN_FREE = Infinity;/" $dir/server/api.js; restart
 expect 507 "a picture on a full box" tile known @$work/other.png.json; [ "$(now .icon)" = "$icon" ] || fail "a full box loses the picture"
 cp $dir/server/api.good.js $dir/server/api.js; restart
-expect 200 "another picture" tile known @$work/other.png.json
+sent other.png lines; expect 200 "an icon" tile known @$work/other.png.json; [ "$(now .tile.picture)" = lines ] || fail "an icon that is $(now .tile)"
+sent other.png fits; expect 200 "another picture" tile known @$work/other.png.json
 [ "$(now .tile.picture)" = fits ] && expect 404 "the one before" ask $url/$icon || fail "still the one before"
 expect 200 "back to its own" tile known "{\"picture\":null,\"color\":null}"
 [ "$(now "[.icon, .tile] | @json")" = "[\"apps/jackett/icon.png\",null]" ] || fail "not back: $(now .)"
