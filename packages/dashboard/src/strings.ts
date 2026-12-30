@@ -45,8 +45,6 @@ export const en = {
   "home.noCatalog": "There are no apps to choose from yet. Ask the person who set up {box}.",
   "home.add": "Add apps",
   "home.manage": "Manage {app}",
-  "home.isPublic": "Links open to everyone",
-  "home.isWhole": "Open to everyone",
   "home.pages": "Pages with apps",
   "home.page": "Page {page} of {pages}",
   "home.wrong": "{app}: {state}",

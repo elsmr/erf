@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Pause, Pl
 import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, ViewTransition } from "react"
 import { Button } from "@/components/ui/button"
 import { appUrl, isHere } from "@/lib/app"
-import { AppsIcon, DiskIcon, InternetIcon, MemoryIcon, ProcessorIcon } from "@/lib/icons"
+import { AppsIcon, DiskIcon, MemoryIcon, ProcessorIcon } from "@/lib/icons"
 import { useLive } from "@/lib/live"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
 import { may } from "@/lib/people"
@@ -34,37 +34,31 @@ function Sign({ icon: Icon, look, text, isBusy = false }: SignProps) {
 }
 
 /** Only what is not as usual, for someone who sees it and for someone who hears it. */
-function signsOf(app: AppInfo): SignProps[] {
+function signOf(app: AppInfo): SignProps | undefined {
   const state = stateOf(app)
   const sign = app.busy ? { icon: LoaderCircle, look: "bg-accent", isBusy: true } : SIGNS[state]
-  const isWhole = app.exposure === "whole"
-  return [
-    ...(sign ? [{ ...sign, text: t(state) }] : []),
-    ...(isWhole || app.exposure === "public"
-      ? [{ icon: InternetIcon, look: "bg-warning-soft text-warning", text: t(isWhole ? "home.isWhole" : "home.isPublic") }]
-      : []),
-  ]
+  return sign && { ...sign, text: t(state) }
 }
 
-type TileProps = { name: string; signs?: SignProps[]; children: ReactNode }
+type TileProps = { name: string; sign?: SignProps; children: ReactNode }
 
 /** What is in each of them, whatever it does when someone clicks on it. */
-function Tile({ name, signs = [], children }: TileProps) {
+function Tile({ name, sign, children }: TileProps) {
   return (
     <>
       <span className="relative size-(--tile) transition-transform group-hover:scale-105">
         {children}
-        <span className="absolute -right-1.5 -bottom-1.5 flex gap-1">
-          {signs.map((sign) => (
-            <Sign key={sign.text} {...sign} />
-          ))}
-        </span>
+        {sign && (
+          <span className="absolute -right-1.5 -bottom-1.5">
+            <Sign {...sign} />
+          </span>
+        )}
       </span>
       <span className="line-clamp-2 max-w-full text-sm font-medium break-words sm:text-base">{name}</span>
-      {signs.length > 0 && (
+      {sign && (
         // Not role="status": that would leave the words out of the link's name.
-        <span className="sr-only" aria-live={signs.some(({ isBusy }) => isBusy) ? "polite" : undefined}>
-          {signs.map(({ text }) => text).join(", ")}
+        <span className="sr-only" aria-live={sign.isBusy ? "polite" : undefined}>
+          {sign.text}
         </span>
       )}
     </>
@@ -77,7 +71,7 @@ function AppTile({ id, app }: { id: string; app: AppInfo }) {
     <li className="group/app relative">
       {/* The page of one that can't open says why. */}
       <a href={isReady(app) ? appUrl(app) : links.app(id)} className={TILE}>
-        <Tile name={app.name} signs={signsOf(app)}>
+        <Tile name={app.name} sign={signOf(app)}>
           <AppIcon app={app} isOff={!app.running && !app.busy} className="size-full" />
         </Tile>
       </a>
