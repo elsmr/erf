@@ -41,6 +41,7 @@ export const links = {
   /** To let it reach only the websites it used, but `without`. */
   onlySites: (id: string, without = "") => `#/apps/${id}/settings/internet/only${without && `:${encodeURIComponent(without)}`}`,
   appTab: (id: string, tab: string) => (tab === "overview" ? `#/apps/${id}` : `#/apps/${id}/${tab}`),
+  /** Its page, zoomed in on its storage. */
   appSpace: (id: string) => `#/apps/${id}/space`,
   app: (id: string) => `#/apps/${id}`,
 }
@@ -59,6 +60,16 @@ const subscribe = (onChange: () => void) => {
 
 /** Where we are, as "/apps/immich". */
 export const useRoute = () => useSyncExternalStore(subscribe, () => location.hash.slice(1) || "/")
+
+const ZOOMED = /^(\/overview|\/settings\/space|\/apps\/[^/]+(?=\/space))\/(.+)$/
+/** Zooming in on storage or memory stays on the same page. */
+export const pageOf = (route: string) => ZOOMED.exec(route)?.[1] ?? route
+/** "/overview/disk/other-apps/immich" is ["disk", "other-apps", "immich"], and "/apps/immich/space" is ["disk", "immich"]. */
+export const zoomOf = (route: string) => {
+  const [, page = "", path = ""] = ZOOMED.exec(route) ?? []
+  if (path === "space") return ["disk", page.slice("/apps/".length)]
+  return path.replace(/^space\//, "").split("/")
+}
 
 export const go = (link: string) => {
   location.hash = link

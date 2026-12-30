@@ -7,7 +7,7 @@ import { BackupsIcon, DiskIcon, MemoryIcon, ProcessorIcon, TemperatureIcon, Traf
 import { useLive } from "@/lib/live"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
-import { shareOfBox } from "@/lib/share"
+import { levelsOfBox, useZoom } from "@/lib/share"
 import { formatBytes, formatShare, formatSpan, formatWhen, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { AppInfo, BoxInfo, MetricsRange } from "@erf/contract/request.ts"
@@ -108,7 +108,8 @@ export function Overview({ box, boxName, range, setRange }: Props) {
   const { metrics } = useLive({ range })
   const { folders } = useFolders(box, may(box, "folders.manage"))
   const { health, lastBackup } = box
-  const [disk, memory] = [shareOfBox(box, boxName, "disk", folders), shareOfBox(box, boxName, "memory", folders)]
+  const all = { box, boxName, folders, zoom: useZoom(box), page: links.overview }
+  const [disk, memory] = [levelsOfBox({ ...all, what: "disk" }), levelsOfBox({ ...all, what: "memory" })]
   return (
     <div className="space-y-10">
       <div className="space-y-5">
@@ -142,8 +143,8 @@ export function Overview({ box, boxName, range, setRange }: Props) {
       {(disk || memory) && (
         <Section title={t("space.title")}>
           <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
-            {disk && <Share icon={DiskIcon} title={t("use.disk")} whole={disk} />}
-            {memory && <Share icon={MemoryIcon} title={t("use.memory")} whole={memory} />}
+            {disk && <Share icon={DiskIcon} title={t("use.disk")} levels={disk} />}
+            {memory && <Share icon={MemoryIcon} title={t("use.memory")} levels={memory} />}
           </div>
         </Section>
       )}

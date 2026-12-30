@@ -6,7 +6,7 @@ import { isHere } from "@/lib/app"
 import { may } from "@/lib/people"
 import { settingsFor } from "@/lib/settings"
 import { SettingsIcon } from "@/lib/icons"
-import { links, useRoute } from "@/lib/route"
+import { links, pageOf, useRoute } from "@/lib/route"
 import { boxNameOf, t } from "@/lib/text"
 import { type BoxInfo, type Look, type MetricsRange, NOTICE_NEEDS, noticesOf, type Session } from "@erf/contract/request.ts"
 import { reloadTheme } from "@/lib/look"
@@ -158,8 +158,9 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const lastRoute = useRef(route)
   // Before the browser looks where things are on the new page.
   useLayoutEffect(() => {
-    if (lastRoute.current === route) return
+    const isSamePage = pageOf(lastRoute.current) === pageOf(route)
     lastRoute.current = route
+    if (isSamePage) return
     window.scrollTo(0, 0)
     document.querySelector("h1")?.focus()
   }, [route])
