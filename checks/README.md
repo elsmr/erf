@@ -152,4 +152,6 @@ nobody's access can be found by using it.
 - `checks/13` makes its own VM on lab, from the installer, and destroys it. It ignores `ERF_TARGET`.
 - `checks/37-compose.ts` takes Compose files through `packages/box/compose.ts`: no box, a second. With `ERF_SAMPLES` also those of 20 apps
   as their makers published them, which are not in this repo.
+- `checks/238-steady.ts` opens Home, Usage and an app's pages on a made-up box that is slow, and fails when something moves while they load. No box, half a
+  minute, in Chrome; `CHANNEL=chromium` takes the browser of Playwright instead. `"#/usage"` behind it: only that page.
 - `checks/13-box-first.sh` tries pull and deploy between two git repos on the Mac: no box, takes seconds. Run it after every change to them.

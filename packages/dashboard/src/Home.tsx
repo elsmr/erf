@@ -650,10 +650,10 @@ function Numbers({ capacity, isFull }: { capacity: NonNullable<BoxInfo["capacity
         </a>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Figure icon={ProcessorIcon} name={t("use.processor")} value={metrics ? now(metrics.cpu, formatShare) : <Waiting className="h-[1lh] w-10" />}>
+        <Figure icon={ProcessorIcon} name={t("use.processor")} value={metrics ? now(metrics.cpu, formatShare) : <Waiting className="inline-block h-4 w-10 align-middle" />}>
           {metrics ? <Line values={metrics.cpu} unit="share" /> : <Waiting className="h-10" />}
         </Figure>
-        <Figure icon={MemoryIcon} name={t("use.memory")} value={metrics ? now(metrics.memory, formatBytes) : <Waiting className="h-[1lh] w-14" />}>
+        <Figure icon={MemoryIcon} name={t("use.memory")} value={metrics ? now(metrics.memory, formatBytes) : <Waiting className="inline-block h-4 w-14 align-middle" />}>
           {metrics ? <Line values={metrics.memory} unit="bytes" /> : <Waiting className="h-10" />}
         </Figure>
         <Figure icon={DiskIcon} name={t("use.disk")} value={t("home.free", { size: formatBytes(capacity.diskFree) })}>

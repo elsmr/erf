@@ -145,7 +145,7 @@ export function Usage({ box, boxName, range, setRange }: Props) {
         <Section title={t("space.title")}>
           <div className="grid gap-x-10 gap-y-8 pt-1 sm:grid-cols-2">
             {isLoading ? (
-              [disk, memory].map((levels, i) => levels && <Waiting key={i} className="h-22" />)
+              [disk, memory].map((levels, i) => levels && <Waiting key={i} className="h-22 max-sm:h-30" />)
             ) : (
               <>
                 {disk && <Share icon={DiskIcon} title={t("use.disk")} levels={disk} />}

@@ -125,6 +125,14 @@
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-ring;
   }
+  /* Or a page that gets longer than the window moves aside for its scrollbar. */
+  html {
+    scrollbar-gutter: stable;
+  }
+  /* What opens over the page takes the scrollbar away and makes up for that, but its room stays. */
+  html body[data-scroll-locked] {
+    margin-right: 0 !important;
+  }
   body {
     @apply bg-background font-sans text-base text-foreground antialiased;
   }

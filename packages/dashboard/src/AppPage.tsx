@@ -438,7 +438,14 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
   if (status === "loading" && may(box, "apps.install")) {
     return (
       <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-14">
-        <WaitingRows count={6} />
+        <div className="lg:hidden">
+          <WaitingRows count={6} />
+        </div>
+        <div className="space-y-4.5 px-2.5 py-2 max-lg:hidden">
+          {Array.from({ length: 6 }, (_, i) => (
+            <Waiting key={i} className="h-4 w-2/3" />
+          ))}
+        </div>
         <div className="max-lg:hidden">
           <WaitingRows count={3} />
         </div>
