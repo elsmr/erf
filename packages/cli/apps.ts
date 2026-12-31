@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// Publishes each version of an app in the catalog, in .github/workflows/apps.yml. Needs docker-compose, and cosign but for
-// `check`.
+// Publishes each version of an app in the catalog, in .github/workflows/apps.yml. Needs docker-compose, and cosign and nix but
+// for `check`.
 //
 //   check <commit>             may the apps that changed since then be published as they are now?
 //   plan <dir> [app version]   writes <dir>/next.json, the next list, if there is something new: the versions that it doesn't
@@ -15,22 +15,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { type AppIndex, APPS, type AppVersion, openIndex, Refused } from "@erf/common/release.ts";
+import { type AppIndex, APPS, type AppVersion, openIndex, Refused, REPO } from "@erf/common/release.ts";
 import { sign, signer } from "./release.ts";
 
 /** In full: a tag named origin/releases would go before the branch. */
 const PUBLISHED = "refs/remotes/origin/releases";
 const LIST = "apps.json";
-/** From before these rules, with images that have no exact tag. Not in the list until they have, which doesn't stop other changes to them. */
-const LATER = new Set(["immich", "norish"]);
 
+type Input = { kind: string; required?: boolean; default?: string };
 type Manifest = {
   version: string;
   manifestVersion: number;
   uid: number;
   ports?: Record<string, { port: number; protocol?: string; type?: string }>;
   secrets?: Record<string, string>;
-  inputs?: Record<string, { kind: string }>;
+  inputs?: Record<string, Input>;
   devices?: Record<string, object>;
   hostNetwork?: object;
   settings?: Record<string, string>;
@@ -46,7 +45,8 @@ export type Folder = { id: string; files: { name: string; mode: string; hash: st
 export type Ask = (image: string) => Promise<string | null>;
 /** Whether boxes with the newest erf can read that version of the manifest. Until it is released it may still change. */
 type IsReleased = (manifestVersion: number) => boolean;
-export type Judged = { id: string; refused: string[]; unsure: string[]; waits?: string; added?: AppVersion };
+type Added = Omit<AppVersion, "narHash">;
+export type Judged = { id: string; refused: string[]; unsure: string[]; waits?: string; added?: Added };
 
 const run = (...args: string[]) => execFileSync("git", args, { maxBuffer: 256 * 1024 * 1024 });
 const lines = (...args: string[]) => run(...args).toString().split("\n").filter(Boolean);
@@ -138,15 +138,16 @@ const isExact = (tag: string) => /\d[._-]\d/.test(tag);
 /** Of a virtual machine. Nobody asks for it here: the box checks what it downloads. */
 const isDisk = (image: string) => image.startsWith("https://");
 
-type Seen = Pick<AppVersion, "app" | "version" | "uid" | "secrets" | "images">;
+type Seen = Pick<Added, "app" | "version" | "uid" | "secrets" | "images">;
 
 /** What is wrong with a version that is not in the list, going by the list alone. */
-export function refusals({ app, version, uid, secrets, images }: Seen, list: AppVersion[]): string[] {
+export function refusals({ app, version, uid, secrets, images }: Seen, list: Added[]): string[] {
   const [, maker] = /^([0-9A-Za-z][\w.+-]*)-([1-9]\d*)$/.exec(version) ?? [];
   if (!maker) return [`its version is ${version}, and not the maker's with our own number, such as 4.0.1-2`];
   const earlier = list.filter((one) => one.app === app);
   const numbers = earlier.map((one) => /^(.+)-(\d+)$/.exec(one.version)!).filter(([, one]) => one === maker);
-  const next = `${maker}-${Math.max(0, ...numbers.map(([, , number]) => Number(number))) + 1}`;
+  // Boxes had some apps from before the list, with a number that is higher than 1 by now.
+  const next = earlier.length ? `${maker}-${Math.max(0, ...numbers.map(([, , number]) => Number(number))) + 1}` : version;
   const taken = list.find((one) => one.uid === uid && one.app !== app);
   const parsed = images.map((image) => ({ image, tag: parseImage(image)?.tag ?? "" }));
   return [
@@ -161,10 +162,25 @@ export function refusals({ app, version, uid, secrets, images }: Seen, list: App
   ].filter((reason) => typeof reason === "string");
 }
 
-const newestOf = (id: string, list: AppVersion[]) => list.find(({ app }) => app === id);
+const mustBeEntered = (input?: Input) => input?.required === true && input.default === undefined;
+
+/** What boxes that have the app would miss: nobody is asked anything at an update. */
+function inputRefusals({ inputs = {}, secrets = {} }: Manifest, { inputs: before = {} }: Manifest): string[] {
+  return [
+    ...Object.keys(inputs)
+      .filter((name) => mustBeEntered(inputs[name]) && !mustBeEntered(before[name]))
+      .map((name) => `boxes that have it may have no ${name}: that input needs a default, or can't be required`),
+    ...Object.keys(before)
+      .filter((name) => before[name]!.kind === "secret" && inputs[name]?.kind !== "secret" && !Object.hasOwn(secrets, name))
+      .map((name) => `the secret ${name} that people entered is gone`),
+  ];
+}
+
+const newestOf = <T extends Added>(id: string, list: T[]) => list.find(({ app }) => app === id);
+const parseManifest = (bytes: Buffer) => Bun.TOML.parse(bytes.toString()) as Manifest;
 const reasonOf = (error: unknown) => (error as Error).message;
 
-export async function judge(folder: Folder, commit: string, list: AppVersion[], ask: Ask, isReleased: IsReleased, now: Date): Promise<Judged> {
+export async function judge(folder: Folder, commit: string, list: Added[], ask: Ask, isReleased: IsReleased, now: Date): Promise<Judged> {
   const { id } = folder;
   const wrong = misplaced(folder);
   if (wrong.length) return { id, refused: wrong, unsure: [] };
@@ -173,12 +189,13 @@ export async function judge(folder: Folder, commit: string, list: AppVersion[], 
   const newest = newestOf(id, list);
   if (isDeepStrictEqual(files, newest?.files)) return { id, refused: [], unsure: [] };
   try {
-    const manifest = Bun.TOML.parse(contents.get("app.toml")!.toString()) as Manifest;
+    const manifest = parseManifest(contents.get("app.toml")!);
     const { version, manifestVersion, uid, secrets = {} } = manifest;
     const disk = diskOf(contents, manifest);
     const images = disk ? [disk] : imagesOf(id, contents, manifest);
-    const added: AppVersion = { app: id, version: String(version), date: now.toISOString().slice(0, 10), manifestVersion, uid, secrets: Object.keys(secrets).sort(), images, commit, files };
-    const refused = refusals(added, list);
+    const added: Added = { app: id, version: String(version), date: now.toISOString().slice(0, 10), manifestVersion, uid, secrets: Object.keys(secrets).sort(), images, commit, files };
+    const before = newest ? parseManifest(run("show", `${newest.commit}:apps/${id}/app.toml`)) : manifest;
+    const refused = [...refusals(added, list), ...inputRefusals(manifest, before)];
     if (refused.length) return { id, refused, unsure: [] };
     if (!isReleased(manifestVersion)) return { id, refused, unsure: [], waits: `waits for a release of erf that knows manifestVersion ${manifestVersion}` };
     // A maker may build the same version again, so an image that we published before is not asked for again.
@@ -203,12 +220,24 @@ export async function judge(folder: Folder, commit: string, list: AppVersion[], 
   }
 }
 
-export async function judgeAll(folders: Folder[], commit: string, index: AppIndex | null, ask: Ask, isReleased: IsReleased, now = new Date()): Promise<{ judged: Judged[]; next: AppIndex | null }> {
+/** Throws when GitHub doesn't answer. */
+function narHashOf(commit: string): string {
+  const said = execFileSync("nix", ["flake", "prefetch", "--json", `tarball+${REPO}/archive/${commit}.tar.gz`], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  const { hash } = JSON.parse(said);
+  // What is published without one stays without one.
+  if (!/^sha256-[\w+/]{43}=$/.test(hash)) throw new Error(`nix gives no hash of ${commit}`);
+  return hash;
+}
+
+export async function judgeAll(folders: Folder[], commit: string, index: AppIndex | null, ask: Ask, isReleased: IsReleased, hashOf = narHashOf, now = new Date()): Promise<{ judged: Judged[]; next: AppIndex | null }> {
   const judged: Judged[] = [];
+  const published = index?.apps ?? [];
+  const added = () => judged.flatMap((one) => one.added ?? []).reverse();
   // One by one, for two new apps with the same uid.
-  const all = () => [...judged.flatMap(({ added }) => added ?? []).reverse(), ...(index?.apps ?? [])];
-  for (const folder of folders) judged.push(await judge(folder, commit, all(), ask, isReleased, now));
-  return { judged, next: judged.some(({ added }) => added) ? nextIndex(index, all(), now) : null };
+  for (const folder of folders) judged.push(await judge(folder, commit, [...added(), ...published], ask, isReleased, now));
+  if (!added().length) return { judged, next: null };
+  const narHash = hashOf(commit);
+  return { judged, next: nextIndex(index, [...added().map((one) => ({ ...one, narHash })), ...published], now) };
 }
 
 const nextIndex = (index: AppIndex | null, apps: AppVersion[], now: Date): AppIndex => ({ ...index, serial: (index?.serial ?? 0) + 1, signed: now.toISOString(), apps });
@@ -300,13 +329,14 @@ async function check(since: string) {
   const changed = catalog("HEAD").filter((folder) => !isDeepStrictEqual(folder, before.get(folder.id)));
   // Not whether it is genuine: this only helps whoever makes the change, and `plan` looks again.
   const index = listed().length ? unsigned(listAt(PUBLISHED)) : null;
-  const { judged } = await judgeAll(changed, "HEAD", index, patiently(askRegistry, [2]), () => true);
+  // No hash: this list is not published, and the commit may not be on GitHub.
+  const { judged } = await judgeAll(changed, "HEAD", index, patiently(askRegistry, [2]), () => true, () => "");
   for (const { id, refused, unsure } of judged) {
-    for (const reason of refused) say(LATER.has(id) ? "notice" : "error", id, reason);
+    for (const reason of refused) say("error", id, reason);
     for (const reason of unsure) say("warning", id, `${reason}. It is checked again before it is published`);
   }
   console.log(`checked: ${judged.map(({ id }) => id).join(", ").replace(/[^a-z0-9, ]/g, "?") || "no app changed"}`);
-  return judged.every(({ id, refused }) => !refused.length || LATER.has(id));
+  return judged.every(({ refused }) => !refused.length);
 }
 
 async function plan(dir: string, withdrawn: string) {
@@ -320,10 +350,10 @@ async function plan(dir: string, withdrawn: string) {
   const { judged, next } = await judgeAll(catalog("HEAD"), commit!, index, patiently(askRegistry, [5, 30, 60]), process.env.DRY === "true" ? () => true : isReleased);
   if (next) write(next);
   for (const { id, refused, unsure, waits, added } of judged) {
-    for (const reason of [...refused, ...unsure]) say(LATER.has(id) ? "notice" : "error", id, reason);
+    for (const reason of [...refused, ...unsure]) say("error", id, reason);
     if (waits || added) say("notice", id, waits ?? `${added!.version} is new`);
   }
-  return judged.every(({ id, refused, unsure }) => LATER.has(id) || (!refused.length && !unsure.length));
+  return judged.every(({ refused, unsure }) => !refused.length && !unsure.length);
 }
 
 function verify(dir: string) {

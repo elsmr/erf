@@ -34,7 +34,10 @@ case $1 in
   verify-blob) grep -qF "\\"who\\":\\"$who\\",\\"what\\":\\"$(what)\\"" "$bundle";;
 esac
 `);
-for (const name of ["docker-compose", "cosign"]) fs.chmodSync(join("bin", name), 0o755);
+const narHash = `sha256-${"n".repeat(43)}=`;
+/** When GitHub doesn't answer, `fails` is there. */
+put("bin/nix", `#!/bin/sh\necho "$@" >> "${repo}/asked"\n[ ! -e "${repo}/fails" ] && echo '{"hash":"${narHash}"}'\n`);
+for (const name of ["docker-compose", "cosign", "nix"]) fs.chmodSync(join("bin", name), 0o755);
 process.env.PATH = `${repo}/bin:${process.env.PATH}`;
 
 const signed = (index: object, { workflow, ref, environment }: Signer = APPS) => {
@@ -84,7 +87,11 @@ const { next: first } = await look(null);
 assert.deepEqual([first?.serial, first?.apps.map((one) => `${one.app} ${one.version}`)], [1, ["norish 0.28.0-beta-1", "jackett 0.25.1-ls73-1"]]);
 assert.deepEqual([first!.apps[1]!.commit, first!.apps[1]!.uid, first!.apps[1]!.images], [start, 39117, [jackettImage]]);
 assert.equal(first!.apps[1]!.files["app.toml"], new Bun.CryptoHasher("sha256").update(fs.readFileSync("apps/jackett/app.toml")).digest("hex"));
+assert.deepEqual(first!.apps.map((one) => one.narHash), [narHash, narHash]);
+const prefetch = (commit: string) => `flake prefetch --json tarball+https://github.com/elsmr/erf/archive/${commit}.tar.gz\n`;
+assert.equal(fs.readFileSync("asked", "utf8"), prefetch(start), "one download for both");
 assert.equal((await look(first, offline)).next, null, "running it again changes nothing");
+assert.equal(fs.readFileSync("asked", "utf8"), prefetch(start), "nor downloads anything");
 assert.match((await look(null, offline, () => false)).judged[0]!.waits!, /manifestVersion 1/, "not before boxes can read it");
 
 for (const [change, why] of [
@@ -101,6 +108,25 @@ for (const [change, why] of [
   [{ version: "0.25.1-ls73-2", more: 'ports.web.port = "' }, /TOML/],
   ...["latest", "9", "17-alpine"].map((tag) => [{ version: "0.25.1-ls73-2", images: [jackettImage, `valkey:${tag}@${digest("d")}`] }, /no exact tag/] as const),
 ] as const) assert.match(await refused(first, () => app("jackett", change as Change)), why);
+
+// --- what people entered ---
+const asking = (inputs: string, change: Change = {}) => () => app("asks", { uid: 41000, version: "0.25.1-ls73-2", more: inputs, ...change });
+asking('inputs.TOKEN = { kind = "secret", name = "x", required = true }\ninputs.PLACE = { kind = "text", name = "x" }', { version: "0.25.1-ls73-4" })();
+commit();
+const { next: asks } = await look(first);
+assert.equal(asks!.apps[0]!.version, "0.25.1-ls73-4", "the first in the list can have any number");
+const token = 'inputs.TOKEN = { kind = "secret", name = "x", required = true }\n';
+for (const [inputs, why, change] of [
+  [`${token}inputs.NEW = { kind = "text", name = "x", required = true }`, /^asks: boxes that have it may have no NEW: .*$/],
+  [`${token}inputs.PLACE = { kind = "text", name = "x", required = true }`, /^asks: boxes that have it may have no PLACE: .*$/],
+  [`${token}inputs.NEW = { kind = "text", name = "x", required = true, default = "y" }`, /^$/],
+  [`${token}inputs.NEW = { kind = "secret", name = "x" }`, /^$/],
+  ["", /^asks: the secret TOKEN that people entered is gone$/],
+  ['inputs.TOKEN = { kind = "text", name = "x", required = true }', /^asks: the secret TOKEN that people entered is gone$/],
+  ["", /^$/, { secrets: ["KEY", "TOKEN"] }],
+] as [string, RegExp, Change?][]) assert.match(await refused(asks, asking(inputs, { version: "0.25.1-ls73-5", ...change })), why);
+fs.rmSync("apps/asks", { recursive: true });
+commit();
 
 // --- a tag that moved between the check and the merge, and a registry that doesn't answer ---
 const newer = { version: "0.26.0-1", images: [`jackett:0.26.0@${digest("d")}`] };
@@ -192,6 +218,25 @@ assert.throws(() => openIndex(signed(first!, { ...APPS, environment: null }), 0,
 assert.throws(() => openIndex(apps.replace("39117", "39118"), 0, APPS), Refused, "a changed list");
 process.env.ERF_SIGNER = "refs/heads/x";
 assert.throws(() => openIndex(signed(first!, signer(APPS)), 0, APPS), Refused, "a dry run");
+
+// --- GitHub doesn't give the repo ---
+delete process.env.ERF_SIGNER;
+for (const id of ["jackett", "norish"]) fs.appendFileSync(`apps/${id}/compose.yml`, "# x\n");
+for (const [id, from, to] of [["jackett", "0.26.0-2", "0.26.0-3"], ["norish", "beta-1", "beta-2"]] as const) put(`apps/${id}/app.toml`, fs.readFileSync(`apps/${id}/app.toml`, "utf8").replace(from, to));
+const both = commit();
+fs.mkdirSync("out");
+const plan = () => {
+  fs.rmSync("asked", { force: true });
+  return spawnSync(process.execPath, [join(import.meta.dirname, "../packages/cli/apps.ts"), "plan", "out"], { encoding: "utf8", env: { ...process.env, DRY: "true" } });
+};
+put("fails", "");
+assert.equal(plan().status, 1);
+assert(!fs.existsSync("out/next.json"), "nothing is published");
+fs.rmSync("fails");
+assert.equal(plan().status, 0, "again is enough");
+const planned = (JSON.parse(fs.readFileSync("out/next.json", "utf8")) as AppIndex).apps;
+assert.deepEqual(planned.slice(0, 2).map((one) => [one.app, one.commit, one.narHash]), [["norish", both, narHash], ["jackett", both, narHash]]);
+assert.deepEqual([planned.slice(2), fs.readFileSync("asked", "utf8")], [third.apps, prefetch(both)]);
 
 // --- what a pull request shows ---
 const base = commit();
