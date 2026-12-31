@@ -173,8 +173,8 @@ const TITLE = "app-update"
 
 /** On an app's page: that there is a newer version, and how installing that goes. Nothing when there is neither. */
 export function AppUpdates({ app, detail, box, boxName, install }: { app: AppInfo; detail?: AppDetail; box: BoxInfo; boxName: string; install: (version: string) => void }) {
-  /** The version that was on this page when someone pressed Update here. */
-  const [chosen, setChosen] = useState<string>()
+  /** Someone did that here. Not for who comes later: the version is on the page. */
+  const [isStarted, setIsStarted] = useState(false)
   const { busy, failure } = app
   const names = { app: app.name, box: boxName }
   if (busy?.action === "update") {
@@ -186,25 +186,18 @@ export function AppUpdates({ app, detail, box, boxName, install }: { app: AppInf
       </Section>
     )
   }
-  const update = app.hasUpdate && detail?.update
-  if (!update) {
-    if (!chosen || detail?.version !== chosen || failure) return null
-    return (
-      <Section id={TITLE} title={t("update.done", names)}>
-        {null}
-      </Section>
-    )
+  if (!app.hasUpdate) {
+    // At once, also when `detail` is still that of before: the title has the focus.
+    return isStarted && !failure && <Section id={TITLE} title={t("update.done", names)}>{null}</Section>
   }
+  if (!detail) return <p role="status">{t("tech.failed")}</p>
+  const { update } = detail
+  if (!update) return null
   const version = makersVersion(update.version)
   const isSame = detail.version !== undefined && version === makersVersion(detail.version)
   const { releases } = detail.links ?? {}
   return (
     <Section id={TITLE} title={isSame ? t("update.same", names) : t("update.available", { ...names, version })}>
-      {chosen && failure?.code === "newer" && (
-        <p className="max-w-prose" role="alert">
-          {t("updates.problem.newer")}
-        </p>
-      )}
       <p className="max-w-prose text-muted-foreground">
         {/* Noon, as midnight in UTC is still the day before in America. */}
         {isSame && t("update.same.text", names)} {t("update.since", { date: formatDate(Date.parse(`${update.date}T12:00`) / 1000) })}
@@ -214,7 +207,7 @@ export function AppUpdates({ app, detail, box, boxName, install }: { app: AppInf
         <Button
           disabled={busy !== null}
           onClick={() => {
-            setChosen(update.version)
+            setIsStarted(true)
             // The button goes away.
             document.getElementById(TITLE)?.focus()
             install(update.version)

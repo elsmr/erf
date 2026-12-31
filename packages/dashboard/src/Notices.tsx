@@ -79,7 +79,7 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
 
 type Step = { link: string; label: string }
 
-/** The one next step, where there is one. */
+/** The next step, where there is one. */
 function stepFor(notice: Notice, box: BoxInfo): Step | Step[] | null {
   switch (notice.kind) {
     case "app-updates":

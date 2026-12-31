@@ -216,8 +216,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
   const act: Act = (id, action, body = {}) => {
     const app = box?.apps[id]
     if (!box || !app) return Promise.resolve(false)
-    // Shown as busy at once, so that a second click does nothing.
-    setStarted((all) => ({ ...all, [id]: { action, queued: false } }))
+    // Shown as busy at once, so that a second click does nothing. Of an update the page tells each step, so it begins at the first.
+    setStarted((all) => ({ ...all, [id]: { action, queued: action === "update" } }))
     return send(`apps/${id}/${action}`, body, t(`cant.${action}`, { app: app.name })).finally(() =>
       // Not before what `refresh` got, which can be in a transition too.
       startTransition(() => setStarted((all) => Object.fromEntries(Object.entries(all).filter(([one]) => one !== id)))),

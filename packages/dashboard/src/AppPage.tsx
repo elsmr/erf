@@ -707,8 +707,8 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                 <p className={cn("text-muted-foreground", notInside)}>{app.description}</p>
                 {/* With its room, also for an app that has none: what is below it would move. */}
                 {may(box, "apps.install") && (
-                  <p className={cn("flex min-h-[1lh] flex-wrap gap-x-4 text-sm text-muted-foreground", notInside)}>
-                    {app.enabled && detail?.version && <span>{t("updates.version", { version: makersVersion(detail.version) })}</span>}
+                  <p className={cn("flex min-h-[1lh] flex-wrap gap-x-4 text-sm text-muted-foreground", app.enabled && "max-sm:min-h-[2lh]", notInside)}>
+                    {app.enabled && detail?.version && <span className="max-sm:w-full">{t("updates.version", { version: makersVersion(detail.version) })}</span>}
                     {(["website", "docs"] as const).map(
                       (kind) =>
                         detail?.links?.[kind] && (
