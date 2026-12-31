@@ -220,12 +220,16 @@ export async function judge(folder: Folder, commit: string, list: Added[], ask: 
   }
 }
 
-/** Throws when GitHub doesn't answer. */
-function narHashOf(commit: string): string {
+/** Of what a box downloads for these. Throws when GitHub doesn't answer. */
+function narHashOf(commit: string, added: Added[]): string {
   const said = execFileSync("nix", ["flake", "prefetch", "--json", `tarball+${REPO}/archive/${commit}.tar.gz`], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-  const { hash } = JSON.parse(said);
+  const { hash, storePath } = JSON.parse(said);
   // What is published without one stays without one.
   if (!/^sha256-[\w+/]{43}=$/.test(hash)) throw new Error(`nix gives no hash of ${commit}`);
+  // .gitattributes can leave files out of the archive, or change them.
+  const filesIn = (dir: string) => Object.fromEntries(fs.readdirSync(dir).map((name) => [name, sha256(fs.readFileSync(join(dir, name)))]));
+  const other = added.find(({ app, files }) => !isDeepStrictEqual(filesIn(join(storePath, "apps", app)), files));
+  if (other) throw new Error(`GitHub's archive of ${commit} has other files for ${other.app} than git`);
   return hash;
 }
 
@@ -236,7 +240,7 @@ export async function judgeAll(folders: Folder[], commit: string, index: AppInde
   // One by one, for two new apps with the same uid.
   for (const folder of folders) judged.push(await judge(folder, commit, [...added(), ...published], ask, isReleased, now));
   if (!added().length) return { judged, next: null };
-  const narHash = hashOf(commit);
+  const narHash = hashOf(commit, added());
   return { judged, next: nextIndex(index, [...added().map((one) => ({ ...one, narHash })), ...published], now) };
 }
 

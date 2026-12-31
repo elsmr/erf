@@ -95,12 +95,12 @@ digest and `version` in `app.toml` together; any other change to the app's files
 
 Each version of an app is published once and never changes. After a merge to master `.github/workflows/apps.yml` adds what is
 new to a signed list, `apps.json` on the branch `releases`: number, commit, the SHA-256 of each file, and `narHash`, by which Nix
-knows the whole repo at that commit. **Merging is the approval.** Boxes will read the list from 0.4.0 on.
+knows what GitHub gives as the archive of that commit. **Merging is the approval.** Boxes will read the list from 0.4.0 on.
 
 A pull request is red when an app that it changes can't be published like that: a published number with other files, a tag that
 isn't exact (`latest`, `9`) or has another digest now, another `uid`, a secret that is gone (also one that people entered), a new
 input that is `required` and has no `default`, a file that no app has. A registry that doesn't answer gives a warning; without its
-answer the version isn't published. When GitHub doesn't give the repo for `narHash`, nothing is. Running the workflow again is
+answer the version isn't published. When GitHub doesn't give that archive, nothing is. Running the workflow again is
 enough for both.
 
 - An app waits until a release of erf has the schema of its `manifestVersion`. After that release: Actions → Apps → Run workflow.

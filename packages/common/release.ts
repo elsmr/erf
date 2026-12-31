@@ -50,7 +50,7 @@ export type AppVersion = {
   /** Each with its tag and digest. */
   images: string[];
   commit: string;
-  /** Of all of the repo at `commit`, unpacked from GitHub's archive/<commit>.tar.gz: what a box gets the app from. */
+  /** Of GitHub's archive/<commit>.tar.gz, unpacked: what a box gets the app from. */
   narHash: string;
   /** The SHA-256 of each. */
   files: Record<string, string>;

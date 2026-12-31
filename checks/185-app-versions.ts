@@ -35,8 +35,10 @@ case $1 in
 esac
 `);
 const narHash = `sha256-${"n".repeat(43)}=`;
-/** When GitHub doesn't answer, `fails` is there. */
-put("bin/nix", `#!/bin/sh\necho "$@" >> "${repo}/asked"\n[ ! -e "${repo}/fails" ] && echo '{"hash":"${narHash}"}'\n`);
+const archive = (hash?: string, storePath = repo) => put("answer", JSON.stringify({ hash, storePath }));
+archive(narHash);
+/** Without an answer GitHub is away. */
+put("bin/nix", `#!/bin/sh\necho "$@" >> "${repo}/asked"\ncat "${repo}/answer"\n`);
 for (const name of ["docker-compose", "cosign", "nix"]) fs.chmodSync(join("bin", name), 0o755);
 process.env.PATH = `${repo}/bin:${process.env.PATH}`;
 
@@ -76,6 +78,8 @@ const refused = async (index: AppIndex | null, change: () => void, ask = registr
 };
 
 git("init", "-q");
+// Where someone has it on, each repo would leave a daemon behind.
+git("config", "core.fsmonitor", "false");
 put("apps/README.md", "x");
 const norish = { version: "0.28.0-beta-1", uid: 33000, images: [`norishapp/norish:v0.28.0-beta@${digest("b")}`, `postgres:17.12-alpine@${digest("c")}`] };
 app("jackett");
@@ -229,21 +233,31 @@ const plan = () => {
   fs.rmSync("asked", { force: true });
   return spawnSync(process.execPath, [join(import.meta.dirname, "../packages/cli/apps.ts"), "plan", "out"], { encoding: "utf8", env: { ...process.env, DRY: "true" } });
 };
-put("fails", "");
-assert.equal(plan().status, 1);
-assert(!fs.existsSync("out/next.json"), "nothing is published");
-fs.rmSync("fails");
+fs.cpSync("apps", "other/apps", { recursive: true });
+fs.rmSync("other/apps/norish/compose.yml");
+for (const [answer, why] of [
+  [() => fs.rmSync("answer"), /nix/],
+  [() => archive(), /no hash/],
+  [() => archive(narHash, join(repo, "other")), /other files for norish/],
+] as const) {
+  answer();
+  const { status, stderr } = plan();
+  assert.equal(status, 1);
+  assert.match(stderr, why);
+  assert(!fs.existsSync("out/next.json"), "nothing is published");
+}
+archive(narHash);
 assert.equal(plan().status, 0, "again is enough");
 const planned = (JSON.parse(fs.readFileSync("out/next.json", "utf8")) as AppIndex).apps;
 assert.deepEqual(planned.slice(0, 2).map((one) => [one.app, one.commit, one.narHash]), [["norish", both, narHash], ["jackett", both, narHash]]);
 assert.deepEqual([planned.slice(2), fs.readFileSync("asked", "utf8")], [third.apps, prefetch(both)]);
 
 // --- what a pull request shows ---
-const base = commit();
 app("a\n::add-mask::x", { uid: 40000 });
 commit();
-const shown = spawnSync(process.execPath, [join(import.meta.dirname, "../packages/cli/apps.ts"), "check", base], { encoding: "utf8" });
+const shown = spawnSync(process.execPath, [join(import.meta.dirname, "../packages/cli/apps.ts"), "check", `${both}~1`], { encoding: "utf8" });
 assert.equal(shown.status, 1);
+assert.equal(fs.readFileSync("asked", "utf8"), prefetch(both), "a pull request downloads nothing");
 assert.match(shown.stdout, /^::error::a ::add-mask::x: its folder has a name/);
 assert.doesNotMatch(shown.stdout, /^::add-mask/m, "no commands to GitHub in a name");
 console.log("ok: versions of apps, their list");
