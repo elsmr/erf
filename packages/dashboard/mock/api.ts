@@ -492,6 +492,7 @@ const SCENARIOS: Record<string, Scenario> = {
   update: { ...fine, box: { ...box, updates: newer } },
   "appupdate-bad": fine,
   "appupdate-newer": fine,
+  "appupdate-many": fine,
   // Everything that an app can ask for, and a long name.
   "appupdate-long": { ...fine, box: { ...box, apps: { ...apps, mealie: { ...apps.mealie, name: "Mealie, with all the recipes and shopping lists of the whole family" } } } },
   // It is undone the first time, and works the second.
@@ -863,12 +864,13 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   const needed = needs(method, resource, id, action)
   if (needed && !me.permissions.includes(needed)) return json({ error: "You can’t do that here, but an admin can" }, 403)
 
+  const isMany = name.startsWith("appupdate-many")
   const updateOf = (app: string): AppUpdate => ({
-    ...UPDATES[app]!,
+    ...(UPDATES[app] ?? { version: "1.5.0-1", date: "2026-12-28", asks: [] }),
     ...(state.cameOut?.includes(app) && { version: "1.6.0-1", date: "2026-12-31" }),
     ...(name.startsWith("appupdate-long") && app === "mealie" && { asks: ASKS_ALL }),
   })
-  const hasUpdate = (app: string) => UPDATES[app] !== undefined && state.box.apps[app]?.enabled && !state.updated?.includes(app)
+  const hasUpdate = (app: string) => (isMany || UPDATES[app] !== undefined) && state.box.apps[app]?.enabled && !state.updated?.includes(app)
   if (method === "GET") {
     const { box, isOld, dismissed } = state
     if (resource === "session") return json({ ...state.session, name: box.look?.name, ...(state.session.state === "signed-in" && { me }) })
@@ -943,7 +945,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const running = Object.entries(box.apps).map(([key, app]) => {
       const { cpu } = metrics(key, "hour", box, [], 1)
       const account = app.enabled && ACCOUNTS[key] !== undefined && me.permissions.includes("apps.install") && { account: { hasName: ACCOUNTS[key] !== "" } }
-      return [key, { ...app, ...account, ...(me.permissions.includes("settings.manage") && hasUpdate(key) && { hasUpdate: true as const }), cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
+      return [key, { ...app, ...account, ...(me.permissions.includes("settings.manage") && hasUpdate(key) && { newer: updateOf(key).version }), cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
     })
     const notices = noticesOf({ ...box, apps: Object.fromEntries(running) }, [...addressNotices, ...backupNotices]).filter(({ id }) => !dismissed.includes(id))
     return json(isOld ? { ...box, me } : { ...box, apps: Object.fromEntries(running), notices, lastBackup, me })

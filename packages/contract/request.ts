@@ -218,8 +218,8 @@ export type AppInfo = {
   /** `POST /api/apps/<id>/delete-data`, for good; or `POST /api/apps/<id>/remove` with `{ deleteData: true }`. Both take the password. */
   canDeleteData?: boolean;
   busy: Busy | null;
-  /** There is a newer version, see `update` in AppDetail. Only for who can install it. */
-  hasUpdate?: true;
+  /** The newest version, when it has an older one: see `update` in AppDetail. Only for who can install it. */
+  newer?: string;
   /** The last change, if it did not work out. `reverted`: the app is as it was before. */
   failure: Failure | null;
 };
@@ -465,7 +465,7 @@ export type Notice = {
   | { kind: "guessing"; app: string }
   | { kind: "app-down"; app: string; /** As in AppInfo. */ failing?: string[] }
   | { kind: "update-available"; version: string }
-  /** Those with `hasUpdate`. */
+  /** Those with `newer`. */
   | { kind: "app-updates"; apps: string[] }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
   | { kind: "update-failed"; version: string; reverted: boolean; hasOldData: boolean }
@@ -509,10 +509,10 @@ function aboutUpdates({ installing, last, available }: Updates, stuck: boolean):
   return [{ kind: "update-available", id: `update-available-${version}`, level: "info", since: null, canDismiss: true, version }];
 }
 
-/** One for all of them. Its id names them, so it is back when another app gets a new version. */
+/** One for all of them. Its id has each version, so it is back when there is another one. */
 function aboutApps(apps: BoxInfo["apps"]): Notice[] {
-  const ids = Object.keys(apps).filter((id) => apps[id]!.hasUpdate && apps[id]!.busy?.action !== "update").sort();
-  return ids.length > 0 ? [{ kind: "app-updates", id: `app-updates-${ids.join("-")}`, level: "info", since: null, canDismiss: true, apps: ids }] : [];
+  const ids = Object.keys(apps).filter((id) => apps[id]!.newer !== undefined && apps[id]!.busy?.action !== "update").sort();
+  return ids.length > 0 ? [{ kind: "app-updates", id: `app-updates-${ids.map((id) => `${id}-${apps[id]!.newer}`).join("-")}`, level: "info", since: null, canDismiss: true, apps: ids }] : [];
 }
 
 /**

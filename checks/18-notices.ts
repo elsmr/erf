@@ -41,11 +41,12 @@ assert.deepEqual(heard({}, updates({ ...newer("0.4.4"), last: failedUpdate })), 
 const notUpdated = { ...failure, action: "update", code: "newer" } as const;
 assert.deepEqual(heard({ failure: notUpdated }), ["info change-failed-a-7"], "nothing else says that it was not updated");
 assert.deepEqual(heard({ healthy: null, failure: notUpdated }), ["info change-failed-a-7"], "also of a stopped app");
-const withUpdate = { ...app, hasUpdate: true } as AppInfo;
+const withUpdate = { ...app, newer: "4.0.2-1" } as AppInfo;
 const heardOf = (apps: Record<string, AppInfo>) => noticesOf({ stuck: false, full: false, apps }).map(({ id }) => id);
-assert.deepEqual(heardOf({ b: withUpdate, a: withUpdate, c: app }), ["app-updates-a-b"], "one for all of them");
-assert.deepEqual(heardOf({ a: { ...withUpdate, busy: { action: "update", queued: false } }, b: withUpdate }), ["app-updates-b"], "it is being done");
-assert.deepEqual(heardOf({ a: { ...withUpdate, busy: { action: "restart", queued: false } } }), ["app-updates-a"], "one that was hidden doesn't come back because of that");
+assert.deepEqual(heardOf({ b: withUpdate, a: withUpdate, c: app }), ["app-updates-a-4.0.2-1-b-4.0.2-1"], "one for all of them");
+assert.deepEqual(heardOf({ a: { ...withUpdate, newer: "4.0.3-1" } }), ["app-updates-a-4.0.3-1"], "one that was hidden comes back for the next version");
+assert.deepEqual(heardOf({ a: { ...withUpdate, busy: { action: "update", queued: false } }, b: withUpdate }), ["app-updates-b-4.0.2-1"], "it is being done");
+assert.deepEqual(heardOf({ a: { ...withUpdate, busy: { action: "restart", queued: false } } }), ["app-updates-a-4.0.2-1"], "one that was hidden doesn't come back because of that");
 
 // --- backups ---
 
