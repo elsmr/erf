@@ -473,6 +473,65 @@ llamacpp_fill() {
 # First whether the file is there: it would download it again.
 llamacpp_has() { llamacpp_models | cmp - /root/check-182-file && llamacpp_answers; }
 
+# For what answers DNS. looks_up [dig option]... <name>...: at its own port, where only the box gets; home_asks: as a device at home
+dig() { echo "$(nix build --no-link --print-out-paths nixpkgs#dig.dnsutils)/bin/dig +short +tries=1 +time=5"; }
+looks_up() { $(dig) -p "$(jq -r ".apps.$app.ports[] | select(.type == \"dns\").port" /etc/erf/apps.json)" @127.0.0.1 "$@"; }
+home_asks() { ip netns exec check-home $(dig) @$me "$@"; }
+is_blocked() { [ "$("$@")" = 0.0.0.0 ]; }
+is_found() { "$@" | grep -E "^[0-9.]+$" | grep -vx 0.0.0.0 > /dev/null; }
+# blocks_garden <name>: by a rule of its own, an ad by its list, and not that name, which it may reach itself
+blocks_garden() {
+  local over
+  for over in +notcp +tcp; do is_blocked looks_up $over garden.example.com && is_found looks_up $over $1 || return; done
+  is_blocked looks_up ad.doubleclick.net
+}
+# In the place of the box: also names that the app may not reach itself, IPv6, and the name of the box.
+answers_home() {
+  until_ 120 blocks_garden $1 || { echo "does not block"; return 1; }
+  [ "$(looks_up $(printf "garden.example.com %.0s" $(seq 1100)) | grep -cx 0.0.0.0)" = 1100 ] || { echo "limits how much a device asks"; return 1; }
+  is_home; claims; does home-dns/on "{}"; until_true sees home-dns ".isOn and .busy == null"
+  confirms; does home-dns/app "{\"app\":\"$app\"}"; until_true sees home-dns ".app == \"$app\" and .busy == null"
+  until_ 60 is_blocked home_asks garden.example.com && is_blocked home_asks +tcp garden.example.com || { echo "does not answer the home"; return 1; }
+  is_found home_asks example.org && is_found home_asks +tcp example.org || { echo "only knows what it may reach"; return 1; }
+  home_asks example.com AAAA | grep : > /dev/null || { echo "leaves out IPv6"; return 1; }
+  is_found home_asks $(hostname).internal || { echo "does not know the box"; return 1; }
+}
+# logs_home <path> [curl option]...: it shows what devices asked, and not what the box asks to see whether it answers
+logs_home() {
+  # Pi-hole waits 30 seconds with that.
+  until_ 90 logs_example "$@" || { echo "its log lacks what devices ask"; return 1; }
+  confirms; does home-dns/off "{}"; until_true sees home-dns "(.isOn | not) and .busy == null"
+  ! grep elsmr.github.io /root/check-182-log > /dev/null || { echo "its log is of the box"; return 1; }
+}
+
+logs_example() { json "$@" > /root/check-182-log && grep example.org /root/check-182-log; }
+
+adguard_sign_in() {
+  [ "$(curl -s -o /dev/null -w "%{http_code}" localhost:$port/control/status)" = 401 ] || { echo "open to anyone"; return 1; }
+  scheme=Basic token=$(printf "admin:%s" "$(password)" | base64); json /control/status > /dev/null
+}
+adguard_fill() {
+  adguard_sign_in || return
+  post /control/filtering/set_rules "{\"rules\":[\"||garden.example.com^\"]}" > /dev/null
+  answers_home adguardteam.github.io && logs_home "/control/querylog?limit=500" || return
+  json /control/stats > /root/check-182-log
+  grep garden.example.com /root/check-182-log > /dev/null && ! grep elsmr.github.io /root/check-182-log > /dev/null || { echo "it counts what the box asks"; return 1; }
+}
+adguard_has() { blocks_garden adguardteam.github.io && adguard_sign_in; }
+
+pihole_sign_in() {
+  [ "$(curl -s -o /dev/null -w "%{http_code}" localhost:$port/api/queries)" = 401 ] || { echo "open to anyone"; return 1; }
+  sid=$(post /api/auth "{\"password\":\"$(password)\"}" | jq -er .session.sid)
+}
+pihole_fill() {
+  pihole_sign_in || return
+  curl -sf -o /dev/null "localhost:$port$(jq -r .apps.$app.path /etc/erf/apps.json)" || { echo "has no page"; return 1; }
+  d $app exec $app-$app-1 grep -x "server=/home.arpa/10.0.2.3" /etc/pihole/dnsmasq.conf || { echo "keeps names at home to itself"; return 1; }
+  post /api/domains/deny/exact "{\"domain\":\"garden.example.com\"}" -H "X-FTL-SID: $sid" > /dev/null
+  answers_home raw.githubusercontent.com && logs_home "/api/queries?length=500" -H "X-FTL-SID: $sid"
+}
+pihole_has() { blocks_garden raw.githubusercontent.com && pihole_sign_in; }
+
 vikunja_sign_in() { token=$(post /api/v1/login "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -er .token); }
 vikunja_fill() {
   post /api/v1/register "{\"username\":\"ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" > /dev/null
@@ -610,7 +669,7 @@ fi
 ${app}_fill || fail "cannot fill $app"
 until_ 120 ${app}_has || fail "$app does not have what was put in it"
 d $app ps --format "{{.Names}} {{.Status}}"
-# In Hermes, Radicale and changedetection.io nobody can change it.
+# In Hermes, Radicale, changedetection.io, AdGuard Home and Pi-hole nobody can change it.
 if has_account && declare -F ${app}_changes > /dev/null; then
   ${app}_changes "Second-horse-2" || fail "cannot change the password"
   echo "Second-horse-2" > /var/lib/check-182-password
