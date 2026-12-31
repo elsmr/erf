@@ -153,7 +153,7 @@ export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: P
                     <div className="space-y-3 pr-4 pb-4 pl-11 text-sm">
                       <p className="max-w-prose break-words text-muted-foreground">
                         {text}
-                        {notice.since !== null && !notice.kind.startsWith("backup-") && !("dataFrom" in notice) && ` ${formatTime(notice.since)}.`}
+                        {notice.since !== null && notice.kind !== "app-updates" && !notice.kind.startsWith("backup-") && !("dataFrom" in notice) && ` ${formatTime(notice.since)}.`}
                       </p>
                       {(steps.length > 0 || notice.canDismiss) && (
                         <div className="flex flex-wrap gap-2">
