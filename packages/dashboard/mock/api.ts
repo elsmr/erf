@@ -285,6 +285,7 @@ const HISTORY: HistoryLine[] = [
   { time: ago(20), by: NOOR, what: "install", app: "Jellyfin", more: [{ to: "lan", id: "192.168.1.20", name: "TV" }] },
   { time: ago(26), by: NOOR, what: "inputs", app: "Hermes", inputs: ["Password"], failure: { reason: "the app keeps crashing", reverted: true } },
   { time: ago(28), by: NOOR, what: "app-update", app: "Mealie", from: "1.4.1-1", version: "1.4.2-1" },
+  { time: ago(29), by: "root", what: "app-push", app: "Photo frame" },
   { time: ago(30), by: NOOR, what: "update", version: "0.4.2", failure: { reason: "the box didn't start with this version", reverted: true } },
   { time: ago(50), by: NOOR, what: "network", app: "Skoop", more: [{ to: "app", id: "jackett", name: "Jackett" }], less: [{ to: "internet", id: "*", name: "" }] },
   { time: ago(94), by: NOOR, what: "remote-on", account: "noor@example.com" },
@@ -704,12 +705,15 @@ const UPDATES: Record<string, AppUpdate> = {
 }
 const ASKS_ALL: AppUpdate["asks"] = [
   { what: "internet", name: null, reason: "To fetch recipes from any website that you give it, and the pictures that go with them." },
-  { what: "lan", name: null, reason: null },
+  { what: "lan", name: null, id: null, reason: null },
+  { what: "lan", name: "Printer", id: "192.168.1.30", reason: "To print recipes." },
   { what: "app", app: "jackett", reason: "To search with it." },
   { what: "port", protocol: "tcp", port: 25565, name: "Recipes for other devices", reason: null },
+  { what: "port", protocol: "udp", port: 25565, name: "Recipes for other devices", reason: null },
   { what: "device", device: "/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0", reason: "To read your kitchen scale." },
   { what: "box-network", reason: "To find printers." },
   { what: "folder", folder: "Pictures", can: "change", reason: "To keep pictures where your other apps see them." },
+  ...["/g/", "/api/explore/", "/icon.svg"].map((path) => ({ what: "strangers" as const, path, reason: null })),
 ]
 const detail = (id: string): AppDetail => ({
   version: "1.4.2-1",

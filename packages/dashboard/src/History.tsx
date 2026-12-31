@@ -59,6 +59,8 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
       const [from, version] = [makersVersion(line.from), makersVersion(line.version)]
       return [from === version ? t("history.app-update.same", { who, app: line.app, box }) : t("history.app-update", { who, app: line.app, from, version })]
     }
+    case "app-push":
+      return [t("history.app-push", { who, app: line.app, box })]
     case "restore-box":
       return [t(line.hasPeople ? "history.restore-box.people" : "history.restore-box", { who, box })]
     case "deploy":

@@ -131,15 +131,16 @@ export function Updates({ updates, box, boxName, send }: { updates: Info; box: B
 }
 
 /** In the words of installing an app. */
-function wordsOf(asked: Asked, box: BoxInfo, boxName: string): [about: string, what: string] {
+function wordsOf(asked: Exclude<Asked, { what: "strangers" }>, box: BoxInfo, boxName: string): [about: string, what: string] {
   switch (asked.what) {
     case "internet":
+      return [t("part.internet"), asked.name ?? t("internet.open")]
     case "lan":
-      return [t(`part.${asked.what}`), asked.name ?? t(asked.what === "lan" ? "lan.all" : "internet.open")]
+      return [t("part.lan"), asked.id === null ? t("lan.all") : asked.name === null || asked.name === asked.id ? asked.id : `${asked.name} (${asked.id})`]
     case "app":
       return [t("part.apps"), appName(asked.app, box)]
     case "port":
-      return [t("given.portName"), asked.name === null ? `${asked.port}` : `${asked.name} (${asked.port})`]
+      return [t("given.portName"), [asked.name, `${asked.port} ${asked.protocol.toUpperCase()}`].filter(Boolean).join(", ")]
     case "device":
       return [t("tech.device"), asked.device]
     case "box-network":
@@ -149,21 +150,27 @@ function wordsOf(asked: Asked, box: BoxInfo, boxName: string): [about: string, w
   }
 }
 
-function Asks({ asks, box, boxName }: { asks: Asked[]; box: BoxInfo; boxName: string }) {
+function Asks({ asks, app, box, boxName }: { asks: Asked[]; app: string; box: BoxInfo; boxName: string }) {
+  // Together, as an app can have a dozen of them.
+  const paths = [...new Set(asks.flatMap((asked) => (asked.what === "strangers" ? [asked.path] : [])))]
+  const lines = [
+    ...asks.flatMap((asked) => {
+      if (asked.what === "strangers") return []
+      const [about, what] = wordsOf(asked, box, boxName)
+      return [{ about, what, text: [reasonLine(asked.reason), asked.what === "folder" && t("update.asks.folder")].filter(Boolean).join(" ") }]
+    }),
+    ...(paths.length > 0 ? [{ about: t("part.exposure"), what: t("update.asks.strangers", { paths: paths.join(", ") }), text: t("update.asks.strangers.when", { app }) }] : []),
+  ]
   return (
     <div className="space-y-2 pt-1">
       <h3 className="font-medium">{t("update.asks")}</h3>
       <Rows>
-        {asks.map((asked) => {
-          const [about, what] = wordsOf(asked, box, boxName)
-          const text = [reasonLine(asked.reason), asked.what === "folder" && t("update.asks.folder")].filter(Boolean).join(" ")
-          return (
-            <li key={`${about} ${what}`} className="py-2.5 [overflow-wrap:anywhere]">
-              <p>{t("reach.reasonApp", { app: about, reason: what })}</p>
-              {text && <p className="text-sm text-muted-foreground">{text}</p>}
-            </li>
-          )
-        })}
+        {lines.map(({ about, what, text }) => (
+          <li key={`${about} ${what}`} className="py-2.5 [overflow-wrap:anywhere]">
+            <p>{t("reach.reasonApp", { app: about, reason: what })}</p>
+            {text && <p className="text-sm text-muted-foreground">{text}</p>}
+          </li>
+        ))}
       </Rows>
     </div>
   )
@@ -202,7 +209,7 @@ export function AppUpdates({ app, detail, box, boxName, install }: { app: AppInf
         {/* Noon, as midnight in UTC is still the day before in America. */}
         {isSame && t("update.same.text", names)} {t("update.since", { date: formatDate(Date.parse(`${update.date}T12:00`) / 1000) })}
       </p>
-      {update.asks.length > 0 && <Asks asks={update.asks} box={box} boxName={boxName} />}
+      {update.asks.length > 0 && <Asks asks={update.asks} app={app.name} box={box} boxName={boxName} />}
       <div className="flex flex-wrap gap-2 pt-1">
         <Button
           disabled={busy !== null}
