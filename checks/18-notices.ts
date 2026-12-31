@@ -36,6 +36,14 @@ assert.deepEqual(heard({ healthy: false }, { stuck: true, ...updates({ installin
 assert.deepEqual(heard({}, updates({ ...newer("0.4.3"), last: failedUpdate })), ["info update-failed-7"], "not offered as if nothing happened");
 assert.deepEqual(heard({}, updates({ ...newer("0.4.4"), last: failedUpdate })), ["info update-available-0.4.4"], "the next one may work");
 
+// --- updates of apps ---
+
+const withUpdate = { ...app, hasUpdate: true } as AppInfo;
+const heardOf = (apps: Record<string, AppInfo>) => noticesOf({ stuck: false, full: false, apps }).map(({ id }) => id);
+assert.deepEqual(heardOf({ b: withUpdate, a: withUpdate, c: app }), ["app-updates-a-b"], "one for all of them");
+assert.deepEqual(heardOf({ a: { ...withUpdate, busy: { action: "update", queued: false } }, b: withUpdate }), ["app-updates-b"], "it is being done");
+assert.deepEqual(heardOf({ a: { ...withUpdate, busy: { action: "restart", queued: false } } }), ["app-updates-a"], "one that was hidden doesn't come back because of that");
+
 // --- backups ---
 
 const HOUR = 3600;
