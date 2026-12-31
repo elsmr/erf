@@ -206,7 +206,7 @@ if [ -n "$quick" ]; then
   until_true eval 'journalctl -u check-quick -o cat --no-pager | grep -q "Registered tunnel connection"'
   quick=$(journalctl -u check-quick -o cat --no-pager | grep -oE "https://[a-z0-9-]+[.]trycloudflare[.]com" | head -n 1)
   # Not the name server on the way, which can remember for long that there was no such name yet.
-  outside() { curl -s -m 20 --doh-url https://1.1.1.1/dns-query "$@"; }
+  outside() { curl -s -m 20 --doh-url https://9.9.9.9/dns-query "$@"; }
   until_true outside -f -o /tmp/https/env -H "X-Forwarded-For: 10.0.0.1" $quick/cgi-bin/env
   until_true outside -f -o /tmp/https/trace $quick/cdn-cgi/trace; me_outside=$(sed -n "s/^ip=//p" /tmp/https/trace)
   grep -qx "HTTP_X_FORWARDED_FOR=$me_outside" /tmp/https/env || fail "not who Cloudflare says it is, $me_outside: $(grep -i forwarded /tmp/https/env)"
@@ -244,15 +244,25 @@ lets lan; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tu
 [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "strangers still get there"
 systemctl -q is-active erf-tunnel && fail "the tunnel still runs"; kill $slow 2>/dev/null || true
 until_true eval 'in_app echo env | grep -q "^PUBLIC=https://echo.$domain$"'
+# Only for other apps: the ways in that realms/who.test.ts doesn't have. The proxy keeps what is open for a day, and must not here.
+# This one while it is not open to everyone: closing that starts the app again, which ends connections too.
+runs_since() { d echo inspect -f "{{.State.StartedAt}}" echo-web-1; }
+# Not whether curl still writes: that can be what it got before. Its time limit is longer than all of this.
+ended() { timeout 60 tail -f --pid=$1 /dev/null || fail "what was open goes on"; }
+ip netns exec check-home sysctl -qw net.ipv4.tcp_rmem="4096 65536 65536"
+until_true eval '[ "$(home -o /dev/null -w "%{http_code}" https://echo.$domain/index.html)" = 200 ]'
+{ home -m 600 --limit-rate 100k -o /tmp/https/slow https://echo.$domain/big 2>/dev/null || true; } & slow=$!; sleep 3
+[ -s /tmp/https/slow ] && kill -0 $slow || fail "control: nothing is open"
+start=$(runs_since); lets apps; settled; ended $slow
+[ "$(runs_since)" = "$start" ] || fail "control: the app started again"
 lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'
 did "closes them, and opens them again"
 
-# Only for other apps: the ways in that realms/who.test.ts doesn't have. The proxy keeps what is open for a day, and must not here.
-{ home --limit-rate 100k -o /tmp/https/slow https://echo.$domain/big 2>/dev/null || true; } & slow=$!; { stranger --limit-rate 100k -o /tmp/https/slower http://x/big || true; } & slower=$!; sleep 3
-[ -s /tmp/https/slow ] && [ -s /tmp/https/slower ] || fail "control: nothing is open"
+until_true eval '[ "$(stranger_code http://x/cgi-bin/env)" = 200 ]'
+{ stranger -m 600 --limit-rate 100k -o /tmp/https/slower http://x/big || true; } & slower=$!; sleep 3
+[ -s /tmp/https/slower ] && kill -0 $slower || fail "control: nothing is open"
 lets apps; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tunnel-up ]
-size=$(cat /tmp/https/slow /tmp/https/slower | wc -c); sleep 3; [ "$(cat /tmp/https/slow /tmp/https/slower | wc -c)" = $size ] || fail "what was open goes on"
-kill $slow $slower 2>/dev/null || true
+ended $slower
 [ "$(home https://echo.$domain/ -w "%{http_code}" | tail -c 3)" = 403 ] && home https://echo.$domain/ | grep -q "only open to your other apps" || fail "its https address: $(home https://echo.$domain/)"
 [ "$(code http://$me:3103/)" = 000 ] && [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "another way in is open"
 [ "$(curl -s localhost:3103)" = hi ] || fail "control: nothing is there"
