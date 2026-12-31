@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
 manifestVersion = 2
-version = "1.2.0-1"
+version = "server-vulkan-v1.2.0-1"
 name = "llama.cpp"
 description = "AI models at home, for your other apps such as Open WebUI. Without a sign-in: if you open it at home, anyone there can use it and download and delete models."
 # Its user on the box; never changes.

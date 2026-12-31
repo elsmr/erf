@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "0.14.3-2"
+version = "0.14.3-1"
 name = "Open WebUI"
 description = "Chat with the AI models that you choose"
 # Its user on the box; never changes.
