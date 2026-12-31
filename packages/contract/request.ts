@@ -218,6 +218,8 @@ export type AppInfo = {
   /** `POST /api/apps/<id>/delete-data`, for good; or `POST /api/apps/<id>/remove` with `{ deleteData: true }`. Both take the password. */
   canDeleteData?: boolean;
   busy: Busy | null;
+  /** There is a newer version, see `update` in AppDetail. Only for who can install it. */
+  hasUpdate?: true;
   /** The last change, if it did not work out. `reverted`: the app is as it was before. */
   failure: Failure | null;
 };

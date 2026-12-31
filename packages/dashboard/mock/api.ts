@@ -849,6 +849,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   const needed = needs(method, resource, id, action)
   if (needed && !me.permissions.includes(needed)) return json({ error: "You can’t do that here, but an admin can" }, 403)
 
+  const hasUpdate = (app: string) => UPDATES[app] !== undefined && state.box.apps[app]?.enabled && !state.updated?.includes(app)
   if (method === "GET") {
     const { box, isOld, dismissed } = state
     if (resource === "session") return json({ ...state.session, name: box.look?.name, ...(state.session.state === "signed-in" && { me }) })
@@ -904,7 +905,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(UPDATES[id] && (state.updated?.includes(id) ? { version: UPDATES[id].version } : { update: UPDATES[id] })) })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(state.updated?.includes(id) ? { version: UPDATES[id]!.version } : hasUpdate(id) && { update: UPDATES[id] }) })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -924,7 +925,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const running = Object.entries(box.apps).map(([key, app]) => {
       const { cpu } = metrics(key, "hour", box, [], 1)
       const account = app.enabled && ACCOUNTS[key] !== undefined && me.permissions.includes("apps.install") && { account: { hasName: ACCOUNTS[key] !== "" } }
-      return [key, { ...app, ...account, cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
+      return [key, { ...app, ...account, ...(me.permissions.includes("settings.manage") && hasUpdate(key) && { hasUpdate: true as const }), cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
     })
     return json(isOld ? { ...box, me } : { ...box, apps: Object.fromEntries(running), notices, lastBackup, me })
   }
