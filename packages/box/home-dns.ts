@@ -128,9 +128,9 @@ function ask(host: string, name: string, type: 2 | 16, port = 53): Promise<Buffe
 const codeOf = (answer: Buffer) => answer[3]! & 15;
 
 type Said = "own" | "nothing" | "silent";
-/** Under a new name each time, which nobody can remember. */
+/** Under another name each time, or someone could answer from memory. Few of them until the box restarts, for an app that keeps each name for ever, as Pi-hole does. */
 async function saysOfOwn(host: string, port?: number): Promise<Said> {
-  const answer = await ask(host, `${randomBytes(4).toString("hex")}.${OWN}`, 16, port);
+  const answer = await ask(host, `${randomBytes(2).toString("hex")}.${OWN}`, 16, port);
   if (!answer || ![0, 3].includes(codeOf(answer))) return "silent";
   // With dots it is only in our TXT record, not in the question.
   return answer.includes(OWN) ? "own" : "nothing";
