@@ -28,7 +28,7 @@ type Manifest = {
   version: string;
   manifestVersion: number;
   uid: number;
-  ports?: Record<string, { port: number; protocol?: string }>;
+  ports?: Record<string, { port: number; protocol?: string; type?: string }>;
   secrets?: Record<string, string>;
   inputs?: Record<string, { kind: string }>;
   devices?: Record<string, object>;
@@ -81,7 +81,7 @@ export const policyOf = (id: string, source: string, { ports = {}, devices = {},
   source,
   hostNetwork: hostNetwork !== undefined,
   devices: Object.keys(devices),
-  ports: Object.values(ports).map(({ port, protocol = "tcp" }) => `${port}/${protocol}`),
+  ports: Object.values(ports).flatMap(({ port, protocol = "tcp", type }) => (type === "dns" ? [`${port}/tcp`, `${port}/udp`] : [`${port}/${protocol}`])),
   entered: Object.keys(inputs).filter((name) => inputs[name]!.kind === "secret"),
   later: [...Object.keys(secrets), ...Object.keys(inputs), ...(signIn ? ["SIGN_IN_URL", "SIGN_IN_ID", "SIGN_IN_SECRET", "SIGN_IN_DOOR"] : [])],
   settings,

@@ -74,6 +74,7 @@ assert.deepEqual(
   one({ ports: ["127.0.0.1:${PORT:-8000}:80", "3000-3001:3000-3001", "53:53/udp"] }, { ports }).services.part.ports,
   [{ target: 80, published: "8000" }, { target: 3000, published: "3000" }, { target: 3001, published: "3001" }, { target: 53, published: "53", protocol: "udp" }],
 );
+assert.equal(one({ ports: ["5335:53/tcp", "5335:53/udp"] }, { ports: { dns: { port: 5335, type: "dns" } } }).refused, "");
 for (const port of ["9000", "8000-7000:80", "${PORT}:80", "53:53"]) assert.match(one({ ports: [port, "8000:80"] }, { ports }).refused, /wants port /, port);
 for (const wanted of [["8000-99999999:80"], Array(20_000).fill("1-1000:1"), ["${P}", "${P}"]]) assert.match(one({ ports: wanted }, { settings: { P: "1-600:1" } }).refused, /more than 1000 ports$/);
 const bind = (source: string, target = "/x") => ({ volumes: [{ type: "bind", source, target }] });
