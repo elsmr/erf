@@ -51,7 +51,8 @@ In `packages/checks/apps`, each on a box that `checks/01` just was on: what the 
 each, so before a release, and by hand after a change to `erf-apply` or to how apps start:
 
 - `install`: one app from its install to its removal, with restarts and without internet; and what the dashboard may ask.
-- `downloads`: a registry that is busy, wants a sign-in or doesn't have the image, and images that are gone from the box.
+- `downloads`: a registry that is busy, drops the connection, wants a sign-in or doesn't have the image, and images that are gone from
+  the box.
 - `broken`: apps that don't work, one that breaks the dashboard, and an undo that fails itself.
 - `cuts`: `erf-apply` is killed, and the power goes off at eleven moments of a change.
 - `parts`: one part of an app stops working while its page answers.

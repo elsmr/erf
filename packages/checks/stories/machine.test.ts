@@ -54,7 +54,7 @@ await onBox(`cd ${DIR}; mkdir -p root/{bin,dev,etc,modules,proc,sys} esp; chmod 
   umount esp
   $(nix build --no-link --print-out-paths nixpkgs#qemu_kvm)/bin/qemu-img convert -O qcow2 -f raw disk.raw disk.qcow2; xz -1 -T0 disk.qcow2`);
 
-// --- where the box gets it ---
+// --- where the box gets it, with a connection that drops halfway ---
 
 await onBox(`cd ${DIR}
   ip netns add check-maker; ip link add checkmaker type veth peer name eth0 netns check-maker
@@ -64,7 +64,14 @@ await onBox(`cd ${DIR}
   $(nix build --no-link --print-out-paths nixpkgs#openssl.bin)/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=maker \\
     -addext "subjectAltName=DNS:${MAKER.name}" -keyout key.pem -out cert.pem 2> /dev/null
   systemd-run -q --unit=check-maker --working-directory=${DIR} $(command -v ip) netns exec check-maker $(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun -e \\
-    'Bun.serve({ port: 443, tls: { cert: Bun.file("cert.pem"), key: Bun.file("key.pem") }, fetch: () => new Response(Bun.file("disk.qcow2.xz")) })'
+    'Bun.serve({ port: 443, tls: { cert: Bun.file("cert.pem"), key: Bun.file("key.pem") }, fetch(request) {
+      const file = Bun.file("disk.qcow2.xz"), from = Number(request.headers.get("range")?.match(/[0-9]+/)[0] ?? 0);
+      console.log("from " + from);
+      if (from > 0) return new Response(file.slice(from), { status: 206, headers: { "content-range": "bytes " + from + "-" + (file.size - 1) + "/" + file.size } });
+      return new Response(new ReadableStream({ async start(to) {
+        to.enqueue(await file.slice(0, file.size / 2).bytes()); await Bun.sleep(1000); to.error(new Error("cut"));
+      } }));
+    } })'
   mkdir -p /run/systemd/system/erf-apply.service.d
   printf "[Service]\\nEnvironment=CURL_CA_BUNDLE=${DIR}/cert.pem\\n" > /run/systemd/system/erf-apply.service.d/check.conf; systemctl daemon-reload
   sed -i 's|^  networking.hostName|  networking.hosts."${MAKER.address}" = [ "${MAKER.name}" ];\\n&|' /etc/nixos/host.nix
@@ -93,6 +100,8 @@ const isHealthy = () => until("it is healthy", async () => (await ann.seesBox())
 test("Ann installs an app that is a virtual machine", async () => {
   await ann.installs(APP);
   await isHealthy();
+  const asked = (await onBox("journalctl --sync; journalctl -u check-maker -o cat --no-pager | grep '^from'")).split("\n");
+  expect(asked, "it goes on where the connection dropped").toEqual(["from 0", expect.stringMatching(/^from [1-9]/)]);
 });
 
 test("Ann opens it from another device, and leaves a note in it", async () => {

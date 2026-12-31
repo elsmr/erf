@@ -1,4 +1,5 @@
-// The images of apps: from a registry that is busy, wants a sign-in or doesn't have them, and those that are gone from the box.
+// The images of apps: from a registry that is busy, drops the connection, wants a sign-in or doesn't have them, and those that
+// are gone from the box.
 // Needs a box that checks/01 just was on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, putFile, restart, until } from "../box.ts";
@@ -19,6 +20,32 @@ Bun.serve({ hostname: "127.0.0.1", port: 5998, fetch(request) {
   console.log("try " + seen.tries);
   return seen.tries > tries ? Response.redirect("http://localhost:5999" + new URL(request.url).pathname, 307) : new Response(null, { status });
 } });`);
+// Drops the connection halfway through the layer, the first <times> that someone asks for it, and is away for a moment then.
+await putFile("/tmp/dropping.ts", `import { createServer } from "node:net";
+const seen = { times: 0 };
+const server = createServer((socket) => {
+  socket.on("error", () => {});
+  socket.on("data", async (asked) => {
+    // Docker tries TLS first.
+    if (!String(asked).includes("HTTP/1.1")) return socket.end("HTTP/1.1 400 x\\r\\n\\r\\n");
+    const [method, path] = String(asked).split(" ");
+    const headers = { accept: /^accept: (.*)$/im.exec(String(asked))?.[1].trim() ?? "*/*" };
+    const answer = await fetch("http://localhost:5999" + path, { method, headers });
+    const body = Buffer.from(await answer.arrayBuffer());
+    const size = answer.headers.get("content-length") ?? body.length;
+    socket.write(["HTTP/1.1 " + answer.status, "content-type: " + answer.headers.get("content-type"), "content-length: " + size, "", ""].join("\\r\\n"));
+    if (body.length < 100_000) return socket.write(body);
+    console.log("try " + ++seen.times);
+    if (seen.times > Number(process.argv[2])) return socket.write(body);
+    socket.write(body.subarray(0, body.length / 2), () => setTimeout(() => {
+      server.close();
+      socket.resetAndDestroy();
+      setTimeout(listen, 8000);
+    }, 500));
+  });
+});
+const listen = () => server.listen(5998, "127.0.0.1");
+listen();`);
 await onBox(`image=$(image busybox) digest=\${image#*@}; serve() { echo "exec httpd -f -p $1 -h /etc"; }
   write_app ${CATALOG}/plain ${PORTS.plain} $image "$(serve ${PORTS.plain})"
   write_app ${CATALOG}/busy ${PORTS.busy} localhost:5998/check/busybox@$digest "$(serve ${PORTS.busy})"
@@ -28,10 +55,12 @@ await onBox(`image=$(image busybox) digest=\${image#*@}; serve() { echo "exec ht
 const ann = await claims("Ann");
 
 const listens = `listens() { [ -n "$(ss -Hltn sport = 5998)" ]; }; until_true listens`;
-const registry = (status: number, tries: number) =>
+const serves = (command: string) =>
   onBox(`systemctl stop check-registry 2> /dev/null || true
-    systemd-run -q --collect --unit=check-registry $(sed -n 's/^ExecStart=\\([^ ]*\\).*/\\1/p' /etc/systemd/system/erf-dashboard.service) /tmp/registry.ts ${status} ${tries}
+    systemd-run -q --collect --unit=check-registry $(sed -n 's/^ExecStart=\\([^ ]*\\).*/\\1/p' /etc/systemd/system/erf-dashboard.service) ${command}
     ${listens}`);
+const registry = (status: number, tries: number) => serves(`/tmp/registry.ts ${status} ${tries}`);
+const dropping = (times: number) => serves(`/tmp/dropping.ts ${times}`);
 const tries = async () =>
   (await onBox(`journalctl --sync; journalctl -o cat "_SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID check-registry)" | grep -x "try [0-9]*" | sort -u || true`)).split("\n");
 /** Of the last change to it, for the admin. */
@@ -63,6 +92,26 @@ test("a registry that stays busy: a change to another app does not wait for the 
   await answers(PORTS.plain, "hostname");
 });
 
+test("a connection that drops, and a registry that is away after that: the box tries again until it works", async () => {
+  await dropping(1);
+  await ann.installs("busy");
+  await answers(PORTS.busy, "hostname");
+  expect(await tries()).toEqual(["try 1", "try 2"]);
+  expect(await onBox("journalctl -u erf-apply -o cat --no-pager"), "control: it was away").toContain("connection refused");
+  await ann.does("apps/busy/remove");
+  expect((await ann.app("busy")).failure).toBeNull();
+});
+
+test("a connection that keeps dropping: a change to another app does not wait for the next try", async () => {
+  await dropping(99);
+  await ann.does("apps/busy/install");
+  await until("it tries again", async () => (await tries()).includes("try 2"), 60);
+  await ann.does("apps/plain/remove");
+  expect((await ann.app("busy", 5)).failure).toMatchObject({ reverted: true, reason: "couldn't download the app" });
+  expect((await ann.app("plain")).failure).toBeNull();
+  await ann.installs("plain");
+});
+
 test("an image that is gone from the internet: noticed before anything changes", async () => {
   const before = await head();
   await ann.does("apps/jackett/install");
@@ -86,7 +135,8 @@ auth: { htpasswd: { realm: erf, path: /tmp/registry/htpasswd } }`);
   const before = await head();
   const failure = async () => {
     await ann.does("apps/private/install");
-    return (await ann.app("private")).failure;
+    // At once: no later try would help.
+    return (await ann.app("private", 15)).failure;
   };
   expect(await failure()).toMatchObject({ reverted: true, reason: expect.stringMatching(/^this app needs a sign-in/) });
   await onBox(`echo wrong > ${SIGN_IN}`);

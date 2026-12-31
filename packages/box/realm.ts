@@ -5,7 +5,7 @@
 import * as fs from "node:fs";
 import { join } from "node:path";
 import type { InputSpec } from "@erf/contract/request.ts";
-import { Failed, jsonFiles, readJson, REQUESTS, run, stepFailed, wait } from "@erf/common/lib.ts";
+import { Failed, jsonFiles, readJson, REQUESTS, run, stepFailed, UPDATE, wait } from "@erf/common/lib.ts";
 
 /** An app, as in /etc/erf/apply.json. */
 export type App = {
@@ -43,9 +43,9 @@ export type Image = {
 
 export const TROUBLE = "something went wrong on the box; try again, or ask the person who set it up";
 const NO_DOWNLOAD = "couldn't download the app";
-// Apart from the start of an app: a slow connection must not make an app impossible to install.
+// Of one image with all its tries. Apart from the start of an app: a slow connection must not make it impossible to install.
 const DOWNLOAD_TIMEOUT = 3600;
-// Seconds before each next try when a registry gets too many requests. Docker's own tries are milliseconds apart.
+// Seconds before each next try. Docker's own tries are milliseconds apart.
 const RETRY_WAITS = [5, 15, 40];
 // An engine that hangs must not hold up every other change.
 const TIMEOUT = 120;
@@ -136,6 +136,11 @@ function imageGone({ pins }: App, tag: string, log: string) {
 }
 
 const isBusy = (log: string) => /too ?many ?requests|retry-after:/i.test(log);
+/** A connection that was open, or the next one after it, as Docker and curl say it. */
+const isDropped = (log: string) => /(read|write) tcp |failed open: failed to do request|reset by peer|\bEOF\b|broken pipe|handshake timeout|curl: \((16|18|52|55|56|92)\)/i.test(log);
+/** At first this can be a wrong name, or a box without internet: people should hear that at once. After a drop it may soon be over. */
+const isAway = (log: string) =>
+  /no such host|failure in name resolution|server misbehaving|network is unreachable|no route to host|connection refused|i\/o timeout|timeout awaiting|curl: \((6|7|28)\)/i.test(log);
 
 function downloadFailed({ login }: App, log: string) {
   if (isBusy(log)) return new Failed("too many downloads at the moment; try again later", log);
@@ -144,14 +149,19 @@ function downloadFailed({ login }: App, log: string) {
     : stepFailed(NO_DOWNLOAD, log);
 }
 
-async function pull(app: App, { image, platform }: Image, config: string, [seconds, ...later] = RETRY_WAITS): ReturnType<typeof docker> {
-  const args = ["pull", "--quiet", ...(platform ? ["--platform", platform] : []), image];
-  const result = await docker(app, args, config, DOWNLOAD_TIMEOUT);
-  if (result.ok || !isBusy(result.log) || seconds === undefined) return result;
+/** Docker starts over with all of the image after a reset, whatever it had; curl goes on where it was. */
+async function insist(attempt: (seconds: number) => ReturnType<typeof run>, [seconds, ...later] = RETRY_WAITS, end = performance.now() + DOWNLOAD_TIMEOUT * 1000): ReturnType<typeof run> {
+  const result = await attempt(Math.max(1, Math.ceil((end - performance.now()) / 1000)));
+  const isAgain = later.length < RETRY_WAITS.length - 1;
+  const canHelp = isBusy(result.log) || isDropped(result.log) || (isAgain && isAway(result.log));
+  if (result.ok || !canHelp || seconds === undefined || performance.now() + seconds * 1000 > end) return result;
   // erf-apply does one thing at a time, so what people ask for in the meantime ends the waiting, and with it this download.
-  const waited = await wait(async () => (jsonFiles(REQUESTS).length > 0 ? null : "nothing asked"), seconds);
-  return waited ? pull(app, { image, platform }, config, later) : result;
+  const waited = await wait(async () => (jsonFiles(REQUESTS).length > 0 || fs.existsSync(UPDATE) ? null : "nothing asked"), seconds);
+  return waited ? insist(attempt, later, end) : result;
 }
+
+const pull = (app: App, { image, platform }: Image, config: string) =>
+  insist((seconds) => docker(app, ["pull", "--quiet", ...(platform ? ["--platform", platform] : []), image], config, seconds));
 
 const online = ["element", "inet", "erf", "downloading"];
 
@@ -159,10 +169,14 @@ const online = ["element", "inet", "erf", "downloading"];
 async function downloadVm(app: App, { url, sha256 }: NonNullable<App["vm"]>["image"]): Promise<Failed | null> {
   const folders = await run("systemctl", "start", app.target.replace(/^erf-app-(.*)target$/, "erf-realm-$1service"));
   if (!folders.ok) throw stepFailed(TROUBLE, folders.log);
-  const steps = 'curl -fsSL --globoff --proto =https --proto-redir =https --retry 3 -o "$1.tmp" -- "$2" && echo "$3  $1.tmp" | sha256sum --check --quiet && sync "$1.tmp" && mv "$1.tmp" "$1"';
+  const steps = 'curl -fsSL --globoff --proto =https --proto-redir =https --retry 3 -C - -o "$1.tmp" -- "$2" && echo "$3  $1.tmp" | sha256sum --check --quiet && sync "$1.tmp" && mv "$1.tmp" "$1"';
   try {
     await run("nft", "add", ...online, `{ ${app.engineGid} timeout ${DOWNLOAD_TIMEOUT}s }`);
-    const { ok, log } = await run("setpriv", `--reuid=${app.uid}`, `--regid=${app.engineGid}`, "--clear-groups", "timeout", String(DOWNLOAD_TIMEOUT), "/bin/sh", "-c", steps, "sh", vmImage(app), url, sha256);
+    const asApp = (seconds: number, script: string) =>
+      run("setpriv", `--reuid=${app.uid}`, `--regid=${app.engineGid}`, "--clear-groups", "timeout", String(seconds), "/bin/sh", "-c", script, "sh", vmImage(app), url, sha256);
+    // Of an earlier download, which can have been another image.
+    await asApp(TIMEOUT, 'rm -f "$1.tmp"');
+    const { ok, log } = await insist((seconds) => asApp(seconds, steps));
     if (ok) return null;
     return /did NOT match/i.test(log) ? new Failed("what was downloaded is not what its maker published", log) : stepFailed(NO_DOWNLOAD, log);
   } finally {
