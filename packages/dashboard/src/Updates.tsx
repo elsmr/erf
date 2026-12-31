@@ -193,13 +193,12 @@ export function AppUpdates({ app, detail, box, boxName, install }: { app: AppInf
       </Section>
     )
   }
-  if (!app.newer) {
-    // At once, also when `detail` is still that of before: the title has the focus.
+  if (app.newer && !detail) return <p role="status">{t("tech.failed")}</p>
+  const update = app.newer && detail?.update
+  if (!update) {
+    // Also while `detail` is still that of before: the title has the focus.
     return isStarted && !failure && <Section id={TITLE} title={t("update.done", names)}>{null}</Section>
   }
-  if (!detail) return <p role="status">{t("tech.failed")}</p>
-  const { update } = detail
-  if (!update) return null
   const version = makersVersion(update.version)
   const isSame = detail.version !== undefined && version === makersVersion(detail.version)
   const { releases } = detail.links ?? {}
