@@ -1,0 +1,47 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
+manifestVersion = 2
+version = "2026.12.0-1"
+name = "Pi-hole"
+description = "Blocks ads and trackers at home, once you choose it under Names at home in Settings"
+# Its user on the box; never changes.
+uid = 38053
+# It gets its block list before it starts.
+startTimeout = 600
+user = 1000
+
+[ports.web]
+port = 8053
+path = "/admin/"
+
+[ports.dns]
+port = 5336
+type = "dns"
+
+[needs]
+memory = "512M"
+disk = "2G"
+
+[links]
+website = "https://pi-hole.net"
+docs = "https://docs.pi-hole.net"
+source = "https://github.com/pi-hole/docker-pi-hole"
+releases = "https://github.com/pi-hole/docker-pi-hole/releases"
+compose = "https://github.com/pi-hole/docker-pi-hole#quick-start"
+
+[secrets]
+PASSWORD = "${password:20}"
+
+[account]
+name = ""
+password = "PASSWORD"
+
+[folders.data]
+kind = "data"
+name = "Settings, block lists, and what devices looked up"
+share = "risky"
+
+# Not api.github.com and github.com, where it looks for updates of its own.
+[egress.internet]
+mode = "listed"
+names = ["raw.githubusercontent.com"]
+reason = "The list of ads and trackers to block. For a list from another website, add that website here."

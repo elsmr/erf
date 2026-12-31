@@ -1,0 +1,36 @@
+# The maker's: https://github.com/pi-hole/docker-pi-hole#quick-start
+# What is new: https://github.com/pi-hole/docker-pi-hole/releases
+name: pihole
+services:
+  pihole:
+    image: docker.io/pihole/pihole:2026.12.0@sha256:dfc42061ef48df869b8ac128ff7a5d4af021d113419ac1458995f100f870d026
+    restart: unless-stopped
+    ports: ["8053:80", "5336:53/tcp", "5336:53/udp"]
+    volumes: ["./data:/etc/pihole"]
+    # Nobody can change on its page what is set here.
+    environment:
+      FTLCONF_webserver_api_password: ${PASSWORD}
+      FTLCONF_dns_upstreams: 10.0.2.3
+      # Its own network is Docker's, so nobody at home is in it.
+      FTLCONF_dns_listeningMode: ALL
+      FTLCONF_dns_rateLimit_count: 0
+      FTLCONF_dns_rateLimit_interval: 0
+      # The router and the box know the names in .lan, .internal and .home.arpa. It asks nobody for those, but for its own domain
+      # when that isn't local, and for one with a server of its own.
+      FTLCONF_dns_domain_name: internal
+      FTLCONF_dns_domain_local: "false"
+      FTLCONF_dns_revServers: true,10.0.0.0/8,10.0.2.3,home.arpa
+      # What the router calls the devices.
+      FTLCONF_dns_bogusPriv: "false"
+      # The box asks it something every few seconds, to see whether it answers.
+      FTLCONF_webserver_api_excludeDomains: '\.elsmr\.github\.io$$'
+      # The box has the right time already.
+      FTLCONF_ntp_ipv4_active: "false"
+      FTLCONF_ntp_ipv6_active: "false"
+      FTLCONF_ntp_sync_active: "false"
+    # What it tests is in the image.
+    healthcheck:
+      interval: 30s
+      timeout: 10s
+      start_period: 10m
+      start_interval: 2s
