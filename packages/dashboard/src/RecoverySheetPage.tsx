@@ -7,7 +7,7 @@ import type { RecoverySheet } from "@erf/contract/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import { Back, Section, Title } from "./parts.tsx"
 
-function Sheet({ sheet, boxName, replace }: { sheet: RecoverySheet; boxName: string; replace: () => void }) {
+function Sheet({ sheet, hostName, boxName, replace }: { sheet: RecoverySheet; hostName: string; boxName: string; replace: () => void }) {
   const [shown] = useState(() => Date.now() / 1000)
   return (
     <div className="space-y-6">
@@ -24,7 +24,7 @@ function Sheet({ sheet, boxName, replace }: { sheet: RecoverySheet; boxName: str
       </Section>
       <Section title={t("sheet.steps")}>
         <ol className="list-decimal space-y-1 pl-5">
-          <li>{t("sheet.step1", { box: boxName })}</li>
+          <li>{t("sheet.step1", { hostName })}</li>
           <li>{t("sheet.step2")}</li>
           <li>{t("sheet.step3")}</li>
         </ol>
@@ -48,7 +48,7 @@ function Sheet({ sheet, boxName, replace }: { sheet: RecoverySheet; boxName: str
 }
 
 /** The code is only asked for after a click and a password: it opens every backup. Gone from here with the page. */
-export function RecoverySheetPage({ boxName }: { boxName: string }) {
+export function RecoverySheetPage({ hostName, boxName }: { hostName: string; boxName: string }) {
   const [sheet, setSheet] = useState<RecoverySheet>()
   const [problem, setProblem] = useState<string>()
   const [isAsking, setIsAsking] = useState(false)
@@ -68,7 +68,7 @@ export function RecoverySheetPage({ boxName }: { boxName: string }) {
         <Back href={links.backups}>{t("backup.title")}</Back>
       </div>
       {sheet ? (
-        <Sheet sheet={sheet} boxName={boxName} replace={() => setIsAsking(true)} />
+        <Sheet sheet={sheet} hostName={hostName} boxName={boxName} replace={() => setIsAsking(true)} />
       ) : (
         <div className="space-y-5">
           <div className="space-y-1">

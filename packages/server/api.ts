@@ -38,6 +38,7 @@ import { startNetworkLog } from "./network-log.ts";
 import {
   addPasskey,
   addPerson,
+  boxName,
   byOf,
   type Caller,
   addSshKey,
@@ -72,6 +73,7 @@ import {
   removeAll,
   removeDevice,
   removeSshKey,
+  renameBox,
   renamePasskey,
   renameDevice,
   sessionOf,
@@ -561,6 +563,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   return {
     version,
     hostName,
+    look: { name: boxName() },
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
     notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices(), ...(await homeDnsNotices(homeDns)), ...strangerNotices()]), isSure),
@@ -587,7 +590,7 @@ const networkLog = startNetworkLog(process.env.CACHE_DIRECTORY!, {
   apps: () => readBox().apps,
   nameOf: ({ to, id }) => {
     const { apps, hostName } = readBox();
-    if (id === SOME_PLACES.box) return hostName;
+    if (id === SOME_PLACES.box) return boxName() ?? hostName;
     if (id === SOME_PLACES.discovery || id === SOME_PLACES.others) return "";
     return to === "app" && Object.hasOwn(apps, id) ? apps[id]!.name : id;
   },
@@ -1393,6 +1396,7 @@ const ROUTES: Record<string, Route> = {
   "POST backups/places/:id/remove": { needs: "backups.manage", run: ({ id, body, caller }) => answered(removePlaceRequest(id, body, byOf(caller))) },
   "POST backup-code/show": { needs: "backups.code", asksPassword: "now", run: (call) => showCode(call, false) },
   "POST backup-code/replace": { needs: "backups.code", asksPassword: "now", run: (call) => showCode(call, true) },
+  "POST look": { needs: "settings.manage", run: ({ body }) => renameBox(body.name) },
   "POST notices/:id/dismiss": { needs: "settings.manage", run: ({ id }) => putAway(id) },
   "POST updates/look": { needs: "settings.manage", run: () => askRoot(LOOK_ASKED) },
   "POST updates/install": { needs: "settings.manage", run: ({ body, caller }) => askInstall(body, byOf(caller)) },

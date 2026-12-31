@@ -104,10 +104,10 @@ const OpenTailscale = () => (
   </Button>
 )
 
-type LinkFor = { box: BoxInfo; boxName: string; name: string; isSupport: boolean; invite: Invite }
+type LinkFor = { box: BoxInfo; name: string; isSupport: boolean; invite: Invite }
 
 /** Whoever helps mostly does that from elsewhere, with a Tailscale account of their own. */
-function LinkFor({ box, boxName, name, isSupport, invite }: LinkFor) {
+function LinkFor({ box, name, isSupport, invite }: LinkFor) {
   const remote = useRemote(isSupport)
   if (isSupport && !remote) return <p role="status">{t("loading")}</p>
   if (remote?.state === "wireguard") {
@@ -140,7 +140,7 @@ function LinkFor({ box, boxName, name, isSupport, invite }: LinkFor) {
       <InviteLink name={name} address={remote.address} way="Tailscale" invite={invite} />
       <div className="space-y-3 rounded-lg border border-input p-4">
         <div>
-          <p className="font-medium">{t("support.share", { name, box: boxName })}</p>
+          <p className="font-medium">{t("support.share", { name, hostName: box.hostName })}</p>
           <p className="text-sm text-muted-foreground">{t("support.share.text", { name })}</p>
         </div>
         <OpenTailscale />
@@ -272,7 +272,7 @@ export function AddPerson({ box, boxName }: { box: BoxInfo; boxName: string }) {
     return (
       <div className="space-y-6">
         <Title>{t("people.added", { name: person.name.trim() })}</Title>
-        <LinkFor box={box} boxName={boxName} name={person.name.trim()} isSupport={person.isSupport} invite={invite} />
+        <LinkFor box={box} name={person.name.trim()} isSupport={person.isSupport} invite={invite} />
         <Button asChild>
           <a href={links.people}>{t("people.done")}</a>
         </Button>
@@ -312,9 +312,9 @@ export function AddPerson({ box, boxName }: { box: BoxInfo; boxName: string }) {
 }
 
 /** Making a new link is also what helps against a forgotten password. */
-type SignInProps = { person: PersonInfo; box: BoxInfo; boxName: string; invite?: Invite; setInvite: (invite?: Invite) => void; send: Send }
+type SignInProps = { person: PersonInfo; box: BoxInfo; invite?: Invite; setInvite: (invite?: Invite) => void; send: Send }
 
-function SignInOf({ person, box, boxName, invite, setInvite, send }: SignInProps) {
+function SignInOf({ person, box, invite, setInvite, send }: SignInProps) {
   const [problem, setProblem] = useState<string>()
   const [isSending, setIsSending] = useState(false)
   const make = () => {
@@ -338,7 +338,7 @@ function SignInOf({ person, box, boxName, invite, setInvite, send }: SignInProps
   }
   return (
     <Section title={t("person.signIn")}>
-      {invite ? <LinkFor box={box} boxName={boxName} name={person.name} isSupport={person.isSupport} invite={invite} /> : <p className="text-muted-foreground">{state()}</p>}
+      {invite ? <LinkFor box={box} name={person.name} isSupport={person.isSupport} invite={invite} /> : <p className="text-muted-foreground">{state()}</p>}
       <div className="flex flex-wrap gap-2">
         {!invite && (
           <Button variant="outline" disabled={isSending} onClick={make}>
@@ -434,7 +434,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
         </div>
         {person.isSupport && isOver(person) && remote?.state === "on" && (
           <div className="space-y-3">
-            <p>{t("support.stop", names)}</p>
+            <p>{t("support.stop", { hostName: box.hostName })}</p>
             <OpenTailscale />
           </div>
         )}
@@ -462,7 +462,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
           {t("password.title")}
         </a>
       ) : (
-        <SignInOf person={person} box={box} boxName={boxName} invite={invite} setInvite={setInvite} send={send} />
+        <SignInOf person={person} box={box} invite={invite} setInvite={setInvite} send={send} />
       )}
       <DevicesOf person={person} box={box} />
       {person.role === "admin" && <KeysOf keys={keys} person={person} boxName={boxName} send={send} />}
@@ -476,7 +476,7 @@ function Edit({ person, box, boxName, send }: { person: PersonInfo; box: BoxInfo
         text={[
           t(person.isMe ? "removePerson.me.text" : "removePerson.text", names),
           !person.isMe && apps && t("removePerson.apps", { ...names, apps }),
-          person.isSupport && remote?.state === "on" && t("support.stop", names),
+          person.isSupport && remote?.state === "on" && t("support.stop", { hostName: box.hostName }),
           hasLastKey && t("ssh.last.person", names),
         ]
           .filter(Boolean)

@@ -3,7 +3,7 @@ import { Input } from "@/components/ui/input"
 import { Tooltip } from "@/components/ui/tooltip"
 import { COLORS } from "@/lib/look"
 import { links } from "@/lib/route"
-import { t } from "@/lib/text"
+import { boxNameOf, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { Look } from "@erf/contract/request.ts"
 import { Back, Section, Title } from "./parts.tsx"
@@ -63,13 +63,13 @@ export function Colors({ color, change }: { color: string | null; change: (color
   )
 }
 
-type Props = { look: Look; hostName: string; boxName: string; save: (change: Partial<Look>) => Promise<boolean> }
+type Props = { look: Look; hostName: string; save: (change: Partial<Look>) => Promise<boolean> }
 
 /** Every change is saved at once. */
-export function LookPage({ look: saved, hostName, boxName, save }: Props) {
+export function LookPage({ look: saved, hostName, save }: Props) {
   const [chosen, setChosen] = useState<Partial<Look>>({})
   const look = { ...saved, ...chosen }
-  const [name, setName] = useState(boxName)
+  const [name, setName] = useState(saved.name ?? "")
   const [isSaved, setIsSaved] = useState(false)
 
   const change = (part: Partial<Look>) => {
@@ -81,10 +81,8 @@ export function LookPage({ look: saved, hostName, boxName, save }: Props) {
     })
   }
   const saveName = () => {
-    const wanted = name.trim()
-    if (wanted === boxName) return
-    if (!wanted) setName(boxName)
-    else change({ name: wanted })
+    const wanted = name.trim() || null
+    if (wanted !== look.name) change({ name: wanted })
   }
 
   return (
@@ -92,7 +90,7 @@ export function LookPage({ look: saved, hostName, boxName, save }: Props) {
       <Back href={links.settings}>{t("settings.title")}</Back>
       <div className="space-y-10">
         <div className="flex items-baseline justify-between gap-4">
-          <Title>{t("look.title")}</Title>
+          <Title>{t(look.color === undefined ? "look.name" : "look.title")}</Title>
           <p className="text-sm text-muted-foreground" role="status">
             {isSaved && t("look.saved")}
           </p>
@@ -104,14 +102,15 @@ export function LookPage({ look: saved, hostName, boxName, save }: Props) {
             saveName()
           }}
         >
-          <label htmlFor="name" className="block font-heading text-lg font-medium">
+          <label htmlFor="name" className={look.color === undefined ? "sr-only" : "block font-heading text-lg font-medium"}>
             {t("look.name")}
           </label>
           <Input
             id="name"
-            className="max-w-64"
+            className="max-w-80"
             value={name}
-            maxLength={30}
+            placeholder={boxNameOf({ hostName })}
+            maxLength={40}
             autoComplete="off"
             aria-describedby="name-text"
             onChange={(e) => setName(e.target.value)}
@@ -121,9 +120,11 @@ export function LookPage({ look: saved, hostName, boxName, save }: Props) {
             {t("look.name.text", { address: `http://${hostName}.local` })}
           </p>
         </form>
-        <Section title={t("look.color")}>
-          <Colors color={look.color} change={(color) => change({ color })} />
-        </Section>
+        {look.color !== undefined && (
+          <Section title={t("look.color")}>
+            <Colors color={look.color} change={(color) => change({ color })} />
+          </Section>
+        )}
       </div>
     </div>
   )

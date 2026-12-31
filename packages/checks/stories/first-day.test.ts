@@ -9,13 +9,14 @@ setDefaultTimeout(180_000);
 const PASSWORD = "correct horse battery";
 const HOME = "http://erf.local";
 const NEWS = "http://erf.local:8080";
+const BOX = "Ann's box 🏡";
 
 // dev/lab-vm.sh forwards these to the dashboard and to FreshRSS.
 const browser = await openBrowser({ 80: await boxPort(1), 8080: await boxPort(4) });
 const done = { steps: 0 };
 const step = (what: string, happens: () => Promise<void>) => test(`Ann ${what}`, () => happens().then(() => void done.steps++));
 afterAll(async () => {
-  if (done.steps < 7 && process.env.TRACES) await keepTrace(browser, process.env.TRACES);
+  if (done.steps < 8 && process.env.TRACES) await keepTrace(browser, process.env.TRACES);
   await browser.close();
 });
 
@@ -96,10 +97,22 @@ step("starts it again, with what was in it", async () => {
   await readsNews();
 });
 
+step("calls the box something else", async () => {
+  await ann.goto(`${HOME}/#/settings/look`);
+  await field(ann, "Name").fill(BOX);
+  await ann.keyboard.press("Enter");
+  await ann.getByRole("status").getByText("Saved").waitFor();
+});
+
 step("restarts the box, and all is still there", async () => {
   await restart();
   await until("the dashboard answers", () => answers(ann, HOME));
   await inside(ann);
+  expect(await ann.title()).toBe(BOX);
+  const stranger = await open();
+  await stranger.goto(HOME);
+  await stranger.getByRole("heading", { name: `Sign in to ${BOX}` }).waitFor();
+  expect(await (await stranger.request.get(`http://127.0.0.1:${await boxPort(1)}/api/session`)).json()).toMatchObject({ hostName: "erf", name: BOX });
   await seesDetails(ann);
   await ann.getByRole("link", { name: "Open FreshRSS" }).waitFor();
   await readsNews();

@@ -1051,10 +1051,10 @@ export type ErrorCode =
 
 /**
  * `POST /api/look` changes any of these. `name`: what the box is called on screen, null for its host name. `color`: as
- * "#0b5cad", null for the theme's own. What it does to the page is in /theme.css; see look.ts. Light or dark is up to each
- * browser, and never sent.
+ * "#0b5cad", null for the theme's own, missing if the box can't have one. What it does to the page is in /theme.css; see
+ * look.ts. Light or dark is up to each browser, and never sent.
  */
-export type Look = { name: string | null; color: string | null };
+export type Look = { name: string | null; color?: string | null };
 
 /**
  * `POST /api/network/rename` `{ hostName }`, not built yet: 202, or `address-in-use`. The old address stops working, and

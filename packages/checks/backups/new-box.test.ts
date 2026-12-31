@@ -14,6 +14,7 @@ const hasCode = () => onBox(`[ -e ${CODE} ] && echo yes || echo no`);
 const lock = () => onBox("sha256sum < /etc/nixos/flake.lock");
 const places = async () => troubles(await ann.seesBackups()).places;
 
+await ann.does("look", { name: "Ann's box" });
 // With an app that the catalog drops afterwards.
 await putCounter("dropped", 9989);
 await onBox(`cd /etc/nixos; jq '.apps.dropped = { enabled: true, running: false }' state.json > /tmp/state.json; cp /tmp/state.json state.json; switch`);
@@ -74,6 +75,7 @@ test("Ann is back, and signs in again", async () => {
   expect(await onBox("systemctl start --no-block erf-backup-config; sleep 0.7; erf-backup finish-restore")).toContain("Ann (admin)");
   await settled();
   await until("the dashboard answers", async () => (await ann.ask("session")).status === 200);
+  expect((await ann.ask("session")).body).toMatchObject({ hostName: await onBox("hostname"), name: "Ann's box" });
   expect((await ann.ask("backups")).status, "with the cookie from before").toBe(401);
   await ann.does("sign-in", { name: "Ann", password: PASSWORD, device: "another laptop" });
   expect(await places()).toEqual(FINE.places);

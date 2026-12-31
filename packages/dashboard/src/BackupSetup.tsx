@@ -58,9 +58,9 @@ function Field({ name, label, example, type, values, change }: FieldProps) {
   )
 }
 
-type FieldsProps = { values: Values; change: (values: Values) => void; boxName: string }
+type FieldsProps = { values: Values; change: (values: Values) => void }
 
-function SshFields({ values, change, boxName }: FieldsProps) {
+function SshFields({ values, change }: FieldsProps) {
   const [hasKey, setHasKey] = useState(false)
   return (
     <>
@@ -98,7 +98,7 @@ function SshFields({ values, change, boxName }: FieldsProps) {
         <div className="space-y-4 pt-4">
           <Field name="port" label="setup.port" type="number" values={values} change={change} />
           <Field name="path" label="setup.path" values={values} change={change} />
-          <p className="text-xs text-muted-foreground">{t("setup.more.text", { box: boxName })}</p>
+          <p className="text-xs text-muted-foreground">{t("setup.more.text")}</p>
         </div>
       </details>
     </>
@@ -233,9 +233,9 @@ function PlaceForm({ backups, load, boxName, name }: FormProps) {
         ) : (
           <div className="max-w-md space-y-4">
             {kind === "ssh" ? (
-              <SshFields values={values} change={change} boxName={boxName} />
+              <SshFields values={values} change={change} />
             ) : (
-              <S3Fields values={values} change={change} boxName={boxName} />
+              <S3Fields values={values} change={change} />
             )}
             {isSame && <p className="text-xs text-muted-foreground">{t("setup.keep", { box: boxName })}</p>}
           </div>

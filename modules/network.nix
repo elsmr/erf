@@ -113,7 +113,10 @@ in
       # avahi picks another name when a device on the network already has this one.
       name=$(busctl call org.freedesktop.Avahi / org.freedesktop.Avahi.Server GetHostName 2>/dev/null | cut -d '"' -f 2)
       name=''${name:-${hostName}}
-      echo "${hostName}"
+      # Without what could move the cursor: this terminal is root's.
+      called=$(${lib.getExe pkgs.curl} -s -m 2 --unix-socket /run/erf-dashboard/admin.sock http://localhost/api/session | ${lib.getExe pkgs.jq} -r '.name // empty | gsub("\\p{C}"; "")' || true)
+      called=''${called:-${hostName}}
+      echo "$called"
       echo
       if [ "$name" != ${lib.escapeShellArg hostName} ]; then
         echo "Another device on this network is already called ${hostName}. Give one of them another name."
@@ -142,7 +145,7 @@ in
         while read -r address; do echo "    http://$address"; done <<<"$found"
         first_code
       elif [ -n "$all" ]; then
-        echo "This network gives ${hostName} no address. Is the router on, and is the cable in it?"
+        echo "This network gives $called no address. Is the router on, and is the cable in it?"
         echo
         echo "A computer plugged straight into this box can open:"
         echo

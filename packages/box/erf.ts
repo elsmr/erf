@@ -6,14 +6,23 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { record } from "@erf/common/changes.ts";
 import { ADMIN_SOCKET } from "@erf/common/lib.ts";
 import { type Access, type AppDetail, type BackupInfo, type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session, type SharedFolder } from "@erf/contract/request.ts";
 import { currentVersion, findVersions, install, isNewer, isOld } from "@erf/common/versions.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
-const USAGE = `erf people                              list people and the devices they are signed in on
+const NAME = `erf name [--json]                       what the box is called on screen
+erf name <name>                         call it something else; its address stays
+erf name --reset                        back to its host name`;
+const NAME_HELP = `${NAME}
+
+A name with a space in it goes between quotes:
+
+    erf name "Living room"`;
+const USAGE = `${NAME}
+erf people                              list people and the devices they are signed in on
 erf people add <name> [${ROLE_NAMES}]     add someone, with an invite link to choose a password
 erf people reset <name>                 a new invite link, for a forgotten password
 erf people withdraw <name>              their invite link stops working
@@ -249,7 +258,30 @@ async function folder([action, first, second, third, can, ...rest]: string[]) {
   } else throw new Error(USAGE);
 }
 
+async function name(args: string[]) {
+  const options = { help: { type: "boolean" }, json: { type: "boolean" }, reset: { type: "boolean" } } as const;
+  const wrongUse = (problem: string): never => {
+    console.error(`${problem}\n\n${NAME_HELP}`);
+    process.exit(2);
+  };
+  const { values, positionals } = (() => {
+    try {
+      return parseArgs({ args, options, allowPositionals: true });
+    } catch (error) {
+      return wrongUse((error as Error).message);
+    }
+  })();
+  if (values.help) return console.log(NAME_HELP);
+  if (positionals.length > (values.reset ? 0 : 1)) wrongUse(values.reset ? "Give a name or --reset, not both" : "That is more than one name");
+  if (values.reset || positionals.length === 1) await call("look", { name: positionals[0] ?? null });
+  const { hostName, name = null } = await call<Session>("session");
+  if (values.json) return console.log(JSON.stringify({ name }));
+  console.log(`${name ?? hostName}\n\nIts address is http://${hostName}.local\nTo change the name: erf name <name>${name === null ? "" : `\nTo go back to ${hostName}: erf name --reset`}`);
+}
+
 async function listVersions() {
+  // Also without the dashboard.
+  const box = (await call<Session>("session").catch(() => undefined))?.name ?? hostname();
   const index = await findVersions();
   const { channels, versions } = index.erf;
   const current = currentVersion();
@@ -257,7 +289,7 @@ async function listVersions() {
   const newer = versions.filter(({ version, withdrawn }) => !withdrawn && isNewer(version, current));
   const blocks = newer.map(({ version, date, kind, notes, restart }) => {
     const about = [date, kind, ...(isNewer(version, channels.stable) ? ["beta"] : []), ...(restart ? ["needs a restart"] : [])];
-    return [`${version}  (${about.join(", ")})`, ...notes.map((note) => `  - ${note.replaceAll("{box}", hostname())}`)].join("\n");
+    return [`${version}  (${about.join(", ")})`, ...notes.map((note) => `  - ${note.replaceAll("{box}", () => box)}`)].join("\n");
   });
   const runs = current ? `version ${current}${isWithdrawn ? ", which was withdrawn" : ""}` : "a version without a number";
   console.log([`This box runs ${runs}.`, ...blocks, newer.length > 0 ? "To install one: erf update <version>" : "There is nothing newer."].join("\n\n"));
@@ -281,6 +313,7 @@ async function main([command, ...args]: string[]) {
   else if (command === "inputs") await inputs(args);
   else if (command === "folder") await folder(args);
   else if (command === "update") await update(args);
+  else if (command === "name") await name(args);
   // For `erf deploy`, which works on the box from a computer.
   else if (command === "deployed") record({ what: "deploy", by: "root" });
   else if (command === "claim-code" && args.length <= 1) await claimCode(Number(args[0] ?? 1));

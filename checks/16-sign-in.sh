@@ -373,6 +373,25 @@ logged "^Ann (device .*) removed Kim (member)$" || fail "removing someone is not
 [ "$(sql "select count(*) from session where userId = \"$kim\"") $(sql "select count(*) from account where userId = \"$kim\"")" = "0 0" ] || fail "something is left of Kim"
 echo "ok: everyone can do what their role allows, as long as it lasts"
 
+called() { as stranger session >/dev/null; body "[.hostName, .name] | @json"; }
+before=$(called); host=$(body .hostName)
+[ "$(body "has(\"name\")")" = false ] && [ "$(erf name --json)" = "{\"name\":null}" ] || fail "a name that nobody gave: $before"
+expect 401 "a stranger naming the box" as stranger look "{\"name\":\"x\"}"
+in_as sam Sam >/dev/null; expect 403 "a member naming the box" as sam look "{\"name\":\"x\"}"
+for body in "{}" "{\"name\":7}" "{\"name\":[\"x\"]}" "{\"color\":\"#0b5cad\"}"; do expect 400 "naming the box $body" as first look "$body"; done
+refused name-invalid 400 "a long name for the box" as first look "{\"name\":\"$(printf "x%.0s" $(seq 41))\"}"
+refused name-invalid 400 "a name of only control characters" as first look "{\"name\":\"\\u001b\\u0007\"}"
+[ "$(called)" = "$before" ] || fail "changed by what was refused: $(called)"
+expect 200 "naming the box" as first look "{\"name\":\"  Ann\\u0027s\\u001b[2J\\n\\u2028\\u202e <b>box</b> 🏡 \"}"
+[ "$(called)" = "[\"$host\",\"Ann$(printf "\047")s[2J <b>box</b> 🏡\"]" ] || fail "the box is called $(called)"
+as sam apps >/dev/null; [ "$(body .look.name)" = "$(erf name --json | jq -r .name)" ] || fail "a member sees another name: $(body .look)"
+restart; [ "$(called)" != "$before" ] || fail "the name is gone after a restart"
+expect 200 "an empty name" as first look "{\"name\":\" \"}"; [ "$(called)" = "$before" ] || fail "still called $(called)"
+erf name "Living room" | has "^Living room$" && [ "$(called)" = "[\"$host\",\"Living room\"]" ] || fail "erf name: $(called)"
+for wrong in "Living room" "--reset x" --nope; do code=0; erf name $wrong 2>/dev/null || code=$?; [ $code = 2 ] || fail "erf name $wrong ended with $code"; done
+erf name --reset | has "^$host$" && [ "$(called)" = "$before" ] || fail "erf name --reset: $(called)"
+echo "ok: a name for the box"
+
 restart; sure first; expect 200 "signing in" in_as sam Sam; own=$(device sam)
 # Starts while it is still in, and is done after it was signed out.
 { printf "{"; sleep 2; printf "}"; } | curl -s -m 10 -o /dev/null -w "%{http_code}" -b $work/sam -T - -X POST -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" $url/api/devices/$own/remove > $work/slow &
@@ -651,6 +670,9 @@ enter=$(grep -o '/nix/store/[^ ]*-erf-cant-sign-in' "$screen") || fail "Enter on
 [ "$(systemctl show -p MainPID --value erf-screen)" != 0 ] || fail "the first screen shows nothing"
 shown=$(sleep 6 | timeout 8 script -qc "$screen" /dev/null || true)
 [[ $shown == *"$(erf claim-code | grep -oE '[0-9A-Z]{5}-[0-9A-Z]{5}')"* ]] || fail "the first screen does not show the code for the first visit: $shown"
+erf name "Ann's box" > /dev/null
+shown=$(sleep 6 | timeout 8 script -qc "$screen" /dev/null || true); erf name --reset > /dev/null
+[[ $shown == *"Ann's box"*"http://$(hostname).local"* ]] || fail "the first screen does not show the box's name and address: $shown"
 # entered <typed>...: what the terminal shows after Enter on the first screen
 entered() { { sleep 5; for typed; do printf "$typed"; sleep 5; done; } | script -qc "$enter" /dev/null; }
 pattern='[0-9A-Z]{4,5}-[0-9A-Z]{4,5}'

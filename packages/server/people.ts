@@ -398,15 +398,26 @@ export const meOf = ({ person }: Visitor): Me => ({
 });
 
 export function sessionOf(caller: Caller | undefined, hostName: string): Session {
-  if (caller) return { state: "signed-in", hostName, ...(caller !== "root" && { me: meOf(caller) }) };
-  return { state: "signed-out", hostName, isNew: allPeople().length === 0 };
+  const name = boxName();
+  const box = { hostName, ...(name !== null && { name }) };
+  if (caller) return { state: "signed-in", ...box, ...(caller !== "root" && { me: meOf(caller) }) };
+  return { state: "signed-out", ...box, isNew: allPeople().length === 0 };
+}
+
+const BOX_NAME = "box-name";
+/** What people chose to call it; null for its host name. */
+export const boxName = () => db.query<{ value: string }, [string]>("select value from erf_setting where name = ?").get(BOX_NAME)?.value ?? null;
+export function renameBox(value: unknown) {
+  if (value !== null && typeof value !== "string") throw new Refused(400, "Say what to change");
+  if (value?.trim()) db.query("insert or replace into erf_setting values (?, ?)").run(BOX_NAME, parseName(value));
+  else db.query("delete from erf_setting where name = ?").run(BOX_NAME);
 }
 
 // --- signing in and out ---
 
 export function parseName(value: unknown) {
   // Not only for looks: a name with control characters could make one look like another.
-  const name = textOf(value).normalize().replace(/\p{C}/gu, "").trim();
+  const name = textOf(value).normalize().replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim();
   if (!name || name.length > 40) throw new Refused(400, "Give a name of at most 40 characters", "name-invalid");
   return name;
 }

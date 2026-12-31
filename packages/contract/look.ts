@@ -46,7 +46,7 @@ const block = (selector: string, hex: string, mode: "light" | "dark") => {
 
 /** `data-mode` is what someone chose for their browser: light, dark, or as the device has it. */
 export function themeCss({ color }: Look): string {
-  if (color === null) return "";
+  if (!color) return "";
   return `${block(":root:root", color, "light")}
 @media (prefers-color-scheme: dark) { ${block(':root:root:not([data-mode="light"])', color, "dark")} }
 ${block(':root:root[data-mode="dark"]', color, "dark")}

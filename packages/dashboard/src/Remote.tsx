@@ -213,7 +213,7 @@ function Wireguard({ remote, box, boxName, turnOff, load, send, isBusy }: Omit<P
       <CopyField label={t("remote.address")} value={own ? `https://${own}` : `http://${address}`} />
       <div className="space-y-8 py-6">
         <Section title={t("remote.router")}>
-          <p>{t("remote.router.text", { port, address: lan ?? boxName })}</p>
+          <p>{t("remote.router.text", { port, address: lan ?? box.hostName })}</p>
           <Host key={host || outside} host={host} outside={outside} load={load} />
         </Section>
         <Section title={t("remote.devices")}>
@@ -316,7 +316,7 @@ function State(props: Props) {
         </Section>
         <Apps box={box} text={t("remote.apps.text")} send={send} />
       </div>
-      <TurnOff text={t("remote.turnOff.text", { box: boxName })} turnOff={turnOff} isBusy={isBusy} />
+      <TurnOff text={t("remote.turnOff.text", { box: boxName, hostName: box.hostName })} turnOff={turnOff} isBusy={isBusy} />
     </>
   )
 }

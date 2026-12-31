@@ -167,12 +167,12 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     return () => clearInterval(timer)
   }, [refresh, anyBusy])
 
-  const lookKey = JSON.stringify(box?.look)
-  const lastLook = useRef<string>(undefined)
+  const color = box?.look?.color
+  const lastColor = useRef<typeof color>(undefined)
   useEffect(() => {
-    if (lastLook.current !== undefined && lastLook.current !== lookKey) reloadTheme()
-    lastLook.current = lookKey
-  }, [lookKey])
+    if (lastColor.current !== undefined && lastColor.current !== color) reloadTheme()
+    lastColor.current = color
+  }, [color])
 
   const lastRoute = useRef(route)
   // Before the browser looks where things are on the new page.
@@ -263,7 +263,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
       case "backups":
         if (third === "add") return <BackupSetup key="add" boxName={boxName} />
         if (third === "place") return <BackupSetup key={fourth} boxName={boxName} name={fourth} />
-        if (third === "sheet" && may(box, "backups.code")) return <RecoverySheetPage boxName={boxName} />
+        if (third === "sheet" && may(box, "backups.code")) return <RecoverySheetPage hostName={box.hostName} boxName={boxName} />
         return <Backups box={box} boxName={boxName} send={send} />
       case "history":
         return <History box={box} boxName={boxName} />
@@ -288,7 +288,7 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         return <Space box={box} boxName={boxName} act={act} />
       case "look": {
         const save = (change: Partial<Look>) => send("look", change, t("cant.look"))
-        return box.look && <LookPage look={box.look} hostName={session.hostName} boxName={boxName} save={save} />
+        return box.look && <LookPage look={box.look} hostName={session.hostName} save={save} />
       }
       default:
         return <About box={box} />

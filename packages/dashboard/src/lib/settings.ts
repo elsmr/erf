@@ -28,7 +28,7 @@ export function settingsFor(box: BoxInfo): Page[] {
     ...page("remote", "box", links.remote, t("remote.title"), RemoteIcon, "network.manage"),
     ...page("folders", "box", links.folders, t("folders.title"), FolderIcon, "folders.manage"),
     ...page("space", "box", links.space, t("space.title"), DiskIcon, "apps.remove"),
-    ...page("look", "box", links.look, t("look.title"), LookIcon, "settings.manage", box.look !== undefined),
+    ...page("look", "box", links.look, t(box.look?.color === undefined ? "look.name" : "look.title"), LookIcon, "settings.manage", box.look !== undefined),
     ...page("updates", "box", links.updates, t("update.title"), UpdatesIcon, undefined, box.updates !== undefined),
     ...page("about", "box", links.about, t("about.title"), AboutIcon),
   ]
