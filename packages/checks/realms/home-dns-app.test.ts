@@ -1,7 +1,7 @@
-// An app that answers the home in the place of the box: a real AdGuard Home, as someone's own app. Who gets to see and do what, what
+// An app that answers the home in the place of the box: the AdGuard Home of the catalog. Who gets to see and do what, what
 // people notice when it stops, and an app that tries to take its place. Needs a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { onBox, putFile, until } from "../box.ts";
+import { onBox, until } from "../box.ts";
 import { claims } from "../person.ts";
 import { BUSYBOX, put, putBare, switches, works } from "./begin.ts";
 import { asks, BOX, BOX_6, DIG, isAddress, routerAsksBox, ROUTER } from "./home.ts";
@@ -15,26 +15,11 @@ await put("guest", `  web:
     command: ["httpd", "-f", "-p", "9993", "-h", "/etc"]
     stop_grace_period: 1s
     ports: ["9993:9993"]`, "egress.apps.adguard = { }");
-await putFile("/etc/nixos/apps/adguard/app.toml", `manifestVersion = 2
-version = "1.0.3-1"
-uid = 50110
-name = "AdGuard Home"
-ports.web.port = 3000
-ports.dns = { port = ${PORT}, type = "dns" }
-egress.internet = { mode = "listed", names = ["adguardteam.github.io"] }`);
-await putFile("/etc/nixos/apps/adguard/compose.yml", `name: adguard
-services:
-  adguard:
-    image: docker.io/adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
-    restart: unless-stopped
-    ports: ["3000:3000", "${PORT}:53/tcp", "${PORT}:53/udp"]
-    volumes: ["./conf:/opt/adguardhome/conf", "./work:/opt/adguardhome/work"]`);
 await switches();
 const ann = await claims("Ann");
 for (const app of ["bare", "guest", "adguard"]) await ann.installs(app);
-const adguard = (path: string, body?: unknown) => onBox(`curl -sS -m 60 -u ann:correct-horse localhost:3000/control/${path} ${body ? `-H 'Content-Type: application/json' -d '${JSON.stringify(body)}'` : ""}`);
-await adguard("install/configure", { web: { ip: "0.0.0.0", port: 3000 }, dns: { ip: "0.0.0.0", port: 53 }, username: "ann", password: "correct-horse" });
-await adguard("dns_config", { upstream_dns: ["10.0.2.3"], bootstrap_dns: ["10.0.2.3"], ratelimit: 0 });
+const account = JSON.parse(await onBox("curl -sSf --unix-socket /run/erf-dashboard/admin.sock -d '{}' localhost/api/apps/adguard/account"));
+const adguard = (path: string, body?: unknown) => onBox(`curl -sSf -m 60 -u ${account.name}:${account.password} localhost:3002/control/${path} ${body ? `-H 'Content-Type: application/json' -d '${JSON.stringify(body)}'` : ""}`);
 await adguard("filtering/set_rules", { rules: ["||example.org^", "||example.net^$client=10.66.9.3"] });
 
 const now = () => ann.sees("home-dns");
