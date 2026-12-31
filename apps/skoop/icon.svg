@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="#ba0329" stroke="#ba0329" stroke-width="10" stroke-linejoin="round">
+  <mask id="m">
+    <path fill="#fff" stroke="#fff" d="M18 12Q15 32 18 52Q36 46 52 34Q54 32 52 30Q36 18 18 12Z"/>
+    <path d="M20.5 30a3.5 3.5 0 0 1 7 0M32.5 30a3.5 3.5 0 0 1 7 0" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round"/>
+  </mask>
+  <g transform="rotate(-12 32 32)">
+    <path opacity=".35" transform="translate(-8 0)" d="M18 12Q15 32 18 52Q36 46 52 34Q54 32 52 30Q36 18 18 12Z"/>
+    <rect width="64" height="64" stroke="none" mask="url(#m)"/>
+  </g>
+</svg>

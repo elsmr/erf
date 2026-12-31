@@ -1,0 +1,52 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
+manifestVersion = 2
+version = "0.7.0-1"
+name = "Skoop"
+description = "Movies and shows: finds them, keeps up with new episodes, and plays them on every screen at home"
+# Its user on the box; never changes.
+uid = 35700
+
+[ports.web]
+port = 5700
+
+[links]
+website = "https://github.com/elsmr/skoop"
+docs = "https://github.com/elsmr/skoop#readme"
+source = "https://github.com/elsmr/skoop"
+releases = "https://github.com/elsmr/skoop/releases"
+compose = "https://github.com/elsmr/skoop/blob/main/compose.yml"
+
+[needs]
+memory = "1G"
+disk = "2G"
+
+[limits]
+memory = "50%"
+
+[signIn]
+callbacks = ["/oauth/oidc/callback"]
+signOut = "/oauth/oidc/backchannel-logout"
+
+[devices."/dev/dri"]
+reason = "To read films on the graphics chip, which is faster."
+
+[hostNetwork]
+reason = "So that the Skoop app on your TV finds it, and it finds your Chromecasts."
+
+[folders.config]
+kind = "data"
+name = "Accounts, settings and what you watched"
+share = "risky"
+
+[folders.media]
+kind = "media"
+name = "Movies and shows"
+share = "useful"
+
+[egress.internet]
+mode = "open"
+reason = "Downloads come from other people's computers, and the sites to search can be anywhere."
+
+[egress.lan]
+mode = "all"
+reason = "To find the Chromecasts in your home and play on them."

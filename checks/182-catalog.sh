@@ -532,6 +532,32 @@ pihole_fill() {
 }
 pihole_has() { blocks_garden raw.githubusercontent.com && pihole_sign_in; }
 
+# It only answers to names that it knows.
+skoop_asks() { json "$@" -H "Host: 127.0.0.1:$port" -b /root/check-182-cookies -c /root/check-182-cookies; }
+skoop_enters() { skoop_asks $1 -H "Sec-Fetch-Site: same-origin" -H "Content-Type: application/json" -d "$2"; }
+skoop_sign_in() {
+  local proof_key challenge back at=http://127.0.0.1:$port; proof_key=$(printf "a%.0s" $(seq 50)) token=
+  rm -f /root/check-182-cookies
+  [ "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: 127.0.0.1:$port" localhost:$port/api/library)" = 401 ] || { echo "open to anyone"; return 1; }
+  challenge=$(printf %s $proof_key | sha256sum | cut -c 1-64 | tr a-f A-F | basenc --base16 -d | basenc --base64url | tr -d =)
+  skoop_enters /oauth/login "{\"name\":\"ann\",\"password\":\"correct horse\"}" > /dev/null
+  back=$(skoop_asks "/oauth/authorize?response_type=code&client_id=skoop-web&redirect_uri=$at/callback&scope=library:read%20media:read&state=s&code_challenge=$challenge&code_challenge_method=S256" -o /dev/null -w "%{redirect_url}")
+  token=$(skoop_asks /oauth/token -d grant_type=authorization_code -d client_id=skoop-web -d "code=$(grep -oP "[?&]code=\K[^&]+" <<<"$back")" -d "redirect_uri=$at/callback" -d code_verifier=$proof_key | jq -er .access_token)
+}
+skoop_fill() {
+  local film="/data/apps/$app/media/Movies/Night of the Living Dead (1968) [imdbid-tt0063350]"
+  ! skoop_enters /oauth/claim "{\"token\":\"0000-0000\",\"name\":\"eve\",\"password\":\"correct horse\"}" > /dev/null 2>&1 || { echo "lets anyone claim it"; return 1; }
+  skoop_enters /oauth/claim "{\"token\":\"$(cat /data/apps/$app/config/setup.code)\",\"name\":\"ann\",\"password\":\"correct horse\"}" > /dev/null || return
+  # Without -p: the app has to make Movies itself.
+  mkdir "$film" && chown $uid:$uid "$film" || return
+  d $app exec $app-$app-1 ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=2 -c:v libx264 -pix_fmt yuv420p "/media/${film#*/media/}/film.mp4" || return
+  cp "$film/film.mp4" /root/check-182-file
+}
+skoop_has() {
+  skoop_sign_in
+  skoop_asks /api/library | grep tt0063350 > /dev/null && skoop_asks /media/tt0063350/movie/file | cmp - /root/check-182-file
+}
+
 vikunja_sign_in() { token=$(post /api/v1/login "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -er .token); }
 vikunja_fill() {
   post /api/v1/register "{\"username\":\"ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" > /dev/null
