@@ -69,7 +69,9 @@ type Props = { look: Look; hostName: string; save: (change: Partial<Look>) => Pr
 export function LookPage({ look: saved, hostName, save }: Props) {
   const [chosen, setChosen] = useState<Partial<Look>>({})
   const look = { ...saved, ...chosen }
-  const [name, setName] = useState(saved.name ?? "")
+  /** Until it is saved: the box may leave something out of it. */
+  const [typed, setTyped] = useState<string>()
+  const name = typed ?? look.name ?? ""
   const [isSaved, setIsSaved] = useState(false)
 
   const change = (part: Partial<Look>) => {
@@ -77,6 +79,7 @@ export function LookPage({ look: saved, hostName, save }: Props) {
     setChosen((before) => ({ ...before, ...part }))
     void save(part).then((isDone) => {
       setChosen({})
+      if (isDone) setTyped(undefined)
       setIsSaved(isDone)
     })
   }
@@ -113,7 +116,7 @@ export function LookPage({ look: saved, hostName, save }: Props) {
             maxLength={40}
             autoComplete="off"
             aria-describedby="name-text"
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => setTyped(e.target.value)}
             onBlur={saveName}
           />
           <p id="name-text" className="text-xs text-muted-foreground">

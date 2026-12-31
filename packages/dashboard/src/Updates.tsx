@@ -30,7 +30,7 @@ function Available({ update, boxName, canInstall, isRetry, install }: { update: 
       </p>
       <ul className="max-w-prose list-disc space-y-1.5 pl-5 break-words">
         {update.notes.map((note) => (
-          <li key={note}>{note.replaceAll("{box}", boxName)}</li>
+          <li key={note}>{note.replaceAll("{box}", () => boxName)}</li>
         ))}
       </ul>
       {canInstall ? (

@@ -1206,7 +1206,7 @@ export async function removeAll() {
   db.transaction(() => {
     for (const table of ["erf_code", "user", "oauthClient", "verification"]) db.run(`delete from ${table}`);
     db.query("update jwks set expiresAt = $now where expiresAt is null or expiresAt > $now").run({ now: new Date().toISOString() });
-    db.query("delete from erf_setting where name in (?, ?)").run(FIRST_CODE, PASSKEY_DOMAIN);
+    db.query("delete from erf_setting where name in (?, ?, ?)").run(FIRST_CODE, PASSKEY_DOMAIN, BOX_NAME);
   })();
   fs.rmSync(COPY, { force: true });
   forgetTries();

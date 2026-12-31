@@ -116,8 +116,7 @@ in
       # Without what could move the cursor: this terminal is root's.
       called=$(${lib.getExe pkgs.curl} -s -m 2 --unix-socket /run/erf-dashboard/admin.sock http://localhost/api/session | ${lib.getExe pkgs.jq} -r '.name // empty | gsub("\\p{C}"; "")' || true)
       called=''${called:-${hostName}}
-      echo "$called"
-      echo
+      printf '%s\n\n' "$called"
       if [ "$name" != ${lib.escapeShellArg hostName} ]; then
         echo "Another device on this network is already called ${hostName}. Give one of them another name."
         echo

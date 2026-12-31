@@ -77,7 +77,8 @@ erf people add Tom >/dev/null; refused code-refused 403 "that code, with someone
 erf people remove Tom; restart; [ "$(claim)" = "$claim" ] || fail "another code after a restart"
 for name in Ann Eve; do echo "$(use race$name $claim "$good" $name)" > $work/won$name & done; wait
 [ "$(sort $work/wonAnn $work/wonEve | paste -sd" " -) $(sql "select count(*) from user")" = "200 403 1" ] || fail "two at once: $(cat $work/wonAnn $work/wonEve)"
-erf people remove --all; restart; [ "$(claim)" != "$claim" ] || fail "a used code comes back"
+erf name Old >/dev/null; erf people remove --all; restart; [ "$(claim)" != "$claim" ] || fail "a used code comes back"
+[ "$(erf name --json)" = "{\"name\":null}" ] || fail "the next people see the name of before"
 claim=$(claim)
 for from in http://evil.example $url:8080; do
   expect 403 "a first visit by a page of $from" ask -H "Origin: $from" -H "X-Erf: 1" -H "Content-Type: application/json" -d "{\"code\":\"$claim\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"x\"}" $url/api/codes/use
@@ -383,9 +384,9 @@ refused name-invalid 400 "a long name for the box" as first look "{\"name\":\"$(
 refused name-invalid 400 "a name of only control characters" as first look "{\"name\":\"\\u001b\\u0007\"}"
 [ "$(called)" = "$before" ] || fail "changed by what was refused: $(called)"
 expect 200 "naming the box" as first look "{\"name\":\"  Ann\\u0027s\\u001b[2J\\n\\u2028\\u202e <b>box</b> 🏡 \"}"
-[ "$(called)" = "[\"$host\",\"Ann$(printf "\047")s[2J <b>box</b> 🏡\"]" ] || fail "the box is called $(called)"
+named="[\"$host\",\"Ann$(printf "\047")s[2J <b>box</b> 🏡\"]"; [ "$(called)" = "$named" ] || fail "the box is called $(called)"
 as sam apps >/dev/null; [ "$(body .look.name)" = "$(erf name --json | jq -r .name)" ] || fail "a member sees another name: $(body .look)"
-restart; [ "$(called)" != "$before" ] || fail "the name is gone after a restart"
+restart; [ "$(called)" = "$named" ] || fail "after a restart it is called $(called)"
 expect 200 "an empty name" as first look "{\"name\":\" \"}"; [ "$(called)" = "$before" ] || fail "still called $(called)"
 erf name "Living room" | has "^Living room$" && [ "$(called)" = "[\"$host\",\"Living room\"]" ] || fail "erf name: $(called)"
 for wrong in "Living room" "--reset x" --nope; do code=0; erf name $wrong 2>/dev/null || code=$?; [ $code = 2 ] || fail "erf name $wrong ended with $code"; done
