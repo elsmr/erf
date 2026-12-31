@@ -5,7 +5,7 @@ import { onBox, restart, until } from "../box.ts";
 import { note, SERVE } from "../notes.ts";
 import { choosesPlace } from "../stories/place.ts";
 import { MADE, makeVersion } from "../versions.ts";
-import { APPLIED, asGithub, begin, CANT_START, ended, goes, goesBackTo, lineOf, NOT_STARTED, system, undone } from "./begin.ts";
+import { APPLIED, asGithub, begin, CANT_START, ended, goes, goesBackTo, isJudged, lineOf, NOT_STARTED, system, undone } from "./begin.ts";
 import { app, listed, looks, makeRepo, publisher, versionsInGit } from "./published.ts";
 
 setDefaultTimeout(600_000);
@@ -22,6 +22,10 @@ await serves();
 test("a box that can't start with an erf goes back to the versions of then, and keeps an app that is new since", async () => {
   await looks();
   await ann.installs("fresh");
+  // One that never started well leaves the start menu after three more, see dev/test-vm.nix, and is not the one from before an update.
+  await restart();
+  await isJudged();
+  await serves();
   const [before, lines] = [await system(), await versionsInGit()];
   expect(lines).toEqual({ fresh: "1.0-1", notes: "1.0-1" });
   expect(await goes("0.2.0")).toMatchObject(APPLIED);
@@ -32,8 +36,10 @@ test("a box that can't start with an erf goes back to the versions of then, and 
   expect(await note(), "control: it changed its data").toBe("changed");
   await ann.installs("spare");
   expect(await versionsInGit(), "control: git has more than an update").toEqual({ ...lines, spare: "1.0-1", notes: "2.0-1" });
+  expect(await lineOf(before), "control: there is a way back, that doesn't count").not.toContain("+");
   // Each system since then has three tries, which would take ten minutes: only the newest keeps them.
   await onBox(`cd /boot/loader/entries; for file in *+3*.conf; do [ $file = ${await lineOf(await system())}.conf ] || mv $file \${file%%+*}+0-3.conf; done; sync`);
+  console.log(await onBox(`cd /boot/loader/entries; echo ${before}; grep -H "^options" *.conf | sed -E "s/options.*init=([^ ]*).*/\\1/"`));
   await goesBackTo(before);
   expect(await ended()).toMatchObject(undone(NOT_STARTED));
   expect(await versionsInGit()).toEqual({ ...lines, spare: "1.0-1" });
