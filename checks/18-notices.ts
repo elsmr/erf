@@ -38,6 +38,9 @@ assert.deepEqual(heard({}, updates({ ...newer("0.4.4"), last: failedUpdate })), 
 
 // --- updates of apps ---
 
+const notUpdated = { ...failure, action: "update", code: "newer" } as const;
+assert.deepEqual(heard({ failure: notUpdated }), ["info change-failed-a-7"], "nothing else says that it was not updated");
+assert.deepEqual(heard({ healthy: null, failure: notUpdated }), ["info change-failed-a-7"], "also of a stopped app");
 const withUpdate = { ...app, hasUpdate: true } as AppInfo;
 const heardOf = (apps: Record<string, AppInfo>) => noticesOf({ stuck: false, full: false, apps }).map(({ id }) => id);
 assert.deepEqual(heardOf({ b: withUpdate, a: withUpdate, c: app }), ["app-updates-a-b"], "one for all of them");

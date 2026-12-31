@@ -527,7 +527,9 @@ export function noticesOf({ stuck, full, apps, updates }: Pick<BoxInfo, "stuck" 
     const down: Notice[] = isDown ? [{ kind: "app-down", id: `app-down-${app}`, level: "bad", since: null, canDismiss: false, app, ...(failing && { failing }) }] : [];
     // Of one part, it says nothing about the change.
     const works = failing ? true : healthy;
-    if (failure && (failure.reverted ? works !== false : works !== true)) {
+    // One that never began left the app as it was, so that it works says nothing.
+    const isNotUpdated = failure?.action === "update" && !failure.reverted;
+    if (failure && (isNotUpdated || (failure.reverted ? works !== false : works !== true))) {
       const level = works === false && failure.code !== "downloading-again" ? "bad" : "info";
       const id = `change-failed-${app}-${failure.time}`;
       return [{ kind: "change-failed", id, level, since: failure.time, canDismiss: level === "info", app, ...failure }, ...(failing ? down : [])];
