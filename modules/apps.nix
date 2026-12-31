@@ -17,7 +17,11 @@ let
 
   inherit (import ../lib/app-file.nix { inherit lib; }) fields boxPorts;
   apps = import ../lib/apps.nix { inherit lib; };
-  published = apps.published ../apps;
+  lock = lib.optionalAttrs (cfg.appsLock != null && builtins.pathExists cfg.appsLock) (
+    lib.importJSON cfg.appsLock
+  );
+  listed = apps.published ../apps lock;
+  published = lib.filterAttrs (_: app: app != null) listed;
   isOn = id: cfg.state.apps.${id}.enabled or false;
   found = lib.optionalAttrs (cfg.ownApps != null) (
     apps.own {
@@ -36,7 +40,11 @@ let
     } cfg.ownApps
   );
   # Without a uid the box doesn't have it: NixOS never changes that of a user, so one of ours would stay.
-  leftOut = lib.filterAttrs (_: app: !(app ? uid)) found;
+  leftOut =
+    lib.mapAttrs (_: _: { isNewer = true; }) (
+      lib.filterAttrs (id: app: app == null && isOn id && !(found ? ${id})) listed
+    )
+    // lib.filterAttrs (_: app: !(app ? uid)) found;
   own = lib.mapAttrs (
     id: checked:
     {
@@ -236,6 +244,12 @@ in
       default = null;
       description = "A folder of apps like the catalog's, in the box's repo.";
     };
+    appsLock = mkOption {
+      internal = true;
+      type = types.nullOr types.path;
+      default = null;
+      description = "Which version the box has of the apps in the catalog: apps.lock in its repo, that only packages/box/apply.ts writes.";
+    };
     catalog = mkOption {
       internal = true;
       type = types.attrsOf types.raw;
@@ -271,12 +285,15 @@ in
         name = checked.name or checked.app.name or id;
         why = whyOff id checked;
       }) (leftOut // lib.filterAttrs (_: checked: checked ? mistake) found);
-      description = "Own apps that are off because of a mistake, also those that are not in `apps`.";
+      description = "Apps that are off because of a mistake or as they need a newer erf, also those that are not in `apps`.";
     };
   };
 
   config = {
     erf.apps = lib.mapAttrs (_: defaults) catalog;
+
+    # Or the box could not be built without internet once they are cleaned up.
+    system.extraDependencies = apps.sourcesOf lock;
 
     systemd.slices = {
       # What the box itself needs stays free, however many apps there are; and when it is busy, it goes first.

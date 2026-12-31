@@ -1,10 +1,11 @@
-// Looks for a new version, as root: once a day, and when the dashboard asks (erf-updates in modules/apply.nix). Which one is
+// Looks for a new version of erf and of its apps, as root: once a day, and when the dashboard asks (erf-updates in modules/apply.nix). Which one is
 // the newest is up to versions.ts. The dashboard can't choose one: it only says which one it showed.
 import * as fs from "node:fs";
+import { NEWEST } from "@erf/common/app-file.ts";
 import { withBy } from "@erf/common/changes.ts";
-import { FOUND, INSTALL_ASKED, LOOK_ASKED, readJson, readSpooled, write } from "@erf/common/lib.ts";
+import { APPS_FOUND, FOUND, INSTALL_ASKED, LOOK_ASKED, readJson, readSpooled, write } from "@erf/common/lib.ts";
 import { OldList, Refused } from "@erf/common/release.ts";
-import { currentVersion, findVersions, type Found, install, isUpdating, newest, WrongClock } from "@erf/common/versions.ts";
+import { type AppsFound, currentVersion, findApps, findVersions, type Found, install, isUpdating, newest, WrongClock } from "@erf/common/versions.ts";
 
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86_400;
@@ -38,6 +39,17 @@ function asked() {
   }
 }
 
+/** Only the journal says when it doesn't work: these come in the background, and the next look tries again. */
+async function lookForApps() {
+  try {
+    const apps = await findApps();
+    // Those that need a newer erf are left out, and a look after its update finds them.
+    if (apps) write(APPS_FOUND, { checked: now(), apps: apps.filter(({ manifestVersion }) => manifestVersion <= NEWEST) } satisfies AppsFound);
+  } catch (error) {
+    console.error("apps:", error instanceof Error ? error.message : error);
+  }
+}
+
 async function look() {
   const { checked } = before();
   const ago = checked === null ? Infinity : now() - checked;
@@ -57,6 +69,7 @@ async function look() {
     console.error(error instanceof Error ? error.message : error);
     write(FOUND, { ...before(), problem: problemOf(error) } satisfies Found);
   }
+  await lookForApps();
 }
 
 try {

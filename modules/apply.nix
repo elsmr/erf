@@ -39,6 +39,7 @@ let
         ${if app.page != null then "path" else null} = app.page.path;
         canSignIn = app.signIn.callbacks or [ ] != [ ];
         compose = "${app.compose}";
+        source = "${app.source}";
         ${if app.runtime == "vm" then "vm" else null} = {
           inherit (app.vm) image;
           devices = app.givenDevices;

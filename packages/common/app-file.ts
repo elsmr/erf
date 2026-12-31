@@ -89,7 +89,8 @@ type Asked = {
 };
 type One = Pick<Asked, "schema" | "ports"> & { file: string; id: string };
 
-const NEWEST = 2;
+/** The newest version of the manifest that this erf can read. */
+export const NEWEST = 2;
 /** Nix looks at the same texts again, and its patterns crash on very long ones. */
 const MAX_TEXT = 2000;
 const ODD = /[\p{C}\u2028\u2029]/gu;

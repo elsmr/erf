@@ -186,6 +186,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   accountHasName?: boolean;
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
+  version?: string | null;
   /** What app.toml says about sharing its folders. */
   hints?: Record<string, { kind: FolderKind; share: "useful" | "risky" | null; writes: boolean }>;
   /** What it can do in shared folders, as in state.json. */
@@ -310,7 +311,7 @@ function isFull() {
 }
 
 /** What erf-apply is working on. */
-type Inflight = { undoing?: { isStuck: boolean }; update?: { version: string }; stopped?: string[] };
+type Inflight = { undoing?: { isStuck: boolean }; update?: { version: string; /** Then it is about apps. */ lines?: object }; stopped?: string[] };
 const isStuck = () => readIfThere<Inflight>(INFLIGHT)?.undoing?.isStuck ?? false;
 
 // --- updates ---
@@ -330,7 +331,8 @@ function updatesInfo(all: ApplyStatus[], current: string | null, apps: Box["apps
   // In the order in which a request moves on, so that it is never in none of them.
   const isAsked = fs.existsSync(INSTALL_ASKED);
   const waiting = readIfThere<{ version: string }>(UPDATE);
-  const { update: running, undoing } = readIfThere<Inflight>(INFLIGHT) ?? {};
+  const { update, undoing } = readIfThere<Inflight>(INFLIGHT) ?? {};
+  const running = update?.lines ? undefined : update;
   const { checked, problem, available } = readIfThere<Found>(FOUND) ?? { checked: null, problem: null, available: null };
   // Root can write another name by hand, which has no order.
   const last = all.findLast(({ version, state }) => version !== undefined && RELEASED.test(version) && state !== "applying");
@@ -409,7 +411,7 @@ function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | unde
 function chosenInUpdate(id: string): AppPatch | undefined {
   const { update, stopped } = readIfThere<Inflight>(INFLIGHT) ?? {};
   const isOff = isStopped(id);
-  if (!update || !stopped || stopped.includes(id) === isOff) return undefined;
+  if (!update || update.lines || !stopped || stopped.includes(id) === isOff) return undefined;
   return isOff ? ACTIONS.stop : ACTIONS.start;
 }
 
@@ -784,6 +786,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
     ...(account && { account: { name: account.name } }),
     ...(mayDo(caller, "folders.manage") && { sharing: sharingOf(id, app, apps) }),
     ...(app.devices !== undefined && { canHaveDevices: true as const }),
+    ...(app.version && { version: app.version }),
     dataDir: app.dataDir,
     uid: app.uid,
     parts: partsOf(app),

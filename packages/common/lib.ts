@@ -13,6 +13,8 @@ export const INFLIGHT = "/var/lib/erf/inflight.json";
 export const UPDATE = "/var/lib/erf/update";
 /** What root found when it last looked for a new version: Found in updates.ts. */
 export const FOUND = "/var/lib/erf/updates.json";
+/** The list of apps from then: AppsFound in versions.ts. */
+export const APPS_FOUND = "/var/lib/erf/apps-found.json";
 /**
  * The dashboard asks root to look, or to install the newest, by making one of these. In the second is the version that the
  * page showed, only to compare: when that is not the newest any more, nothing is installed.

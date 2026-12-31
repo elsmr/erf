@@ -51,8 +51,8 @@ const MIN_DISK = 60e9;
 const UNDO_MINUTES = Number(process.env.ERF_UNDO_MINUTES ?? 10);
 /** In a box's directory: the box's commit that the fleet's copy goes on from. Not one of the box's files. */
 const PULLED = ".pulled";
-/** What only the box writes: what people chose, and which erf it has. The rest is merged. */
-const THE_BOXS = ["state.json", "flake.lock"];
+/** What only the box writes: what people chose, and which erf and which versions of apps it has. The rest is merged. */
+const THE_BOXS = ["state.json", "flake.lock", "apps.lock"];
 const PROFILE = "/nix/var/nix/profiles/system";
 
 type Target = { host: string; port: string };
@@ -696,8 +696,9 @@ function pull(box: string, target: Target, message = "from the box") {
   });
   const theirs = git(FLEET, "rev-parse", `refs/erf/${box}`);
   const known = pulledOf(dir);
-  const isSame = (file: string) =>
-    git(FLEET, "ls-tree", "--format=%(objectname)", `HEAD:${path}`, file) === git(FLEET, "rev-parse", `${theirs}:${file}`);
+  // Empty when it isn't there, as apps.lock on a new box.
+  const objectAt = (tree: string, file: string) => git(FLEET, "ls-tree", "--format=%(objectname)", tree, file);
+  const isSame = (file: string) => objectAt(`HEAD:${path}`, file) === objectAt(theirs, file);
   if (known === theirs && THE_BOXS.every(isSame)) return;
   // From before this was written down: the install, which the fleet had as well.
   const base = known ?? git(FLEET, "rev-list", "--max-parents=0", theirs).split("\n").at(-1)!;
@@ -710,7 +711,10 @@ function pull(box: string, target: Target, message = "from the box") {
   fs.rmSync(index, { force: true });
   inIndex("read-tree", `HEAD:${path}`);
   inIndex("update-index", "--force-remove", PULLED);
-  for (const file of THE_BOXS) inIndex("update-index", "--add", "--cacheinfo", `100644,${git(FLEET, "rev-parse", `${theirs}:${file}`)},${file}`);
+  for (const file of THE_BOXS) {
+    const object = objectAt(theirs, file);
+    inIndex("update-index", ...(object ? ["--add", "--cacheinfo", `100644,${object},${file}`] : ["--force-remove", file]));
+  }
   const ours = inIndex("write-tree");
   const merge = run("git", ["-C", FLEET, "merge-tree", "--write-tree", "--name-only", `--merge-base=${base}`, ours, theirs]);
   const [tree, ...conflicts] = merge.out.split("\n\n")[0]!.split("\n");

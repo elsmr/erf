@@ -239,6 +239,7 @@ in
       apps = lib.mapAttrs (id: app: {
         inherit (app)
           name
+          version
           target
           slice
           uid

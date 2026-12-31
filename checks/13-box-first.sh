@@ -125,6 +125,12 @@ t_the_lock_is_the_boxs() {
   lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit; lock 3 > "$dir/flake.lock"; erf deploy || no "deploy failed when both changed it"
   [ "$(cat "$BOX/etc/nixos/flake.lock" "$dir/flake.lock")" = "$(lock 2; lock 2)" ] || no "the box lost its lock"
 }
+t_the_versions_of_apps_are_the_boxs() {
+  echo '{"mine":1}' > "$dir/apps.lock"; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  [ ! -e "$BOX/etc/nixos/apps.lock" ] && [ ! -e "$dir/apps.lock" ] || no "the fleet gave the box one"
+  echo '{"box":1}' > "$BOX/etc/nixos/apps.lock"; box_commit; echo '{"mine":1}' > "$dir/apps.lock"; perl -pi -e 's/^b$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed when both have one"
+  [ "$(cat "$BOX/etc/nixos/apps.lock" "$dir/apps.lock")" = $'{"box":1}\n{"box":1}' ] || no "the box lost its versions"
+}
 t_another_version_only_when_asked() {
   erf deploy --version 0.4.1 || no "deploy failed"
   grep -q '"https://github.com/elsmr/erf/releases/download/v0.4.1/erf.tar.gz"' "$BOX/etc/nixos/flake.lock" || no "the box has another version: $(cat "$BOX/etc/nixos/flake.lock")"

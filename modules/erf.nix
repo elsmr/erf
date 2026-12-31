@@ -51,7 +51,7 @@ let
       inherit (app) hostNetwork;
     };
 
-  # Own apps that the box has no user for, only to say why they are off.
+  # Apps that the box has no user for, only to say why they are off.
   leftOut = lib.mapAttrs (id: { name, why }: {
     inherit name;
     refused = why;
@@ -66,7 +66,7 @@ let
     network = standard;
     inherit standard;
     enabled = cfg.state.apps.${id}.enabled or false;
-    isOwn = true;
+    ${if cfg.ownApps != null && builtins.pathExists (cfg.ownApps + "/${id}") then "isOwn" else null} = true;
   }) (removeAttrs cfg.broken (lib.attrNames cfg.apps));
   standard = {
     ingress.from = "lan";
@@ -215,6 +215,7 @@ in
         inherit (app)
           name
           description
+          version
           target
           slice
           uid

@@ -9,6 +9,8 @@
 //
 // The dashboard starts and stops apps through this too, in a process of its own: see `startOrStop`.
 //
+// Once a day, apps that are not installed get the newest version that GitHub published, in apps.lock.
+//
 // Before all of that it looks whether the box started an older system by itself, and then makes that the one in git.
 
 import { execFileSync } from "node:child_process";
@@ -20,6 +22,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   ADMIN_SOCKET,
   answers,
+  APPS_FOUND,
   exec,
   Failed,
   HOME_BRIDGE,
@@ -28,6 +31,7 @@ import {
   jsonFiles,
   ownFolders,
   PATIENCE,
+  readIfThere,
   readJson,
   readSpooled,
   REQUESTS,
@@ -48,7 +52,8 @@ import { accountIn, askedBy, enter, enteredIn, forgetAsked, keepAsked, nameAccou
 import { givenIn, isSame } from "@erf/common/devices.ts";
 import { isUid, ownApps, type Uids, uidsIn, withUids } from "@erf/common/app-file.ts";
 import { type App, clear, digestsOf, download, forget, halt, leave, missingImages, pinsOf, prune, refusal, restarts, TROUBLE } from "./realm.ts";
-import type { Version } from "@erf/common/release.ts";
+import type { AppVersion, Version } from "@erf/common/release.ts";
+import { appLine, type AppsFound, type AppsLock, fetchRepo, filesIn, limited, versionsToTake } from "@erf/common/versions.ts";
 import {
   accessAfter,
   type AccessChange,
@@ -100,13 +105,13 @@ type Conf = {
   platformUnits: Record<string, string>;
   /** Own apps that are off because of a mistake, with what it is. Not all of them are in `apps`. */
   broken: Record<string, string>;
-  apps: Record<string, App>;
+  apps: Record<string, App & { /** Its folder. Missing in versions from before apps.lock. */ source?: string }>;
 };
 type Entry = AppPatch | undefined;
 type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string; homeDns?: HomeDnsSetting; /** Of own apps; see giveUids. */ uids?: Uids };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string; /** For the history, once it is known how it went. */ line?: Told & { by: By } };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
-type Wanted = { version: string; source: string; /** Who asked for it. */ by?: By };
+type Wanted = { version: string; source: string; /** Who asked for it. */ by?: By; /** Instead of a version of the platform: what apps.lock gets, for apps that are not installed. */ lines?: AppsLock };
 type Update = Wanted & { id: string; /** The apps that worked before it. */ healthy: string[] };
 type Copy = { app: string; data: string; copy: string; /** When it was made, in Unix seconds. */ time: number; /** Of what the app was then, see idOf. */ madeBy: string };
 /** Of an update that worked, beside its copies: the box can still go back from it by itself. `commit`: the last one before it. */
@@ -138,6 +143,10 @@ type Job = {
 const CONF = readJson<Conf>(process.argv[2]!);
 const REPO = "/etc/nixos";
 const LOCK = "flake.lock";
+/** Which version the box has of each app of the catalog, see lib/apps.nix. One without a line is as erf itself has it. */
+const APPS_LOCK = "apps.lock";
+/** Unix seconds: when apps that are not installed last got another version, or would have. */
+const APPS_TAKEN = "/var/lib/erf/apps-taken";
 const STATE = "state.json";
 const NEXT = "/var/lib/erf/next";
 const CURRENT = "/run/current-system";
@@ -180,19 +189,7 @@ const RESTORING_APP = "the app is being put back from a backup; try again after 
 const ATTEMPTS = 2;
 const KEEP_STATUS = 100;
 
-/**
- * Nix unpacks a file before it compares the hash, and holds or caches all of it meanwhile. With the cache in memory, one
- * limit is for both, and nothing stays behind. A version needs about 130 MB.
- */
-const LIMITED = [
-  ..."--unit=erf-download --collect --wait --pipe --service-type=exec -E HOME -E PATH".split(" "),
-  "--property=BindsTo=erf-apply.service",
-  "--property=MemoryMax=512M",
-  "--property=MemorySwapMax=0",
-  "--property=RuntimeMaxSec=10min",
-  // Not smaller than the memory: a full one looks like a full disk.
-  "--property=TemporaryFileSystem=/root/.cache:size=100%",
-];
+const LIMITED = limited("erf-download", "erf-apply.service");
 /** The first puts it in the store, or the build would download it without these limits. The second doesn't look there, and downloads it again. */
 const LOCK_SOURCE = 'nix flake prefetch "$0" && nix flake lock --override-input erf "$0" "$1"';
 const DOWNLOAD_FAILURES: [sign: RegExp, reason: (version: string) => string][] = [
@@ -505,6 +502,55 @@ async function claimUpdate(): Promise<Job | null> {
   return job;
 }
 
+/** A version from before apps.lock takes its commits for someone's own. Gone back to that, a box would leave apps the data of newer versions. */
+const canGoBackTooFar = () =>
+  !hasStarted(fs.realpathSync(join(PROFILES, "system"))) && Object.values(readIfThere<Conf>(join(BEFORE_UPDATE, "etc/erf/apply.json"))?.apps ?? {}).some(({ source }) => source === undefined);
+
+/**
+ * What GitHub published of apps that are not installed, so that people get the newest; and of the others which version they
+ * have. Nobody asked for it, so it makes way for who does, and only the journal says how it went. Once a day: for a version
+ * that doesn't build, each time costs a build.
+ */
+async function claimVersions(): Promise<Job | null> {
+  const found = readIfThere<AppsFound>(APPS_FOUND);
+  const ago = now() - (readIfThere<number>(APPS_TAKEN) ?? 0);
+  if (!found || (ago >= 0 && ago < 86_400) || unitState("erf-deploy-undo.timer") === "active" || canGoBackTooFar()) return null;
+  const { apps } = stateAt("HEAD");
+  const versions = versionsToTake(found.apps, lockAt("HEAD"), (app) => {
+    if (!Object.hasOwn(CONF.apps, app)) return null;
+    const { dataDir, source = "" } = specOf(app);
+    return { isInstalled: apps[app]?.enabled ?? false, hasData: fs.existsSync(dataDir), files: filesIn(source) };
+  });
+  const lines = await fetched(versions);
+  // They may have changed what this goes by, meanwhile.
+  if (!lines || jsonFiles(REQUESTS).length > 0 || fs.existsSync(UPDATE) || (await isRestoring())) return null;
+  write(APPS_TAKEN, now());
+  if (Object.keys(lines).length === 0) return null;
+  const job = { ...newJob([]), update: { id: `apps-${now()}`, version: "", source: "", healthy: [], lines } };
+  write(INFLIGHT, job);
+  return job;
+}
+
+/** The lines of those that are in the Nix store now, with the files that the list says. Null when GitHub can't be reached. */
+async function fetched(versions: AppVersion[]): Promise<AppsLock | null> {
+  const repos = new Map<string, Awaited<ReturnType<typeof fetchRepo>>>();
+  for (const version of versions) {
+    const { commit, narHash } = version;
+    if (!repos.has(commit + narHash)) repos.set(commit + narHash, await fetchRepo(version, LIMITED));
+    const repo = repos.get(commit + narHash)!;
+    if ("problem" in repo && repo.problem === "away") return null;
+  }
+  return Object.fromEntries(
+    versions.flatMap((version) => {
+      const { app, commit, narHash, files } = version;
+      const repo = repos.get(commit + narHash)!;
+      if ("path" in repo && isDeepStrictEqual(filesIn(join(repo.path, "apps", app)), files)) return [[app, appLine(version)]];
+      console.log(`${app} ${version.version} is not what was published, so it is left out`);
+      return [];
+    }),
+  );
+}
+
 /** Moves everything queued into INFLIGHT, as part of the job that `jobOf` makes; null if there is nothing valid to do. */
 async function claim(jobOf = newJob): Promise<Job | null> {
   const files = jsonFiles(REQUESTS);
@@ -539,6 +585,7 @@ async function claim(jobOf = newJob): Promise<Job | null> {
 // --- desired state ---
 
 const stateAt = (commit: string): State => JSON.parse(git("show", `${commit}:state.json`));
+const lockAt = (commit: string): AppsLock => (git("ls-tree", commit, "--", APPS_LOCK) === "" ? {} : JSON.parse(git("show", `${commit}:${APPS_LOCK}`)));
 
 /** `app` can also be PLACE and a name, SHARED_FOLDER and an id, OWN_ADDRESS or HOME_DNS: these have their own part of the state. */
 function entryOf(state: State, app: string): Entry {
@@ -942,21 +989,21 @@ async function recover() {
   }
 }
 
-const subjectOf = (version: string) => `box: erf ${version}`;
+const subjectOf = ({ version, lines }: Pick<Wanted, "version" | "lines">) => (lines ? "box: versions of apps" : `box: erf ${version}`);
 /** Not just whether there is a new commit: the admin can make one as well. */
-const isCommitted = ({ commit }: Job, { version }: Wanted) =>
-  git("log", "--format=%s", `${commit}..HEAD`).split("\n").includes(subjectOf(version));
+const isCommitted = ({ commit }: Job, wanted: Wanted) =>
+  git("log", "--format=%s", `${commit}..HEAD`).split("\n").includes(subjectOf(wanted));
 
 const subjectAt = (commit: string) => git("log", "-1", "--format=%s", commit);
 
-const filesIn = (commit: string) => git("show", "-m", "--first-parent", "--format=", "--name-only", commit).split("\n").filter(Boolean);
+const changedIn = (commit: string) => git("show", "-m", "--first-parent", "--format=", "--name-only", commit).split("\n").filter(Boolean);
 /** See writeDown and giveUids: what runs then is not made of the newest commit. */
-const isOnlyNoted = (commit: string) => subjectAt(commit) === UIDS_GIVEN || filesIn(commit).every(isImages);
+const isOnlyNoted = (commit: string) => subjectAt(commit) === UIDS_GIVEN || changedIn(commit).every(isImages);
 const isImages = (file: string) => /^apps\/[a-z0-9]+\/images\.json$/.test(file);
 
 /** An update, one that was undone, or a change to an app. */
 const isOwnCommit = (commit: string) =>
-  filesIn(commit).every((file) => file === STATE || isImages(file) || (file === LOCK && /^(Revert ")?box: erf /.test(subjectAt(commit))));
+  changedIn(commit).every((file) => file === STATE || file === APPS_LOCK || isImages(file) || (file === LOCK && /^(Revert ")?box: erf /.test(subjectAt(commit))));
 
 /**
  * The commit that `system` was made of, and the version that came after it. Null when that is not all that came after it:
@@ -976,13 +1023,13 @@ async function beforeUpdate(system: string): Promise<{ commit: string; version: 
   // One by one: the first commits of a box have no version at all.
   const end = commits.findIndex((commit) => !isOwnCommit(commit) || sources.includes(erfAt(commit)));
   if (end < 0 || !sources.includes(erfAt(commits[end]!))) return null;
-  const update = commits.slice(0, end).find((after) => subjectAt(after).startsWith(subjectOf("")) && erfAt(after) === latest);
+  const update = commits.slice(0, end).find((after) => subjectAt(after).startsWith(subjectOf({ version: "" })) && erfAt(after) === latest);
   if (!update) return null;
   // What runs can be of before the box wrote something down. Mostly it is, and a build takes long: so that one first.
   const others = commits.slice(end);
   const possible = others.slice(0, others.findIndex((commit) => !isOnlyNoted(commit)) + 1).toReversed();
   // Someone can have changed the box itself before the update, and the box went back over that too.
-  for (const commit of possible) if ((await build(commit).catch(asFailed)) === system) return { commit, version: subjectAt(update).slice(subjectOf("").length) };
+  for (const commit of possible) if ((await build(commit).catch(asFailed)) === system) return { commit, version: subjectAt(update).slice(subjectOf({ version: "" }).length) };
   return null;
 }
 
@@ -1009,7 +1056,7 @@ async function goingBack(job: Job | null): Promise<Job | null> {
   const before = await beforeUpdate(system);
   if (!before) {
     // Else it says so itself, when it is undone.
-    if (!job?.update) {
+    if (!job?.update || job.update.lines) {
       const version = readJson<{ version?: string | null }>(join(wanted, "etc/erf/apply.json")).version ?? undefined;
       setStatus({ id: told, state: "reverted", version, reason });
       fs.rmSync(FAILED_START, { force: true });
@@ -1018,7 +1065,9 @@ async function goingBack(job: Job | null): Promise<Job | null> {
   }
 
   const { commit: base, version } = before;
-  const { update, requests = [] } = job ?? {};
+  const { requests = [] } = job ?? {};
+  // Nobody has to hear of the other one.
+  const update = job?.update?.lines ? undefined : job?.update;
   const isSame = update?.version === version;
   if (job) await recover();
   if (update && !isSame) {
@@ -1202,23 +1251,28 @@ async function putBack({ app, data, copy, time }: Copy) {
 
 /** All or nothing: a version of the platform has one version of every app. */
 async function update(job: Job, wanted: Update) {
-  const { version, source, healthy } = wanted;
+  const { version, source, healthy, lines } = wanted;
   // Nix doesn't write it in one go, so a power cut can leave half of it.
   git("checkout", "-q", "HEAD", "--", LOCK);
   if (job.attempt > ATTEMPTS) throw new Failed(TROUBLE, `interrupted ${ATTEMPTS} times`);
-  if (!isCommitted(job, wanted)) {
+  if (!isCommitted(job, wanted) && lines) {
+    const all = Object.entries({ ...lockAt("HEAD"), ...lines }).toSorted(([a], [b]) => (a < b ? -1 : 1));
+    write(join(REPO, APPS_LOCK), Object.fromEntries(all));
+    git("add", "--", APPS_LOCK);
+    git("commit", "-q", "-m", subjectOf(wanted), "--", APPS_LOCK);
+  } else if (!isCommitted(job, wanted)) {
     const { ok, log } = await run("systemd-run", ...LIMITED, "/bin/sh", "-c", LOCK_SOURCE, source, REPO);
     if (!ok) throw stepFailed(DOWNLOAD_FAILURES.find(([sign]) => sign.test(log))?.[1](version) ?? `couldn't download version ${version}`, log);
     if (git("status", "--porcelain", "--", LOCK) === "") return;
-    git("commit", "-q", "-m", subjectOf(version), "--", LOCK);
+    git("commit", "-q", "-m", subjectOf(wanted), "--", LOCK);
   }
   const system = await build();
   const next = readJson<Conf>(join(system, "etc/erf/apply.json"));
   const apps = accepted(healthy, next);
   await checkAll(apps, (app) => getImages(app, specOf(app, next)));
-  await copyData(job, wanted, next);
+  if (!lines) await copyData(job, wanted, next);
   const since = now();
-  await switchTo(system, true);
+  await switchTo(system, !lines || !job.hasStarted);
   await checkAll(apps, (app) => appFailure(app, specOf(app, next), ACTIONS.install, since));
 }
 
@@ -1273,13 +1327,18 @@ function tellReason(app: string, reason: string | undefined, patch: AppPatch) {
   return reason !== undefined;
 }
 
-async function undoUpdate(job: Job, { version, healthy }: Update, { message }: Failed) {
+async function undoUpdate(job: Job, wanted: Update, { message }: Failed) {
+  const { healthy } = wanted;
   // Their next try would come in between, and Compose does not like being interrupted.
   const running = healthy.filter((app) => Object.hasOwn(CONF.apps, app));
   const failing = running.map((app) => serviceOf(specOf(app))).filter((unit) => unitState(unit) !== "active");
   if (failing.length > 0) await run("systemctl", "stop", ...failing);
-  git("checkout", "-q", job.commit, "--", LOCK);
-  if (git("status", "--porcelain", "--", LOCK) !== "") git("commit", "-q", "-m", `Revert "${subjectOf(version)}"\n\n${message}`, "--", LOCK);
+  // Also when it went back: apps can have got another version since, and their data of before comes back as well.
+  const locks = git("diff", "--no-renames", "--name-only", job.commit, "HEAD", "--", LOCK, APPS_LOCK).split("\n").filter(Boolean);
+  if (locks.length > 0) {
+    git("restore", "-q", "-s", job.commit, "-SW", "--", ...locks);
+    git("commit", "-q", "-m", `Revert "${subjectOf(wanted)}"\n\n${message}`, "--", ...locks);
+  }
   // A switch can fail after it set the profile, which is where `erf deploy` goes back to.
   const isBack = [CURRENT, join(PROFILES, "system")].every((path) => fs.realpathSync(path) === job.system);
   // Before the switch, or the old version would start on the new data. After a power cut in between, the new one can have
@@ -1308,8 +1367,8 @@ async function undoUpdate(job: Job, { version, healthy }: Update, { message }: F
 }
 
 async function processUpdate(job: Job, wanted: Update) {
-  const { id, version, healthy } = wanted;
-  setStatus({ id, version, state: "applying" });
+  const { id, version, healthy, lines } = wanted;
+  if (!lines) setStatus({ id, version, state: "applying" });
   const { undoing, restarting } = job;
   // Started again while the box restarts, or because that failed.
   if (restarting?.boot === bootId()) return restart(job);
@@ -1330,8 +1389,8 @@ async function processUpdate(job: Job, wanted: Update) {
     });
   }
   // Only once for the same system: when the box starts another one, trying again would go on for ever.
-  if (hasChanged && needsRestart() && restarting?.system !== fs.realpathSync(CURRENT)) return restart({ ...latest(), ...(why && { undoing: why }) });
-  if (!failure) {
+  if (!lines && hasChanged && needsRestart() && restarting?.system !== fs.realpathSync(CURRENT)) return restart({ ...latest(), ...(why && { undoing: why }) });
+  if (!failure && !lines) {
     // Not sooner: when this update is undone, the way back is still the system from before the last one.
     if (hasChanged && hasStarted(job.system)) await keepBeforeUpdate(job.system);
     // Not before the restart: undoing the update takes the images of before.
@@ -1346,8 +1405,12 @@ async function processUpdate(job: Job, wanted: Update) {
   const result = failure && ({ state: hasChanged ? "reverted" : "failed", reason: failure.message + more, log: failure.log } as const);
   const { copies = [] } = latest();
   const dataFrom = Object.fromEntries(copies.map(({ app, time }) => [app, time]));
-  setStatus({ id, version, ...(result ? { ...result, ...(copies.length > 0 && { dataFrom }) } : { state: "applied" }) });
-  record({ what: "update", version, by: wanted.by ?? null, ...(result && { failure: { reason: result.reason, reverted: hasChanged } }) });
+  if (lines) {
+    console.log(failure ? `not the newer versions of apps: ${failure.message}` : `apps that are not installed have newer versions: ${Object.keys(lines).join(", ")}`);
+  } else {
+    setStatus({ id, version, ...(result ? { ...result, ...(copies.length > 0 && { dataFrom }) } : { state: "applied" }) });
+    record({ what: "update", version, by: wanted.by ?? null, ...(result && { failure: { reason: result.reason, reverted: hasChanged } }) });
+  }
   if (failure) for (const { path } of keptSince(job.commit)) fs.rmSync(path);
   else if (copies.length > 0) {
     try {
@@ -1565,7 +1628,7 @@ async function settle() {
 function isBeingChanged(app: string) {
   try {
     const { update, requests } = latest();
-    if (update || requests.some((request) => request.app === app && !isSetting(request.patch))) return true;
+    if ((update && !update.lines) || requests.some((request) => request.app === app && !isSetting(request.patch))) return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -1654,7 +1717,7 @@ for (;;) {
   });
   if (!(back ?? inflight)?.wentBack) await release();
   if (!back && !inflight && !(await isRestoring())) giveUids();
-  const job = back ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? (await claim());
+  const job = back ?? inflight ?? ((await isRestoring()) ? null : await claimUpdate()) ?? (await claim()) ?? ((await isRestoring()) ? null : await claimVersions());
   // It waits for a restore, but app changes don't: the restore ends with one.
   if (!job && fs.existsSync(UPDATE)) {
     await sleep(5000);

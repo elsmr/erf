@@ -84,6 +84,8 @@ export type Place = {
 };
 export type App = {
   name: string;
+  /** Null for an own app that doesn't say. */
+  version: string | null;
   /** Missing for one without a page, as `path`. */
   port?: number;
   path?: string;

@@ -28,20 +28,41 @@ let
       };
     }
     // lib.optionalAttrs (icons != [ ]) { icon = lib.head icons; };
+  publishedIn =
+    folder: id:
+    let
+      app = read (folder + "/app.toml");
+    in
+    lib.throwIfNot (app ? uid && app ? version) "${toString folder}/app.toml: it needs a uid and a version" (
+      app // filesOf folder id
+    );
+  # Not fetchTree: that also wants the internet for what is in the store.
+  repoAt =
+    { commit, narHash, ... }:
+    lib.throwIfNot (builtins.match "[0-9a-f]{40}" commit != null) "erf: apps.lock has a commit that is none" (
+      builtins.fetchTarball {
+        name = "source";
+        url = "https://github.com/elsmr/erf/archive/${commit}.tar.gz";
+        sha256 = narHash;
+      }
+    );
 in
 {
+  # `lock`: a box's apps.lock, with the version it has of each app; one without a line is as this erf has it. Null for an app
+  # that this erf can't read: a newer one can have written its line, and it must not stop the rest of the box.
   published =
-    dir:
-    lib.genAttrs (idsIn dir) (
-      id:
+    dir: lock:
+    lib.genAttrs (idsIn dir) (id: publishedIn (dir + "/${id}") id)
+    // lib.mapAttrs (
+      id: line:
       let
-        folder = dir + "/${id}";
-        app = read (folder + "/app.toml");
+        app = builtins.tryEval (publishedIn "${repoAt line}/apps/${id}" id);
       in
-      lib.throwIfNot (app ? uid && app ? version) "${toString folder}/app.toml: it needs a uid and a version" (
-        app // filesOf folder id
-      )
-    );
+      if app.success then app.value else null
+    ) lock;
+
+  # What a box can't be built without.
+  sourcesOf = lock: lib.unique (map repoAt (lib.attrValues lock));
 
   # What packages/common/app-file.ts makes of a box's own apps; see Checked there. While evaluating, so whatever changed a file, it is
   # looked at, and by the version of erf that is going to run. Only takes Bun, which a box always has, also without internet.

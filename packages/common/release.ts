@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 export const REPO = "https://github.com/elsmr/erf";
 export const INDEX_URL = "https://raw.githubusercontent.com/elsmr/erf/releases/index.json";
+export const APPS_URL = "https://raw.githubusercontent.com/elsmr/erf/releases/apps.json";
 
 /** The most important first. */
 export const KINDS = ["security", "features", "fixes"] as const;

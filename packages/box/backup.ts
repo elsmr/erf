@@ -49,7 +49,7 @@ import {
 } from "@erf/common/backup-api.ts";
 import { uidsIn } from "@erf/common/app-file.ts";
 import { addHistory, claimedBy, HISTORY, record, withBy } from "@erf/common/changes.ts";
-import { exec, INFLIGHT, isStopped, jsonFiles, PATIENCE, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, works, write } from "@erf/common/lib.ts";
+import { exec, INFLIGHT, isStopped, jsonFiles, PATIENCE, readIfThere, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, works, write } from "@erf/common/lib.ts";
 import {
   accessIn,
   ACTIONS,
@@ -73,6 +73,7 @@ import {
   withoutPublic,
 } from "@erf/contract/request.ts";
 import { DIR as SSH, INSTALLED as INSTALLED_KEYS } from "@erf/common/ssh.ts";
+import { type AppsLock, fetchRepo, limited } from "@erf/common/versions.ts";
 import { bringBackKeys } from "./ssh.ts";
 
 const REPO = "/etc/nixos";
@@ -90,6 +91,8 @@ const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY, SSH, STOPPED_APPS, HISTORY]
 const KNOWN = `${STATE}/known.json`;
 const KNOWN_HOSTS = `${STATE}/known_hosts`;
 const DEPLOY = "/var/lib/erf/deploy";
+/** In REPO: which version the box has of each app of the catalog. */
+const APPS_LOCK = "apps.lock";
 /** Has the secrets in it for as long as a restore of the settings takes. */
 const RESTORED = "/var/lib/erf/restored";
 /** In REPO: what `erf install` found in the machine, and the erf that it installed. The one of the backup can be years old. */
@@ -859,7 +862,7 @@ async function backUpApp(id: string, app: App, on: string[], names: string[], re
       report.app(id, { code: "incomplete", text: "some of its folders can't be backed up: the app made them in a special way" });
     }
     if (secrets) fs.copyFileSync(app.secretsFile, join(path, SECRETS_NAME));
-    const tags = ["data", ...(secrets ? ["secrets"] : []), ...paths.map((path) => `path=${path}`), ...without.map((path) => `without=${path}`)];
+    const tags = ["data", ...(app.version ? [`version=${app.version}`] : []), ...(secrets ? ["secrets"] : []), ...paths.map((path) => `path=${path}`), ...without.map((path) => `without=${path}`)];
     const what = [...paths.map((folder) => join(DATA_NAME, folder)), ...(secrets ? [SECRETS_NAME] : [])];
     const excludes = without.map((folder) => `--exclude=${join(path, DATA_NAME, folder)}`);
     await saveTo(names, id, [`--tag=${tags.join(",")}`, ...excludes, "--", ...what], path, report);
@@ -1509,6 +1512,19 @@ async function apply(app: string, patch: AppPatch): Promise<string | null> {
   return done?.state === "applied" ? null : (done?.reason ?? "it takes too long");
 }
 
+/** Before anything is built with them: one that is missing would stop all of it. `lost`: apps that nobody can get any more. */
+async function fetchApps(lock: AppsLock): Promise<{ lines: AppsLock; lost: string[] }> {
+  const commits = [...Map.groupBy(Object.entries(lock), ([, { commit, narHash }]) => `${commit} ${narHash}`).values()];
+  const lost: string[] = [];
+  for (const apps of commits) {
+    const found = await fetchRepo(apps[0]![1], limited("erf-restore-download"));
+    if ("path" in found) continue;
+    if (found.problem === "away") throw new Problem("unknown", "can't reach GitHub to get your apps, so nothing was changed. Try again later");
+    lost.push(...apps.map(([app]) => app));
+  }
+  return { lines: Object.fromEntries(Object.entries(lock).filter(([app]) => !lost.includes(app))), lost };
+}
+
 /**
  * Prepares a system with the apps and settings from a backup in DEPLOY, for `erf` to try out, and puts the secrets in
  * place. Only what describes the machine stays as it was just installed. Apps with data in the backups will not start
@@ -1530,12 +1546,14 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     // Keeps the history of both.
     await git("merge", "-q", "-s", "ours", "--no-commit", "--allow-unrelated-histories", "FETCH_HEAD");
     const saved = (await git("ls-tree", "-rz", "--name-only", "FETCH_HEAD")).split("\0").filter(Boolean);
-    const isOurs = (file: string) => INSTALLED.includes(file) && fs.existsSync(join(DEPLOY, file));
-    await git("checkout", "FETCH_HEAD", "--", ...saved.filter((file) => !isOurs(file)));
-
-    // A box that made these backups itself still has its apps' data.
+    // A box that made these backups itself still has its apps' data, which goes with the versions that they have now.
     const known = fs.existsSync(KNOWN) ? readJson<string[]>(KNOWN) : [];
     const isNew = !known.includes(readConf().places[name]!.repository);
+    const ours = isNew ? INSTALLED : [...INSTALLED, APPS_LOCK];
+    const isOurs = (file: string) => ours.includes(file) && fs.existsSync(join(DEPLOY, file));
+    await git("checkout", "FETCH_HEAD", "--", ...saved.filter((file) => !isOurs(file)));
+    const { lines, lost } = await fetchApps(readIfThere<AppsLock>(join(DEPLOY, APPS_LOCK)) ?? {});
+    if (lost.length > 0) write(join(DEPLOY, APPS_LOCK), lines);
     const stateFile = join(DEPLOY, "state.json");
     type State = {
       apps: Record<string, { enabled?: boolean; running?: boolean; folders?: unknown }>;
@@ -1546,7 +1564,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     const current = readJson<State>(join(REPO, "state.json"));
     const { state: old, leftOut } = isNew ? { state: readJson<State>(stateFile), leftOut: [] } : foldersAsNow(readJson<State>(stateFile), current);
     // This erf can be newer than the backup, and refuses a state.json that wants an app it doesn't have.
-    const isGone = (id: string) => !(id in readConf().apps) && !fs.existsSync(join(DEPLOY, "apps", id));
+    const isGone = (id: string) => !fs.existsSync(join(DEPLOY, "apps", id)) && (lost.includes(id) || (!(id in readConf().apps) && !(id in lines)));
     const gone = Object.keys(old.apps).filter((id) => old.apps[id]!.enabled && isGone(id));
     // Nobody may remember what was open to everyone back then.
     const state = { ...old, apps: Object.fromEntries(Object.entries(withoutPublic(old.apps)).map(([id, entry]) => [id, gone.includes(id) ? { ...entry, enabled: false } : entry])) };
@@ -1610,7 +1628,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
         fs.copyFileSync(INSTALLED_KEYS, join(keys, "installed"));
       }
     }
-    if (gone.length > 0) console.log(`not installed, as this version doesn't have them; what they stored stays in the backups: ${gone.join(", ")}`);
+    if (gone.length > 0) console.log(`not installed, as this version doesn't have them or GitHub doesn't any more; what they stored stays in the backups: ${gone.join(", ")}`);
     if (!isNew) console.log("the shared folders stay as they are now");
     if (leftOut.length > 0) console.log(`not given back, as these apps have less access now; erf folder give can do that:\n  ${leftOut.join("\n  ")}`);
     const own = waiting.filter((entry) => !entry.startsWith(STARTS_AFTER));
