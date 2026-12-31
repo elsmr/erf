@@ -9,6 +9,8 @@ import { join } from "node:path";
 export const REPO = "https://github.com/elsmr/erf";
 export const INDEX_URL = "https://raw.githubusercontent.com/elsmr/erf/releases/index.json";
 export const APPS_URL = "https://raw.githubusercontent.com/elsmr/erf/releases/apps.json";
+/** Versions are never taken out of that one, and a box refuses a longer one. */
+export const MAX_APPS_BYTES = 32 * 1024 * 1024;
 
 /** The most important first. */
 export const KINDS = ["security", "features", "fixes"] as const;

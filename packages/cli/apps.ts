@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { type AppIndex, APPS, type AppVersion, openIndex, Refused, REPO } from "@erf/common/release.ts";
+import { type AppIndex, APPS, type AppVersion, MAX_APPS_BYTES, openIndex, Refused, REPO } from "@erf/common/release.ts";
 import { sign, signer } from "./release.ts";
 
 /** In full: a tag named origin/releases would go before the branch. */
@@ -34,6 +34,7 @@ type Manifest = {
   hostNetwork?: object;
   settings?: Record<string, string>;
   signIn?: object;
+  login?: { registry: string };
   leaveOut?: string[];
   mounts?: Record<string, string>;
   runtime?: string;
@@ -180,6 +181,16 @@ const newestOf = <T extends Added>(id: string, list: T[]) => list.find(({ app })
 const parseManifest = (bytes: Buffer) => Bun.TOML.parse(bytes.toString()) as Manifest;
 const reasonOf = (error: unknown) => (error as Error).message;
 
+/** What people chose or gave for the version before, and an update can't ask them about again. */
+function changeRefusals({ ports = {}, runtime = "compose", login }: Manifest, { ports: had = {}, runtime: was = "compose", login: gave }: Manifest): string[] {
+  const renamed = Object.entries(had).filter(([name, { port }]) => ports[name]?.port !== port && Object.values(ports).some((one) => one.port === port));
+  return [
+    ...renamed.map(([name, { port }]) => `its port ${port} was called ${name}: what people chose for it goes by that name`),
+    ...(runtime === was ? [] : [`it was ${was}, and now ${runtime}: a virtual machine is on the home network itself, whatever people chose`]),
+    ...(gave && login && login.registry !== gave.registry ? [`boxes have a sign-in for ${gave.registry}, which ${login.registry} must not get`] : []),
+  ];
+}
+
 export async function judge(folder: Folder, commit: string, list: Added[], ask: Ask, isReleased: IsReleased, now: Date): Promise<Judged> {
   const { id } = folder;
   const wrong = misplaced(folder);
@@ -195,7 +206,7 @@ export async function judge(folder: Folder, commit: string, list: Added[], ask: 
     const images = disk ? [disk] : imagesOf(id, contents, manifest);
     const added: Added = { app: id, version: String(version), date: now.toISOString().slice(0, 10), manifestVersion, uid, secrets: Object.keys(secrets).sort(), images, commit, files };
     const before = newest ? parseManifest(run("show", `${newest.commit}:apps/${id}/app.toml`)) : manifest;
-    const refused = [...refusals(added, list), ...inputRefusals(manifest, before)];
+    const refused = [...refusals(added, list), ...inputRefusals(manifest, before), ...changeRefusals(manifest, before)];
     if (refused.length) return { id, refused, unsure: [] };
     if (!isReleased(manifestVersion)) return { id, refused, unsure: [], waits: `waits for a release of erf that knows manifestVersion ${manifestVersion}` };
     // A maker may build the same version again, so an image that we published before is not asked for again.
@@ -361,6 +372,8 @@ async function plan(dir: string, withdrawn: string) {
 }
 
 function verify(dir: string) {
+  const { size } = fs.statSync(join(dir, LIST));
+  if (size > MAX_APPS_BYTES / 2) throw new Refused(`the list is ${size} bytes, and boxes take at most ${MAX_APPS_BYTES}: first release an erf that takes more`);
   const { serial, apps } = openIndex<AppIndex>(fs.readFileSync(join(dir, LIST), "utf8"), (current()?.serial ?? 0) + 1, signer(APPS));
   console.log(`ok: list ${serial}, ${apps.length} versions`);
 }

@@ -132,6 +132,26 @@ for (const [inputs, why, change] of [
 fs.rmSync("apps/asks", { recursive: true });
 commit();
 
+// --- what a box can't undo, or can't show ---
+app("fixed", { uid: 41000, version: "0.25.1-ls73-4", more: 'ports.admin = { port = 9000, name = "Admin" }\nlogin = { registry = "a.example", username = "x", secret = "fixed" }' });
+commit();
+const { next: fixed } = await look(first);
+for (const [more, why] of [
+  ['ports.control = { port = 9000, name = "Admin" }\nlogin = { registry = "a.example", username = "x", secret = "fixed" }', /^fixed: its port 9000 was called admin: what people chose for it goes by that name$/],
+  ['ports.admin = { port = 9001, name = "Admin" }\nlogin = { registry = "a.example", username = "x", secret = "fixed" }', /^$/],
+  ['ports.admin = { port = 9000, name = "Admin" }\nlogin = { registry = "b.example", username = "x", secret = "fixed" }', /^fixed: boxes have a sign-in for a.example, which b.example must not get$/],
+  ['ports.admin = { port = 9000, name = "Admin" }', /^$/],
+] as const) assert.match(await refused(fixed, () => app("fixed", { uid: 41000, version: "0.25.1-ls73-5", more })), why);
+assert.match(
+  await refused(fixed, () => {
+    app("fixed", { uid: 41000, version: "0.25.1-ls73-5", more: `runtime = "vm"\nvm.image = { url = "https://x.example/0.25.1-ls73.xz", sha256 = "${"a".repeat(64)}" }` });
+    fs.rmSync("apps/fixed/compose.yml");
+  }),
+  /^fixed: it was compose, and now vm: .*$/,
+);
+fs.rmSync("apps/fixed", { recursive: true });
+commit();
+
 // --- a tag that moved between the check and the merge, and a registry that doesn't answer ---
 const newer = { version: "0.26.0-1", images: [`jackett:0.26.0@${digest("d")}`] };
 assert.equal(await refused(first, () => app("jackett", newer)), "");
