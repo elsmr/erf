@@ -12,6 +12,10 @@ on:
         default: release
       version:
         description: Such as 0.4.2. For a release it may stay empty.
+      skip_boxes:
+        description: Urgent and small. Release without trying it on test boxes; its page says so.
+        type: boolean
+        default: false
       dry_run:
         description: Publish nothing. Always so outside master.
         type: boolean
@@ -111,6 +115,7 @@ jobs:
   # Runs other people's images: never let a job of this workflow restore a cache, which this one could have written.
   boxes:
     needs: build
+    if: ${{ !inputs.skip_boxes }}
     permissions:
       contents: read
     uses: ./.github/workflows/boxes.yml
@@ -122,7 +127,8 @@ jobs:
     # Not failure(): that is false for a job that was cancelled.
     if: >-
       ${{ !cancelled() && (inputs.action != 'release' ||
-      (needs.checks.result == 'success' && needs.build.result == 'success' && needs.boxes.result == 'success')) }}
+      (needs.checks.result == 'success' && needs.build.result == 'success' &&
+      (needs.boxes.result == 'success' || (inputs.skip_boxes && needs.boxes.result == 'skipped')))) }}
     # In the certificate of what is signed here, so without the approval it is not worth anything.
     environment: ${{ (!inputs.dry_run && github.ref == 'refs/heads/master') && 'release' || '' }}
     permissions:
@@ -174,10 +180,13 @@ jobs:
           {
             bun packages/cli/release.ts page out
             echo
+            if [ "$SKIP_BOXES" = true ]; then echo "Not tried on test boxes before it was published."; exit; fi
             echo "Tried on test boxes before it was published ([log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)):"
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
               --jq '.jobs[] | select(.name | test("^boxes / .+/")) | "- \(.name[8:]): \(.conclusion)"' | sort | grep .
           } | tee notes.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          SKIP_BOXES: ${{ inputs.skip_boxes }}
 
       - name: Publish the file
         if: env.DRY == 'false' && inputs.action == 'release'
