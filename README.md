@@ -26,6 +26,35 @@ Then open `http://home.local`. The screen of the box shows a code: with that you
 
 New versions are in the dashboard, under Settings, Updates, and in [Releases](https://github.com/elsmr/erf/releases).
 
+## Run your own code
+
+In the folder of a project with a `Dockerfile`, with Docker running on your computer:
+
+```sh
+erf app push home      # or bun <the clone of this repo>/packages/cli/erf.ts app push home
+```
+
+That builds it on your computer, sends it to the box over SSH and prints its address: no registry, no account. After a change, do
+the same again; when the new one doesn't start, the box goes back to the one before, with its data.
+
+```dockerfile
+FROM python:3-alpine
+COPY hello.py /
+VOLUME /data
+EXPOSE 8080
+CMD ["python", "/hello.py"]
+```
+
+- `EXPOSE` is the port of its page. `VOLUME` is a folder that stays: whatever it writes elsewhere is gone after the next push.
+- The name of the folder is the name of the app: another folder with the same name takes its place, and gets its data.
+- It can't reach the internet or other devices until you allow that, on its page in the dashboard. Or its `app.toml` asks for it:
+  then the command says what it gets, and you have to agree first.
+- For more, such as a password, a database or a second port, put an [`app.toml`](templates/fleet/README.md#own-apps), a `compose.yml` with `build: .`,
+  or both next to the `Dockerfile`. Only those go along, and what the `Dockerfile` copies: with `COPY . .` that is everything, so
+  keep out `.env` and `.git` with a `.dockerignore`.
+- `app.toml` and `compose.yml` end up in git, on the box and in your fleet: a password goes under `[secrets]` or `[inputs]`, never in there.
+- Backups have its data, not the app itself: on a new box, push it again.
+
 ## More
 
 - [Setting up a box, step by step](docs/setup.md)

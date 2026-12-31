@@ -113,6 +113,12 @@ t_own_apps_get_a_uid() {
   [ "$(bun -p 'const { apps, uids } = require(process.argv[1]); JSON.stringify([apps, uids])' "$BOX/etc/nixos/state.json")" = '[{"x":{"enabled":true}},{"gone":55000,"own":55001,"wish":50001}]' ] || no "the box has $(cat "$BOX/etc/nixos/state.json")"
   cmp -s "$BOX/etc/nixos/state.json" "$dir/state.json" || no "the fleet has others"
 }
+t_a_pushed_app_stays_when_something_else_is_deployed() {
+  own_app hello; mkdir "$BOX/etc/nixos/apps"; mv "$dir/apps/hello" "$BOX/etc/nixos/apps"; echo '{"version":1,"apps":{"hello":{"enabled":true}},"uids":{"hello":55000}}' > "$BOX/etc/nixos/state.json"; box_commit "box: app hello"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  on_box diff --quiet HEAD~1 -- apps state.json && grep -q fleet "$BOX/etc/nixos/host.nix" || no "the app is not as it was pushed"
+  [ -e "$dir/apps/hello/compose.yml" ] || no "the fleet does not have it"
+}
 t_newer_lock_stays() {
   lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit
   perl -pi -e 's/^a$/fleet/' "$dir/host.nix"

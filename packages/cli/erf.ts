@@ -3,12 +3,16 @@
 // runs from its own copy in /etc/nixos.
 
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { lookup } from "node:dns/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { BOX_PORTS, type Checked, checkAll, ownApps, readSmall, uidsIn, wishIn, withUids } from "@erf/common/app-file.ts";
+import { BOX_PORTS, type Checked, checkAll, ownApps, PUSHED, readSmall, uidsIn, wishIn, withUids } from "@erf/common/app-file.ts";
+import { Refused } from "@erf/common/release.ts";
+import type { ApplyStatus } from "@erf/contract/request.ts";
+import { asksOf, filesFor, idOf, mountedFrom } from "./push.ts";
 
 const USAGE = `erf new <box> [--apps a,b]              add a box to the fleet; --name <name> gives it another name in its own
                                         home than here. More than one box can be called "home" there
@@ -20,6 +24,10 @@ erf check <box>                         is it reachable, are its apps up; and th
 erf pull <box>                          bring what changed on the box into the fleet
 erf deploy <box> [--version <version>]  the same, then apply the fleet's changes on the box; --version gives it another erf: a
                                         release (0.4.1), or a branch or commit
+erf app push <box> [--yes]              in the folder of a project with a Dockerfile: builds it here and runs it on the box as an app,
+                                        with the name of the folder. Again after a change: the box goes to the new one, and
+                                        back when that doesn't start. When it asks for something, such as the internet,
+                                        you have to agree first; --yes does
 erf claim <box>                         the code for the first visit; or once people are on it, one that makes a new Admin
 erf backup status|now <box>             is everything backed up; make a backup now
 erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here;
@@ -35,7 +43,7 @@ erf handover <box>                      ERASE everything people left on it, to g
 
 A box is found as <name>.internal where the network knows that name, else as <name>.local. <name> is <box>, unless erf new
 got --name. When another box with that name answers, erf sees that by its key, and leaves it alone. check, pull, deploy,
-claim, backup, wifi and handover take --target too, for when neither works. A target is <host[:port]>. Wi-Fi passwords are
+app push, claim, backup, wifi and handover take --target too, for when neither works. A target is <host[:port]>. Wi-Fi passwords are
 asked for, or read from ~/.config/erf/secrets/wifi-<network>.`;
 
 const HOME = homedir();
@@ -873,6 +881,157 @@ async function undo(box: string, target: Target, direct: boolean, reason: string
   stop(`${reason}. Back on the previous configuration${left ? `, but: ${left}` : ""}`);
 }
 
+// --- your own code ---
+
+/** /etc/erf/apps.json, what push needs of it. An app without a uid is one that the box can't have yet. */
+type BoxApps = {
+  hostName: string;
+  apps: Record<string, { name: string; enabled: boolean; isOwn?: true; uid?: number; port?: number; url?: string; ports?: Record<string, { port: number }> }>;
+};
+const appsOf = (box: string, target: Target) => {
+  const { ok, out } = onBox(box, target, "cat /etc/erf/apps.json");
+  return ok ? (JSON.parse(out) as BoxApps) : stop(`cannot see which apps ${box} has`);
+};
+
+/**
+ * Asks for a change to an app with what `script` does, and waits until the box is done with it. It goes on when this
+ * computer goes away.
+ */
+function change(box: string, target: Target, id: string, { script, input = "", unasked, undone = "" }: { script: string; input?: string; /** When it could not even ask. */ unasked: string; /** What to add when the box undid it. */ undone?: string }) {
+  const asked = onBox(box, target, `date +%s; ${script}`, { input, stdio: ["pipe", "pipe", "inherit"] });
+  if (!asked.ok) stop(unasked);
+  const [since, answer] = asked.out.split("\n");
+  const { error } = JSON.parse(answer || "{}") as { error?: string };
+  if (error) stop(plain(`${id} is on ${box}, but not installed yet: ${error}. You can do that on the dashboard`));
+  const { ok, out } = onBox(
+    box,
+    target,
+    `while [ -e /var/lib/erf/update ] || [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/requests)" ]; do
+      ! grep -qs '"isStuck": true' /var/lib/erf/inflight.json || { echo stuck; exit; }; sleep 1
+    done
+    found=$(ls -t /var/lib/erf/apply/*.json | xargs grep -l '"app": "${id}"' || true); [ -z "$found" ] || cat "$(head -n 1 <<< "$found")"`,
+  );
+  if (!ok) stop(`the connection to ${box} is gone. It goes on by itself: look on its dashboard`);
+  if (out === "stuck") stop(`${id} doesn't work like this, and undoing it didn't work either: switch ${box} off and on again`);
+  const status = out ? (JSON.parse(out) as ApplyStatus) : null;
+  if (!status || status.time < Number(since)) return stop(`${box} did not do it. It may need a newer version of erf first; else see journalctl -u erf-apply there`);
+  const { state, reason, log } = status;
+  if (state === "applied") return;
+  const last = log?.trim().split("\n").slice(-20).join("\n");
+  stop(plain(`${last ? `The last it said:\n${last}\n\n` : ""}${id} is not on ${box} like this: ${reason}${state === "reverted" ? undone : ""}`));
+}
+
+/** Whole or not at all, and never in the place of another one that waits. */
+const putApp = (box: string, target: Target, id: string, files: Record<string, string>, isInstalled: boolean) =>
+  change(box, target, id, {
+    script: `cd /var/lib/erf; umask 077; rm -f .push; cat > .push; sync .push
+    ln .push update || { echo "the box is being updated right now; try again when that is done" >&2; exit 1; }; rm .push`,
+    input: JSON.stringify({ app: id, files, by: "root" }),
+    unasked: `nothing was changed on ${box}`,
+    undone: isInstalled ? ". The one before is back, with its data" : "",
+  });
+/** As on the dashboard. */
+const installApp = (box: string, target: Target, id: string) =>
+  change(box, target, id, {
+    script: `curl -sS -m 60 --unix-socket /run/erf-dashboard/admin.sock -d '{}' http://localhost/api/apps/${id}/install`,
+    unasked: `${id} is on ${box}, but not installed yet, as the dashboard does not answer: push it again`,
+  });
+
+/** Into the app's own Docker, as its user. That runs with the app, so for one that doesn't run yet it has to start. */
+function sendImage(box: string, target: Target, id: string, image: string, uid: number, isNew: boolean) {
+  // Of an app that someone stopped, it would start what ran before.
+  const load = `asked=/run/erf/engine-${uid}; trap 'rm -f $asked; [ ! -e /var/lib/erf/stopped/${id} ] || systemctl stop user@${uid}' EXIT; touch $asked; systemctl start user@${uid}
+    docker=(setpriv --reuid=${uid} --regid=${uid} --clear-groups curl -sSf --unix-socket /run/user/${uid}/docker.sock)
+    "\${docker[@]}" -X POST -H 'Content-Type: application/x-tar' -T - -o /dev/null http://docker/images/load
+    "\${docker[@]}" -o /dev/null http://docker/images/${image}/json`;
+  const ssh = ["ssh", ...boxOptions(box, target), `admin@${target.host}`, `sudo bash -euo pipefail -c ${quote(load)}`];
+  const { ok } = run("bash", ["-o", "pipefail", "-c", `docker save ${image} | ${ssh.map(quote).join(" ")}`], { stdio: ["ignore", "inherit", "inherit"] });
+  if (!ok) stop(isNew ? `${id} is on ${box}, but can't run yet, as not all of it got there: push it again` : `the new ${id} did not get to ${box}, which goes on with the one before`);
+}
+
+function push(box: string, target: Target, yes: boolean) {
+  const project = process.cwd();
+  const id = idOf(basename(project));
+  const isThere = (name: string) => fs.existsSync(join(project, name));
+  const read = (name: string) => (isThere(name) ? (readSmall(join(project, name)) ?? stop(`${name} has to be a file of at most 64 KB`)) : null);
+  if (!isThere("Dockerfile")) stop("there is no Dockerfile in this folder, which says how to build the app");
+  if (spawnSync("docker", ["version"], { env: ENV, stdio: "ignore" }).status !== 0) stop("Docker does not run on this computer, and builds the app: start it, or install it first");
+  const otherName = ["compose.yaml", "docker-compose.yml", "docker-compose.yaml"].find(isThere);
+  if (otherName && !isThere("compose.yml")) stop(`rename ${otherName} to compose.yml: the box only takes that one`);
+  const CATALOG = `${id} is an app of the catalog: give this folder another name`;
+  if (fs.existsSync(join(ERF, "apps", id))) stop(CATALOG);
+  reach(box, target);
+  const { apps } = appsOf(box, target);
+  const { [id]: before, ...others } = apps;
+  if (before && !before.isOwn) stop(CATALOG);
+  const [machine = "", isPushed, hashThere, ...tomlThere] = onBox(box, target, `uname -m; cd /etc/nixos; grep -qsF ${PUSHED}${id}: apps/${id}/compose.yml && echo yes || echo no
+    cat apps/${id}/{app.toml,compose.yml} 2>/dev/null | sha256sum | cut -d' ' -f1 || true
+    cat apps/${id}/app.toml 2>/dev/null || true`).out.split("\n");
+  if (before && isPushed !== "yes") stop(`${box} has another app called ${id}, which did not come from here: give this folder another name`);
+  if (!["x86_64", "aarch64"].includes(machine)) stop(plain(`cannot build for ${box}: it is ${machine || "out of reach"}`));
+  const toml = read("app.toml");
+  const compose = read("compose.yml");
+  for (const path of compose === null ? [] : mountedFrom(compose)) {
+    const found = fs.statSync(join(project, path), { throwIfNoEntry: false });
+    if (found?.isFile()) stop(`compose.yml mounts ${path}, which doesn't go to the box: put it in the image, with COPY in the Dockerfile`);
+    if (found) console.log(`note: on the box ${path} begins empty: what is in it here doesn't go along`);
+  }
+
+  const work = fs.mkdtempSync(join(tmpdir(), "erf-push-"));
+  process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
+  const hash = join(work, "hash");
+  // Otherwise the image is a list of two, with how it was made as the second.
+  const built = run("docker", ["build", "--platform", `linux/${machine}`, "--iidfile", hash, "."], { cwd: project, env: { ...ENV, BUILDX_NO_DEFAULT_ATTESTATIONS: "1" }, stdio: "inherit" });
+  if (!built.ok) stop(`it does not build. Nothing was changed on ${box}`);
+  const made = fs.readFileSync(hash, "utf8").trim();
+  const image = `${PUSHED}${id}:${made.split(":")[1]!.slice(0, 12)}`;
+  const config = JSON.parse(must("docker", ["image", "inspect", "-f", "{{json .Config}}", made]));
+  const files = filesFor(JSON.parse(fs.readFileSync(join(ERF, "apps/manifest-2.schema.json"), "utf8")), {
+    ...{ id, folder: basename(project), image, config },
+    ...{ toml, compose },
+    taken: [...BOX_PORTS.tcp, ...Object.values(others).flatMap(({ enabled, ports = {} }) => (enabled ? Object.values(ports).map(({ port }) => port) : []))],
+    port: before?.port || undefined,
+  });
+
+  const { name: title } = Bun.TOML.parse(files["app.toml"]) as { name: string };
+  const isOther = before && before.name !== title;
+  if (before && !isOther) console.log(plain(`${before.name} is on ${box} already: this replaces it`));
+  const asks = asksOf(before ? tomlThere.join("\n") : "", files["app.toml"], box);
+  const question = plain([
+    ...(isOther ? [`This puts ${title} in the place of ${before.name} on ${box}, with the data of that one: both are ${id} there.`] : []),
+    ...(asks.length > 0 ? [`${title} ${before ? "also asks" : "asks"} for:`, ...asks.map((one) => `- ${one}`)] : []),
+  ].join("\n"));
+  if (question && !yes && !process.stdin.isTTY) stop(`${question}\nNobody can agree to that here: do it in a terminal, or with --yes. Nothing was changed on ${box}`);
+  if (question && yes) console.log(question);
+  else if (question) confirm(question, id);
+
+  // Then the box has nothing to change, and would throw the image away that no container uses yet: a restored one lacks it.
+  const isSame = createHash("sha256").update(files["app.toml"] + files["compose.yml"]).digest("hex") === hashThere;
+  must("docker", ["tag", made, image]);
+  try {
+    // The box makes a user and a Docker for an app once it has its files.
+    if (before?.uid === undefined) putApp(box, target, id, files, false);
+    const { uid } = appsOf(box, target).apps[id] ?? {};
+    if (uid === undefined) stop(`${box} could not make room for ${id}, see journalctl -u erf-apply there`);
+    console.log(`Sending it to ${box}`);
+    sendImage(box, target, id, image, uid!, !before?.enabled);
+    if (before?.uid !== undefined && !isSame) putApp(box, target, id, files, before.enabled);
+  } finally {
+    run("docker", ["rmi", image], { stdio: "ignore" });
+  }
+  if (!before?.enabled) installApp(box, target, id);
+  const { hostName, apps: now } = appsOf(box, target);
+  const { name, port, url } = now[id]!;
+  // The first also downloads what else is missing.
+  const { out } = onBox(box, target, `! grep -qsF '"${id}"' /var/lib/erf/backup/waiting.json || { echo waits; exit; }; [ ! -e /var/lib/erf/stopped/${id} ] || { echo stopped; exit; }; ${isSame ? "systemctl start erf-apply; " : ""}systemctl start erf-app-${id}.service
+    ${port ? `curl -s -m 5 -o /dev/null --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:${port}/` : ""}
+    echo runs`);
+  if (out === "waits") return console.log(plain(`${box} has ${name}, which starts once its data is back from the backups: see its dashboard`));
+  if (out === "stopped") return console.log(plain(`${box} has the new ${name}, but someone stopped the app: start it on the dashboard`));
+  if (out !== "runs") stop(plain(`${name} is on ${box}, but does not start or answer: see its page on the dashboard`));
+  console.log(plain(`${name} runs on ${box}${port ? `: ${url ?? `http://${hostName}.local:${port}`}` : ""}`));
+}
+
 // --- handover ---
 
 /** On the box, from before the first thing goes until after the last: "started", then "erased" until Wi-Fi and logs are gone too. */
@@ -1176,13 +1335,15 @@ async function main() {
       config: { type: "boolean" },
       list: { type: "boolean" },
       replace: { type: "boolean" },
+      yes: { type: "boolean" },
     },
   });
-  const action = positionals[0] === "backup" ? positionals[1] : undefined;
-  const [command, box = "", ...rest] = action === undefined ? positionals : ["backup", ...positionals.slice(2)];
+  const action = ["backup", "app"].includes(positionals[0]!) ? positionals[1] : undefined;
+  const [command, box = "", ...rest] = action === undefined ? positionals : [positionals[0], ...positionals.slice(2)];
   if (rest.length !== (command === "wifi" ? 1 : 0) || (command !== "iso" && !box)) stop(USAGE);
   if (values.version !== undefined && command !== "deploy" && command !== "install") stop(USAGE);
   if (values.name !== undefined && command !== "new") stop(USAGE);
+  if (values.yes !== undefined && command !== "app") stop(USAGE);
   if (command === "new") {
     const home = values.name ?? box;
     checkName(box);
@@ -1209,6 +1370,9 @@ async function main() {
       return wifi(box, target, rest[0]!);
     case "deploy":
       return deploy(box, target, direct, values.version);
+    case "app":
+      if (action !== "push") stop(USAGE);
+      return push(box, target, values.yes ?? false);
     case "claim":
       return claim(box, target);
     case "backup":
@@ -1221,7 +1385,7 @@ async function main() {
 }
 
 await main().catch((error: unknown) => {
-  if (!(error instanceof Stop)) throw error;
+  if (!(error instanceof Stop || error instanceof Refused)) throw error;
   console.error(error.message);
   process.exit(1);
 });

@@ -373,7 +373,7 @@ export function check(schema: Schema, id: string, text: string | null, own = BOX
 /** Each in a process of its own: whatever one does to the parser or a pattern, only that app is off. */
 export function checkAll({ schema, ports, apps }: Pick<Asked, "schema" | "ports" | "apps">): Record<string, Checked> {
   return mapValues(apps, ({ file, hasCompose }, id): Checked => {
-    if (!isId(id)) return { mistake: readable(`apps/${id}: the name of this folder can only have a-z and 0-9, and not be realms`) };
+    if (!isId(id)) return { mistake: readable(`apps/${id}: the name of this folder can only have a-z and 0-9, at most 27 of them, and not be realms`) };
     if (file === null) return { mistake: `apps/${id}: there is no app.toml in this folder` };
     const { status, stdout } = spawnSync(process.execPath, [import.meta.path, "one", JSON.stringify({ schema, ports, file, id } satisfies One)], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 2 ** 22, stdio: ["ignore", "pipe", "ignore"] });
     if (status !== 0) return { mistake: `apps/${id}/app.toml: it can't be read` };
