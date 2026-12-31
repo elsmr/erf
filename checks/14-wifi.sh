@@ -193,6 +193,30 @@ address=; joined "Our home"
 for _ in $(seq 20); do [ "$(grep -c '^network=' /etc/wpa_supplicant/imperative.conf)" != 2 ] || break; sleep 1; done
 [ "$(grep -c '^network=' /etc/wpa_supplicant/imperative.conf)" = 2 ] || fail "old passwords are left after the new one worked"
 echo "ok: the dashboard's part"
+
+# On the box itself, without the dashboard.
+systemctl stop erf-dashboard
+[[ "$(erf wifi)" == $'Cable: connected\nWi-Fi: on Our home\nNetworks it knows:\n  Our home\n\n'*"erf wifi add <name>"* ]] || fail "erf wifi says: $(erf wifi)"
+[ "$(erf wifi --json | jq -c '[.cable, .connected, (.networks[] | select(.known) | .name)]')" = '[true,"Our home","Our home"]' ] || fail "erf wifi --json says: $(erf wifi --json)"
+[[ "$(erf wifi add --help)" == *'erf wifi add "Our home"'* ]] || fail "erf wifi has no help"
+code=0; erf wifi ad Elsewhere > /dev/null 2>&1 || code=$?
+[ $code = 2 ] || fail "wrong use of erf wifi ends with $code"
+said=$(erf wifi add Elsewhere <<<"some password") || fail "erf wifi add fails"
+[ "$said" = $'erf knows Elsewhere now\nand stays on Our home as long as that works' ] || fail "erf wifi add says: $said"
+[[ "$(erf wifi)" == *$'\n  Elsewhere'* ]] || fail "erf wifi does not list a new network: $(erf wifi)"
+erf wifi forget Elsewhere > /dev/null || fail "erf wifi forget fails"
+[[ "$(erf wifi)" != *Elsewhere* ]] || fail "erf wifi forget leaves it"
+! said=$(erf wifi forget Elsewhere 2>&1) || fail "forgets what it does not know"
+[[ "$said" == "the box does not know that network"* ]] || fail "erf wifi forget says: $said"
+! said=$(erf wifi add Elsewhere < /dev/null 2>&1) || fail "takes a network without a password that is not there"
+[[ "$said" == "that network needs its password"* ]] || fail "erf wifi add without a password says: $said"
+systemctl start erf-dashboard
+# What the shell on Alt+F2 says about the keyboard: the key next to Tab is an A then.
+grep -q "loadkeys be-latin1" /etc/issue || fail "the shell does not say how to change the keyboard"
+loadkeys -q -C /dev/tty2 be-latin1 || fail "no AZERTY"
+dumpkeys -C /dev/tty2 | grep -qE '^keycode +16 = \+?a ' || fail "AZERTY does nothing: $(dumpkeys -C /dev/tty2 | grep -E '^keycode +16 ')"
+loadkeys -q -C /dev/tty2 us
+echo "ok: erf wifi on the box"
 EOF
 
 # No network at all: a phone connects the box. The cable goes out as well, so this runs by itself in the box.
@@ -223,7 +247,7 @@ joins() {
 }
 leaves() { kill "$(cat /run/erf-phone.pid)"; sleep 1; phone ip addr flush dev wlan2; }
 printf '#!/run/current-system/sw/bin/bash\n[ "$1" != bound ] || { /run/current-system/sw/bin/ip addr add $ip/24 dev $interface; echo "$dns" > /run/erf-phone.dns; }\n' > /run/erf-dhcp.sh; chmod +x /run/erf-dhcp.sh
-opened() { for _ in $(seq 120); do [ ! -s /run/erf-wifi/open ] || return 0; sleep 1; done; fail "$1"; }
+opened() { for _ in $(seq 180); do [ ! -s /run/erf-wifi/open ] || return 0; sleep 1; done; fail "$1"; }
 visit() { phone curl -s -m 10 "$@"; }
 
 ip link set "$cable" down
@@ -287,10 +311,48 @@ router $(ls -d /nix/store/*-hostapd-*/bin/hostapd | head -n 1) -B -P /run/erf-ho
 address=; for _ in 1 2 3; do ! (joined "Our home") > /dev/null 2>&1 || break; done
 joined "Our home"
 echo "ok: goes back to a router that was off"
+leaves
+
+# With a keyboard, while its own network is open.
+[[ "$(erf wifi)" == $'Cable: not connected\nWi-Fi: on Our home\n'* ]] || fail "erf wifi says: $(erf wifi)"
+! said=$(erf wifi forget "Our home" 2>&1) || fail "forgets the only way to the box just like that"
+[[ "$said" == *"--yes"* ]] || fail "erf wifi forget does not say how: $said"
+erf wifi forget "Our home" --yes > /dev/null || fail "cannot forget the only network"
+opened "no network of its own after the last one was forgotten"
+[[ "$(erf wifi)" == *"erf-setup is open"*"knows no networks"* ]] || fail "erf wifi says: $(erf wifi)"
+dashboard() { setpriv --reuid erf --regid erf --init-groups "$@"; }
+[ "$(dashboard /run/erf-check-14-ask add '{"name":"x","password":"long enough"}' | jq -r .code)" = wifi-setup-open ] || fail "the dashboard gets past someone with a phone"
+! dashboard curl -s --unix-socket /run/erf-wifi/root http://box/info > /dev/null || fail "the dashboard can use the socket for root"
+sleep 5; [ -s /run/erf-wifi/open ] || fail "the dashboard closed the box's own network"
+joins "$code" || fail "the phone cannot join before the keyboard"
+visit -o /dev/null http://10.42.0.1/ || fail "no page before the keyboard"
+! said=$(erf wifi add "Our home" <<<"not this one" 2>&1) || fail "does not notice a wrong password: $said"
+[[ "$said" == *"Our home turned erf away: is the password right?"* ]] || fail "erf wifi add says of a wrong password: $said"
+[ ! -e /run/erf-wifi/open ] || fail "its own network is open while it tries"
+[[ "$(erf wifi)" == *"Our home (turned it away"* ]] || fail "erf wifi does not say that the password is wrong: $(erf wifi)"
+opened "its own network does not come back after a wrong password"
+# Typed, as at the box.
+said=$({ sleep 5; echo 'a "third" \password'; sleep 5; } | script -qec 'erf wifi add "Our home"' /dev/null) || fail "cannot add a network while its own is open: $said"
+[[ "$said" == *"erf knows Our home now"*"and is on it"* ]] || fail "erf wifi add says: $said"
+[[ "$said" != *third* ]] || fail "shows the password: $said"
+address=; joined "Our home"
+leaves
+! grep -q "not this one" /etc/wpa_supplicant/imperative.conf || fail "keeps a password that was replaced on the box"
+echo "ok: a keyboard connects the box while its own network is open"
+
+# A network without a password, which it can only see once its own is closed.
+kill "$(cat /run/erf-hostapd.pid)"; sleep 1
+printf "%s\n" interface=wlan1 bridge=lan driver=nl80211 hw_mode=g channel=6 ssid=Open > /run/erf-hostapd.conf
+opened "no network of its own when the network it knows is gone"
+router $(ls -d /nix/store/*-hostapd-*/bin/hostapd | head -n 1) -B -P /run/erf-hostapd.pid /run/erf-hostapd.conf >/dev/null
+said=$(erf wifi add Open < /dev/null) || fail "cannot add an open network: $said"
+[ "$said" = $'erf knows Open now\nand is on it' ] || fail "erf wifi add says of an open network: $said"
+address=; joined Open
+echo "ok: an open network"
 PHONE
-systemd-run -q --collect --unit=erf-check-14 --expand-environment=no --property=RuntimeMaxSec=1500 /run/current-system/sw/bin/bash -c '$BASH /run/erf-check-14.sh > /run/erf-check-14.log 2>&1'
+systemd-run -q --collect --unit=erf-check-14 --expand-environment=no --property=RuntimeMaxSec=2700 /run/current-system/sw/bin/bash -c '$BASH /run/erf-check-14.sh > /run/erf-check-14.log 2>&1'
 EOF
-for _ in $(seq 100); do
+for _ in $(seq 180); do
   sleep 15
   result=$(on_box bash -c 'cat /run/erf-check-14.log; systemctl is-active -q erf-check-14 || echo "exit without a result"' 2>/dev/null || true)
   ! grep -q "^exit " <<<"$result" || break
