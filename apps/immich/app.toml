@@ -1,6 +1,6 @@
 #:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-1.schema.json
 manifestVersion = 1
-version = "4.0.1-3"
+version = "4.0.1-4"
 name = "Immich"
 description = "Photos and videos from your phone"
 # Its user on the box; never changes.
