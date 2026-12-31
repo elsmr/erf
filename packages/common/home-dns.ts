@@ -3,8 +3,8 @@ import { exec } from "./lib.ts";
 
 /** How it goes, for the dashboard. Only there while it is on. */
 export const NOW = "/run/erf/home-dns.json";
-/** `asks`: whom, for all but its own names. `devices`: how many asked today. `problem`: everyone that it could ask asks the box. */
-export type Now = { asks: string[]; devices: number; problem: "circle" | null };
+/** `app`: since when the one that people picked answers, or doesn't, in Unix seconds. `asks`: whom, for all but its own names. `devices`: how many asked today. `circle`: everyone that it could ask asks the box. `down`: Unbound doesn't come back. */
+export type Now = { asks: string[]; devices: number; problem: "circle" | "down" | null; app: { answers: boolean; since: number } | null };
 
 /** Where the box is at home, and its router. Null without a network. */
 export async function homeNow(): Promise<{ ip: string; router: string } | null> {

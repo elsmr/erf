@@ -11,9 +11,7 @@
 let
   cfg = config.erf;
   dir = "/run/erf-home-dns";
-  # Not 53, where every resolver of the box has an address of its own. Under 1024: an app on the box's network could take any
-  # other port, on just the box's address at home, and answer the whole home.
-  port = 54;
+  port = cfg.homeDnsPort;
   home = [
     "10.0.0.0/8"
     "172.16.0.0/12"
@@ -22,6 +20,8 @@ let
   ];
 
   unbound = pkgs.unbound-with-systemd;
+  toldIp = if cfg.homeDns && lib.isString (cfg.state.homeDns.ip or null) then cfg.state.homeDns.ip else null;
+  app = if cfg.homeDnsApp == null then null else cfg.apps.${cfg.homeDnsApp};
   settings = pkgs.writeText "erf-home-dns.conf" ''
     server:
       directory: "${dir}"
@@ -65,6 +65,9 @@ let
     table inet erf_home_dns {
       # Who asked today.
       set asked { type ipv4_addr; flags timeout; timeout 1d; size 1024; }
+      set router { type ipv4_addr; }
+      # The app that people picked, for as long as it answers: home-dns.ts says that again every few seconds. Without it, Unbound.
+      map app { type inet_service : inet_service; flags timeout; }
       chain home {
         # Before egress.nix, which gives a virtual machine (with a mark) its own resolver.
         type nat hook prerouting priority dstnat - 5; policy accept;
@@ -74,6 +77,9 @@ let
         ip daddr 10.42.0.1 return
         fib daddr type != local return
         ip saddr { ${lib.concatStringsSep ", " home} } meta l4proto { tcp, udp } th dport 53 update @asked { ip saddr }
+        # Not to the app: Unbound knows what not to ask the router back.
+        ip saddr @router meta l4proto { tcp, udp } th dport 53 dnat to :${toString port}
+        meta l4proto { tcp, udp } dnat to :th dport map @app
         meta l4proto { tcp, udp } th dport 53 dnat to :${toString port}
       }
     }
@@ -91,6 +97,28 @@ in
     description = "Whether the box answers DNS for the home, chosen in the dashboard.";
   };
 
+  options.erf.homeDnsPort = lib.mkOption {
+    internal = true;
+    readOnly = true;
+    type = lib.types.port;
+    # Not 53, where every resolver of the box has an address of its own. Under 1024: an app on the box's network could take any
+    # other port, on just the box's address at home, and answer the whole home.
+    default = 54;
+    description = "Where Unbound listens, on every address.";
+  };
+  options.erf.homeDnsApp = lib.mkOption {
+    internal = true;
+    readOnly = true;
+    type = lib.types.nullOr lib.types.str;
+    # Someone can have written state.json by hand.
+    default =
+      let
+        picked = cfg.state.homeDns.app or null;
+      in
+      if cfg.homeDns && lib.isString picked && cfg.apps.${picked}.enable or false && cfg.apps.${picked}.dnsPort != null then picked else null;
+    description = "The app that answers in the place of Unbound.";
+  };
+
   config = lib.mkMerge [
     {
       # A router can hand out the box as DNS server, also to the box: it would ask itself, or nobody. Without that one there has to
@@ -99,9 +127,11 @@ in
       networking.resolvconf.extraConfig = ''
         erf_own=$(${pkgs.iproute2}/bin/ip -br address show scope global; ${pkgs.iproute2}/bin/ip -br address show scope link)
         erf_own=$(echo "$erf_own" | tr -s ' ' '\n' | ${lib.getExe pkgs.gnugrep} / | cut -d / -f 1)
+        # Where it was when someone told the router.
+        ${lib.optionalString (toldIp != null) "erf_own=\"$erf_own\"$'\\n'${lib.escapeShellArg toldIp}"}
         name_server_blacklist="0.0.0.0 $(echo "$erf_own" | ${lib.getExe pkgs.gnused} 's/^fe80.*/&*/')"
         if cat /run/resolvconf/keys/* 2>/dev/null | cut -d % -f 1 | ${lib.getExe pkgs.gnugrep} -qxF "$(echo "$erf_own" | ${lib.getExe pkgs.gnused} 's/^/nameserver /')"; then
-          append_nameservers="$(${pkgs.iproute2}/bin/ip -4 route show default | cut -d ' ' -f 3 | head -n 1) 8.8.8.8 9.9.9.9"
+          append_nameservers="$(${pkgs.iproute2}/bin/ip -4 route show default | cut -d ' ' -f 3 | head -n 1) 9.9.9.9 8.8.8.8"
         fi
       '';
       # Where the box is at home, for the page.
@@ -109,17 +139,19 @@ in
     }
     (lib.mkIf cfg.homeDns {
       networking.firewall = {
-        allowedTCPPorts = [ port ];
-        allowedUDPPorts = [ port ];
+        allowedTCPPorts = [ port ] ++ lib.optional (app != null) app.dnsPort;
+        allowedUDPPorts = [ port ] ++ lib.optional (app != null) app.dnsPort;
       };
       # Apart from Unbound: while that is away, a device hears at once that nobody is there, and asks its second server.
       systemd.services.erf-home-dns-rules = {
         description = "Lead lookups from the home to who answers them";
         wantedBy = [ "multi-user.target" ];
+        reloadIfChanged = true;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
           ExecStart = "${nft} -f ${rules}";
+          ExecReload = "${nft} -f ${rules}";
           ExecStop = "${nft} delete table inet erf_home_dns";
         };
       };
@@ -180,6 +212,7 @@ in
         ];
         startLimitIntervalSec = 0;
         path = [
+          pkgs.conntrack-tools
           pkgs.iproute2
           pkgs.nftables
           unbound
@@ -187,6 +220,7 @@ in
         environment = {
           ERF_DNS_PORT = toString port;
           ERF_DNS_SETTINGS = checked;
+          ERF_DNS_APP_PORT = if app == null then "" else toString app.dnsPort;
         };
         serviceConfig = {
           ExecStart = "${tool} watch";

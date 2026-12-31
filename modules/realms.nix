@@ -36,7 +36,10 @@ let
           inherit (app) dataDir source;
           hostNetwork = app.hostNetwork != null;
           devices = lib.attrNames app.devices;
-          ports = lib.mapAttrsToList (_: { port, protocol, ... }: "${toString port}/${protocol}") app.ports;
+          ports = lib.concatMap (
+            { port, protocol, type, ... }:
+            map (one: "${toString port}/${one}") (if type == "dns" then [ "tcp" "udp" ] else [ protocol ])
+          ) (lib.attrValues app.ports);
           entered = lib.attrNames (lib.filterAttrs (_: input: input.kind == "secret") app.inputs);
           later =
             lib.attrNames (app.secrets // app.inputs)
@@ -548,6 +551,13 @@ in
             X-RestartIfChanged = app.enable;
             # See UserStopDelaySec.
             X-StopIfChanged = false;
+            # On the box's network it could take the place of an app that answers the home. Other apps can't, and this also counts
+            # inside their containers.
+            SocketBindDeny = lib.mkIf (app.hostNetwork != null) (
+              lib.concatMap (other: [ "tcp:${toString other.dnsPort}" "udp:${toString other.dnsPort}" ]) (
+                lib.filter (other: other.dnsPort != null && other.uid != app.uid) (lib.attrValues installed)
+              )
+            );
           };
         }
       ) apps

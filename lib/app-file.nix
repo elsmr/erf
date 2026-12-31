@@ -149,11 +149,12 @@ let
                       types.enum [
                         "web"
                         "api"
+                        "dns"
                       ]
                     );
                     default = if name == "web" then "web" else null;
                     defaultText = "web for a port with that name";
-                    description = "web: the app's page, which Open uses and other apps find on port 80; one at most. api: for programs, over http. Without it: anything else, such as a game. Since manifestVersion 2.";
+                    description = "web: the app's page, which Open uses and other apps find on port 80; one at most. api: for programs, over http. dns: where it answers lookups, over both UDP and TCP, so without `protocol`; people can let it do that for the home, on port 53, and until then nobody gets there. Without it: anything else, such as a game. Since manifestVersion 2.";
                   };
                   name = mkOption {
                     type = types.nullOr (text 60);

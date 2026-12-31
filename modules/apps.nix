@@ -135,8 +135,15 @@ let
               own = config.ingress.ports.${name} or from;
             in
             port // { from = if port.type == "web" && own != "apps" then from else own; }
-          ) config.ports;
+          ) (lib.filterAttrs (_: port: port.type != "dns") config.ports);
           description = "Its ports, each with who can open it in `from`. `apps`: only other apps, and nothing else of the box lets anyone in.";
+        };
+        dnsPort = mkOption {
+          internal = true;
+          type = types.nullOr types.port;
+          readOnly = true;
+          default = (lib.findFirst (port: port.type == "dns") { port = null; } (lib.attrValues config.ports)).port;
+          description = "Where it answers lookups. Not in `opens`: see home-dns.nix.";
         };
         page = mkOption {
           internal = true;

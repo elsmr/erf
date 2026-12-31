@@ -81,6 +81,7 @@ for (const ports of [
   'ports.ui = { port = 3100, type = "web", path = "/web" }',
   'ports.web.port = 3100\nports.api = { port = 3101, type = "api" }',
   'ports.web = { port = 3100, type = "web" }',
+  'ports.web.port = 3100\nports.dns = { port = 5335, type = "dns" }',
   `ports.ui = { port = 3100, type = "web", inside = [80, 3100] }\n${MACHINE}`,
 ]) right(ports, `${NO_PAGE}\n${ports}`);
 const NAMED = 'ports.api = { port = 3100, type = "api", name = "x" }';
@@ -92,7 +93,13 @@ for (const [text, says] of [
   ['ports.web = { port = 3100, type = "api" }', 'ports.web.type: a port with this name is a page; give it another name'],
   ['ports.ui = { port = 3100, type = "web", protocol = "udp" }', "ports.ui: it is not tcp"],
   ['ports.api = { port = 3100, type = "api", name = "x", protocol = "udp" }', "ports.api: it is not tcp"],
-  ['ports.api = { port = 3100, type = "game" }', 'ports.api.type: it has to be "web" or "api", not "game"'],
+  ['ports.api = { port = 3100, type = "game" }', 'ports.api.type: it has to be "web" or "api" or "dns", not "game"'],
+  ['ports.web.port = 3100\nports.dns = { port = 5335, type = "dns", protocol = "udp" }', 'ports.dns.protocol: one with type = "dns" is over both udp and tcp, so leave this out'],
+  ['ports.web.port = 3100\nports.dns = { port = 5353, type = "dns" }', "ports.dns: 5353 is a port of the box itself"],
+  ['ports.web.port = 3100\nports.dns = { port = 5335, type = "dns" }\nports.game = { port = 5335, protocol = "udp" }', "ports: it has a port twice"],
+  ['ports.web.port = 3100\nports.a = { port = 5335, type = "dns" }\nports.b = { port = 5336, type = "dns" }', 'ports: only one port can have type = "dns"'],
+  ['ports.web.port = 3100\nports.dns = { port = 5335, type = "dns" }\ningress.ports.dns = "lan"', "ingress.ports.dns: people let it answer for the home, or nobody gets there"],
+  [`ports.web.port = 3100\nports.dns = { port = 5335, type = "dns" }\n${MACHINE}`, "ports.dns: a virtual machine can't have a udp port"],
   ...["signIn.door = true", "public = {}", "needs.https = {}"].map((line) => [`${line}\n${NAMED}`, 'it is for an app with a page, a port with type = "web"']),
   [`${NAMED}\n${MACHINE}`, 'ports: a virtual machine has to have a page, a port with type = "web": that is how the box sees that it works'],
 ] as [string, string][]) wrong(`${NO_PAGE}\n${text}`, says);

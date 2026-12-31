@@ -14,8 +14,7 @@ let
     "${utils.escapeSystemdPath cfg.dataDir}.mount" = "the data disk is not available";
     "erf-egress.service" = "the rules for what apps can reach do not load";
     "erf-data.service" = "the data disk has to be set up again for this version, by reinstalling the box";
-  }
-  // lib.optionalAttrs cfg.homeDns { "erf-home-dns.service" = "the box doesn't answer DNS for the home"; };
+  };
   conf = pkgs.writeText "erf-apply.json" (
     builtins.toJSON {
       inherit (cfg) dashboardPort;

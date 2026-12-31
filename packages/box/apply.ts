@@ -247,7 +247,7 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
     if (line) record({ ...line, failure: { reason, reverted: false } });
     return null;
   };
-  const cant = (await machineProblem(request)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state) ?? portsProblem(request);
+  const cant = (await machineProblem(request)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state) ?? portsProblem(request) ?? homeDnsProblem(request, state);
   if (cant) return refuse(cant);
   if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
   if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
@@ -339,6 +339,8 @@ function publicProblem({ app, ingress }: AppRequest, state: State): string | nul
 }
 
 const portsProblem = ({ app, ingress }: AppRequest) => (ingress ? ingressProblem(ingress, { ports: appsNow()[app]?.ports, isMachine: specOf(app).vm !== undefined }) : null);
+const homeDnsProblem = ({ homeDns }: AppRequest, state: State) =>
+  homeDns?.app === undefined || (state.apps[homeDns.app]?.enabled && Object.values(appsNow()[homeDns.app]?.ports ?? {}).some(({ type }) => type === "dns")) ? null : "that app can't answer lookups for the home";
 const httpsProblem = ({ app, enabled }: AppRequest, { address }: State) => (enabled && !address && appsNow()[app]?.needsHttps ? NO_ADDRESS : null);
 
 /** What the dashboard said already, unless something changed since; and it can't be trusted. */
@@ -371,7 +373,11 @@ function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequ
 function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["line"] {
   if (app.startsWith(PLACE)) return undefined;
   if (app === OWN_ADDRESS) return patch.address ? { what: "address-on", address: patch.address, by } : { what: "address-off", address: state.address ?? "", by };
-  if (app === HOME_DNS) return { what: patch.homeDns ? "home-dns-on" : "home-dns-off", by };
+  if (app === HOME_DNS) {
+    if (!patch.homeDns) return { what: "home-dns-off", by };
+    const id = patch.homeDns.app;
+    return state.homeDns ? { what: "home-dns-app", app: id === undefined ? null : (appsNow()[id]?.name ?? id), by } : { what: "home-dns-on", by };
+  }
   const shared = foldersIn(state.folders);
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
@@ -562,7 +568,9 @@ function withEntry(state: State, app: string, entry: Entry): State {
   }
   if (!app.startsWith(PLACE)) {
     const { [app]: _, ...others } = state.apps;
-    return { ...state, apps: entry && Object.keys(entry).length > 0 ? { ...others, [app]: entry } : others };
+    // Installed again, it is not to get everyone's lookups before someone says so.
+    const homeDns = state.homeDns?.app === app && !entry?.enabled && { homeDns: { ip: state.homeDns.ip } };
+    return { ...state, ...homeDns, apps: entry && Object.keys(entry).length > 0 ? { ...others, [app]: entry } : others };
   }
   const name = app.slice(PLACE.length);
   const { [name]: _, ...others } = state.backup?.places ?? {};
@@ -731,6 +739,10 @@ async function addressFailure(address: string) {
   return (await wait(async () => ((await isThere()) ? null : "no answer"), 60)) ? new Failed("the box doesn't answer at its new address") : null;
 }
 
+/** Only for a change of this: were it part of the platform, no other change could be made while it is broken, nor could it be turned off. */
+const homeDnsFailure = async () =>
+  (await wait(async () => (unitState("erf-home-dns.service") === "active" ? null : "no answer"), 30)) ? new Failed("the box can't answer DNS for the home") : null;
+
 async function appFailure(id: string, app: App, entry: Entry, since: number): Promise<Failed | null> {
   const { target, slice } = app;
   const failure = (reason: string) =>
@@ -887,6 +899,8 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
   const unhealthy = await failuresOf(ready, async (change) =>
     change.wanted.address
       ? addressFailure(change.wanted.address)
+      : change.wanted.homeDns
+      ? homeDnsFailure()
       : change.settingOnly && !working[ready.indexOf(change)]
       ? null
       : // With another shared folder it can be refused.

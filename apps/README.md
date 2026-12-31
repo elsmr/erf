@@ -23,6 +23,8 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - `[ports.<name>]` for every port of `compose.yml`. The one with `type = "web"`, which `web` has by itself, is the page
      that Open uses. `type = "api"` is for programs, over http; without a type it is anything else, such as a game. People get
      the address of those to copy, under the `name` you give it, so for them.
+     `type = "dns"` is for an app that answers lookups, such as one that blocks ads: `compose.yml` publishes that port over both
+     `udp` and `tcp`, not as 53. People can let it answer for the home; until then nobody gets there. It asks the server that Docker gives it.
    - An app can do without a page. The box then goes by the health checks in `compose.yml`, so give it one.
    - `[ingress]` with `from = "apps"` for one without a sign-in that only other apps have to use: devices at home can't then.
      `ingress.ports.<name>` for a single port that differs. People can change both, and still say which app may use it.

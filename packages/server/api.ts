@@ -140,7 +140,6 @@ import {
   recall,
   remember,
   HOME_DNS,
-  type HomeDnsSetting,
   SHARED_FOLDER,
   type SharedFolder,
   type SharedFolderSetting,
@@ -165,7 +164,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   /** Why the box doesn't have this own app as long as it has no uid, or its folder has a wrong name. */
   refused?: string;
   /** All, by name, its page as well. Missing on a box that has not switched to this version yet. */
-  ports?: Record<string, { port: number; protocol: "tcp" | "udp"; type: "web" | "api" | null; name: string | null }>;
+  ports?: Record<string, { port: number; protocol: "tcp" | "udp"; type: "web" | "api" | "dns" | null; name: string | null }>;
   /** Where other apps find it. Missing on a box that has not switched to this version yet. */
   address?: string;
   dataDir: string;
@@ -200,7 +199,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   reasons?: Reasons;
 };
 /** `dataDir`: missing in checks on a Mac. */
-type Box = { version: number; hostName: string; names: string[]; /** With HTTPS. */ address?: string | null; dataDir?: string; homeDns?: HomeDnsSetting | null; sharedFolders?: unknown; apps: Record<string, App> };
+type Box = { version: number; hostName: string; names: string[]; /** With HTTPS. */ address?: string | null; dataDir?: string; homeDns?: { ip: string | null; app: string | null } | null; sharedFolders?: unknown; apps: Record<string, App> };
 
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
 /** Another one restarts this server. */
@@ -282,7 +281,7 @@ const foldersInside = () => (fs.existsSync(FOLDERS_INSIDE) ? fs.readFileSync(FOL
 /** But its page. One number for tcp and udp is one address. */
 const portsOf = ({ ports = {} }: App, isShown = (_: string) => true): AppPort[] =>
   Object.entries(ports)
-    .filter(([id, { type }]) => type !== "web" && isShown(id))
+    .filter(([id, { type }]) => type !== "web" && type !== "dns" && isShown(id))
     .toSorted(([, a], [, b]) => Number(b.type === "api") - Number(a.type === "api"))
     .filter(([, { port }], n, all) => all.findIndex(([, other]) => other.port === port) === n)
     .map(([id, { name, port, type }]) => ({ name: name ?? id, port, ...(type === "api" && { type }) }));
@@ -1218,12 +1217,18 @@ const refusal = ({ message, status, code, seconds }: Refused) => json({ error: m
 
 // --- DNS for the home ---
 
-const homeDnsPage = () => homeDnsInfo(readBox().homeDns, changesOf(HOME_DNS), statuses().findLast(({ app }) => app === HOME_DNS));
+function homeDnsPage() {
+  const { homeDns, apps } = readBox();
+  const able = Object.entries(apps).flatMap(([id, { enabled, name, ports = {} }]) => (enabled && Object.values(ports).some(({ type }) => type === "dns") ? [{ id, name }] : []));
+  return homeDnsInfo(homeDns, able, changesOf(HOME_DNS), statuses().findLast(({ app }) => app === HOME_DNS));
+}
 
-async function switchHomeDns(isOn: boolean, by: By) {
-  const { ip } = await homeDnsPage();
-  if (isOn && ip === null) return json({ error: "the box is on no network" }, 409);
-  return queued(HOME_DNS, { homeDns: isOn ? { ip: ip! } : null }, by);
+/** `app`: null for the box itself. */
+async function turnOnHomeDns(app: unknown, by: By) {
+  const { ip, apps } = await homeDnsPage();
+  if (ip === null) return json({ error: "the box is on no network" }, 409);
+  if (app !== null && !apps.some(({ id }) => id === app)) return json({ error: "that app can't answer lookups for the home" }, 409);
+  return queued(HOME_DNS, { homeDns: { ip, ...(app !== null && { app: String(app) }) } }, by);
 }
 
 type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<string, unknown>; request: Request; keepOpen: () => void };
@@ -1369,8 +1374,10 @@ const ROUTES: Record<string, Route> = {
   "POST address/off": { needs: "network.manage", run: ({ body, caller }) => switchAddress("off", body, caller) },
   "POST address/tunnel": { needs: "network.manage", asksPassword: "now", run: ({ body, caller }) => switchAddress("tunnel", body, caller) },
   "GET home-dns": { needs: "network.manage", run: homeDnsPage },
-  "POST home-dns/on": { needs: "network.manage", run: ({ caller }) => switchHomeDns(true, byOf(caller)) },
-  "POST home-dns/off": { needs: "network.manage", run: ({ caller }) => switchHomeDns(false, byOf(caller)) },
+  "POST home-dns/on": { needs: "network.manage", run: ({ caller }) => (readBox().homeDns ? json({ error: "it is on already" }, 409) : turnOnHomeDns(null, byOf(caller))) },
+  // The password: an app gets to see the cookie, and could give itself everyone's lookups with it, or end what another one blocks.
+  "POST home-dns/off": { needs: "network.manage", asksPassword: true, run: ({ caller }) => queued(HOME_DNS, { homeDns: null }, byOf(caller)) },
+  "POST home-dns/app": { needs: "network.manage", asksPassword: true, run: ({ body, caller }) => turnOnHomeDns(body.app ?? null, byOf(caller)) },
   "GET wifi": { needs: "network.manage", run: () => wifi("info") },
   "POST wifi/add": { needs: "network.manage", run: ({ body }) => wifi("add", body) },
   "POST wifi/forget": { needs: "network.manage", run: ({ body }) => wifi("forget", body) },

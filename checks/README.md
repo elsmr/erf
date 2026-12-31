@@ -80,6 +80,7 @@ release, and by hand after a change to that part:
 - `who`: who gets to the ports of an app, tried from home, from away and from other apps.
 - `home-dns`: the box as DNS server of the home: without internet, with Unbound killed or hanging, for nobody elsewhere, and with a
   router that asks the box in turn.
+- `home-dns-app`: a real AdGuard Home that answers in its place: which device asks, a crash, and an app that tries to take over. 13 minutes.
 - `updates`: a version whose app can't be downloaded, wants too much or doesn't get healthy, and one whose rules don't load.
 - `cuts`: the power goes off while an app is downloaded, or a part of it is removed.
 - `starts`: the same while an app starts, at each moment of it.

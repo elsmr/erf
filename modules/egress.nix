@@ -31,7 +31,9 @@ let
 
   # An app that may look up names has a resolver of its own: it logs what the app talks to, knows the other apps it may use
   # and opens the firewall for the names it may reach. Its address is on loopback, computed from the uid like everything else.
-  withNames = lib.filterAttrs (_: app: app.egress.internet.mode != "none" || usable app != { }) apps;
+  # The one that answers the home looks up what devices ask it: anything, and as it is.
+  answers = id: id == cfg.homeDnsApp;
+  withNames = lib.filterAttrs (id: app: app.egress.internet.mode != "none" || usable app != { } || answers id) apps;
   resolver =
     app: "127.53.${toString ((app.uid - 31000) / 256)}.${toString (lib.mod (app.uid - 31000) 256)}";
   # The same one, for who isn't on the box's loopback: the other half of the addresses of apps.
@@ -48,6 +50,14 @@ let
         listen-address=${resolver app}${lib.optionalString (app.tap != null) ",${resolverForTap app}"}
         bind-interfaces
         no-hosts
+      ''
+      # Without a log: that would be of everyone at home.
+      + lib.optionalString (answers id) ''
+        no-resolv
+        server=127.0.0.1#${toString cfg.homeDnsPort}
+        cache-size=0
+      ''
+      + lib.optionalString (!answers id) ''
         # With a number, that says which answer belongs to which question.
         log-queries=extra
         log-facility=-
@@ -56,7 +66,7 @@ let
         filter-rr=HTTPS,SVCB
       ''
       # Names at home, and which devices there are.
-      + lib.optionalString (app.egress.lan.mode == "none") ''
+      + lib.optionalString (app.egress.lan.mode == "none" && !answers id) ''
         domain-needed
         bogus-priv
         stop-dns-rebind
@@ -70,10 +80,10 @@ let
         '') (usable app)
       )
       # Every other name does not exist.
-      + lib.optionalString (app.egress.internet.mode != "open") "address=/#/\n"
+      + lib.optionalString (app.egress.internet.mode != "open" && !answers id) "address=/#/\n"
       + lib.optionalString (app.egress.internet.mode == "listed") (
         lib.concatMapStrings (name: ''
-          server=/${name}/#
+          ${lib.optionalString (!answers id) "server=/${name}/#"}
           nftset=/${name}/4#inet#erf#${setOf id app}
         '') app.egress.internet.names
       )
@@ -109,7 +119,7 @@ let
 
   portsOf =
     protocol: app:
-    map (one: one.port) (lib.filter (one: one.protocol == protocol) (lib.attrValues app.ports));
+    map (one: one.port) (lib.filter (one: one.protocol == protocol && one.type != "dns") (lib.attrValues app.ports));
 
   # Of the box: its own ones, and those of the apps it may use.
   reachable =
@@ -430,7 +440,7 @@ in
         # Not all there are: a new one in the catalog must not get in the way of an own app.
         used =
           protocol:
-          lib.concatMap (portsOf protocol) (
+          lib.concatMap (app: portsOf protocol app ++ lib.optional (app.dnsPort != null) app.dnsPort) (
             lib.filter (app: app.enable && app.mistake == null) (lib.attrValues apps)
           );
       in

@@ -47,7 +47,9 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
     case "home-dns":
       return notice.problem === "moved"
         ? { title: t("notice.homeDns.moved", { box: boxName, ip: notice.ip }), text: t("notice.homeDns.moved.text", { ip: notice.ip }) }
-        : { title: t("notice.homeDns.circle"), text: t("homeDns.circle", names) }
+        : notice.problem === "away"
+          ? { title: t("notice.homeDns.away", { app: nameOf(box, notice.app) }), text: t("notice.homeDns.away.text", names) }
+          : { title: t("notice.homeDns.circle"), text: t(`homeDns.${notice.problem}`, names) }
     case "update-available":
       return { title: t("notice.update", names), text: t("notice.update.text", { version: notice.version }) }
     case "updating":

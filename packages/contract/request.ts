@@ -56,8 +56,8 @@ export const PLACE = "backup:";
 export const OWN_ADDRESS = "address:";
 /** As the app of a request: whether the box answers DNS for the home. */
 export const HOME_DNS = "home-dns:";
-/** `ip`: where the box was when someone turned it on, so what they told the router. */
-export type HomeDnsSetting = { ip: string };
+/** `ip`: where the box was when someone turned it on, so what they told the router. `app`: who answers in the place of the box. */
+export type HomeDnsSetting = { ip: string; app?: string };
 
 /** As folders have it in app.toml. */
 export type FolderKind = "settings" | "data" | "media" | "cache";
@@ -134,6 +134,8 @@ export type Change =
   | { what: "wireguard-add" | "wireguard-remove"; device: string }
   | { what: "address-on" | "address-off"; address: string }
   | { what: "home-dns-on" | "home-dns-off" }
+  /** Who answers since: null for the box. */
+  | { what: "home-dns-app"; app: string | null }
   | { what: "sign-in" | "claim"; device: string }
   | { what: "person-add"; person: string; role: string }
   | { what: "person-invite" | "person-withdraw" | "person-remove"; person: string }
@@ -364,17 +366,22 @@ export type AddressProblem =
   | "unknown";
 
 /** For the box when the router has nobody else to ask, and the second one that people give their router. */
-export const PUBLIC_DNS = ["8.8.8.8", "9.9.9.9"] as const;
+export const PUBLIC_DNS = ["9.9.9.9", "8.8.8.8"] as const;
 /**
- * `GET /api/home-dns`: whether the box answers DNS for the home. `POST /api/home-dns/on` and `/off`. `ip`: where the box is, for
+ * `GET /api/home-dns`: whether the box answers DNS for the home. `POST /api/home-dns/on` and `/off`. `app`: the one of `apps`,
+ * those installed that can, which does it instead: `POST /api/home-dns/app` `{ app }`, null for the box; takes the password.
+ * `isAway`: it doesn't answer, so the box does. `ip`: where the box is, for
  * the router; null without a network. `devices`: how many asked today, null if unknown. `circle`: everyone that the box could
- * ask asks the box.
+ * ask asks the box. `down`: what answers for the box doesn't start.
  */
 export type HomeDnsInfo = {
   isOn: boolean;
   ip: string | null;
   devices: number | null;
-  problem: "circle" | null;
+  app: string | null;
+  apps: { id: string; name: string }[];
+  isAway: boolean;
+  problem: "circle" | "down" | null;
   busy: "on" | "off" | null;
   failure: string | null;
 };
@@ -430,9 +437,11 @@ export type Notice = {
   | { kind: "ssh-key"; person: string; key: string }
   /** The home has another address on the internet than the devices with WireGuard know. */
   | { kind: "remote-moved" }
-  /** `moved`: the home asks where the box no longer is; `ip`: where it is. `circle`: see HomeDnsInfo. */
+  /** `moved`: the home asks where the box no longer is; `ip`: where it is. The others: see HomeDnsInfo. */
   | { kind: "home-dns"; problem: "moved"; ip: string }
-  | { kind: "home-dns"; problem: "circle" }
+  | { kind: "home-dns"; problem: "circle" | "down" }
+  /** The app that answers the home doesn't, so the box does. */
+  | { kind: "home-dns"; problem: "away"; app: string }
   /** The certificate ends within two weeks, and renewing it fails. */
   | { kind: "address-ends" }
   /** What is open to everyone can't be reached. */
@@ -880,6 +889,7 @@ export const openTo = ({ from, ports }: AppNetwork["ingress"], port: string): Po
 export function ingressProblem({ from, ports = {} }: AppNetwork["ingress"], app: { ports?: Record<string, { type: string | null }>; isMachine: boolean }): string | null {
   const chosen = Object.keys(ports);
   if (app.isMachine && (from === "apps" || chosen.length > 0)) return "the app is a virtual machine: it has an address of its own at home, which the box can't close";
+  if (chosen.some((name) => app.ports?.[name]?.type === "dns")) return "who asks an app for names is up to Names at home";
   if (chosen.some((name) => app.ports?.[name]?.type === "web")) return "the page of an app is as open as the app: say it in from";
   const unknown = chosen.find((name) => !Object.hasOwn(app.ports ?? {}, name));
   return unknown === undefined ? null : `the app has no port ${unknown}`;
@@ -1509,7 +1519,7 @@ export const isPlaceSetting = (value: unknown): value is PlaceSetting => {
   return typeof repository === "string" && (SFTP.test(repository) || S3.test(repository));
 };
 
-const isHomeDns = (value: unknown): value is HomeDnsSetting => hasOnly(value, ["ip"]) && typeof value.ip === "string" && ADDRESS.test(value.ip);
+const isHomeDns = (value: unknown): value is HomeDnsSetting => hasOnly(value, ["ip", "app"]) && isText(value.ip, ADDRESS) && (value.app === undefined || isText(value.app, APP_ID));
 
 /** Throws on anything but a known app plus at least one change to it, or a backup place. */
 export function parseRequest(raw: string, isKnownApp: (app: string) => boolean): AppRequest {

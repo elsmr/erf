@@ -198,7 +198,7 @@ in
         inherit (signInDoor) port;
       };
       inherit (cfg) address dataDir;
-      homeDns = if cfg.homeDns then cfg.state.homeDns else null;
+      homeDns = if cfg.homeDns then { ip = cfg.state.homeDns.ip or null; app = cfg.homeDnsApp; } else null;
       sharedFolders = cfg.state.folders or { };
       # Lowercase, as browsers send them.
       names = map lib.toLower (

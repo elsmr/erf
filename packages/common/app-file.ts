@@ -139,7 +139,7 @@ function wrongIn(schema: Schema, value: unknown, path: Path): Mistake[] {
 
 type Input = { kind: string; options?: Record<string, string>; default?: string };
 type Runs = { command?: string[]; part?: string };
-type Port = { port: number; protocol?: "tcp" | "udp"; type?: "web" | "api"; name?: string; inside?: number[] };
+type Port = { port: number; protocol?: "tcp" | "udp"; type?: "web" | "api" | "dns"; name?: string; inside?: number[] };
 /** What the schema can say nothing about; the file is right for that. */
 type Right = {
   ports: Record<string, Port>;
@@ -189,7 +189,7 @@ function brokenInVm(app: Right): Mistake[] {
     ...rule(ingress.from !== "apps", ["ingress", "from"], ALWAYS_AT_HOME),
     ...rule(ingress.ports === undefined, ["ingress", "ports"], ALWAYS_AT_HOME),
     // QEMU passes on what comes in, but with restrict=on no answer goes back.
-    ...Object.entries(ports).flatMap(([name, { protocol }]) => rule(protocol !== "udp", ["ports", name], "a virtual machine can't have a udp port")),
+    ...Object.entries(ports).flatMap(([name, { protocol, type }]) => rule(protocol !== "udp" && type !== "dns", ["ports", name], "a virtual machine can't have a udp port")),
     ...Object.entries(ports).flatMap(([name, { inside }]) => rule(!inside || inside.length === 1 || (isPage(name, ports[name]!) && inside.length > 1), ["ports", name, "inside"], "it has to be one port, or for the page more")),
   ];
 }
@@ -198,6 +198,8 @@ function brokenPorts(app: Right, own: Ports): Mistake[] {
   const { ports } = app;
   const all = Object.entries(ports);
   const [page, ...others] = pagesOf(ports);
+  const dns = all.filter(([, { type }]) => type === "dns");
+  const uses = all.flatMap(([, { port, protocol = "tcp", type }]) => (type === "dns" ? [`${port}/tcp`, `${port}/udp`] : [`${port}/${protocol}`]));
   const needPage: Path[] = [["signIn"], ["public"], ["needs", "https"]];
   return [
     ...rule(all.length > 0, ["ports"], "it has none"),
@@ -206,13 +208,19 @@ function brokenPorts(app: Right, own: Ports): Mistake[] {
       ...rule(Object.hasOwn(ports, name), ["ingress", "ports", name], "it has no port with that name"),
       ...rule(name !== page, ["ingress", "ports", name], "this port is its page, so say it in ingress.from"),
     ]),
+    ...dns.flatMap(([name, port]) => [
+      ...rule(port.protocol === undefined, ["ports", name, "protocol"], "one with type = \"dns\" is over both udp and tcp, so leave this out"),
+      ...rule(!own.udp.includes(port.port), ["ports", name], `${port.port} is a port of the box itself`),
+      ...rule(!Object.hasOwn(app.ingress?.ports ?? {}, name), ["ingress", "ports", name], "people let it answer for the home, or nobody gets there"),
+    ]),
+    ...rule(dns.length <= 1, ["ports"], 'only one port can have type = "dns"'),
     ...others.map((name) => ({ path: ["ports", name], text: `for now only one port can have type = "web", and ${JSON.stringify(page)} has it already` })),
     ...all.flatMap(([name, { port, protocol = "tcp" }]) => rule(!own[protocol].includes(port), ["ports", name], `${port} is a port of the box itself`)),
-    ...all.flatMap(([name, port]) => rule((port.protocol ?? "tcp") === "tcp" || !(isPage(name, port) || port.type), ["ports", name], "it is not tcp")),
-    ...rule(new Set(all.map(([, { port, protocol = "tcp" }]) => `${port}/${protocol}`)).size === all.length, ["ports"], "it has a port twice"),
+    ...all.flatMap(([name, port]) => rule((port.protocol ?? "tcp") === "tcp" || !(isPage(name, port) || port.type === "api"), ["ports", name], "it is not tcp")),
+    ...rule(new Set(uses).size === uses.length, ["ports"], "it has a port twice"),
     ...(page === undefined
       ? [
-          ...all.flatMap(([name, port]) => rule(Boolean(port.name), ["ports", name], "people only get to see its address, so it has to have a name")),
+          ...all.flatMap(([name, port]) => rule(Boolean(port.name) || port.type === "dns", ["ports", name], "people only get to see its address, so it has to have a name")),
           ...needPage.flatMap((path) => rule(!isIn(app, path), path, 'it is for an app with a page, a port with type = "web"')),
         ]
       : []),

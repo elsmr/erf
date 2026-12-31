@@ -4,43 +4,24 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, until } from "../box.ts";
 import { claims } from "../person.ts";
 import { putClosed, switches, works } from "./begin.ts";
+import { asks, BOX, BOX_6, DIG, DNSMASQ, isAddress, routerAsksBox, ROUTER, tool } from "./home.ts";
 
 setDefaultTimeout(240_000);
-const [BOX, BOX_6, ROUTER, DOMAIN] = ["10.66.9.1", "fd66:9::1", "10.66.9.254", "lab.brabo.test"];
+const DOMAIN = "lab.brabo.test";
+const TCPDUMP = await tool("tcpdump.out", "tcpdump");
 await putClosed();
 await switches();
 const ann = await claims("Ann");
 await ann.installs("closed");
 
-// A device at home, one elsewhere, and one that comes through a VPN: network.nix goes by the name of the card. And a router, that
-// the box finds first.
-const DIG = await onBox("echo $(nix build --no-link --print-out-paths nixpkgs#dig.dnsutils)/bin/dig");
-const TCPDUMP = await onBox("echo $(nix build --no-link --print-out-paths nixpkgs#tcpdump.out)/bin/tcpdump");
-const DNSMASQ = await onBox("echo $(nix build --no-link --print-out-paths nixpkgs#dnsmasq)/bin/dnsmasq");
-await onBox(`for one in "home checkhome 10.66.9 fd66:9:" "outside checkout 203.0.113 2001:db8:5:" "away erf-remote 10.213.77 fd77:"; do
-    read -r name card net net6 <<< "$one"
-    ip netns add check-$name; ip link add $card type veth peer name eth0 netns check-$name
-    ip addr add $net.1/24 dev $card; ip addr add $net6:1/64 dev $card nodad; ip link set $card up
-    ip -n check-$name addr add $net.2/24 dev eth0; ip -n check-$name addr add $net6:2/64 dev eth0 nodad; ip -n check-$name link set eth0 up
-  done
-  for name in outside away; do ip -n check-$name route add 10.66.9.0/24 dev eth0; done
-  ip netns add check-router; ip link add checkrouter type veth peer name eth0 netns check-router
-  ip link add checkbridge type bridge; ip addr del ${BOX}/24 dev checkhome; ip addr del ${BOX_6}/64 dev checkhome
-  ip link set checkhome master checkbridge; ip link set checkrouter master checkbridge up; ip link set checkbridge up
-  ip addr add ${BOX}/24 dev checkbridge; ip addr add ${BOX_6}/64 dev checkbridge nodad; ip addr add fd66:9::77/64 dev checkbridge nodad
-  ip -n check-router addr add ${ROUTER}/24 dev eth0; ip -n check-router link set eth0 up; ip -n check-router link set lo up`);
-
-type From = "home" | "outside" | "away";
-/** What it says, or why there is nothing: NXDOMAIN, "timed out", "refused". */
-const asks = (from: From, name: string, server = BOX, options = "") =>
-  onBox(`answer=$(ip netns exec check-${from} ${DIG} +tries=1 +time=4 ${options} @${server} ${name} 2>&1 || true)
-    awk '$4 ~ /^(A|AAAA)$/ && !/^;/ { print $5; found = 1; exit } END { exit !found }' <<< "$answer" || grep -oE "NXDOMAIN|SERVFAIL|NOERROR|timed out|refused|unreachable" <<< "$answer" | head -n 1`);
-const isAddress = (answer: string) => /^\d+\.\d+\.\d+\.\d+$/.test(answer);
 const now = () => ann.sees("home-dns");
 const isDone = () => until("it is no longer busy", async () => (await now()).busy === null);
 const look = async () => JSON.parse(await onBox("cat /run/erf/home-dns.json")) as { asks: string[]; devices: number; problem: string | null };
 /** As DHCP does it. */
 const routerSays = (...servers: string[]) => onBox(`printf 'nameserver %s\\n' ${servers.join(" ")} | resolvconf -a enp0s5.dhcp`);
+/** Its routes go with the address, and dhcpcd may put that back. */
+const PUBLIC_ROUTES = "for to in 8.8.8.8 9.9.9.9; do ip route replace $to via 10.0.2.2; done";
+const moves = (from: string, to: string) => onBox(`ip addr del ${from}/24 dev enp0s5 || true; ip addr replace ${to}/24 dev enp0s5; ip route replace default via 10.0.2.2 dev enp0s5 src ${to} metric 1002; ${PUBLIC_ROUTES}`);
 const boxFinds = (name: string) => works(`timeout 20 getent ahostsv4 ${name}`);
 
 test("it is off until someone turns it on", async () => {
@@ -49,11 +30,12 @@ test("it is off until someone turns it on", async () => {
   await ann.does("home-dns/on");
   await isDone();
   expect(await now()).toMatchObject({ isOn: true, failure: null });
+  expect((await ann.ask("home-dns/on", {})).status, "twice").toBe(409);
 });
 
 test("devices at home find the box and its apps, over UDP and TCP, IPv4 and IPv6", async () => {
   await onBox(`settled; jq '.address = "${DOMAIN}"' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; switch
-    ip route add default via ${ROUTER} dev checkbridge src ${BOX} metric 1; for to in 8.8.8.8 9.9.9.9; do ip route add $to via 10.0.2.2; done`);
+    ip route add default via ${ROUTER} dev checkbridge src ${BOX} metric 1; ${PUBLIC_ROUTES}`);
   await until("it knows where the box is", async () => (await asks("home", `closed.${DOMAIN}`)) === BOX, 30);
   for (const server of [BOX, BOX_6, "fd66:9::77"]) for (const options of ["", "+tcp"]) {
     for (const name of ["erf.internal", DOMAIN, `closed.${DOMAIN}`]) expect(await asks("home", name, server, options), `${name} at ${server} ${options}`).toBe(BOX);
@@ -109,16 +91,28 @@ test("a router that hands out the box, also to the box: it asks others", async (
   const servers = (await onBox("grep ^nameserver /etc/resolv.conf")).split("\n").map((line) => line.split(" ")[1]);
   expect(servers).not.toContain(BOX);
   expect(servers).not.toContain(BOX_6);
-  expect(servers).toContain("8.8.8.8");
+  expect(servers.slice(-2)).toEqual(["9.9.9.9", "8.8.8.8"]);
   expect(await boxFinds("example.edu")).toBe(true);
   await until("Unbound asks someone else", async () => { const { asks } = await look(); return asks.length > 0 && !asks.includes(BOX); }, 30);
   expect(isAddress(await asks("home", "www.example.com"))).toBe(true);
+  // As when the box got another address since: 10.0.2.15 is what someone told the router.
+  await moves("10.0.2.15", "10.0.2.16");
+  await routerSays("10.0.2.15");
+  expect(await onBox("grep -c 'nameserver 10.0.2.15' /etc/resolv.conf || true"), "where it was").toBe("0");
+  expect(await boxFinds("www.example.edu")).toBe(true);
+  await moves("10.0.2.16", "10.0.2.15");
   await routerSays(BOX, "9.9.9.9");
   expect(await onBox("grep -m1 ^nameserver /etc/resolv.conf"), "what else the router says comes first").toBe("nameserver 9.9.9.9");
 });
 
+test("nor does it stop for what is no name, from the router", async () => {
+  await onBox("printf 'search lan. a..b .\nnameserver 10.0.2.3\n' | resolvconf -a enp0s5.dhcp; systemctl restart erf-home-dns");
+  await until("it answers", async () => (await asks("home", "erf.internal")) === BOX, 20);
+  expect(await onBox("grep -c '\"lan.\" static' /run/erf-home-dns/now.conf")).toBe("1");
+});
+
 test("a router that asks the box in turn: no circle, neither for its own names", async () => {
-  await onBox(`systemd-run -q --unit=check-router -p NetworkNamespacePath=/run/netns/check-router ${DNSMASQ} --keep-in-foreground --conf-file=/dev/null --no-resolv --no-hosts --listen-address=${ROUTER} --bind-interfaces --server=${BOX} --host-record=printer.lan,10.66.9.40 --log-queries --log-facility=- --pid-file --cache-size=0; sleep 1`);
+  await routerAsksBox();
   await routerSays(ROUTER);
   await until("it asks someone else than the router", async () => { const { asks, problem } = await look(); return !asks.includes(ROUTER) && problem === null; }, 40);
   expect(isAddress(await asks("home", "www.example.org"))).toBe(true);
@@ -141,8 +135,17 @@ test("when everyone that it can ask asks the box, people hear it", async () => {
   await until("it is over", async () => !(await kindsNow())?.includes("circle"), 60);
 });
 
+test("when it is broken for good, people hear it, other changes go on, and it can be turned off", async () => {
+  await onBox("ip route del default via 10.66.9.254; mkdir -p /run/systemd/system/erf-home-dns.service.d; printf '[Service]\nExecStart=\nExecStart=/bin/false\n' > /run/systemd/system/erf-home-dns.service.d/broken.conf; systemctl daemon-reload; systemctl kill -s KILL erf-home-dns");
+  await until("there is a notice", async () => (await ann.seesBox()).notices?.some((notice) => notice.kind === "home-dns" && notice.problem === "down"), 120);
+  await ann.does("apps/closed/network", { egress: { internet: { mode: "listed", names: ["example.com"] } } });
+  expect((await ann.app("closed")).failure).toBeNull();
+  await onBox("rm -r /run/systemd/system/erf-home-dns.service.d; systemctl daemon-reload");
+});
+
 test("off, nothing of it is left", async () => {
-  await onBox("ip route del default via 10.66.9.254");
+  expect((await ann.ask("home-dns/off", {}, { proof: false })).status, "without the password").toBe(403);
+  await ann.confirms();
   await ann.does("home-dns/off");
   await isDone();
   expect(await asks("home", "erf.internal")).toBe("timed out");

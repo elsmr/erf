@@ -250,7 +250,8 @@ const ASKING: Record<string, Omit<ConsentRequest, "query">> = {
 }
 
 const [NOOR, MUM, SAM] = [["p1", "Noor"], ["p2", "Mum"], ["p3", "Sam"]].map(([id, name]) => ({ id: id!, name: name! })) as [By & object, By & object, By & object]
-const HOME_DNS: HomeDnsInfo = { isOn: false, ip: "192.168.1.24", devices: null, problem: null, busy: null, failure: null }
+const HOME_DNS: HomeDnsInfo = { isOn: false, ip: "192.168.1.24", devices: null, app: null, apps: [], isAway: false, problem: null, busy: null, failure: null }
+const BLOCKERS = [{ id: "adguard", name: "AdGuard Home" }]
 const REMOTE: Extract<RemoteInfo, { state: "on" }> = { state: "on", account: "noor@example.com", address: "maple.tail1234.ts.net", isConnected: true, ends: ago(-24 * 180), link: null }
 const TUNNEL: Extract<RemoteInfo, { state: "wireguard" }> = {
   state: "wireguard",
@@ -500,6 +501,9 @@ const SCENARIOS: Record<string, Scenario> = {
   remoteon: { ...fine, remote: REMOTE },
   remoteends: { ...fine, remote: { ...REMOTE, ends: ago(-24 * 9) }, box: { ...box, notices: [{ kind: "remote-ends", id: "remote-ends", level: "warn", since: null, canDismiss: false }] } },
   names: { ...fine, homeDns: { ...HOME_DNS, isOn: true, devices: 12 } },
+  namesapp: { ...fine, homeDns: { ...HOME_DNS, isOn: true, devices: 12, apps: BLOCKERS, app: "adguard" } },
+  namespick: { ...fine, homeDns: { ...HOME_DNS, isOn: true, devices: 12, apps: BLOCKERS } },
+  namesaway: { ...fine, homeDns: { ...HOME_DNS, isOn: true, devices: 12, apps: BLOCKERS, app: "adguard", isAway: true } },
   namesnobody: { ...fine, homeDns: { ...HOME_DNS, isOn: true, devices: 0 } },
   namescircle: {
     ...fine,
@@ -1029,8 +1033,10 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   }
   if (resource === "home-dns") {
     const homeDns = state.homeDns ?? HOME_DNS
-    save({ homeDns: { ...homeDns, busy: id === "on" ? "on" : "off" } })
-    setTimeout(() => save({ homeDns: id === "on" ? { ...HOME_DNS, isOn: true, devices: 0 } : HOME_DNS }), 3000)
+    if (id !== "on" && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    save({ homeDns: { ...homeDns, busy: id === "off" ? "off" : "on" } })
+    const after = id === "app" ? { ...homeDns, app: body.app as string | null, isAway: false } : id === "on" ? { ...homeDns, isOn: true, devices: 0 } : { ...HOME_DNS, apps: homeDns.apps }
+    setTimeout(() => save({ homeDns: after }), 3000)
     return json({}, 202)
   }
   if (resource === "remote") {
