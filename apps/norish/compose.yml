@@ -1,7 +1,7 @@
 name: norish
 services:
   norish:
-    image: norishapp/norish:latest@sha256:ad4fe4dce32c028353563adcdf1933814bada0596d5cbde7c01bae1466497d8c
+    image: norishapp/norish:v0.28.0-beta@sha256:ad4fe4dce32c028353563adcdf1933814bada0596d5cbde7c01bae1466497d8c
     # Real boxes are x86; the dev box runs these through Rosetta.
     platform: linux/amd64
     restart: always # Admin UI "restart server" relies on it
@@ -35,7 +35,7 @@ services:
       valkey: {condition: service_started}
 
   db:
-    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
@@ -68,6 +68,6 @@ services:
     restart: unless-stopped
 
   valkey:
-    image: valkey/valkey:9@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+    image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
     restart: unless-stopped
     volumes: ["./valkey:/data"]
