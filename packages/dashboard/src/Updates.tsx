@@ -131,7 +131,7 @@ export function Updates({ updates, box, boxName, send }: { updates: Info; box: B
 }
 
 /** In the words of installing an app. */
-function wordsOf(asked: Exclude<Asked, { what: "strangers" }>, box: BoxInfo, boxName: string): [about: string, what: string] {
+function wordsOf(asked: Exclude<Asked, { what: "strangers" | "no-sign-in" }>, box: BoxInfo, boxName: string): [about: string, what: string] {
   switch (asked.what) {
     case "internet":
       return [t("part.internet"), asked.name ?? t("internet.open")]
@@ -150,24 +150,32 @@ function wordsOf(asked: Exclude<Asked, { what: "strangers" }>, box: BoxInfo, box
   }
 }
 
-function Asks({ asks, app, box, boxName }: { asks: Asked[]; app: string; box: BoxInfo; boxName: string }) {
-  // Together, as an app can have a dozen of them.
-  const paths = [...new Set(asks.flatMap((asked) => (asked.what === "strangers" ? [asked.path] : [])))]
+/** Together, as an app can have a dozen of them. */
+const pathsOf = (asks: Asked[], what: "strangers" | "no-sign-in") => [...new Set(asks.flatMap((asked) => (asked.what === what && asked.path !== null ? [asked.path] : [])))].join(", ")
+
+function Asks({ asks, app, box, boxName }: { asks: Asked[]; app: AppInfo; box: BoxInfo; boxName: string }) {
+  const [paths, pastSignIn] = [pathsOf(asks, "strangers"), pathsOf(asks, "no-sign-in")]
+  const isSignInGone = asks.some((asked) => asked.what === "no-sign-in" && asked.path === null)
   const lines = [
+    // First, as it matters most. On a box without an address that sign-in was never there.
+    ...(app.hasDoor && isSignInGone ? [{ title: t("update.asks.noSignIn", { box: boxName }), text: t("update.asks.noSignIn.text") }] : []),
+    ...(app.hasDoor && !isSignInGone && pastSignIn ? [{ title: t("update.asks.noSignIn.paths", { box: boxName, paths: pastSignIn }), text: t("update.asks.noSignIn.paths.text") }] : []),
     ...asks.flatMap((asked) => {
-      if (asked.what === "strangers") return []
+      if (asked.what === "strangers" || asked.what === "no-sign-in") return []
       const [about, what] = wordsOf(asked, box, boxName)
-      return [{ about, what, text: [reasonLine(asked.reason), asked.what === "folder" && t("update.asks.folder")].filter(Boolean).join(" ") }]
+      return [{ title: t("reach.reasonApp", { app: about, reason: what }), text: [reasonLine(asked.reason), asked.what === "folder" && t("update.asks.folder")].filter(Boolean).join(" ") }]
     }),
-    ...(paths.length > 0 ? [{ about: t("part.exposure"), what: t("update.asks.strangers", { paths: paths.join(", ") }), text: t("update.asks.strangers.when", { app }) }] : []),
+    ...(paths ? [{ title: t("reach.reasonApp", { app: t("part.exposure"), reason: t("update.asks.strangers", { paths }) }), text: t("update.asks.strangers.when", { app: app.name }) }] : []),
   ]
+  // All that it asks for can be something that this box doesn't have.
+  if (lines.length === 0) return null
   return (
     <div className="space-y-2 pt-1">
       <h3 className="font-medium">{t("update.asks")}</h3>
       <Rows>
-        {lines.map(({ about, what, text }) => (
-          <li key={`${about} ${what}`} className="py-2.5 [overflow-wrap:anywhere]">
-            <p>{t("reach.reasonApp", { app: about, reason: what })}</p>
+        {lines.map(({ title, text }) => (
+          <li key={title} className="py-2.5 [overflow-wrap:anywhere]">
+            <p>{title}</p>
             {text && <p className="text-sm text-muted-foreground">{text}</p>}
           </li>
         ))}
@@ -208,7 +216,7 @@ export function AppUpdates({ app, detail, box, boxName, install }: { app: AppInf
         {/* Noon, as midnight in UTC is still the day before in America. */}
         {isSame && t("update.same.text", names)} {t("update.since", { date: formatDate(Date.parse(`${update.date}T12:00`) / 1000) })}
       </p>
-      {update.asks.length > 0 && <Asks asks={update.asks} app={app.name} box={box} boxName={boxName} />}
+      <Asks asks={update.asks} app={app} box={box} boxName={boxName} />
       <div className="flex flex-wrap gap-2 pt-1">
         <Button
           disabled={busy !== null}

@@ -495,7 +495,7 @@ const SCENARIOS: Record<string, Scenario> = {
   "appupdate-newer": fine,
   "appupdate-many": fine,
   // Everything that an app can ask for, and a long name.
-  "appupdate-long": { ...fine, box: { ...box, apps: { ...apps, mealie: { ...apps.mealie, name: "Mealie, with all the recipes and shopping lists of the whole family" } } } },
+  "appupdate-long": { ...fine, box: { ...box, apps: { ...apps, mealie: { ...apps.mealie, hasDoor: true, url: "https://mealie-maple.example.com", name: "Mealie, with all the recipes and shopping lists of the whole family" } } } },
   // It is undone the first time, and works the second.
   badupdate: { ...fine, box: { ...box, updates: { ...newer, last: null } } },
   undone: { ...fine, box: { ...box, updates: undone } },
@@ -704,6 +704,7 @@ const UPDATES: Record<string, AppUpdate> = {
   audiobookshelf: { version: "1.4.2-2", date: "2026-12-29", asks: [] },
 }
 const ASKS_ALL: AppUpdate["asks"] = [
+  { what: "no-sign-in", path: null, reason: null },
   { what: "internet", name: null, reason: "To fetch recipes from any website that you give it, and the pictures that go with them." },
   { what: "lan", name: null, id: null, reason: null },
   { what: "lan", name: "Printer", id: "192.168.1.30", reason: "To print recipes." },
