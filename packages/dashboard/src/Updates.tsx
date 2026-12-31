@@ -186,7 +186,7 @@ export function AppUpdates({ app, detail, box, boxName, install }: { app: AppInf
       </Section>
     )
   }
-  if (!app.hasUpdate) {
+  if (!app.newer) {
     // At once, also when `detail` is still that of before: the title has the focus.
     return isStarted && !failure && <Section id={TITLE} title={t("update.done", names)}>{null}</Section>
   }

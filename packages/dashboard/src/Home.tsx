@@ -44,7 +44,7 @@ function signOf(app: AppInfo): SignProps | undefined {
   const state = stateOf(app)
   const sign = app.busy ? { icon: LoaderCircle, look: "bg-accent", isBusy: true } : SIGNS[state]
   if (sign) return { ...sign, text: t(state) }
-  return app.hasUpdate && { icon: ArrowUp, look: "bg-accent", text: t("home.update") }
+  return app.newer ? { icon: ArrowUp, look: "bg-accent", text: t("home.update") } : undefined
 }
 
 type TileProps = { name: string; sign?: SignProps; children: ReactNode }

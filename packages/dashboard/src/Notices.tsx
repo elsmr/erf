@@ -10,6 +10,9 @@ import { formatTime, formatWhen, oldDataText, sentence, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { BoxInfo, Notice } from "@erf/contract/request.ts"
 
+/** Buttons of one message. With more apps than this it only names them: their tiles have a sign. */
+const MOST_STEPS = 3
+
 const nameOf = (box: BoxInfo, app: string) => box.apps[app]?.name ?? app
 
 function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: string; text: string } {
@@ -52,8 +55,10 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
           : { title: t("notice.homeDns.circle"), text: t(`homeDns.${notice.problem}`, names) }
     case "update-available":
       return { title: t("notice.update", names), text: t("notice.update.text", { version: notice.version }) }
-    case "app-updates":
-      return { title: t("notice.apps", { count: notice.apps.length, app: nameOf(box, notice.apps[0]!) }), text: t("notice.apps.text") }
+    case "app-updates": {
+      const apps = notice.apps.map((app) => nameOf(box, app))
+      return { title: t("notice.apps", { count: apps.length, app: apps[0]! }), text: `${apps.length > MOST_STEPS ? `${apps.join(", ")}. ` : ""}${t("notice.apps.text")}` }
+    }
     case "updating":
       return { title: t("notice.updating", names), text: t("notice.updating.text", names) }
     case "update-failed":
@@ -83,7 +88,7 @@ type Step = { link: string; label: string }
 function stepFor(notice: Notice, box: BoxInfo): Step | Step[] | null {
   switch (notice.kind) {
     case "app-updates":
-      return notice.apps.map((app) => ({ link: links.app(app), label: t("notice.look", { app: nameOf(box, app) }) }))
+      return notice.apps.length > MOST_STEPS ? null : notice.apps.map((app) => ({ link: links.app(app), label: t("notice.look", { app: nameOf(box, app) }) }))
     case "app-down":
     case "change-failed":
       return { link: links.app(notice.app), label: t("notice.look", { app: nameOf(box, notice.app) }) }

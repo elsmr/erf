@@ -324,7 +324,7 @@ function AppOverview({ id, detail, isLoading, account, folders, isLoadingFolders
   const memory = app?.running ? levelsOfApp({ ...all, what: "memory" }) : null
   const forApps = detail?.network?.forApps
   // It comes first, and nobody knows how high it gets.
-  if (app?.hasUpdate && isLoading) return <Waiting className="h-28" />
+  if (app?.newer && isLoading) return <Waiting className="h-28" />
   return (
     <div className="space-y-8">
       {app && <AppUpdates app={app} detail={detail} box={box} boxName={boxName} install={update} />}
@@ -391,7 +391,7 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
 type Loaded = { detail?: AppDetail; status: "loading" | "done" | "failed"; isOfInstalled?: boolean }
 
 /** Again when the box is done with the app, which can have changed all of it, and when there is a newer version. */
-function useDetail(id: string, mayLoad: boolean, { enabled: isInstalled, busy, hasUpdate }: AppInfo) {
+function useDetail(id: string, mayLoad: boolean, { enabled: isInstalled, busy, newer }: AppInfo) {
   const isBusy = busy !== null
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" })
   const load = useCallback(
@@ -404,7 +404,7 @@ function useDetail(id: string, mayLoad: boolean, { enabled: isInstalled, busy, h
       ),
     [id, isInstalled],
   )
-  useEffect(() => void (mayLoad && load()), [load, mayLoad, isBusy, hasUpdate])
+  useEffect(() => void (mayLoad && load()), [load, mayLoad, isBusy, newer])
   return { ...loaded, load }
 }
 
