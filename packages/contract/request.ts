@@ -243,6 +243,8 @@ export type Busy = {
   progress?: { step: "download"; done: number; total: number | null } | { step: "start" | "check" };
   /** `POST /api/apps/<id>/cancel`, not built yet: as if it was never asked for, so no `failure`. */
   canCancel?: boolean;
+  /** Of an update that didn't work out: the app gets its version and data of before again. */
+  isUndoing?: true;
 };
 /** `reason`: English, for clients that have no words of their own for `code`. */
 export type Failure = {
@@ -463,6 +465,8 @@ export type Notice = {
   | { kind: "guessing"; app: string }
   | { kind: "app-down"; app: string; /** As in AppInfo. */ failing?: string[] }
   | { kind: "update-available"; version: string }
+  /** Those with `hasUpdate`. */
+  | { kind: "app-updates"; apps: string[] }
   /** `hasOldData`: of some apps, see `dataFrom` in Updates. */
   | { kind: "update-failed"; version: string; reverted: boolean; hasOldData: boolean }
   | { kind: "updating" }
@@ -476,6 +480,7 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "tunnel-down": "network.manage",
   guessing: "apps.public",
   "app-down": "apps.restart",
+  "app-updates": "settings.manage",
   "backup-code-unseen": "backups.code",
   "backup-late": "backups.manage",
   "backup-none": "backups.manage",
@@ -504,6 +509,12 @@ function aboutUpdates({ installing, last, available }: Updates, stuck: boolean):
   return [{ kind: "update-available", id: `update-available-${version}`, level: "info", since: null, canDismiss: true, version }];
 }
 
+/** One for all of them. Its id names them, so it is back when another app gets a new version. */
+function aboutApps(apps: BoxInfo["apps"]): Notice[] {
+  const ids = Object.keys(apps).filter((id) => apps[id]!.hasUpdate && apps[id]!.busy?.action !== "update").sort();
+  return ids.length > 0 ? [{ kind: "app-updates", id: `app-updates-${ids.join("-")}`, level: "info", since: null, canDismiss: true, apps: ids }] : [];
+}
+
 /**
  * What follows from the rest of BoxInfo, with `others` in between. One notice per app: if a change broke it, that says more
  * than "it is down".
@@ -528,7 +539,7 @@ export function noticesOf({ stuck, full, apps, updates }: Pick<BoxInfo, "stuck" 
     ...(full ? [{ kind: "box-full", id: "box-full", level: "bad", since: null, canDismiss: false } as const] : []),
   ];
   const urgency = ["bad", "warn", "info"];
-  return [...ofBox, ...others, ...(updates ? aboutUpdates(updates, stuck) : []), ...Object.entries(apps).flatMap(ofApp)].sort(
+  return [...ofBox, ...others, ...(updates ? aboutUpdates(updates, stuck) : []), ...Object.entries(apps).flatMap(ofApp), ...aboutApps(apps)].sort(
     (a, b) => urgency.indexOf(a.level) - urgency.indexOf(b.level),
   );
 }

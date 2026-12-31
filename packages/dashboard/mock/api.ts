@@ -21,6 +21,7 @@ import {
   type BackupInfo,
   type BackupPlace,
   type BoxInfo,
+  type Busy,
   type By,
   inputProblem,
   type InputSpec,
@@ -72,7 +73,7 @@ import { connections, destinations, eachOf, live, log, metrics, traffic } from "
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; /** Apps that got theirs. */ updated?: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; /** Apps that got theirs. */ updated?: string[]; /** Apps of which a newer one came out since the page was opened. */ cameOut?: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -491,6 +492,8 @@ const SCENARIOS: Record<string, Scenario> = {
   update: { ...fine, box: { ...box, updates: newer } },
   "appupdate-bad": fine,
   "appupdate-newer": fine,
+  // Everything that an app can ask for, and a long name.
+  "appupdate-long": { ...fine, box: { ...box, apps: { ...apps, mealie: { ...apps.mealie, name: "Mealie, with all the recipes and shopping lists of the whole family" } } } },
   // It is undone the first time, and works the second.
   badupdate: { ...fine, box: { ...box, updates: { ...newer, last: null } } },
   undone: { ...fine, box: { ...box, updates: undone } },
@@ -695,7 +698,18 @@ const UPDATES: Record<string, AppUpdate> = {
       { what: "folder", folder: "Photos and videos", can: "read", reason: null },
     ],
   },
+  // Only our own number changed.
+  audiobookshelf: { version: "1.4.2-2", date: "2026-12-29", asks: [] },
 }
+const ASKS_ALL: AppUpdate["asks"] = [
+  { what: "internet", name: null, reason: "To fetch recipes from any website that you give it, and the pictures that go with them." },
+  { what: "lan", name: null, reason: null },
+  { what: "app", app: "jackett", reason: "To search with it." },
+  { what: "port", port: 25565, name: "Recipes for other devices", reason: null },
+  { what: "device", device: "/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0", reason: "To read your kitchen scale." },
+  { what: "box-network", reason: "To find printers." },
+  { what: "folder", folder: "Pictures", can: "change", reason: "To keep pictures where your other apps see them." },
+]
 const detail = (id: string): AppDetail => ({
   version: "1.4.2-1",
   ...(id === "immich" && {
@@ -849,6 +863,11 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   const needed = needs(method, resource, id, action)
   if (needed && !me.permissions.includes(needed)) return json({ error: "You can’t do that here, but an admin can" }, 403)
 
+  const updateOf = (app: string): AppUpdate => ({
+    ...UPDATES[app]!,
+    ...(state.cameOut?.includes(app) && { version: "1.6.0-1", date: "2026-12-31" }),
+    ...(name.startsWith("appupdate-long") && app === "mealie" && { asks: ASKS_ALL }),
+  })
   const hasUpdate = (app: string) => UPDATES[app] !== undefined && state.box.apps[app]?.enabled && !state.updated?.includes(app)
   if (method === "GET") {
     const { box, isOld, dismissed } = state
@@ -905,7 +924,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(state.updated?.includes(id) ? { version: UPDATES[id]!.version } : hasUpdate(id) && { update: UPDATES[id] }) })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(state.updated?.includes(id) ? { version: updateOf(id).version } : hasUpdate(id) && { update: updateOf(id) }) })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -921,12 +940,12 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const addressNotices: Notice[] = isTaken
       ? [{ kind: "address-taken", id: "address-taken", level: "warn", since: null, canDismiss: false, address }]
       : []
-    const notices = noticesOf(box, [...addressNotices, ...backupNotices]).filter(({ id }) => !dismissed.includes(id))
     const running = Object.entries(box.apps).map(([key, app]) => {
       const { cpu } = metrics(key, "hour", box, [], 1)
       const account = app.enabled && ACCOUNTS[key] !== undefined && me.permissions.includes("apps.install") && { account: { hasName: ACCOUNTS[key] !== "" } }
       return [key, { ...app, ...account, ...(me.permissions.includes("settings.manage") && hasUpdate(key) && { hasUpdate: true as const }), cpu: app.cpu === null ? null : (cpu.at(-1) ?? null) }] as const
     })
+    const notices = noticesOf({ ...box, apps: Object.fromEntries(running) }, [...addressNotices, ...backupNotices]).filter(({ id }) => !dismissed.includes(id))
     return json(isOld ? { ...box, me } : { ...box, apps: Object.fromEntries(running), notices, lastBackup, me })
   }
 
@@ -1306,19 +1325,22 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       return json({})
     }
     if (action === "update") {
-      const { version } = UPDATES[id] ?? {}
       if (typeof body.version !== "string") return json({ error: "say which version you saw" }, 400)
       // `appupdate-bad` is undone, and in `appupdate-newer` another one came out.
-      const isNewer = name.startsWith("appupdate-newer") || body.version !== version
+      const isNewer = !hasUpdate(id) || (name.startsWith("appupdate-newer") && !state.cameOut?.includes(id)) || body.version !== updateOf(id).version
       const failure = { action, reason: "the app keeps crashing", code: "app-crashes", reverted: true, time: now() + 8, dataFrom: now() + 2 } as const
       saveApp(id, { busy: { action, queued: true }, failure: null })
       if (isNewer) {
+        if (name.startsWith("appupdate-newer")) save({ cameOut: [...(state.cameOut ?? []), id] })
         setTimeout(() => saveApp(id, { busy: null, failure: { action, reason: "there is a newer version by now", code: "newer", reverted: false, time: now() } }), 1500)
         return json({}, 202)
       }
-      setTimeout(() => saveApp(id, { busy: { action, queued: false }, healthy: null }), 1500)
+      const isBad = name.startsWith("appupdate-bad")
+      const tell = (more: Partial<Busy>) => saveApp(id, { busy: { action, queued: false, ...more }, healthy: null })
+      setTimeout(() => tell({ progress: { step: "download", done: 0.1 * GB, total: 0.4 * GB } }), 1500)
+      setTimeout(() => tell({ progress: { step: "start" } }), 3500)
+      setTimeout(() => tell(isBad ? { isUndoing: true } : { progress: { step: "check" } }), 5500)
       setTimeout(() => {
-        const isBad = name.startsWith("appupdate-bad")
         if (!isBad) save({ updated: [...((states.get(name) ?? state).updated ?? []), id] })
         saveApp(id, { busy: null, healthy: true, failure: isBad ? failure : null })
       }, 8000)
