@@ -1,0 +1,52 @@
+# The maker's: https://github.com/elsmr/skoop/blob/main/compose.yml
+# What is new: https://github.com/elsmr/skoop/releases
+name: skoop
+services:
+  skoop:
+    image: ghcr.io/elsmr/skoop:0.7.0@sha256:d304fedaf402d1193ddd151cbd47287b06f989a17d0e0dd7a45e8dea81e07680
+    restart: unless-stopped
+    # Root in there is the app's own user on the box.
+    user: "0:0"
+    # mDNS needs it.
+    network_mode: host
+    # It announces <hostname>.local with its own idea of the addresses; that must not be the box's name.
+    hostname: skoop
+    devices: ["/dev/dri:/dev/dri"]
+    volumes:
+      - ./config:/config
+      - ./media:/media
+    environment:
+      SKOOP_LIBRARY__MOVIES: /media/Movies
+      SKOOP_LIBRARY__SERIES: /media/Series
+      # On the library's filesystem, so imports hardlink instead of copying.
+      SKOOP_CLIENTS__BUILTIN__DOWNLOAD_DIR: /media/downloads
+      # Without it nobody can sign in at an https address. Its own IP addresses always work; the second is for other apps.
+      SKOOP_DAEMON__ORIGINS: '["${APP_URL}", "http://skoop"]'
+      SKOOP_AUTH__OIDC__NAME: ${SIGN_IN_ID:+the box}
+      SKOOP_AUTH__OIDC__ISSUER: ${SIGN_IN_URL}
+      SKOOP_AUTH__OIDC__CLIENT_ID: ${SIGN_IN_ID}
+      SKOOP_AUTH__OIDC__CLIENT_SECRET: ${SIGN_IN_SECRET}
+      SKOOP_AUTH__OIDC__SCOPES: '${SIGN_IN_ID:+["openid", "profile", "groups"]}'
+      SKOOP_AUTH__OIDC__ALLOW_HTTP: ${SIGN_IN_ID:+true}
+      # An Admin of the box gets the first account that way, without the code in its log. A viewer only plays.
+      SKOOP_AUTH__OIDC__OWNER_GROUPS: '${SIGN_IN_ID:+["admin"]}'
+      SKOOP_AUTH__OIDC__VIEWER_GROUPS: '${SIGN_IN_ID:+["member"]}'
+    depends_on:
+      folders: {condition: service_completed_successfully}
+    healthcheck:
+      # The image has no shell or curl.
+      test: ["CMD", "ffprobe", "-v", "error", "-f", "data", "http://127.0.0.1:5700/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 2m
+      start_interval: 2s
+
+  # Skoop takes a library folder that is missing for a drive that is unplugged, and then downloads nothing.
+  folders:
+    image: ghcr.io/elsmr/skoop:0.7.0@sha256:d304fedaf402d1193ddd151cbd47287b06f989a17d0e0dd7a45e8dea81e07680
+    volumes:
+      - ./media:/media
+    environment:
+      # Makes it Bun, which is what runs Skoop.
+      BUN_BE_BUN: "1"
+    command: ["-e", "for (const kind of ['Movies', 'Series']) require('node:fs').mkdirSync('/media/' + kind, { recursive: true })"]

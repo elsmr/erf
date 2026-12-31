@@ -69,6 +69,10 @@ by_better_auth() {
 }
 karakeep_opens() { by_better_auth $1 custom | jq -r ".user.role // empty"; }
 norish_opens() { by_better_auth $1 oidc | jq -r "if .user then (if .user.isServerAdmin then \"admin\" else \"user\" end) else empty end"; }
+skoop_opens() {
+  web $1 -o /dev/null "$(goes_by $1 /oauth/oidc/start)"
+  web $1 http://$box:$port/oauth/status | jq -r "if .user then (if .user.role == \"owner\" then \"admin\" else \"user\" end) else empty end"
+}
 is_in() { [ "$(web $1 -o /dev/null -w "%{http_code}" http://$box:$port/api/users/me)" = 200 ]; }
 EOF
 app=${1:-immich} port=$(sed -n '/^\[ports.web\]/,/^port/s/^port = //p' "$repo/apps/${1:-immich}/app.toml")
