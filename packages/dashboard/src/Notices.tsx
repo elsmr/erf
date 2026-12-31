@@ -6,7 +6,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { MessagesIcon } from "@/lib/icons"
 import { settle, snappy } from "@/lib/motion"
 import { links } from "@/lib/route"
-import { formatTime, formatWhen, sentence, t } from "@/lib/text"
+import { formatTime, formatWhen, oldDataText, sentence, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { BoxInfo, Notice } from "@erf/contract/request.ts"
 
@@ -52,6 +52,8 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
           : { title: t("notice.homeDns.circle"), text: t(`homeDns.${notice.problem}`, names) }
     case "update-available":
       return { title: t("notice.update", names), text: t("notice.update.text", { version: notice.version }) }
+    case "app-updates":
+      return { title: t("notice.apps", { count: notice.apps.length, app: nameOf(box, notice.apps[0]!) }), text: t("notice.apps.text") }
     case "updating":
       return { title: t("notice.updating", names), text: t("notice.updating.text", names) }
     case "update-failed":
@@ -63,6 +65,10 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
       return { title: t("notice.down", { app: nameOf(box, notice.app) }), text: t("notice.down.text", names) }
     case "change-failed": {
       const reason = notice.code ? t(`reason.${notice.code}`) : sentence(notice.reason)
+      if (notice.dataFrom !== undefined) {
+        const app = nameOf(box, notice.app)
+        return { title: t("notice.update-app.undone", { app }), text: `${reason} ${t("updates.back", { box: app })} ${oldDataText(app, notice.dataFrom, notice.time, boxName)}` }
+      }
       return {
         title: t(notice.action === "update" ? "notice.update-app" : `notice.${notice.action}`, { app: nameOf(box, notice.app) }),
         text: notice.action === "folders" && !notice.reverted ? `${reason} ${t("notice.folders.next")}` : notice.reverted ? `${reason} ${t(notice.action === "network" ? "notice.reverted.network" : "notice.reverted", { app: nameOf(box, notice.app) })}` : reason,
@@ -71,9 +77,13 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
   }
 }
 
+type Step = { link: string; label: string }
+
 /** The one next step, where there is one. */
-function stepFor(notice: Notice, box: BoxInfo): { link: string; label: string } | null {
+function stepFor(notice: Notice, box: BoxInfo): Step | Step[] | null {
   switch (notice.kind) {
+    case "app-updates":
+      return notice.apps.map((app) => ({ link: links.app(app), label: t("notice.look", { app: nameOf(box, app) }) }))
     case "app-down":
     case "change-failed":
       return { link: links.app(notice.app), label: t("notice.look", { app: nameOf(box, notice.app) }) }
@@ -123,7 +133,7 @@ export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: P
         <ul className="divide-y">
           {notices.map((notice) => {
             const { title, text } = wordsFor(notice, box, boxName)
-            const step = isAppPage ? null : stepFor(notice, box)
+            const steps = isAppPage ? [] : [stepFor(notice, box) ?? []].flat()
             const Icon = notice.level === "info" ? Info : CircleAlert
             return (
               <ViewTransition key={notice.id} enter="slide" exit="slide">
@@ -138,17 +148,17 @@ export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: P
                     <div className="space-y-3 pr-4 pb-4 pl-11 text-sm">
                       <p className="max-w-prose break-words text-muted-foreground">
                         {text}
-                        {notice.since !== null && !notice.kind.startsWith("backup-") && ` ${formatTime(notice.since)}.`}
+                        {notice.since !== null && !notice.kind.startsWith("backup-") && !("dataFrom" in notice) && ` ${formatTime(notice.since)}.`}
                       </p>
-                      {(step || notice.canDismiss) && (
+                      {(steps.length > 0 || notice.canDismiss) && (
                         <div className="flex flex-wrap gap-2">
-                          {step && (
-                            <Button variant="outline" className="max-w-full" asChild>
-                              <a href={step.link}>
-                                <span className="truncate">{step.label}</span>
+                          {steps.map(({ link, label }) => (
+                            <Button key={link} variant="outline" className="max-w-full" asChild>
+                              <a href={link}>
+                                <span className="truncate">{label}</span>
                               </a>
                             </Button>
-                          )}
+                          ))}
                           {notice.canDismiss && (
                             <Button variant="ghost" onClick={() => dismiss(notice.id)}>
                               <X />

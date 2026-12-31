@@ -219,7 +219,7 @@ export function AppIcon({ app: { icon: src, tile }, isOff, className }: { app: P
 }
 
 export const stateOf = ({ busy, enabled, running, healthy, failing, waitsFor }: AppInfo) => {
-  if (busy) return busy.queued ? "app.waiting" : (`doing.${busy.action}` as const)
+  if (busy) return busy.queued ? "app.waiting" : busy.isUndoing ? "doing.undo" : (`doing.${busy.action}` as const)
   if (!enabled) return "app.notInstalled"
   if (!running) return waitsFor ? "app.waitsFor" : "app.stopped"
   if (failing) return "app.partFails"

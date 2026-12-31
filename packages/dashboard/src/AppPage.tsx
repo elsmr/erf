@@ -5,7 +5,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
-import { actionsFor, addressOf, appUrl, hasPage, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED } from "@/lib/app"
+import { actionsFor, addressOf, appUrl, hasPage, hasSettings, isHere, isReady, lacksHttps, makersVersion, SETTINGS_NEED } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UsbIcon } from "@/lib/icons"
@@ -38,6 +38,7 @@ import { AppIcon, Back, MenuContent, MenuItem, MenuLine, Section, StateLabel, st
 import { SettingsFrame } from "./Settings.tsx"
 import { Share } from "./Share.tsx"
 import { DeleteData, goneText } from "./Space.tsx"
+import { AppUpdates } from "./Updates.tsx"
 
 /** Answers whether the box took it. */
 export type Act = (id: string, action: Busy["action"], body?: Record<string, unknown>) => Promise<boolean>
@@ -307,10 +308,11 @@ type OverviewProps = {
   boxName: string
   range: MetricsRange
   setRange: (range: MetricsRange) => void
+  update: (version: string) => void
 }
 
 /** What only `detail` knows of comes below what is there at once, and what is below that waits for it. */
-function AppOverview({ id, detail, isLoading, account, folders, isLoadingFolders, box, boxName, range, setRange }: OverviewProps) {
+function AppOverview({ id, detail, isLoading, account, folders, isLoadingFolders, box, boxName, range, setRange, update }: OverviewProps) {
   const { metrics, log } = useLive({ app: id, range, ...(may(box, "apps.logs") && { log: EVERYTHING }) })
   const app = box.apps[id]
   const zoom = useZoom(box, id)
@@ -321,8 +323,11 @@ function AppOverview({ id, detail, isLoading, account, folders, isLoadingFolders
   // A stopped app has none, so there is nothing to compare.
   const memory = app?.running ? levelsOfApp({ ...all, what: "memory" }) : null
   const forApps = detail?.network?.forApps
+  // It comes first, and nobody knows how high it gets.
+  if (app?.hasUpdate && isLoading) return <Waiting className="h-28" />
   return (
     <div className="space-y-8">
+      {app && <AppUpdates app={app} detail={detail} box={box} boxName={boxName} install={update} />}
       {account && <Account id={id} {...account} />}
       {app?.ports && (
         <Section title={t("app.addresses")}>
@@ -385,8 +390,9 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
 /** `isOfInstalled`: only then it says what account the app has. */
 type Loaded = { detail?: AppDetail; status: "loading" | "done" | "failed"; isOfInstalled?: boolean }
 
-/** Again when the box is done with the app, which can have changed all of it. */
-function useDetail(id: string, mayLoad: boolean, isInstalled: boolean, isBusy: boolean) {
+/** Again when the box is done with the app, which can have changed all of it, and when there is a newer version. */
+function useDetail(id: string, mayLoad: boolean, { enabled: isInstalled, busy, hasUpdate }: AppInfo) {
+  const isBusy = busy !== null
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" })
   const load = useCallback(
     () =>
@@ -398,7 +404,7 @@ function useDetail(id: string, mayLoad: boolean, isInstalled: boolean, isBusy: b
       ),
     [id, isInstalled],
   )
-  useEffect(() => void (mayLoad && load()), [load, mayLoad, isBusy])
+  useEffect(() => void (mayLoad && load()), [load, mayLoad, isBusy, hasUpdate])
   return { ...loaded, load }
 }
 
@@ -599,7 +605,7 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
 }
 
 export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, change, setChange, range, setRange, tab, part, folder }: Props) {
-  const { detail, status, isOfInstalled, load } = useDetail(id, may(box, "apps.install"), app.enabled, app.busy !== null)
+  const { detail, status, isOfInstalled, load } = useDetail(id, may(box, "apps.install"), app)
   const { folders, isLoading: isLoadingFolders } = useFolders(box, may(box, "folders.manage"))
   // In memory only, as there can be a password in it.
   const [values, setValues] = useState<InputValues>({})
@@ -675,7 +681,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "settings":
         return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} part={part} deeper={deeper} />
       default:
-        return <AppOverview id={id} detail={detail} isLoading={isLoading} account={account} folders={folders} isLoadingFolders={isLoadingFolders} box={box} boxName={boxName} range={range} setRange={setRange} />
+        return <AppOverview id={id} detail={detail} isLoading={isLoading} account={account} folders={folders} isLoadingFolders={isLoadingFolders} box={box} boxName={boxName} range={range} setRange={setRange} update={(version) => void act(id, "update", { version })} />
     }
   }
   // Then a phone shows that page, and only which app it is of.
@@ -701,7 +707,8 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
                 <p className={cn("text-muted-foreground", notInside)}>{app.description}</p>
                 {/* With its room, also for an app that has none: what is below it would move. */}
                 {may(box, "apps.install") && (
-                  <p className={cn("flex min-h-[1lh] gap-4 text-sm text-muted-foreground", notInside)}>
+                  <p className={cn("flex min-h-[1lh] flex-wrap gap-x-4 text-sm text-muted-foreground", notInside)}>
+                    {app.enabled && detail?.version && <span>{t("updates.version", { version: makersVersion(detail.version) })}</span>}
                     {(["website", "docs"] as const).map(
                       (kind) =>
                         detail?.links?.[kind] && (

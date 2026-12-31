@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react"
-import { AppWindow, ChevronLeft, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Pause, Plus, TriangleAlert } from "lucide-react"
+import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Pause, Plus, TriangleAlert } from "lucide-react"
 import { DropdownMenu } from "radix-ui"
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, ViewTransition } from "react"
 import { flushSync } from "react-dom"
@@ -43,7 +43,8 @@ function Sign({ icon: Icon, look, text, isBusy = false }: SignProps) {
 function signOf(app: AppInfo): SignProps | undefined {
   const state = stateOf(app)
   const sign = app.busy ? { icon: LoaderCircle, look: "bg-accent", isBusy: true } : SIGNS[state]
-  return sign && { ...sign, text: t(state) }
+  if (sign) return { ...sign, text: t(state) }
+  return app.hasUpdate && { icon: ArrowUp, look: "bg-accent", text: t("home.update") }
 }
 
 type TileProps = { name: string; sign?: SignProps; children: ReactNode }

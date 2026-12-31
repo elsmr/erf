@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { get } from "@/lib/api"
+import { makersVersion } from "@/lib/app"
 import { placeName } from "@/lib/backups"
 import { may, roleName } from "@/lib/people"
 import { links } from "@/lib/route"
@@ -54,8 +55,10 @@ function sentencesOf(line: HistoryLine, box: string): string[] {
       return [t(`history.${line.what}`, { who, place: placeName(line.place, line.name) })]
     case "update":
       return [t("history.update", { who, box, version: line.version })]
-    case "app-update":
-      return [t("history.app-update", { who, app: line.app, from: line.from, version: line.version })]
+    case "app-update": {
+      const [from, version] = [makersVersion(line.from), makersVersion(line.version)]
+      return [from === version ? t("history.app-update.same", { who, app: line.app, box }) : t("history.app-update", { who, app: line.app, from, version })]
+    }
     case "restore-box":
       return [t(line.hasPeople ? "history.restore-box.people" : "history.restore-box", { who, box })]
     case "deploy":

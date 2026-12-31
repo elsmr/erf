@@ -9,7 +9,7 @@ import { Section } from "./parts.tsx"
 
 const STEPS = ["download", "start", "check"] as const
 
-function Progress({ progress }: { progress: NonNullable<Busy["progress"]> }) {
+export function Progress({ progress }: { progress: NonNullable<Busy["progress"]> }) {
   const at = STEPS.indexOf(progress.step)
   const share = progress.step === "download" && progress.total ? progress.done / progress.total : null
   const label = (step: (typeof STEPS)[number]) => {

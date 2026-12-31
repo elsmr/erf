@@ -15,6 +15,9 @@ export const addressOf = ({ type, port }: AppPort) => `${type === "api" ? "http:
 /** It can't work here before the box has an address. */
 export const lacksHttps = ({ needsHttps, url }: AppInfo) => needsHttps !== undefined && url === undefined
 
+/** What its maker calls it, without our own number: "4.0.1-3" → "4.0.1". */
+export const makersVersion = (version: string) => version.replace(/-\d+$/, "")
+
 /** On the box, or about to be: that is where people look for it. */
 export const isHere = (app: AppInfo) => app.enabled || app.busy?.action === "install"
 

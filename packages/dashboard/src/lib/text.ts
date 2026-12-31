@@ -98,3 +98,9 @@ export const formatBytes = (bytes: number) => {
   const value = bytes / 1024 ** exponent
   return `${exponent > 2 && value < 10 ? Number(value.toFixed(1)) : value.toFixed(0)} ${units[exponent - 1]}`
 }
+
+/** Seconds, as in dropOldWork in packages/box/backup.ts. */
+const KEPT = 7 * 86_400
+/** Of an app that has the data from before an update again. `time`: when that was undone. */
+export const oldDataText = (app: string, dataFrom: number, time: number, box: string) =>
+  t("updates.back.data", { app, when: formatWhen(dataFrom), box, until: formatDate(time + KEPT) })
