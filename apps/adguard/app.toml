@@ -1,0 +1,64 @@
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
+manifestVersion = 2
+version = "1.0.3-1"
+name = "AdGuard Home"
+description = "Blocks ads and trackers at home, once you choose it under Names at home in Settings"
+# Its user on the box; never changes.
+uid = 33002
+
+[ports.web]
+port = 3002
+
+[ports.dns]
+port = 5335
+type = "dns"
+
+[needs]
+memory = "512M"
+disk = "2G"
+
+[links]
+website = "https://adguard.com/adguard-home/overview.html"
+docs = "https://adguard-dns.io/kb/adguard-home/overview/"
+source = "https://github.com/AdguardTeam/AdGuardHome"
+releases = "https://github.com/AdguardTeam/AdGuardHome/releases"
+compose = "https://adguard-dns.io/kb/adguard-home/docker/"
+
+[secrets]
+PASSWORD = "${password:20}"
+
+[account]
+password = "PASSWORD"
+part = "adguard"
+# What its own first pages do, and then what a whole home needs: no limit of 20 lookups a second, the box to ask, and a log of 30 days.
+command = ["sh", "-c", '''
+url=http://127.0.0.1:3000/control
+auth="Authorization: Basic $(printf %s "$ACCOUNT_NAME:$PASSWORD" | base64 -w 0)"
+json="Content-Type: application/json"
+wget -qO /dev/null --header "$json" --post-data "{\"web\":{\"ip\":\"0.0.0.0\",\"port\":3000},\"dns\":{\"ip\":\"0.0.0.0\",\"port\":53},\"username\":\"$ACCOUNT_NAME\",\"password\":\"$PASSWORD\"}" $url/install/configure
+# This fails when someone else made the account.
+wget -qO /dev/null --header "$json" --header "$auth" --post-data '{"upstream_dns":["10.0.2.3"],"bootstrap_dns":["10.0.2.3"],"ratelimit":0}' $url/dns_config || exit
+# The box asks it something every few seconds, to see whether it answers. If this fails, those are in its log too.
+# That wget can't PUT, and nc hangs up when its input ends.
+ignore() {
+  { printf 'PUT /control/%s/config/update HTTP/1.0\r\n%s\r\n%s\r\nContent-Length: %s\r\n\r\n%s' "$1" "$auth" "$json" "${#2}" "$2"; sleep 2; } | nc 127.0.0.1 3000 > /dev/null
+}
+ignore querylog '{"enabled":true,"interval":2592000000,"anonymize_client_ip":false,"ignored":["||elsmr.github.io^"]}'
+ignore stats '{"enabled":true,"interval":86400000,"ignored":["||elsmr.github.io^"]}'
+exit 0
+''']
+
+[folders.conf]
+kind = "data"
+name = "Settings, your own rules and the account"
+share = "risky"
+
+[folders.work]
+kind = "data"
+name = "Block lists, and what devices looked up"
+share = "risky"
+
+[egress.internet]
+mode = "listed"
+names = ["adguardteam.github.io"]
+reason = "The lists of ads and trackers to block. For a list from another website, add that website here. Leave browsing security and parental control in AdGuard Home off: they ask AdGuard about every name, which it can't reach, so websites stop opening."
