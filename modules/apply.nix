@@ -301,6 +301,10 @@ in
       ];
     };
   };
+  # The erf of before restarts a box for another initrd, and until it has started with this one it takes no newer apps: see
+  # canGoBackTooFar in packages/box/apply.ts.
+  boot.initrd.systemd.contents."/etc/erf-start".text = "0.4";
+
   systemd.paths.erf-updates = {
     wantedBy = [ "multi-user.target" ];
     pathConfig.PathExists = [
