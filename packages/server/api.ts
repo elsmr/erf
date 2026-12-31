@@ -26,6 +26,7 @@ import {
   removePlaceRequest,
   savePlaceRequest,
 } from "@erf/common/backup-api.ts";
+import { PUSHED } from "@erf/common/app-file.ts";
 import { historyOf, note } from "@erf/common/changes.ts";
 import { logOf } from "./journal.ts";
 import { answerOver, APP_UPDATES, askOver, exec, failingIn, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, works, write } from "@erf/common/lib.ts";
@@ -609,9 +610,9 @@ function metricsFor(id: string | null, query: URLSearchParams) {
 const isKnown = (id: string) => Object.hasOwn(readBox().apps, id);
 
 /** Only names and images: the rest of compose.json can hold passwords. None for an app that is refused. */
-const partsOf = ({ compose }: App) =>
+const partsOf = ({ name: app, compose }: App) =>
   Object.entries(readIfThere<{ services: Record<string, { image: string }> }>(join(compose, "compose.json"))?.services ?? {}).map(
-    ([name, { image }]) => ({ name, image }),
+    ([name, { image }]) => ({ name, image: image.startsWith(PUSHED) ? app : image }),
   );
 
 /** What compose.ts did to the file of its maker. */
