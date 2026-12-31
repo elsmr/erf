@@ -17,13 +17,13 @@ const tmp = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "erf-compose-")));
 process.on("exit", () => fs.rmSync(tmp, { recursive: true }));
 
 type Manifest = Parameters<typeof policyOf>[2];
-type Made = { refused: string; text: string; services: Record<string, any>; leftOut: string[]; changed: string[] };
+type Made = { refused: string; text: string; services: Record<string, any>; leftOut: string[]; changed: string[]; devices: { services: Record<string, any> } };
 function make(id: string, source: string, manifest: Manifest, resolved: object): Made {
   const out = fs.mkdtempSync(join(tmp, "out-"));
   const read = (name: string) => (fs.existsSync(join(out, name)) ? fs.readFileSync(join(out, name), "utf8") : "{}");
   fs.writeFileSync(join(out, "in.json"), JSON.stringify(resolved));
   const { stderr } = spawnSync(process.execPath, [SCRIPT, join(out, "in.json"), JSON.stringify(policyOf(id, source, manifest)), out], { encoding: "utf8" });
-  return { refused: stderr.trim(), text: read("compose.json"), services: {}, leftOut: [], changed: [], ...JSON.parse(read("compose.json")), ...JSON.parse(read("notes.json")) };
+  return { refused: stderr.trim(), text: read("compose.json"), services: {}, leftOut: [], changed: [], ...JSON.parse(read("compose.json")), ...JSON.parse(read("notes.json")), devices: JSON.parse(read("devices.json")) };
 }
 
 if (SAMPLES) {
@@ -69,6 +69,9 @@ fs.mkdirSync(join(app, "config"), { recursive: true });
 fs.writeFileSync(join(app, "config/app.yml"), "a: 1");
 fs.symlinkSync("/etc", join(app, "link"));
 const one = (service: object, manifest: Manifest = {}, rest: object = {}) => make("x", app, manifest, { name: "x", services: { part: { image: "busybox:1", ...service } }, ...rest });
+const dri = (service: object, manifest: Manifest = {}) => one({ devices: ["/dev/dri:/dev/dri"], ...service }, { devices: { "/dev/dri": {} }, ...manifest }).devices.services.part;
+assert.deepEqual(dri({}), { devices: ["/dev/dri:/dev/dri"] });
+assert.deepEqual(dri({ network_mode: "host" }, { hostNetwork: {} }), { devices: ["/dev/dri:/dev/dri"], volumes: ["/sys:/sys:ro"] }, "drivers find the graphics chip in /sys");
 const ports = { a: { port: 8000 }, b: { port: 3000 }, c: { port: 3001 }, d: { port: 53, protocol: "udp" } };
 assert.deepEqual(
   one({ ports: ["127.0.0.1:${PORT:-8000}:80", "3000-3001:3000-3001", "53:53/udp"] }, { ports }).services.part.ports,

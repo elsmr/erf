@@ -505,7 +505,10 @@ if (problems.length > 0 || services.length === 0) {
 for (const key of policy.leaveOut ?? []) if (![...leftOut.keys()].some((one) => one === key || one.endsWith(` ${key}`))) changed.add(`\`leaveOut\` names ${named(key)}, which it doesn't ask for`);
 for (const name of unknown) changed.add(`${named(`\${${name}}`)} has no value: it is not under \`settings\`, \`secrets\` or \`inputs\` in app.toml`);
 
-const devices = services.filter(([, service]) => service.devices).map(([name, { devices }]) => [name, { devices }] as const);
+// Drivers find a device in /sys, which Docker can't make for a part on the box's network here: no rights over that network.
+const devices = services
+  .filter(([, service]) => service.devices)
+  .map(([name, service]) => [name, { devices: service.devices, ...(isOnBox(service, policy) && { volumes: ["/sys:/sys:ro"] }) }] as const);
 const ownerOf = (user = "") => (/^\d+(:\d+)?$/.test(user) ? (user.includes(":") ? user : `${user}:${user}`) : "-");
 // Unlike a plain folder, Docker gives an empty volume the owner that it has in the image: many images don't run as root,
 // and could not write in it otherwise. What has data stays as it is, so nobody else may change the owner of a volume.
