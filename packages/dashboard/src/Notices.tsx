@@ -64,7 +64,7 @@ function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: strin
     case "change-failed": {
       const reason = notice.code ? t(`reason.${notice.code}`) : sentence(notice.reason)
       return {
-        title: t(`notice.${notice.action}`, { app: nameOf(box, notice.app) }),
+        title: t(notice.action === "update" ? "notice.update-app" : `notice.${notice.action}`, { app: nameOf(box, notice.app) }),
         text: notice.action === "folders" && !notice.reverted ? `${reason} ${t("notice.folders.next")}` : notice.reverted ? `${reason} ${t(notice.action === "network" ? "notice.reverted.network" : "notice.reverted", { app: nameOf(box, notice.app) })}` : reason,
       }
     }

@@ -126,6 +126,7 @@ export type Change =
   | { what: "delete-data"; app: string }
   | { what: "place-add" | "place-change" | "place-remove"; name: string; place: BackupPlace | null }
   | { what: "update"; version: string }
+  | { what: "app-update"; app: string; /** From one version to another. */ from: string; version: string }
   /** `code`: the recovery code. */
   | { what: "restore-box"; /** Those of the backup came back too. */ hasPeople?: true }
   | { what: "deploy" | "help-on" | "help-off" | "help-ended" | "remote-off" | "code-show" | "code-replace" }
@@ -234,7 +235,7 @@ export const TILE_SHAPES = ["fits", "fills", "lines"] as const;
 export type TileChange = { color?: string | null; picture?: TilePicture | null };
 export const TILE_SIDE = 512;
 export type Busy = {
-  action: Action | "restart" | "delete-data";
+  action: Action | "restart" | "delete-data" | "update";
   queued: boolean;
   /** While installing or updating. Bytes, `total` null as long as it is not known. */
   progress?: { step: "download"; done: number; total: number | null } | { step: "start" | "check" };
@@ -242,7 +243,15 @@ export type Busy = {
   canCancel?: boolean;
 };
 /** `reason`: English, for clients that have no words of their own for `code`. */
-export type Failure = { action: Action | "network" | "inputs" | "folders" | "delete-data"; code?: ReasonCode; reason: string; reverted: boolean; time: number };
+export type Failure = {
+  action: Action | "network" | "inputs" | "folders" | "delete-data" | "update";
+  code?: ReasonCode;
+  reason: string;
+  reverted: boolean;
+  time: number;
+  /** Of an update that was undone: it has its data of then again (Unix seconds). What was added since is kept aside for 7 days. */
+  dataFrom?: number;
+};
 export type ReasonCode =
   | "app-crashes"
   | "app-doesnt-answer"
@@ -256,6 +265,8 @@ export type ReasonCode =
   | "download-missing"
   /** The same, and that is happening now. */
   | "downloading-again"
+  /** Of an update: the version that someone saw is not the newest any more, so they have to look again. */
+  | "newer"
   | "sign-in-missing"
   | "sign-in-refused";
 
@@ -558,7 +569,7 @@ export type AppDetail = {
   /** `GET /api/apps/<id>/devices` has which it was given, and what else is there. */
   canHaveDevices?: true;
   /** Its maker's, all https. */
-  links?: { website?: string; docs?: string };
+  links?: { website?: string; docs?: string; /** What is new in each version. */ releases?: string };
   dataDir: string;
   /** Missing for an own app that has none yet. */
   uid?: number;
@@ -567,12 +578,28 @@ export type AppDetail = {
   /** What its compose.yml asks for and it doesn't get, and what is written in another way there; missing for most apps. */
   leftOut?: string[];
   changed?: string[];
-  /**
-   * `available`: a newer version than the one it has. `isKept`: it gets no updates, also no security fixes; changed with
-   * `POST /api/apps/<id>/keep-version` `{ isKept }`, not built yet.
-   */
-  update?: { available: string | null; isKept: boolean };
+  /** Missing when there is nothing newer, and for an app that only changes together with the box. */
+  update?: AppUpdate;
 };
+/**
+ * The newest version of an app, when that is not the one it has. `POST /api/apps/<id>/update` `{ version }`, with
+ * `settings.manage`, installs it if that is still the newest; else `failure` has the code `newer`. Meanwhile `busy` is
+ * `update`, and only this app stops. When it doesn't work the app gets its version and data of before again. `date`: as
+ * 2027-01-31. `asks`: what it asks for and the one that the app has doesn't. What people chose for the app stays as it is.
+ */
+export type AppUpdate = { version: string; date: string; asks: Asked[] };
+/**
+ * One thing that an app asks for. `reason`: as in Reasons. `name` null: every website, or every device at home. `box-network`:
+ * to use the network of the box as if it were the box. `folder`: to use a shared one there, which someone still has to choose.
+ */
+export type Asked = { reason: string | null } & (
+  | { what: "internet" | "lan"; name: string | null }
+  | { what: "app"; app: string }
+  | { what: "port"; port: number; name: string | null }
+  | { what: "device"; device: string }
+  | { what: "box-network" }
+  | { what: "folder"; folder: string; can: Access["can"] }
+);
 
 // --- devices ---
 

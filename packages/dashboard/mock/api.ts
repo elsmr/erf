@@ -16,6 +16,7 @@ import {
   type AppNetwork,
   type AppNetworkInfo,
   type AppSharing,
+  type AppUpdate,
   type BackupDisk,
   type BackupInfo,
   type BackupPlace,
@@ -71,7 +72,7 @@ import { connections, destinations, eachOf, live, log, metrics, traffic } from "
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; kept: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; /** Apps that got theirs. */ updated?: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -282,6 +283,7 @@ const HISTORY: HistoryLine[] = [
   { time: ago(5), by: MUM, what: "restart", app: "Mealie" },
   { time: ago(20), by: NOOR, what: "install", app: "Jellyfin", more: [{ to: "lan", id: "192.168.1.20", name: "TV" }] },
   { time: ago(26), by: NOOR, what: "inputs", app: "Hermes", inputs: ["Password"], failure: { reason: "the app keeps crashing", reverted: true } },
+  { time: ago(28), by: NOOR, what: "app-update", app: "Mealie", from: "1.4.1-1", version: "1.4.2-1" },
   { time: ago(30), by: NOOR, what: "update", version: "0.4.2", failure: { reason: "the box didn't start with this version", reverted: true } },
   { time: ago(50), by: NOOR, what: "network", app: "Skoop", more: [{ to: "app", id: "jackett", name: "Jackett" }], less: [{ to: "internet", id: "*", name: "" }] },
   { time: ago(94), by: NOOR, what: "remote-on", account: "noor@example.com" },
@@ -315,7 +317,6 @@ const fine: Scenario = {
   backups,
   wifi,
   networks: {},
-  kept: [],
   sshKeys: [
     { id: "s1", person: null, name: "noor@laptop", added: null },
     { id: "s2", person: "p3", name: "sam@desk", added: ago(24 * 2) },
@@ -488,6 +489,8 @@ const SCENARIOS: Record<string, Scenario> = {
   // More than one page of them.
   ...Object.fromEntries([12, 13, 24, 40].map((count) => [`apps${count}`, { ...fine, box: { ...box, apps: manyApps(count) } }])),
   update: { ...fine, box: { ...box, updates: newer } },
+  "appupdate-bad": fine,
+  "appupdate-newer": fine,
   // It is undone the first time, and works the second.
   badupdate: { ...fine, box: { ...box, updates: { ...newer, last: null } } },
   undone: { ...fine, box: { ...box, updates: undone } },
@@ -681,8 +684,20 @@ const networkOf = (id: string, { networks, exposures, mayOnlyLook }: Scenario): 
     link: chosen.ingress.from === "public" ? `https://${id}-maple.example.com` : null,
   }
 }
+const UPDATES: Record<string, AppUpdate> = {
+  mealie: { version: "1.5.0-1", date: "2026-12-28", asks: [] },
+  immich: {
+    version: "4.1.0-1",
+    date: "2026-12-30",
+    asks: [
+      { what: "internet", name: "tiles.immich.cloud", reason: "To draw the map." },
+      { what: "device", device: "/dev/dri", reason: "To convert videos on the graphics chip." },
+      { what: "folder", folder: "Photos and videos", can: "read", reason: null },
+    ],
+  },
+}
 const detail = (id: string): AppDetail => ({
-  version: "1.4.2",
+  version: "1.4.2-1",
   ...(id === "immich" && {
     folders: [
       { path: "library", name: "Photos and videos", kind: "data", size: 212 * GB },
@@ -698,7 +713,7 @@ const detail = (id: string): AppDetail => ({
       { path: ".", name: null, kind: null, size: 0.55 * GB },
     ],
   }),
-  links: { website: "https://example.org", docs: "https://example.org/docs" },
+  links: { website: "https://example.org", docs: "https://example.org/docs", releases: "https://example.org/releases" },
   dataDir: `/data/apps/${id}`,
   uid: 32000 + Object.keys(apps).indexOf(id),
   parts: (id === "homeassistant" ? [] : ["server", "database"]).map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),
@@ -761,7 +776,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
   if (resource === "apps" && action && /^(log|destinations|traffic|connections)/.test(action)) return "apps.logs"
   if (resource === "apps" && method === "GET") return "apps.install"
   if (resource === "folders" || (resource === "apps" && action === "folders")) return "folders.manage"
-  if (resource === "apps" && (action === "keep-version" || action === "tile")) return "settings.manage"
+  if (resource === "apps" && (action === "update" || action === "tile")) return "settings.manage"
   if (resource === "apps") {
     if (action === "network" || action === "devices") return "apps.network"
     if (action === "restart") return "apps.restart"
@@ -889,7 +904,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(id !== "homeassistant" && { update: { available: id === "mealie" ? "1.5.0" : null, isKept: state.kept.includes(id) } }) })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(UPDATES[id] && (state.updated?.includes(id) ? { version: UPDATES[id].version } : { update: UPDATES[id] })) })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -1289,8 +1304,23 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       })
       return json({})
     }
-    if (action === "keep-version") {
-      save({ kept: [...state.kept.filter((other) => other !== id), ...(body.isKept ? [id] : [])] })
+    if (action === "update") {
+      const { version } = UPDATES[id] ?? {}
+      if (typeof body.version !== "string") return json({ error: "say which version you saw" }, 400)
+      // `appupdate-bad` is undone, and in `appupdate-newer` another one came out.
+      const isNewer = name.startsWith("appupdate-newer") || body.version !== version
+      const failure = { action, reason: "the app keeps crashing", code: "app-crashes", reverted: true, time: now() + 8, dataFrom: now() + 2 } as const
+      saveApp(id, { busy: { action, queued: true }, failure: null })
+      if (isNewer) {
+        setTimeout(() => saveApp(id, { busy: null, failure: { action, reason: "there is a newer version by now", code: "newer", reverted: false, time: now() } }), 1500)
+        return json({}, 202)
+      }
+      setTimeout(() => saveApp(id, { busy: { action, queued: false }, healthy: null }), 1500)
+      setTimeout(() => {
+        const isBad = name.startsWith("appupdate-bad")
+        if (!isBad) save({ updated: [...((states.get(name) ?? state).updated ?? []), id] })
+        saveApp(id, { busy: null, healthy: true, failure: isBad ? failure : null })
+      }, 8000)
       return json({}, 202)
     }
     if (action === "folders") {

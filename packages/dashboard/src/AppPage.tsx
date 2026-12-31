@@ -3,13 +3,12 @@ import { ChevronDown, Ellipsis, SquareArrowOutUpRight } from "lucide-react"
 import { DropdownMenu } from "radix-ui"
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Switch } from "@/components/ui/switch"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
 import { actionsFor, addressOf, appUrl, hasPage, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
-import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UpdatesIcon, UsbIcon } from "@/lib/icons"
+import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UsbIcon } from "@/lib/icons"
 import { missingIn, toSend } from "@/lib/inputs"
 import { EVERYTHING, useLive } from "@/lib/live"
 import { isPart, mergeChanges, reasonLine } from "@/lib/network"
@@ -35,7 +34,7 @@ import type { Send } from "./Devices.tsx"
 import { BeforeInstalling, Installing } from "./Installing.tsx"
 import { CopyField } from "./InviteLink.tsx"
 import { Notices } from "./Notices.tsx"
-import { AppIcon, Back, MenuContent, MenuItem, MenuLine, Rows, Section, StateLabel, stateOf, Title, Waiting, WaitingRows } from "./parts.tsx"
+import { AppIcon, Back, MenuContent, MenuItem, MenuLine, Section, StateLabel, stateOf, Title, Waiting, WaitingRows } from "./parts.tsx"
 import { SettingsFrame } from "./Settings.tsx"
 import { Share } from "./Share.tsx"
 import { DeleteData, goneText } from "./Space.tsx"
@@ -474,33 +473,6 @@ type SettingsProps = Pick<Props, "id" | "app" | "box" | "boxName" | "act" | "sen
     deeper?: ReactNode
   }
 
-function AppUpdates({ id, app, boxName, send, detail, update, load }: Pick<SettingsProps, "id" | "app" | "boxName" | "send" | "load"> & { detail: AppDetail; update: NonNullable<AppDetail["update"]> }) {
-  const [isKeeping, setIsKeeping] = useState(false)
-  const names = { app: app.name, box: boxName }
-  const keep = (isKept: boolean) => void send(`apps/${id}/keep-version`, { isKept }, t("cant.keep")).finally(load)
-  return (
-    <Section title={t("update.title")}>
-      <Rows>
-        <li className="flex min-h-13 items-center gap-4 py-3">
-          <div className="min-w-0 flex-1">
-            <p className="font-medium">{t("update.keep")}</p>
-            <p className="text-xs text-muted-foreground">
-              {[
-                detail.version && t("update.has", { version: detail.version }),
-                update.available && t(update.isKept ? "update.waiting" : "update.coming", { version: update.available }),
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            </p>
-          </div>
-          <Switch aria-label={t("update.keep")} checked={update.isKept} onChange={(e) => (e.target.checked ? setIsKeeping(true) : keep(false))} />
-        </li>
-      </Rows>
-      <Confirm isOpen={isKeeping} onClose={() => setIsKeeping(false)} title={t("keep.title", names)} text={t("keep.text", names)} yes={t("keep.yes")} onYes={() => keep(true)} />
-    </Section>
-  )
-}
-
 type RemoveProps = Pick<SettingsProps, "id" | "app" | "box" | "boxName" | "act" | "detail" | "folders">
 
 /** Asks before removing the app, and whether its data goes too. */
@@ -585,7 +557,6 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
     ...page("folders", t("folders.section"), FolderIcon, detail?.sharing?.folders.length),
     ...page("devices", t("given.title"), UsbIcon, detail?.canHaveDevices),
     ...page("backup", t("backup.section"), BackupsIcon, may(box, "backups.manage") && (backups === undefined || backups?.apps[id])),
-    ...page("updates", t("update.title"), UpdatesIcon, detail?.update && may(box, "settings.manage")),
     ...page("icon", t("tile.title"), LookIcon, may(box, "settings.manage")),
     ...page("about", t("about.title"), AboutIcon, true),
   ]
@@ -607,8 +578,6 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
         return <DevicesSection id={id} app={app} boxName={boxName} send={send} />
       case "backup":
         return <AppBackupSection id={id} name={app.name} boxName={boxName} backups={backups} load={loadBackups} sharing={detail?.sharing} sharedFolders={folders} send={send} />
-      case "updates":
-        return detail?.update && <AppUpdates id={id} app={app} boxName={boxName} send={send} detail={detail} update={detail.update} load={load} />
       case "icon":
         return <TileSection id={id} app={app} boxName={boxName} send={send} />
       default:
