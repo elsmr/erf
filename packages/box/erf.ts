@@ -1,5 +1,5 @@
 // `erf` on the box, for root: over SSH, and in the shell on the box's own screen. Goes through the dashboard's
-// socket, so the same rules and log apply.
+// socket, so the same rules and log apply. Only `wifi` doesn't: it also has to work without the dashboard.
 
 import { hostname } from "node:os";
 import { createInterface } from "node:readline/promises";
@@ -8,8 +8,8 @@ import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { record } from "@erf/common/changes.ts";
-import { ADMIN_SOCKET } from "@erf/common/lib.ts";
-import { type Access, type AppDetail, type BackupInfo, type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, ROLES, type Session, type SharedFolder } from "@erf/contract/request.ts";
+import { ADMIN_SOCKET, WIFI_ROOT_SOCKET } from "@erf/common/lib.ts";
+import { type Access, type AppDetail, type BackupInfo, type BoxInfo, type DeviceInfo, type ErrorCode, type Invite, type PersonInfo, ROLES, type Session, type SharedFolder, type WifiInfo } from "@erf/contract/request.ts";
 import { currentVersion, findVersions, install, isNewer, isOld } from "@erf/common/versions.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
@@ -21,6 +21,20 @@ const NAME_HELP = `${NAME}
 A name with a space in it goes between quotes:
 
     erf name "Living room"`;
+const WIFI = `erf wifi [--json]                       the networks it knows, which one it is on, and whether it has a cable
+erf wifi add <name>                     asks for the password and connects; also a new password. Also from a pipe
+erf wifi forget <name> [--yes]          asks first if the box has no other connection; not with --yes`;
+const WIFI_HELP = `${WIFI}
+
+With --json, add and forget print the network as it is then.
+
+A name with a space in it goes between quotes:
+
+    erf wifi add "Our home"
+
+From a script, with the password in a file:
+
+    erf wifi add "Our home" < password.txt`;
 const USAGE = `${NAME}
 erf people                              list people and the devices they are signed in on
 erf people add <name> [${ROLE_NAMES}]     add someone, with an invite link to choose a password
@@ -39,10 +53,14 @@ erf folder give <app> <its folder> <shared folder>[/<folder inside>] read|change
 erf folder backup <shared folder> on|off
 erf folder take <app> <its folder>      it stops first; if it doesn't work without, it stays stopped
 erf folder remove <shared folder>       with all files in it, after asking
+${WIFI}
 erf claim-code [hours]                  a code that makes a new Admin, by default within an hour; while nobody is on the box, the
                                         one for the first visit
 erf update                              the newer versions of erf, and what changes in them
 erf update <version>                    install that one; undone if the box or an app doesn't work with it`;
+
+/** Ends with 2 instead of 1. */
+class WrongUse extends Error {}
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const init = { unix: ADMIN_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
@@ -147,11 +165,11 @@ async function people([action, name, value, ...rest]: string[]) {
 async function askValue(question: string, isSecret: boolean) {
   if (!process.stdin.isTTY) return (await text(process.stdin)).replace(/\r?\n$/, "");
   const silent = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const terminal = createInterface({ input: process.stdin, output: isSecret ? silent : process.stdout, terminal: true });
-  if (isSecret) process.stdout.write(question);
+  const terminal = createInterface({ input: process.stdin, output: isSecret ? silent : process.stderr, terminal: true });
+  if (isSecret) process.stderr.write(question);
   const answer = await terminal.question(isSecret ? "" : question);
   terminal.close();
-  if (isSecret) console.log();
+  if (isSecret) console.error();
   return answer;
 }
 
@@ -279,6 +297,116 @@ async function name(args: string[]) {
   console.log(`${name ?? hostName}\n\nIts address is http://${hostName}.local\nTo change the name: erf name <name>${name === null ? "" : `\nTo go back to ${hostName}: erf name --reset`}`);
 }
 
+async function askWifi<T>(path: string, body?: unknown) {
+  const init = { unix: WIFI_ROOT_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
+  const response = await fetch(`http://localhost/${path}`, init as RequestInit).catch(() => {
+    throw new Error("The Wi-Fi does not answer. Try again in a minute; if that does not help: journalctl -u erf-wifi");
+  });
+  return (await response.json()) as T;
+}
+
+async function wifiInfo() {
+  const info = await askWifi<WifiInfo | { error: string } | null>("info");
+  if (info && "error" in info) throw new Error(info.error);
+  return info;
+}
+
+const WIFI_ADVICE: Partial<Record<ErrorCode, string>> = {
+  "wifi-password-missing": ". If it really has none, the box has to be in reach of it",
+  "wifi-in-use": ". To forget it anyway, add --yes",
+};
+
+async function changeWifi(path: string, body: unknown) {
+  // Seconds to wait: for its own network to close, and then until it has seen the ones around.
+  const patience: Partial<Record<ErrorCode, number>> = { "wifi-setup-open": 60, "wifi-password-missing": 15 };
+  for (;;) {
+    const { error, code } = await askWifi<{ error?: string; code?: ErrorCode }>(path, body);
+    if (!error) return;
+    const left = (code && patience[code]) || 0;
+    if (!code || left === 0) throw new Error(`${error}${(code && WIFI_ADVICE[code]) ?? ""}`);
+    patience[code] = left - 1;
+    await sleep(1000);
+  }
+}
+
+function describeWifi(info: WifiInfo | null) {
+  if (!info) return "This box has no Wi-Fi.";
+  // As wifi-service.ts calls it.
+  const own = `${hostname()}-setup`.slice(-32);
+  const known = info.networks.filter(({ name, known }) => known && name !== own);
+  const now = info.connected === own ? `not connected; ${own} is open, to connect it with a phone` : info.connected ? `on ${info.connected}` : "not connected";
+  return [
+    `Cable: ${info.cable ? "connected" : "not connected"}`,
+    `Wi-Fi: ${now}`,
+    known.length > 0 ? "Networks it knows:" : "It knows no networks.",
+    ...known.map(({ name, refused }) => `  ${name}${refused ? " (turned it away: is the password right?)" : ""}`),
+    "",
+    "To add one, or change its password: erf wifi add <name>",
+    ...(known.length > 0 ? ["To forget one: erf wifi forget <name>"] : []),
+  ].join("\n");
+}
+
+async function addWifi(name: string, say: (line: string) => void) {
+  const box = hostname();
+  const wasOnIt = (await wifiInfo())?.connected === name;
+  const password = await askValue(`Password of ${name} (not shown while you type; just Enter if it has none): `, true);
+  // Here as well: the box closes its own network before it looks at this.
+  if (password && !/^[\x20-\x7e]{8,63}$/.test(password)) throw new Error("a Wi-Fi password has 8 to 63 letters, digits and signs");
+  await changeWifi("add", { name, password: password || null });
+  say(`${box} knows ${name} now`);
+  if (wasOnIt) return say("and is on it; if this was a new password, it counts from the next time it connects");
+  // Not at the first refusal: WPA2 may still get in where WPA3 did not.
+  const seen = { refusals: 0 };
+  for (const end = Date.now() + 45_000; Date.now() < end && seen.refusals < 5; await sleep(3000)) {
+    const info = await wifiInfo().catch(() => null);
+    if (info?.connected === name) return say(`and is on it${info.cable ? ", next to its cable" : ""}`);
+    if (info?.connected) return say(`and stays on ${info.connected} as long as that works`);
+    if (info?.networks.some((network) => network.name === name && network.refused)) seen.refusals += 1;
+  }
+  if (seen.refusals > 0) {
+    process.exitCode = 1;
+    return console.error(`${name} turned ${box} away: is the password right? To type it again: erf wifi add <name>`);
+  }
+  say("but is not on it yet: is it in reach? It keeps trying; erf wifi shows how it is");
+}
+
+async function forgetWifi(name: string, isSure: boolean, say: (line: string) => void) {
+  const info = await wifiInfo();
+  if (info && !info.networks.some((network) => network.name === name && network.known)) throw new Error("the box does not know that network. The ones it knows: erf wifi");
+  const needsYes = info?.connected === name && !info.cable && !isSure;
+  if (needsYes) {
+    const why = `${hostname()} is only connected through ${name}; without it nobody can reach it over the network`;
+    if (!process.stdin.isTTY) throw new WrongUse(`${why}. To forget it anyway, add --yes`);
+    const typed = await askValue(`${why}. Type the network's name to go on: `, false);
+    if (typed.trim() !== name) throw new Error("Nothing was changed.");
+  }
+  await changeWifi("forget", { name, evenIfConnected: isSure || needsYes });
+  say(`${hostname()} does not know ${name} any more`);
+}
+
+async function wifi(args: string[]) {
+  const options = { help: { type: "boolean" }, json: { type: "boolean" }, yes: { type: "boolean" } } as const;
+  const { values, positionals } = (() => {
+    try {
+      return parseArgs({ args, options, allowPositionals: true });
+    } catch (error) {
+      throw new WrongUse(`${(error as Error).message}\n\n${WIFI_HELP}`);
+    }
+  })();
+  if (values.help) return console.log(WIFI_HELP);
+  const [action, name, ...rest] = positionals;
+  if (action !== undefined && (!name || rest.length > 0 || (action !== "add" && action !== "forget"))) throw new WrongUse(WIFI_HELP);
+  if (process.getuid!() !== 0) throw new Error("Only root can do this: sudo erf wifi");
+  const say = values.json ? console.error : console.log;
+  if (name && action === "add") await addWifi(name, say);
+  else if (name) await forgetWifi(name, values.yes ?? false, say);
+  if (name && !values.json) return;
+  const info = await wifiInfo();
+  if (!values.json) return console.log(describeWifi(info));
+  const network = info?.networks.find((other) => other.name === name);
+  console.log(JSON.stringify(name ? { name, known: false, refused: false, ...network, connected: info?.connected === name } : info));
+}
+
 async function listVersions() {
   // Also without the dashboard.
   const box = (await call<Session>("session").catch(() => undefined))?.name ?? hostname();
@@ -312,6 +440,7 @@ async function main([command, ...args]: string[]) {
   else if (command === "claim-code" && args[0] === "--console") await atConsole();
   else if (command === "inputs") await inputs(args);
   else if (command === "folder") await folder(args);
+  else if (command === "wifi") await wifi(args);
   else if (command === "update") await update(args);
   else if (command === "name") await name(args);
   // For `erf deploy`, which works on the box from a computer.
@@ -322,5 +451,5 @@ async function main([command, ...args]: string[]) {
 
 await main(process.argv.slice(2)).catch((error: Error) => {
   console.error(error.message);
-  process.exit(1);
+  process.exit(error instanceof WrongUse ? 2 : 1);
 });

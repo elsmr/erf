@@ -10,7 +10,7 @@ import { randomInt } from "node:crypto";
 import * as fs from "node:fs";
 import { networkInterfaces } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import { exec, WIFI_SOCKET } from "@erf/common/lib.ts";
+import { exec, WIFI_ROOT_SOCKET, WIFI_SOCKET } from "@erf/common/lib.ts";
 import type { WifiNetwork } from "@erf/contract/request.ts";
 import { addNetwork, card, settlePasswords, forgetNetwork, hasCable, isRefused, setPassword, wifiInfo, type WifiAnswer, wpa } from "./wifi.ts";
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts";
@@ -58,7 +58,10 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return mine;
 }
 
-async function answer(request: Request): Promise<Response> {
+/** Its own network stays closed until then: someone at the box changes its networks, or it is trying the new one. */
+const keyboard = { until: 0 };
+
+async function answer(request: Request, isRoot: boolean): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (request.method === "GET" && pathname === "/info") return Response.json(await wifiInfo());
   const change = { "/add": addNetwork, "/forget": forgetNetwork }[pathname];
@@ -66,10 +69,21 @@ async function answer(request: Request): Promise<Response> {
   // Not the error itself, which can quote a password.
   const asked = await request.json().catch(() => undefined);
   if (asked === undefined) return Response.json({ error: "not JSON" }, { status: 400 });
+  // Root asks again until it is closed.
+  if (isRoot) keyboard.until = performance.now() + JOIN_TIME * 1000;
   const result: WifiAnswer = await inTurn(async () =>
     fs.existsSync(NOTE) ? { status: 409, error: "someone is connecting the box with a phone right now", code: "wifi-setup-open" } : change(asked),
   );
+  if (isRoot && pathname === "/add" && !("error" in result)) await tryNow(card()!);
   return Response.json("error" in result ? { error: result.error, code: result.code } : {}, { status: result.status });
+}
+
+/** Not when it is on a network already: it would let go of that. */
+async function tryNow(name: string) {
+  if (hasAddress(name)) return;
+  // Or it keeps away for a while from an access point that turned down an earlier password.
+  await wpa(name, "bssid_ignore", "clear").catch(() => null);
+  await wpa(name, "reassociate").catch(() => null);
 }
 
 // --- the page for a phone ---
@@ -154,6 +168,7 @@ async function setupNetwork(name: string, problem: string | null): Promise<End> 
   await wifiInfo();
   await sleep(5000);
   const networks = (await wifiInfo())?.networks ?? [];
+  if (performance.now() < keyboard.until) return { reason: "again" };
   // Before anything that has to be undone. Only root may read it: it gets the code.
   await inTurn(async () => fs.writeFileSync(NOTE, "", { mode: 0o600 }));
   await quietly("dhcpcd", "-x", name);
@@ -190,6 +205,7 @@ async function setupNetwork(name: string, problem: string | null): Promise<End> 
       for (let down = 0; ; ) {
         await sleep(2000);
         if (hasCable()) return { reason: "cable" };
+        if (performance.now() < keyboard.until) return { reason: "again" };
         down = dnsmasq.exitCode === null && dnsmasq.signalCode === null && (await isOpen(name)) ? 0 : down + 1;
         if (down >= 3) return { reason: "broken" };
         // Not while someone is on the page. A phone that just comes back by itself must not keep the box away from home.
@@ -209,9 +225,7 @@ async function connect(name: string, choice: Choice): Promise<string | null> {
   console.log(`trying ${choice.name}`);
   const added = await inTurn(() => addNetwork(choice));
   if ("error" in added) return added.error;
-  // Or it keeps away for a while from an access point that turned down an earlier password.
-  await wpa(name, "bssid_ignore", "clear").catch(() => null);
-  await wpa(name, "reassociate").catch(() => null);
+  await tryNow(name);
   for (let end = performance.now() + JOIN_TIME * 1000, refused = false; performance.now() < end; await sleep(1000)) {
     if (isOnline(name)) {
       console.log(`connected to ${choice.name}`);
@@ -239,11 +253,14 @@ code();
 const first = card();
 if (first && fs.existsSync(NOTE)) await close(first, null);
 fs.rmSync(NOTE, { force: true });
-fs.rmSync(WIFI_SOCKET, { force: true });
-Bun.serve({ unix: WIFI_SOCKET, fetch: (request) => answer(request).catch((error: unknown) => {
-  console.error(error);
-  return Response.json({ error: "the Wi-Fi did not answer", code: "wifi-no-answer" }, { status: 500 });
-}) });
+for (const unix of [WIFI_SOCKET, WIFI_ROOT_SOCKET]) {
+  fs.rmSync(unix, { force: true });
+  Bun.serve({ unix, fetch: (request) => answer(request, unix === WIFI_ROOT_SOCKET).catch((error: unknown) => {
+    console.error(error);
+    return Response.json({ error: "the Wi-Fi did not answer", code: "wifi-no-answer" }, { status: 500 });
+  }) });
+}
+fs.chmodSync(WIFI_ROOT_SOCKET, 0o600);
 // The dashboard's group may use it.
 await exec("chown", ["root:erf", WIFI_SOCKET]);
 fs.chmodSync(WIFI_SOCKET, 0o660);
@@ -267,7 +284,7 @@ for (let alone = 0, idle = 0, problem: string | null = null; ; ) {
   if (!name || isOnline(name)) {
     alone = 0;
     problem = null;
-  } else if (alone >= ALONE) {
+  } else if (alone >= ALONE && performance.now() >= keyboard.until) {
     const end: End = await setupNetwork(name, problem).catch((error: unknown): End => {
       console.error(error);
       return { reason: "broken" };

@@ -27,6 +27,9 @@ No screen? These work without one:
 - **Its own Wi-Fi:** after 3 minutes on no network, a box with Wi-Fi opens `home-setup`. The password is on its sticker.
 - **Tailscale,** if that was on.
 
+With a keyboard, `erf wifi add <name>` in [a shell](#a-shell) puts it on a Wi-Fi network, also while `home-setup` is open.
+`erf wifi` shows the networks it knows. The keyboard is QWERTY until you type `loadkeys be-latin1`, for a Belgian one.
+
 ## A shell
 
 **At the box:** Alt+F2 on its keyboard opens a shell as root, also without a network. Alt+F1 goes back. A serial

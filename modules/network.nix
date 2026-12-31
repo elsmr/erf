@@ -107,6 +107,8 @@ in
         Dashboard: http://${hostName}.local
         Addresses: \a
         This shell can do everything on the box; erf lists its own commands. Alt+F1 goes back.
+        Wi-Fi: erf wifi add <name>
+        Another keyboard: loadkeys be-latin1 for a Belgian one, until the next start.
       '';
     };
     erf.screen = ''

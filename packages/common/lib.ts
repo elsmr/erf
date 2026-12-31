@@ -58,6 +58,8 @@ export const failingIn = (id: string): string[] | undefined =>
   Date.now() - (fs.statSync(FAILING, { throwIfNoEntry: false })?.mtimeMs ?? 0) < FAILING_LASTS ? readIfThere<Record<string, string[]>>(FAILING)?.[id] : undefined;
 /** Of wifi-service.ts, for the dashboard and root. */
 export const WIFI_SOCKET = "/run/erf-wifi/socket";
+/** The same for root alone: what it asks for also closes the box's own network. */
+export const WIFI_ROOT_SOCKET = "/run/erf-wifi/root";
 
 export const readJson = <T>(path: string): T => JSON.parse(fs.readFileSync(path, "utf8"));
 

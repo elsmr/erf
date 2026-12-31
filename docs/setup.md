@@ -58,6 +58,6 @@ becomes the first Admin.
 
 - Turn on Tailscale, in the dashboard under Remote access. SSH works over it, so you can get in from your own home.
 - Add their Wi-Fi if you know it: `erf wifi home <network>`. Otherwise the box opens a Wi-Fi of its own there, and someone
-  picks the network on a phone.
+  picks the network on a phone, or types `erf wifi add <network>` [at the box](debugging.md#a-shell).
 - Restart it once, and run `erf check home`.
 - Take the sticker with you.
