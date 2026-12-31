@@ -147,6 +147,7 @@ test("Ann backs up the apps, which run on", async () => {
   for (const place of PLACES) {
     expect(now.places[place]!.used, place).toBeGreaterThan(20_000_000);
     expect(await countOf(place, "app=jackett"), place).toBe(1);
+    expect(await countOf(place, `app=jackett,version=${(await ann.sees("apps/jackett")).version}`), `which version made it, in ${place}`).toBe(1);
   }
   expect(await onBox("ls -A /data/.backup/snapshot"), "its snapshot").toBe("");
   expect(await startsOfApps()).toBe(before);

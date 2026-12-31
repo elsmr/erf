@@ -94,13 +94,17 @@ moments of a power cut:
 - `versions`: good ones, files that are refused, and versions that break the dashboard or an app.
 - `list`: how the box finds them, with `erf update` and through the dashboard, from a stand-in for GitHub (`github.mts`).
 - `data`: apps that change their data, which an undone update puts back.
+- `apps`: new apps and newer versions from the signed list of apps, for apps that nobody installed, from the same stand-in.
+- `app`: one app that people have goes to a newer version, with its data, and back when that doesn't work; with power cuts. Also
+  someone's own code.
+- `apps-back`: which versions of apps a box has once it goes back to an older erf by itself, or gets its settings from a backup.
 - `cuts`: the power goes off during an update.
 - `restart`: another kernel, for which the box restarts by itself.
 - `starts`: versions that the box can't start with, so that it goes back by itself.
 - `starts-data`: the same, and a kernel that breaks an app, with the data of apps.
 - `menu`: the start menu, with the system from before the last update.
 
-`list`, `menu`, `starts` and `starts-data` not on a Lima box.
+`list`, `menu`, `starts`, `starts-data` and `apps-back` not on a Lima box.
 
 ## Still in shell
 

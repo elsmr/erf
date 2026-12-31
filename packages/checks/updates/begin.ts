@@ -1,11 +1,12 @@
 // What the checks of updates begin with, and look at. Their versions are made on the box, and told to erf-apply directly; how a
 // box finds one by itself is in list.test.ts.
 import { expect } from "bun:test";
+import { join } from "node:path";
 import type { ApplyStatus } from "@erf/contract/request.ts";
-import { goesAway, onBox, onBoxSoon, until } from "../box.ts";
+import { goesAway, onBox, onBoxSoon, putFile, until } from "../box.ts";
 import { note, SERVE, writeNote } from "../notes.ts";
 import { claims } from "../person.ts";
-import { goTo, type Image, makeVersion, type More } from "../versions.ts";
+import { goTo, type Image, MADE, makeVersion, type More } from "../versions.ts";
 
 export const APPLIED = { state: "applied" } as const;
 export const undone = (reason: string) => ({ state: "reverted", reason }) as const;
@@ -54,7 +55,7 @@ export const versionNow = () => onBox("cat /etc/check-version");
 export const built = () => onBox('nix build --no-link --print-out-paths "git+file:///etc/nixos?rev=$(git -C /etc/nixos rev-parse HEAD)#nixosConfigurations.box.config.system.build.toplevel" 2> /dev/null');
 export const hasImage = async () =>
   (await onBox(`[ "$(d notes inspect -f "{{.Config.Image}}" notes-web-1)" != "$(jq -r .services.web.image "$(jq -r .apps.notes.compose /etc/erf/apply.json)/compose.json")" ] || echo yes`)) === "yes";
-const PORTS = { notes: 9991, other: 9992, own: 9993 };
+const PORTS = { notes: 9991, other: 9992, own: 9993, mine: 9993 };
 /** Its service too: before that is through, Docker can have started the container of the version from before. */
 export const answers = (app: keyof typeof PORTS) => onBox(`until_true systemctl is-active -q erf-app-${app}; until_true curl -s -m 5 -o /dev/null localhost:${PORTS[app]}`);
 
@@ -86,6 +87,24 @@ export async function begin(version: string, serve = SERVE, more: More = {}) {
   await writes("buy milk");
   await runs(version);
   return { ann, runs, writes };
+}
+
+/** github.mts instead of GitHub and Sigstore, for a box with a version that has LOOKS_HERE. */
+export async function asGithub() {
+  const PATHS = await onBox('nix build --no-link --print-out-paths nixpkgs#{bun,cosign,openssl.bin} | sed "s|$|/bin|" | paste -sd:');
+  /** `env`: who signs, when it is not the release workflow. */
+  const github = (command: string, env = "") => onBox(`PATH=$PATH:${PATHS}; ${env} bun --no-install ${MADE}/github.mts ${command}`);
+  await putFile(`${MADE}/github.mts`, await Bun.file(join(import.meta.dirname, "github.mts")).text());
+  await github(`make ${MADE}`);
+  const LOOKS_HERE: More = {
+    nix: `networking.hosts."127.0.0.1" = [ "raw.githubusercontent.com" "github.com" "release-assets.githubusercontent.com" ]; security.pki.certificateFiles = [ ./web.crt ];
+    systemd.services.erf-updates = { path = lib.mkBefore [ "${MADE}" ]; environment.NODE_EXTRA_CA_CERTS = "${MADE}/web.crt"; };`,
+    also: `cp ${MADE}/web.crt $dir/modules/`,
+  };
+  const serves = () =>
+    onBox(`systemd-run -q --unit=check-github --collect -E PATH="$PATH:${PATHS}" bash -c 'exec bun --no-install ${MADE}/github.mts serve ${MADE}'
+      until_true curl -s --cacert ${MADE}/web.crt -o /dev/null https://github.com`);
+  return { PATHS, github, serves, LOOKS_HERE };
 }
 
 // --- apps that change their data ---

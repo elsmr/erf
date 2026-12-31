@@ -2,9 +2,10 @@
 // signed by a certificate like the release workflow's, from a root that only the real cosign in <dir>/bin trusts.
 //
 //   bun packages/checks/updates/github.mts make <dir>          the certificates, and <dir>/bin/cosign
-//   bun packages/checks/updates/github.mts sign <dir> <file>   <dir>/index.json: that index, signed; as someone else with REPO_NAME,
-//                                                WORKFLOW or ENVIRONMENT
-//   bun packages/checks/updates/github.mts serve <dir>         on port 443. <dir>/mode is what goes wrong; files are <dir>/<version>.tar.gz
+//   bun packages/checks/updates/github.mts sign <dir> <file>   <dir>/index.json, or apps.json with NAME: that index, signed; as someone
+//                                                else with REPO_NAME, WORKFLOW or ENVIRONMENT
+//   bun packages/checks/updates/github.mts serve <dir>         on port 443. <dir>/mode is what goes wrong; files are <dir>/<version>.tar.gz,
+//                                                or <commit>.tar.gz for all of the repo then
 import { execFileSync } from "node:child_process";
 import { createHash, createSign } from "node:crypto";
 import * as fs from "node:fs";
@@ -46,7 +47,7 @@ exec ${cosign} "$@" --trusted-root=${at("root.json")} --insecure-ignore-tlog --i
 }
 
 function sign() {
-  const { REPO_NAME: repo = "elsmr/erf", WORKFLOW: workflow = "elsmr/erf/.github/workflows/release.yml@refs/heads/master", ENVIRONMENT: environment = "release" } = process.env;
+  const { NAME: name = "index.json", REPO_NAME: repo = "elsmr/erf", WORKFLOW: workflow = "elsmr/erf/.github/workflows/release.yml@refs/heads/master", ENVIRONMENT: environment = "release" } = process.env;
   const issuer = "https://token.actions.githubusercontent.com";
   const raw = (text: string) => `DER:${Buffer.from(text).toString("hex")}`;
   const id = "1.3.6.1.4.1.57264.1";
@@ -69,7 +70,7 @@ function sign() {
       signature: createSign("sha256").update(index).sign(fs.readFileSync(at("workflow.key")), "base64"),
     },
   };
-  fs.writeFileSync(at("index.json"), JSON.stringify({ index, bundle }));
+  fs.writeFileSync(at(name), JSON.stringify({ index, bundle }));
 }
 
 /** Without an end, for a reader that would believe it. */
@@ -99,6 +100,9 @@ function serve() {
       const { host, pathname } = new URL(request.url);
       const mode = fs.existsSync(at("mode")) ? fs.readFileSync(at("mode"), "utf8").trim() : "";
       if (host === HOSTS[0] && pathname === "/elsmr/erf/releases/index.json") return answers[mode]?.() ?? new Response(Bun.file(at("index.json")));
+      if (host === HOSTS[0] && pathname === "/elsmr/erf/releases/apps.json" && fs.existsSync(at("apps.json"))) return new Response(Bun.file(at("apps.json")));
+      const commit = /^\/elsmr\/erf\/archive\/([0-9a-f]{40})\.tar\.gz$/.exec(pathname)?.[1];
+      if (host === HOSTS[1] && commit && fs.existsSync(at(`${commit}.tar.gz`))) return new Response(Bun.file(at(`${commit}.tar.gz`)));
       // GitHub keeps a release's files somewhere else.
       const version = /^\/elsmr\/erf\/releases\/download\/v([\d.]+)\/erf\.tar\.gz$/.exec(pathname)?.[1];
       if (host === HOSTS[1] && version) return redirect(`https://${HOSTS[2]}/${version}.tar.gz`);

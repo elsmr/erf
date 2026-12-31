@@ -42,6 +42,9 @@ test("an update waits for a restore, an app change does not", async () => {
 test("another kernel: restarted into it, and then made the change that was waiting", async () => {
   await onBox("systemctl stop erf-apply.path");
   await hands("waiting", { app: "backup:waiting", place: { disk: "none" } });
+  // Of a dashboard that was broken into, to keep the box from restarting.
+  await hands("odd", { app: "notes", update: { toString: 1, valueOf: 1 } });
+  await hands("x".repeat(245), { app: "notes", update: "9.9-1" });
   await onBox(`${ask("kernel")}; systemctl start erf-apply.path`);
   expect(await ended()).toMatchObject(APPLIED);
   await isApplied("waiting");

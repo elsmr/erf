@@ -1,26 +1,16 @@
 // The box finds new versions by itself, with `erf update` and through the dashboard: only in a list that the release workflow
 // signed, and only the version that someone saw. Needs a box that checks/01 just was on.
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { join } from "node:path";
 import { onBox, putFile, until } from "../box.ts";
 import { SERVE } from "../notes.ts";
-import { hashOf, MADE, makeVersion, type More } from "../versions.ts";
-import { APPLIED, begin, ended } from "./begin.ts";
+import { hashOf, MADE, makeVersion } from "../versions.ts";
+import { APPLIED, asGithub, begin, ended } from "./begin.ts";
 
 setDefaultTimeout(240_000);
 type Listed = { version: string; kind: string; restart: boolean; withdrawn?: boolean; url: string; [more: string]: unknown };
 type Index = { signed: string; erf: { channels: { stable: string; beta: string }; versions: Listed[] } };
 
-const PATHS = await onBox('nix build --no-link --print-out-paths nixpkgs#{bun,cosign,openssl.bin} | sed "s|$|/bin|" | paste -sd:');
-/** github.mts instead of GitHub and Sigstore. `env`: who signs, when it is not the release workflow. */
-const github = (command: string, env = "") => onBox(`PATH=$PATH:${PATHS}; ${env} bun --no-install ${MADE}/github.mts ${command}`);
-await putFile(`${MADE}/github.mts`, await Bun.file(join(import.meta.dirname, "github.mts")).text());
-await github(`make ${MADE}`);
-const LOOKS_HERE: More = {
-  nix: `networking.hosts."127.0.0.1" = [ "raw.githubusercontent.com" "github.com" "release-assets.githubusercontent.com" ]; security.pki.certificateFiles = [ ./web.crt ];
-    systemd.services.erf-updates = { path = lib.mkBefore [ "${MADE}" ]; environment.NODE_EXTRA_CA_CERTS = "${MADE}/web.crt"; };`,
-  also: `cp ${MADE}/web.crt $dir/modules/`,
-};
+const { PATHS, github, serves, LOOKS_HERE } = await asGithub();
 const { ann, runs } = await begin("0.1.0", SERVE, LOOKS_HERE);
 for (const version of ["0.2.0", "0.2.1", "0.2.2", "0.3.0"]) await makeVersion(version, "older", SERVE, LOOKS_HERE);
 
@@ -70,9 +60,8 @@ const seenSerial = () => onBox("cat /var/lib/erf/seen-serial 2> /dev/null || tru
 
 test("without internet, or when GitHub does something odd, there is no list", async () => {
   await refuses("no internet", "can't reach GitHub");
-  await onBox(`systemd-run -q --unit=check-github --collect -E PATH="$PATH:${PATHS}" bash -c 'exec bun --no-install ${MADE}/github.mts serve ${MADE}'`);
   await publish(5);
-  await onBox(`until_true curl -s --cacert ${MADE}/web.crt -o /dev/null https://github.com`);
+  await serves();
   for (const [mode, reason] of Object.entries({
     down: "doesn't have the list",
     redirect: "points somewhere else",
@@ -256,11 +245,19 @@ test("Ann gets only the version that she saw, whatever the dashboard writes in i
   expect(await now()).toBe(before);
 });
 
-test("Ann installs the newest", async () => {
+test("Ann installs the newest, while the box is busy with an app: right after that", async () => {
+  const files = { "app.toml": 'manifestVersion = 1\nname = "Mine"\nports.web.port = 9993', "compose.yml": "services: { web: { image: \"localhost:5999/check/busybox:1\", ports: [\"9993:9993\"] } }" };
+  await onBox("systemctl stop erf-apply.timer erf-apply.path");
+  await putFile("/var/lib/erf/.update", JSON.stringify({ app: "mine", files, by: "root" }));
+  await onBox("mv /var/lib/erf/.update /var/lib/erf/update");
   await ann.does("updates/install", { version: "0.2.2" });
   await until("the dashboard says that it is being installed", async () => (await known()).installing !== null);
+  await Bun.sleep(3000);
+  expect(await onBox("jq -r .app /var/lib/erf/update; ls /run/erf/requests")).toBe("mine\ninstall-newest");
+  await onBox("systemctl start erf-apply.timer erf-apply.path");
   await hasLooked();
-  expect(await ended()).toMatchObject(APPLIED);
+  expect(await ended()).toMatchObject({ version: "0.2.2", ...APPLIED });
+  expect(await onBox("git -C /etc/nixos log --format=%s | grep -c '^box: app mine$'")).toBe("1");
   await runs("0.2.2");
   expect((await ann.seesBox()).platform!.version).toBe("0.2.2");
   expect(await known()).toMatchObject({ available: null, installing: null, last: { version: "0.2.2", failure: null } });
