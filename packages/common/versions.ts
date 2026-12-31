@@ -2,11 +2,12 @@
 // workflows signed say so, and where a version is and what has to be in it. Nobody can bring an address or a hash of their own.
 import * as fs from "node:fs";
 import { join } from "node:path";
+import { isId } from "./app-file.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { exec, INFLIGHT, jsonFiles, readJson, run, STATUS, UPDATE, write } from "./lib.ts";
-import { type AppIndex, APPS, APPS_URL, type AppVersion, type Index, INDEX_URL, KINDS, offered, OldList, openIndex, type Published, Refused, REPO, sha256, type Version } from "./release.ts";
-import type { ApplyStatus, AvailableUpdate, By, Updates } from "@erf/contract/request.ts";
+import { exec, INFLIGHT, jsonFiles, readIfThere, readJson, run, STATUS, UPDATE, write } from "./lib.ts";
+import { type AppIndex, APPS, APPS_URL, type AppVersion, type Index, INDEX_URL, KINDS, MAX_APPS_BYTES, offered, OldList, openIndex, type Published, Refused, REPO, sha256, type Version } from "./release.ts";
+import type { ApplyStatus, AppUpdate, Asked, AvailableUpdate, By, Updates } from "@erf/contract/request.ts";
 
 /** The highest serial so far, just the number. Without it, whoever can hold back a new list could bring back an old one. */
 const SEEN = "/var/lib/erf/seen-serial";
@@ -36,12 +37,12 @@ function unreachable(error: unknown): never {
   throw new Error("can't reach GitHub to see which versions there are. Is the internet working? Otherwise try again later", { cause: error });
 }
 
-async function read(body: AsyncIterable<Uint8Array>) {
+async function read(body: AsyncIterable<Uint8Array>, limit: number) {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of body) {
     size += chunk.length;
-    if (size > MAX_BYTES) throw new Refused("the list of versions is far too long to be one");
+    if (size > limit) throw new Refused("the list of versions is far too long to be one");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString();
@@ -49,7 +50,7 @@ async function read(body: AsyncIterable<Uint8Array>) {
 
 const notThere = (status: number) => new Error(`GitHub doesn't have the list of versions right now (${status}); try again later`);
 /** Null when it isn't there. */
-async function fetchList(url: string) {
+async function fetchList(url: string, limit = MAX_BYTES) {
   // Not compressed: a few bytes can become a lot. The time limit is for all of it.
   const init = { redirect: "manual", decompress: false, headers: { "Accept-Encoding": "identity" }, signal: AbortSignal.timeout(30_000) } as const;
   const response = await fetch(url, init).catch(unreachable);
@@ -59,7 +60,7 @@ async function fetchList(url: string) {
   const time = Date.parse(response.headers.get("Date") ?? "");
   // Sigstore's keys would seem too old or too new, and cosign can't tell that from having no internet.
   if (Math.abs(time - Date.now()) > DAY) throw new WrongClock();
-  return read(response.body!).catch(unreachable);
+  return read(response.body!, limit).catch(unreachable);
 }
 
 const highestSeen = (file = SEEN) => (fs.existsSync(file) ? readJson<number>(file) : 0);
@@ -112,8 +113,15 @@ export function pick({ versions }: Published, wanted: string, current: string | 
   return found;
 }
 
-/** Then it goes to a version that can be newer than another one that is asked for. */
-export const isUpdating = () => fs.existsSync(UPDATE) || (fs.existsSync(INFLIGHT) && readJson<{ update?: object }>(INFLIGHT).update !== undefined);
+/** Whether a job is about a version of the box itself, and not about apps. */
+export const isOfErf = (going?: { app?: string; lines?: object } | null) => going?.app === undefined && going?.lines === undefined;
+/** Then it goes to a version that can be newer than another one that is asked for. What only changes apps goes before that. */
+export function isUpdating() {
+  const { update } = readIfThere<{ update?: Parameters<typeof isOfErf>[0] }>(INFLIGHT) ?? {};
+  return fs.existsSync(UPDATE) || (update !== undefined && isOfErf(update));
+}
+/** Someone's own code waits there, which an update of erf must not take the place of. */
+export const isPushWaiting = () => !isOfErf(readIfThere<{ app?: string }>(UPDATE));
 
 /** Hands it to erf-apply, which checks the hash. Answers a way to wait for how that went. */
 export function install(index: Index, wanted: string, by: By): () => Promise<ApplyStatus | undefined> {
@@ -138,9 +146,9 @@ export type AppsFound = { checked: number; apps: AppVersion[] };
 
 /** The list says which bytes, so only what ends up in a path, a commit or Nix has to look right. */
 const isUsable = ({ app, version, commit, narHash, files }: AppVersion) =>
+  // Any other name stops every build.
+  typeof app === "string" && isId(app) &&
   [
-    // As isId in app-file.ts: any other name stops every build.
-    [/^(?!realms$)[a-z0-9]{1,27}$/, app],
     [/^[0-9A-Za-z][0-9A-Za-z._+-]{0,99}$/, version],
     [/^[0-9a-f]{40}$/, commit],
     [/^sha256-[\w+/]{43}=$/, narHash],
@@ -148,7 +156,8 @@ const isUsable = ({ app, version, commit, narHash, files }: AppVersion) =>
 
 /** Null as long as nobody published one, which is nothing to worry about. */
 export async function findApps(): Promise<AppVersion[] | null> {
-  const text = await fetchList(APPS_URL);
+  const text = await fetchList(APPS_URL, MAX_APPS_BYTES);
+  if (text === null && fs.existsSync(SEEN_APPS)) throw notThere(404);
   if (text === null) return null;
   const { serial, apps } = openIndex<AppIndex>(text, highestSeen(SEEN_APPS), APPS);
   remember(SEEN_APPS, serial);
@@ -165,6 +174,8 @@ export function versionsToTake(list: AppVersion[], lock: AppsLock, look: (app: s
     if (now?.isInstalled && line) return [];
     const has = versions.findIndex(({ version, files }) => (line ? version === line.version : now !== null && isDeepStrictEqual(files, now.files)));
     const newest = versions.findIndex(({ withdrawn }) => !withdrawn);
+    // Its data can be of a newer one, that this erf doesn't know or that isn't published yet.
+    if (now?.hasData && has < 0) return [];
     // What was stored by a newer one, that was withdrawn since, an older one may not be able to read.
     const isDown = now?.hasData && has >= 0 && has < newest;
     const wanted = versions[now?.isInstalled || isDown ? has : newest];
@@ -172,6 +183,90 @@ export function versionsToTake(list: AppVersion[], lock: AppsLock, look: (app: s
   });
 }
 export const appLine = ({ version, commit, narHash }: AppLine): AppLine => ({ version, commit, narHash });
+
+/** What an app can be updated to, or null. Which one is newer only the order of the list says. */
+export function newerThan(list: AppVersion[], app: string, line: AppLine | undefined): AppVersion | null {
+  const versions = list.filter((one) => one.app === app);
+  const has = versions.findIndex(({ version }) => version === line?.version);
+  const newest = versions.findIndex(({ withdrawn }) => !withdrawn);
+  return newest >= 0 && newest < has ? versions[newest]! : null;
+}
+
+/** `of`: what it was made from, to know when that is something else. `from`: the version that has to run for it. */
+export type AppUpdates = { of: string; /** When to try once more, as GitHub couldn't be reached. */ again?: number; apps: Record<string, AppUpdate & { from: string }> };
+
+type Manifest = {
+  ports?: Record<string, { port: number; protocol?: "tcp" | "udp"; type?: string; name?: string }>;
+  ingress?: { from?: string; ports?: Record<string, string> };
+  egress?: {
+    internet?: { mode?: string; names?: string[]; reason?: string };
+    lan?: { mode?: string; devices?: { id: string; name?: string }[]; reason?: string };
+    apps?: Record<string, { reason?: string }>;
+  };
+  devices?: Record<string, { reason?: string }>;
+  hostNetwork?: { reason?: string };
+  signIn?: { door?: boolean; header?: string; open?: string[] };
+  public?: { paths?: string[]; except?: string[] };
+  folders?: Record<string, { name?: string; share?: string; writes?: boolean; reason?: string }>;
+};
+/** With the defaults of lib/app-file.nix. More rights in compose.yml than Docker gives by itself no app gets, see compose.ts. */
+function asksIn(toml: string): Asked[] {
+  const { ports = {}, ingress = {}, egress = {}, devices = {}, hostNetwork, folders = {}, public: strangers = {} } = Bun.TOML.parse(toml) as Manifest;
+  const { internet = {}, lan = {}, apps = {} } = egress;
+  const why = (one?: { reason?: string }) => ({ reason: one?.reason ?? null });
+  const isOpen = (name: string) => (ingress.ports?.[name] ?? ingress.from) !== "apps";
+  return [
+    ...(internet.mode === "open" ? [null] : internet.mode === "listed" ? (internet.names ?? []) : []).map((name) => ({ what: "internet" as const, name, ...why(internet) })),
+    ...(lan.mode === "all" ? [null] : lan.mode === "listed" ? (lan.devices ?? []) : []).map((one) => ({ what: "lan" as const, name: one && (one.name || one.id), id: one && one.id, ...why(lan) })),
+    ...Object.entries(apps).map(([app, one]) => ({ what: "app" as const, app, ...why(one) })),
+    ...Object.entries(ports).flatMap(([id, { port, protocol = "tcp", type, name = null }]) =>
+      isOpen(id) ? (type === "dns" ? (["tcp", "udp"] as const) : [protocol]).map((one) => ({ what: "port" as const, port, protocol: one, name, reason: null })) : [],
+    ),
+    ...Object.entries(devices).map(([device, one]) => ({ what: "device" as const, device, ...why(one) })),
+    ...(hostNetwork ? [{ what: "box-network" as const, ...why(hostNetwork) }] : []),
+    ...Object.entries(folders).flatMap(([path, one]) => (one.share === "useful" ? [{ what: "folder" as const, folder: one.name ?? path, can: one.writes === false ? ("read" as const) : ("change" as const), ...why(one) }] : [])),
+    ...(strangers.paths ?? []).map((path) => ({ what: "strangers" as const, path, reason: null })),
+  ];
+}
+const isBelow = (path: string, one: string) => path === one || (one.endsWith("/") && path.startsWith(one));
+
+/** Whether what it could do already is all of this too. */
+function covers(had: Asked, one: Asked): boolean {
+  switch (one.what) {
+    case "internet":
+      return had.what === "internet" && (had.name === null || had.name === one.name || (one.name?.endsWith(`.${had.name}`) ?? false));
+    case "lan":
+      return had.what === "lan" && (had.id === null || had.id === one.id);
+    case "app":
+      return had.what === "app" && had.app === one.app;
+    case "port":
+      return had.what === "port" && had.port === one.port && had.protocol === one.protocol;
+    case "device":
+      return had.what === "device" && had.device === one.device;
+    case "box-network":
+      return had.what === "box-network";
+    case "folder":
+      return had.what === "folder" && had.folder === one.folder && (had.can === "change" || had.can === one.can);
+    case "no-sign-in":
+      return false;
+    case "strangers":
+      return had.what === "strangers" && isBelow(one.path, had.path);
+  }
+}
+/** What a newer version asks for and the one before did not, each by its app.toml. */
+export function newAsks(before: string, after: string): Asked[] {
+  const had = asksIn(before);
+  const closedIn = (toml: string) => (Bun.TOML.parse(toml) as Manifest).public?.except ?? [];
+  // As hasDoor in modules/apps.nix. The paths that are open in it, or null without one.
+  const doorIn = (toml: string) => {
+    const { door, header, open = [] } = (Bun.TOML.parse(toml) as Manifest).signIn ?? {};
+    return door && header === undefined ? open : null;
+  };
+  const [door, next] = [doorIn(before), doorIn(after)];
+  const past = door === null ? [] : next === null ? [null] : next.filter((path) => !door.some((one) => isBelow(path, one)));
+  const opened = closedIn(before).filter((path) => !closedIn(after).some((one) => isBelow(path, one)));
+  return [...asksIn(after).filter((one) => !had.some((other) => covers(other, one))), ...opened.map((path) => ({ what: "strangers" as const, path, reason: null })), ...past.map((path) => ({ what: "no-sign-in" as const, path, reason: null }))];
+}
 
 /** The hash of each, as in the list. Empty when it can't be read. */
 export function filesIn(dir: string): Record<string, string> {
@@ -186,12 +281,12 @@ export function filesIn(dir: string): Record<string, string> {
  * For systemd-run. Nix unpacks a file before it compares the hash, and holds or caches all of it meanwhile. With the cache in
  * memory, one limit is for both, and nothing stays behind. A version of erf needs about 130 MB.
  */
-export const limited = (unit: string, boundTo?: string) => [
+export const limited = (unit: string, minutes: number, boundTo?: string) => [
   ...`--unit=${unit} --collect --wait --pipe --service-type=exec -E HOME -E PATH`.split(" "),
   ...(boundTo ? [`--property=BindsTo=${boundTo}`] : []),
   "--property=MemoryMax=512M",
   "--property=MemorySwapMax=0",
-  "--property=RuntimeMaxSec=10min",
+  `--property=RuntimeMaxSec=${minutes}min`,
   // Not smaller than the memory: a full one looks like a full disk.
   "--property=TemporaryFileSystem=/root/.cache:size=100%",
 ];

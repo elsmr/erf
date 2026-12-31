@@ -706,7 +706,7 @@ const ASKS_ALL: AppUpdate["asks"] = [
   { what: "internet", name: null, reason: "To fetch recipes from any website that you give it, and the pictures that go with them." },
   { what: "lan", name: null, reason: null },
   { what: "app", app: "jackett", reason: "To search with it." },
-  { what: "port", port: 25565, name: "Recipes for other devices", reason: null },
+  { what: "port", protocol: "tcp", port: 25565, name: "Recipes for other devices", reason: null },
   { what: "device", device: "/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0", reason: "To read your kitchen scale." },
   { what: "box-network", reason: "To find printers." },
   { what: "folder", folder: "Pictures", can: "change", reason: "To keep pictures where your other apps see them." },

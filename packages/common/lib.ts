@@ -9,12 +9,14 @@ import { promisify } from "node:util";
 export const REQUESTS = "/run/erf/requests";
 export const STATUS = "/var/lib/erf/apply";
 export const INFLIGHT = "/var/lib/erf/inflight.json";
-/** `version`, `url` and `narHash` of where to go, as in the index of releases. Only root can write it: versions.ts. */
+/** `version`, `url` and `narHash` of where to go, as in the index of releases: versions.ts. Or `app` and `files`, of `erf app push`. Only root can write it. */
 export const UPDATE = "/var/lib/erf/update";
 /** What root found when it last looked for a new version: Found in updates.ts. */
 export const FOUND = "/var/lib/erf/updates.json";
 /** The list of apps from then: AppsFound in versions.ts. */
 export const APPS_FOUND = "/var/lib/erf/apps-found.json";
+/** What people can update, for the dashboard: AppUpdates in versions.ts. */
+export const APP_UPDATES = "/var/lib/erf/app-updates.json";
 /**
  * The dashboard asks root to look, or to install the newest, by making one of these. In the second is the version that the
  * page showed, only to compare: when that is not the newest any more, nothing is installed.

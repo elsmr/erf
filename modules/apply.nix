@@ -257,6 +257,8 @@ in
         "/var/lib/erf/inflight.json"
         "/var/lib/erf/update"
       ];
+      # What was found: see claimVersions and tellNewer.
+      PathChanged = "/var/lib/erf/apps-found.json";
     };
   };
 

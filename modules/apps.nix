@@ -268,7 +268,12 @@ in
       type = types.attrsOf (types.submodule appOptions);
       default = { };
       # What host.nix says about one that is left out would be all there is of it.
-      apply = apps: removeAttrs apps (lib.attrNames leftOut);
+      apply =
+        apps:
+        removeAttrs apps (
+          lib.attrNames leftOut
+          ++ lib.attrNames (lib.filterAttrs (id: app: app == null && !(own ? ${id})) listed)
+        );
       description = "All apps that the box can have; `enable` comes from state.json.";
     };
     checkedApps = mkOption {

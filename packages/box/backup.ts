@@ -1517,7 +1517,7 @@ async function fetchApps(lock: AppsLock): Promise<{ lines: AppsLock; lost: strin
   const commits = [...Map.groupBy(Object.entries(lock), ([, { commit, narHash }]) => `${commit} ${narHash}`).values()];
   const lost: string[] = [];
   for (const apps of commits) {
-    const found = await fetchRepo(apps[0]![1], limited("erf-restore-download"));
+    const found = await fetchRepo(apps[0]![1], limited("erf-restore-download", 10));
     if ("path" in found) continue;
     if (found.problem === "away") throw new Problem("unknown", "can't reach GitHub to get your apps, so nothing was changed. Try again later");
     lost.push(...apps.map(([app]) => app));
@@ -1550,7 +1550,9 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     const known = fs.existsSync(KNOWN) ? readJson<string[]>(KNOWN) : [];
     const isNew = !known.includes(readConf().places[name]!.repository);
     const ours = isNew ? INSTALLED : [...INSTALLED, APPS_LOCK];
-    const isOurs = (file: string) => ours.includes(file) && fs.existsSync(join(DEPLOY, file));
+    // The same goes for its own apps.
+    const isOwnApp = (file: string) => !isNew && /^apps\/[^/]+\//.test(file) && fs.existsSync(join(REPO, ...file.split("/").slice(0, 2)));
+    const isOurs = (file: string) => (ours.includes(file) && fs.existsSync(join(DEPLOY, file))) || isOwnApp(file);
     await git("checkout", "FETCH_HEAD", "--", ...saved.filter((file) => !isOurs(file)));
     const { lines, lost } = await fetchApps(readIfThere<AppsLock>(join(DEPLOY, APPS_LOCK)) ?? {});
     if (lost.length > 0) write(join(DEPLOY, APPS_LOCK), lines);

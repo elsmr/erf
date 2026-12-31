@@ -17,7 +17,8 @@ const GIVEN = { min: 55000, max: 59999 };
 const MAX_SIZE = 2 ** 16;
 
 export const isUid = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= UIDS.min && (value as number) <= UIDS.max;
-const isId = (name: string) => /^[a-z0-9]+$/.test(name) && name !== "realms";
+/** 27: Linux takes no longer name for a user, which is erf-<id>. NixOS would refuse to build all of the box. */
+export const isId = (name: string) => /^[a-z0-9]{1,27}$/.test(name) && name !== "realms";
 
 /** Someone can have written state.json by hand. */
 export const uidsIn = (state: { uids?: unknown }): Uids =>

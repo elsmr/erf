@@ -23,6 +23,8 @@ export type AppPatch = {
   inputs?: string[];
   /** For good, and only of an app that is not installed, or together with removing it: its files, passwords and settings. */
   deleteData?: true;
+  /** The version of the app to go to, and nothing else beside it: only the newest, see AppUpdate. Not kept in state.json. */
+  update?: string;
   /** What is plugged into the box and only this app gets: all of it, instead of what it had. For now only of a virtual machine. */
   devices?: Device[];
 } & NetworkChange;
@@ -80,6 +82,7 @@ export type ApplyStatus = {
   state: "applying" | "applied" | "reverted" | "failed" | "rejected";
   /** For the user. */
   reason?: string;
+  code?: ReasonCode;
   /** The shared folders that a failed change took away all the same: `reason` doesn't name them, as everyone can read that. */
   taken?: string[];
   /** For the admin. */
@@ -127,6 +130,8 @@ export type Change =
   | { what: "place-add" | "place-change" | "place-remove"; name: string; place: BackupPlace | null }
   | { what: "update"; version: string }
   | { what: "app-update"; app: string; /** From one version to another. */ from: string; version: string }
+  /** Someone put their own code on the box, from a computer. */
+  | { what: "app-push"; app: string }
   /** `code`: the recovery code. */
   | { what: "restore-box"; /** Those of the backup came back too. */ hasPeople?: true }
   | { what: "deploy" | "help-on" | "help-off" | "help-ended" | "remote-off" | "code-show" | "code-replace" }
@@ -558,7 +563,7 @@ export const recall = (memory: NoticeMemory, notices: Notice[]): Notice[] =>
 
 /**
  * `GET /api/apps/<id>`, with `apps.install`: what only the app's own page shows, for people who want to know how it is put
- * together. packages/server/api.ts does not send `version` and `update` yet.
+ * together.
  */
 /** The first account in an app, as the box made it. `name`: empty for an app that only asks for the password. `key`: for other apps. */
 export type AppAccount = { name: string; password: string; key?: string };
@@ -608,12 +613,18 @@ export type AppUpdate = { version: string; date: string; asks: Asked[] };
  * to use the network of the box as if it were the box. `folder`: to use a shared one there, which someone still has to choose.
  */
 export type Asked = { reason: string | null } & (
-  | { what: "internet" | "lan"; name: string | null }
+  | { what: "internet"; name: string | null }
+  /** `id`: its address there. */
+  | { what: "lan"; name: string | null; id: string | null }
   | { what: "app"; app: string }
-  | { what: "port"; port: number; name: string | null }
+  | { what: "port"; port: number; protocol: "tcp" | "udp"; name: string | null }
   | { what: "device"; device: string }
   | { what: "box-network" }
   | { what: "folder"; folder: string; can: Access["can"] }
+  /** What strangers can open since, below that path of its address, when someone opened the app to everyone. */
+  | { what: "strangers"; path: string }
+  /** The box's sign-in no longer stands in front of it at home: of that path, or of all of it (null). */
+  | { what: "no-sign-in"; path: string | null }
 );
 
 // --- devices ---
@@ -1400,8 +1411,8 @@ export type RecoverySheet = { code: string; places: string[] };
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** Changes only how erf treats the app: nothing to start or download. */
-export const isSetting = ({ enabled, running, inputs, folders, deleteData }: AppPatch) =>
-  enabled === undefined && running === undefined && inputs === undefined && folders === undefined && deleteData === undefined;
+export const isSetting = ({ enabled, running, inputs, folders, deleteData, update }: AppPatch) =>
+  update === undefined && enabled === undefined && running === undefined && inputs === undefined && folders === undefined && deleteData === undefined;
 
 export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...first,
@@ -1596,6 +1607,10 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     return { app, sharedFolder };
   }
   if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
+  if (patch.update !== undefined) {
+    if (keys.length !== 1 || typeof patch.update !== "string" || !/^[\w.+-]{1,100}$/.test(patch.update)) throw new Error("not a version to update to");
+    return { app, update: patch.update };
+  }
   if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "folders", "ingress", "egress", "deleteData", "devices"].includes(key))) {
     throw new Error("expected app plus enabled, running, backup, inputs, folders, ingress, egress, devices and/or deleteData");
   }

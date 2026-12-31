@@ -1,11 +1,12 @@
 // Looks for a new version of erf and of its apps, as root: once a day, and when the dashboard asks (erf-updates in modules/apply.nix). Which one is
 // the newest is up to versions.ts. The dashboard can't choose one: it only says which one it showed.
 import * as fs from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { NEWEST } from "@erf/common/app-file.ts";
 import { withBy } from "@erf/common/changes.ts";
 import { APPS_FOUND, FOUND, INSTALL_ASKED, LOOK_ASKED, readJson, readSpooled, write } from "@erf/common/lib.ts";
 import { OldList, Refused } from "@erf/common/release.ts";
-import { type AppsFound, currentVersion, findApps, findVersions, type Found, install, isUpdating, newest, WrongClock } from "@erf/common/versions.ts";
+import { type AppsFound, currentVersion, findApps, findVersions, type Found, install, isPushWaiting, isUpdating, newest, WrongClock } from "@erf/common/versions.ts";
 
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86_400;
@@ -51,6 +52,8 @@ async function lookForApps() {
 }
 
 async function look() {
+  // erf-apply takes that in a moment. Without this, what someone asked for would be gone.
+  while (fs.existsSync(INSTALL_ASKED) && isPushWaiting()) await sleep(1000);
   const { checked } = before();
   const ago = checked === null ? Infinity : now() - checked;
   // The timer comes every hour, so that a day without internet doesn't cost another day.

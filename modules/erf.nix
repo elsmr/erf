@@ -230,7 +230,7 @@ in
         ${if app.page != null then "path" else null} = app.page.path;
         ports = lib.mapAttrs (_: port: { inherit (port) port protocol type name; }) app.ports;
         address = inAppNetwork app.uid;
-        links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs; };
+        links = lib.filterAttrs (_: link: link != null) { inherit (app.links) website docs releases; };
         needs = lib.filterAttrs (_: size: size != null) { inherit (app.needs) memory disk; };
         ${if app.needs.https != null then "needsHttps" else null} = app.needs.https;
         network =

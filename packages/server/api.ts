@@ -28,7 +28,7 @@ import {
 } from "@erf/common/backup-api.ts";
 import { historyOf, note } from "@erf/common/changes.ts";
 import { logOf } from "./journal.ts";
-import { answerOver, askOver, exec, failingIn, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, works, write } from "@erf/common/lib.ts";
+import { answerOver, APP_UPDATES, askOver, exec, failingIn, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, works, write } from "@erf/common/lib.ts";
 import { isFromBox, Refused, textOf } from "@erf/common/codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
@@ -154,7 +154,7 @@ import {
   openTo,
 } from "@erf/contract/request.ts";
 import { describe, find, givenIn, isInMachine, overlap, type Plugged, pluggedIn } from "@erf/common/devices.ts";
-import { currentVersion, type Found, isNewer } from "@erf/common/versions.ts";
+import { type AppUpdates, currentVersion, type Found, isNewer, isOfErf } from "@erf/common/versions.ts";
 
 type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps" | "port" | "path" | "url" | "hasDoor" | "enabled" | "running"> & {
   target: string;
@@ -311,7 +311,9 @@ function isFull() {
 }
 
 /** What erf-apply is working on. */
-type Inflight = { undoing?: { isStuck: boolean }; update?: { version: string; /** Then it is about apps. */ lines?: object }; stopped?: string[] };
+type Inflight = { undoing?: { isStuck: boolean }; update?: Going; stopped?: string[] };
+/** To another version. With `app` or `lines` it is about apps. */
+type Going = { version: string; app?: string; lines?: object };
 const isStuck = () => readIfThere<Inflight>(INFLIGHT)?.undoing?.isStuck ?? false;
 
 // --- updates ---
@@ -330,9 +332,10 @@ function versionNow() {
 function updatesInfo(all: ApplyStatus[], current: string | null, apps: Box["apps"]): Updates {
   // In the order in which a request moves on, so that it is never in none of them.
   const isAsked = fs.existsSync(INSTALL_ASKED);
-  const waiting = readIfThere<{ version: string }>(UPDATE);
+  const next = readIfThere<Going>(UPDATE);
+  const waiting = isOfErf(next) ? next : null;
   const { update, undoing } = readIfThere<Inflight>(INFLIGHT) ?? {};
-  const running = update?.lines ? undefined : update;
+  const running = isOfErf(update) ? update : undefined;
   const { checked, problem, available } = readIfThere<Found>(FOUND) ?? { checked: null, problem: null, available: null };
   // Root can write another name by hand, which has no order.
   const last = all.findLast(({ version, state }) => version !== undefined && RELEASED.test(version) && state !== "applying");
@@ -388,7 +391,8 @@ function statuses() {
   });
 }
 
-const actionOf = (patch: AppPatch): Action | "inputs" | "folders" | "delete-data" => {
+const actionOf = (patch: AppPatch): Action | "inputs" | "folders" | "delete-data" | "update" => {
+  if (patch.update !== undefined) return "update";
   if (patch.enabled !== undefined) return patch.enabled ? "install" : "remove";
   if (patch.deleteData) return "delete-data";
   if (patch.running === undefined) return patch.folders ? "folders" : "inputs";
@@ -401,7 +405,10 @@ function doing(patch: AppPatch): Busy["action"] {
 }
 
 function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | undefined): AppInfo["busy"] {
-  if (last?.state === "applying") return { action: doing(last.patch ?? {}), queued: false };
+  if (last?.state === "applying") {
+    const { update, undoing } = readIfThere<Inflight>(INFLIGHT) ?? {};
+    return { action: doing(last.patch ?? {}), queued: false, ...(undoing && update?.app === id && { isUndoing: true as const }) };
+  }
   if (queued) return { action: doing(queued), queued: true };
   const { action } = working.get(id) ?? {};
   return action ? { action, queued: false } : null;
@@ -411,7 +418,7 @@ function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | unde
 function chosenInUpdate(id: string): AppPatch | undefined {
   const { update, stopped } = readIfThere<Inflight>(INFLIGHT) ?? {};
   const isOff = isStopped(id);
-  if (!update || update.lines || !stopped || stopped.includes(id) === isOff) return undefined;
+  if (!update || !(isOfErf(update) || update.app === id) || !stopped || stopped.includes(id) === isOff) return undefined;
   return isOff ? ACTIONS.stop : ACTIONS.start;
 }
 
@@ -422,6 +429,8 @@ const failure = (last: ApplyStatus | undefined, mayKnow: boolean): AppInfo["fail
         reason: `${last.reason ?? "unknown reason"}${last.taken ? `. ${staysStopped(mayKnow ? last.taken : null)}` : ""}`,
         reverted: last.state === "reverted",
         time: last.time,
+        ...(last.code && { code: last.code }),
+        ...(last.app && last.dataFrom?.[last.app] !== undefined && { dataFrom: last.dataFrom[last.app] }),
       }
     : null;
 
@@ -463,6 +472,14 @@ function putAway(id: string) {
   return json({});
 }
 
+/** What people can update an app to; once that is done, root finds out later. */
+function newerOf(id: string, { enabled, version }: App, known = readIfThere<AppUpdates>(APP_UPDATES)) {
+  const found = enabled && known !== null && Object.hasOwn(known.apps, id) ? known.apps[id]! : null;
+  if (!found || found.from !== version) return null;
+  const { from: _, ...update } = found;
+  return update;
+}
+
 async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   // Missing in checks on a Mac.
   const hasBackup = fs.existsSync("/etc/erf/backup.json");
@@ -473,6 +490,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   const before = observed.length > 1 ? observed[0] : undefined;
   const { version, hostName, dataDir, homeDns, apps } = readBox();
   const disk = diskUsage();
+  const known = readIfThere<AppUpdates>(APP_UPDATES);
   const mayKnow = mayDo(caller, "folders.manage");
   // In this order: a request moves from the queue to a status, so it is never in neither.
   const queued = new Map(pending(apps).filter(([, patch]) => !isSetting(patch)));
@@ -501,7 +519,9 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     const health = app.enabled && app.running ? healthOf(id, changed(id)) : null;
     const { ingress } = networkNow(id, apps);
     const ports = portsOf(app, (port) => openTo(ingress, port) !== "apps");
+    const newer = newerOf(id, app, known)?.version;
     return [id, {
+      ...(newer && { newer }),
       name: app.name,
       description: app.description,
       icon: app.icon,
@@ -550,6 +570,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       platform: { version: running.version, updated: all.findLast(({ version, state }) => version === running.version && state === "applied")?.time ?? null },
     }),
     ...seen,
+    // The notices are made with it for everyone, or they would be new ones each time that a Member looks.
+    ...(!mayDo(caller, "settings.manage") && { apps: Object.fromEntries(Object.entries(seen.apps).map(([id, { newer: _, ...app }]) => [id, app])) }),
   };
 }
 // Also when nobody looks, or something would be there only since someone did.
@@ -780,6 +802,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
   const [inputs, account] = await Promise.all([inputsOf(id, app), accountOf(id, app)]);
+  const update = mayDo(caller, "settings.manage") && newerOf(id, app);
   const isForApps = app.enabled && (networkNow(id, apps).ingress.from === "apps" || Object.entries(apps).some(([other, { enabled }]) => enabled && networkNow(other, apps).egress.apps.includes(id)));
   return {
     ...(inputs.length > 0 && { inputs }),
@@ -787,6 +810,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
     ...(mayDo(caller, "folders.manage") && { sharing: sharingOf(id, app, apps) }),
     ...(app.devices !== undefined && { canHaveDevices: true as const }),
     ...(app.version && { version: app.version }),
+    ...(update && { update }),
     dataDir: app.dataDir,
     uid: app.uid,
     parts: partsOf(app),
@@ -926,6 +950,15 @@ async function change(id: string, action: Action | "restart", by: By, body: Reco
 
 const DELETING = "its data is being deleted; try again after that";
 const isDeletingData = (id: string, apps: Box["apps"]) => changesOf(id, apps).some((patch) => patch.deleteData);
+
+function updateApp(id: string, { version }: Record<string, unknown>, by: By): Response {
+  const app = isKnown(id) ? readBox().apps[id]! : null;
+  if (!app) return json({ error: "unknown app" }, 404);
+  if (!app.enabled) return json({ error: "the app is not installed" }, 409);
+  if (typeof version !== "string") return json({ error: "say which version you saw" }, 400);
+  const { update } = parsed(id, { update: version });
+  return queued(id, { update }, by);
+}
 
 function deleteData(id: string, by: By): Response {
   const { apps } = readBox();
@@ -1322,6 +1355,8 @@ const ROUTES: Record<string, Route> = {
   },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
+  // Root decides whether that is the newest.
+  "POST apps/:id/update": { needs: "settings.manage", run: ({ id, body, caller }) => updateApp(id, body, byOf(caller)) },
   "POST apps/:id/tile": { needs: "settings.manage", run: ({ id, body }) => changeLook(id, body) },
   // Whoever has the cookie could give an app what the box's people use themselves.
   "GET apps/:id/devices": { needs: "apps.install", run: ({ id, caller }) => devicesOf(id, caller) },
