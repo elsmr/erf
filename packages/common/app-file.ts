@@ -15,6 +15,8 @@ const UIDS = { min: 31000, max: 59999 };
 /** The catalog has those below 50000, and people were told to start there for their own apps. */
 const GIVEN = { min: 55000, max: 59999 };
 const MAX_SIZE = 2 ** 16;
+/** What the images of `erf app push` begin with: a name that never exists on the internet, so nobody else can give the box one. */
+export const PUSHED = "erf.invalid/";
 
 export const isUid = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= UIDS.min && (value as number) <= UIDS.max;
 /** 27: Linux takes no longer name for a user, which is erf-<id>. NixOS would refuse to build all of the box. */
@@ -63,7 +65,7 @@ type Table = Record<string, unknown>;
 type Path = string[];
 type Mistake = { path: Path; text: string };
 /** As lib/app-file.nix makes it: only what is in there. */
-type Schema = {
+export type Schema = {
   type?: "object" | "array" | "string" | "integer" | "boolean";
   enum?: string[] | number[];
   pattern?: string;

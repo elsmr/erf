@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import { join } from "node:path";
 import type { InputSpec } from "@erf/contract/request.ts";
+import { PUSHED } from "@erf/common/app-file.ts";
 import { Failed, jsonFiles, readJson, REQUESTS, run, stepFailed, UPDATE, wait } from "@erf/common/lib.ts";
 
 /** An app, as in /etc/erf/apply.json. */
@@ -76,7 +77,9 @@ export function refusal({ compose }: App) {
 }
 
 const imagesOf = (app: App) => readJson<Image[]>(join(app.compose, "images.json"));
-const isFixed = ({ image }: Image) => image.includes("@");
+const isPushed = ({ image }: Image) => image.startsWith(PUSHED);
+/** The name of a pushed one has its own hash. Docker gives it a digest too, which would be one more to write down for each push. */
+const isFixed = (one: Image) => one.image.includes("@") || isPushed(one);
 
 /**
  * What `pins` says now. Not always what the app was built with. Empty for a tag: someone wants the newest of it. The file
@@ -191,6 +194,7 @@ export async function download(app: App): Promise<Failed | null> {
   const missing = await missingImages(app);
   if (missing.length === 0) return null;
   if (app.vm) return downloadVm(app, app.vm.image);
+  if (missing.some(isPushed)) return new Failed("the box doesn't have the app itself any more, only its settings and data: push it again from the computer that it was made on");
   // Readable by the app, and only now: the sign-in never gets into its realm.
   const config = `/run/erf/auth-${app.uid}`;
   try {
