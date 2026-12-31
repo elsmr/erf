@@ -78,7 +78,7 @@ test("settings come back with the versions of then, once GitHub can be reached",
   await onBox(`settled; systemctl stop erf-backup-config.path; until_true eval "! systemctl is-active -q erf-backup-config"; cd /etc/nixos
     jq '.fresh = { version: "3.0-1", commit: "${then.commit}", narHash: "${then.narHash}" }' apps.lock > /tmp/lock; cp /tmp/lock apps.lock
     git -c user.name=erf -c user.email=erf@localhost commit -qam "box: a check"; systemctl start erf-backup-config; git reset -q --hard HEAD~
-    systemctl stop check-github; mv ${MADE}/${then.commit}.tar.gz ${MADE}/away`);
+    ! systemctl is-active -q check-github || systemctl stop check-github; mv ${MADE}/${then.commit}.tar.gz ${MADE}/away`);
   await onBox(`until_true flock -n /run/erf-backup.lock true; erf-backup restore-config < ${CODE} 2>&1`);
   expect(await onBox("jq -r .fresh.version /var/lib/erf/deploy/apps.lock"), "a box that made it itself still has the data of now").toBe("1.0-1");
 
