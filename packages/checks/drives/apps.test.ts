@@ -29,6 +29,11 @@ const works = (name: App) => until(`${name} works`, async () => {
   expect(failure, name).toBeNull();
   return running && healthy && !waitsForDrives;
 });
+/** What the page says that an app has itself in a folder for any number of shared ones. */
+const taken = async () => {
+  await onBox("systemctl start erf-disk-usage");
+  return (await ann.sees("apps/shelf")).sharing.folders.find(({ path }: { path: string }) => path === "media").taken;
+};
 const driveOf = async (id: string) => (await drives()).find((one) => one.id === id);
 
 async function adds(uuid: string, name: string) {
@@ -115,6 +120,7 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     expect(await inApp("shelf", 'cat "/media/Old films/heat"; ls /media')).toBe("heat\nArjan extra\nMovies\nOld films\nSeries");
     expect((await ann.sees("apps/shelf")).sharing.folders.map(({ path, many }: { path: string; many?: true }) => [path, many ?? false])).toEqual([["data", false], ["media", true], ["media/Arjan extra", false], ["media/Old films", false]]);
     expect(await onBox(`cd /data/apps/shelf/media; find . -mindepth 1 | sort | paste -sd,`), "nothing of the drive is in what backups and sizes see").toBe("./Arjan extra,./Movies,./Movies/own,./Old films,./Series");
+    expect(await taken(), "not what it was given").toEqual(["Movies", "Series"]);
     expect(await onTheBox(id)).toBe(before);
 
     await inApp("camera", "echo x > /data/newest; mkdir /data/newer; echo y > /data/newer/y; stat -c %u /data/newest /data/heat");
@@ -213,6 +219,8 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     if (format !== "exfat") expect(await app("frame"), "another one still waits").toMatchObject({ running: false, waitsForDrives: [{ id, name: "Arjan extra" }] });
     await gives("frame", "data", null);
     await gives("shelf", "media/Arjan extra", null);
+    await done();
+    expect(await taken(), "also while the app is stopped for the other one").toEqual(["Movies", "Series"]);
     await gives("shelf", "media/Old films", null);
     await done();
     for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
@@ -235,6 +243,7 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     await done();
     expect((await folders()).filter(({ gone }) => !gone)).toEqual([]);
     expect((await drives()).map(({ id }) => id)).not.toContain(id);
+    expect(await onBox("journalctl -q -b -u erf-disk-usage _TRANSPORT=stdout -o cat"), "no errors").toBe("");
     await onBox(`! mountpoint -q /mnt/drives/${id}; [ -z "$(ls /data/folders)" ]`);
     if (format !== "ntfs") await pullsOut();
     if (format === "ext4") await mends(format);
