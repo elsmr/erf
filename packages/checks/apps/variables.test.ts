@@ -167,7 +167,7 @@ test("with erf on her own computer", async () => {
     fs.writeFileSync(join(fleet, "boxes/erf/host.nix"), "{ }\n");
     fs.writeFileSync(join(fleet, "known_hosts"), `erf.local ${key}\n`);
     const erf = async (args: string[], input: string) => {
-      const command = [process.execPath, join(import.meta.dirname, "../../cli/erf.ts"), "erf", "--target", `127.0.0.1:${port}`, "apps", "variables", ...args];
+      const command = [process.execPath, join(import.meta.dirname, "../../cli/erf.ts"), "--target", `127.0.0.1:${port}`, "erf", "apps", "variables", ...args];
       const child = Bun.spawn(command, { cwd: fleet, env: { ...process.env, ERF_FLEET: fleet }, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" });
       return (await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])).join("");
     };
