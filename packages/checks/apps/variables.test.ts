@@ -39,7 +39,7 @@ await updatesBox();
 
 // The box makes it up: what goes there in a script is in its journal. In every secret value.
 const MARKER = await onBox("mkdir -m 700 /tmp/check; printf %s zebra$RANDOM$RANDOM$RANDOM > /tmp/check/marker; cat /tmp/check/marker");
-await onBox(`systemd-run -q --unit=check-watch bash -c 'while :; do grep -lsaF -f /tmp/check/marker /proc/[0-9]*/cmdline >> /tmp/check/seen; done'
+await onBox(`systemd-run -q --unit=check-watch -E PATH="$PATH" bash -c 'while :; do grep -lsaF -f /tmp/check/marker /proc/[0-9]*/cmdline >> /tmp/check/seen; done'
   sh -c "sleep 2; :" $(cat /tmp/check/marker); [ -s /tmp/check/seen ] || fail "control: it does not see a process"; : > /tmp/check/seen; date +%s > /tmp/check/since`);
 
 const ann = await claims("Ann");
