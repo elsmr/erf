@@ -311,6 +311,7 @@ export const en = {
   "folder.onBox": "On {box}",
   "folder.onBox.free": "{size} free",
   "folder.on": "{what}, on {drive}",
+  "folder.on.name": "{what} on {drive}",
   "folder.onAll": "All of {drive}",
   "folder.allTaken": "All of it is a shared folder already",
   "folder.otherDrive": "Use another drive",
