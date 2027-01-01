@@ -82,20 +82,44 @@ async function walk(pages: string[], size: keyof typeof SIZES, index: number) {
   await tab.goto(url + first);
   await loaded(url);
   say(`${size} ${first}, opened first`, await shiftsOf(tab));
-  for (const page of others) {
+  for (const [i, page] of others.entries()) {
     await tab.evaluate(() => void (location.hash = "#/"));
     await loaded(url);
     const atHome = await shiftsOf(tab);
-    if (atHome.length > 0) say(`${size} back to Home`, atHome);
+    if (atHome.length > 0) say(`${size} ${pages[i]}, back to Home`, atHome);
     asked.set(url, new Map());
     await tab.evaluate((hash) => void (location.hash = hash), page);
     await loaded(url);
     say(`${size} ${page}`, await shiftsOf(tab));
   }
 }
+
+/** The address changes a moment before the browser says so; on a busy machine, something new for the page can come in between. */
+async function slowBrowser(from: string) {
+  const url = `http://127.0.0.1:${server.port}/?mock=fine.late`;
+  const tab = await (await browser.newContext({ viewport: { width: SIZES.phone, height: HEIGHT } })).newPage();
+  await tab.addInitScript(watch);
+  // Longer than the second in which the made-up box always has new numbers.
+  await tab.addInitScript(() =>
+    window.addEventListener("hashchange", (event) => {
+      if (!event.isTrusted) return;
+      event.stopImmediatePropagation();
+      setTimeout(() => window.dispatchEvent(new HashChangeEvent("hashchange")), 1500);
+    }),
+  );
+  asked.set(url, new Map());
+  await tab.goto(url + from);
+  await loaded(url);
+  await shiftsOf(tab);
+  await tab.evaluate(() => void (location.hash = "#/"));
+  await tab.waitForSelector("[data-app]");
+  await loaded(url);
+  say(`phone ${from}, back to Home in a slow browser`, await shiftsOf(tab));
+}
 const wanted = process.argv.slice(2);
 const walks = wanted.length > 0 ? [["#/", ...wanted]] : WALKS;
 await Promise.all((["wide", "phone"] as const).flatMap((size) => walks.map((pages, index) => walk(pages, size, index))));
+await slowBrowser("#/apps/immich/space");
 await browser.close();
 if (!isSteady) throw new Error("what is listed above moved while a page loaded");
 console.log("PASS");

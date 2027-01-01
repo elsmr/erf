@@ -63,8 +63,15 @@ const subscribe = (onChange: () => void) => {
   return () => window.removeEventListener("hashchange", onHashChange)
 }
 
-/** Where we are, as "/apps/immich". Usage was at /overview, which people can have kept. */
-export const useRoute = () => useSyncExternalStore(subscribe, () => location.hash.slice(1).replace(/^\/overview(?=\/|$)/, "/usage") || "/")
+/** Usage was at /overview, which people can have kept. */
+const routeIn = (hash: string) => hash.slice(1).replace(/^\/overview(?=\/|$)/, "/usage") || "/"
+const now = { route: routeIn(location.hash) }
+// The address changes a moment before the browser says so. Whatever is drawn in between, such as a new line in a log, must not be
+// the old page at the new address. Here, so that it comes before those of `subscribe`.
+window.addEventListener("hashchange", () => void (now.route = routeIn(location.hash)))
+
+/** Where we are, as "/apps/immich". */
+export const useRoute = () => useSyncExternalStore(subscribe, () => now.route)
 
 const ZOOMED = /^(\/usage|\/settings\/space|\/apps\/[^/]+(?=\/space))\/(.+)$/
 const GRAPH = /^\/usage\/graph(?=\/|$)/
