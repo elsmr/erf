@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { dirname } from "node:path";
 import { readConf } from "@erf/common/backup-api.ts";
 import { type Ejected, ejectedPath, hostIdOf, hostPath, isStillIn, mountOfDrive, plugged, type Plugged, readDrives } from "@erf/common/drives.ts";
-import { readIfThere, run, wait, write } from "@erf/common/lib.ts";
+import { exec, readIfThere, run, wait, write } from "@erf/common/lib.ts";
 
 const EFFORT = 60;
 class Refused extends Error {}
@@ -22,6 +22,8 @@ async function eject(uuid: string, isBackingUp: boolean) {
   for (const { mount } of places) if ((await run("mountpoint", "-q", mount!)).ok && !(await run("umount", mount!)).ok) throw new Refused("the backups on it are in use; try again later");
 
   const mounts = Object.entries(readDrives().drives).flatMap(([id, drive]) => (isPart(drive.uuid) ? [mountOfDrive(id)] : []));
+  // That can be a repair, which has to be whole.
+  for (const mount of mounts) if ((await exec("systemctl", ["show", "-P", "ActiveState", mount])).stdout.trim() === "activating") throw new Refused("the box is still checking that drive; try again when that is done");
   // The apps first: see erf-drive-<id> in modules/drives.nix.
   if (mounts.length > 0) await run("systemctl", "stop", ...mounts);
   try {

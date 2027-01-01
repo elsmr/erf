@@ -1104,6 +1104,9 @@ function checkFolders(id: string, asked: unknown, isInstall: boolean, confirm = 
   const shared = Object.fromEntries(listFolders().filter(({ id, busy }) => busy === "add" || (busy === null && Object.hasOwn(foldersIn(sharedFolders), id))).map((folder) => [folder.id, folder]));
   const problem = accessProblem(folders, now.folders, ownFolders(apps[id]!), shared, manyIn(apps[id]!));
   if (problem) throw new Refused(400, problem);
+  // Root makes the folder on it, or sees that it is not there.
+  const away = Object.entries(folders).flatMap(([name, access]) => (access && accessIn(now.folders[name])?.use !== access.use ? (shared[idIn(access)]!.on ?? []) : [])).find(({ isHere }) => !isHere);
+  if (away) throw new Refused(409, `first plug in the drive "${away.name}"`);
   // Also what it seems to have: when the box could not finish taking that away, giving it back is giving.
   if (Object.values(folders).some((access) => access !== null)) confirm();
   return folders;
