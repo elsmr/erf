@@ -1379,7 +1379,7 @@ when that doesn't start.`,
     options: { "apps <a,b>": "what it has from the start", "name <name>": "what it is called in its own home, when that is not the same as here" },
     does: "add a box to the fleet",
     more: 'More than one box can be called "home" in its own home. Here each has its own name.',
-    examples: ["erf new home", "erf new arjan --name home --apps immich,jellyfin"],
+    examples: ["erf new home", "erf new parents --name home --apps immich,jellyfin"],
     routes: [],
     run: async ({ values }, box: string) => {
       const home = values.name ?? box;

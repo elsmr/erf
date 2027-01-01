@@ -360,8 +360,8 @@ at_home() { bun "$cli" "$@" < /dev/null > "$work/out" 2>&1; }
 only_asked() { [ "$(sort -u "$HOME/asked")" = "HostKeyAlias=b.local admin@$1" ] || no "asked another one than $1: $(cat "$HOME/asked")"; }
 t_new_with_another_name_at_home() {
   touch "$ERF_KEY.pub"
-  at_home new arjan --name home-13 || no "new failed"
-  grep -q 'hostName = "home-13"' "$ERF_FLEET/boxes/arjan/host.nix" || no "it has another name at home"
+  at_home new parents --name home-13 || no "new failed"
+  grep -q 'hostName = "home-13"' "$ERF_FLEET/boxes/parents/host.nix" || no "it has another name at home"
   at_home new cabin && grep -q 'hostName = "cabin"' "$ERF_FLEET/boxes/cabin/host.nix" || no "without --name it is not the box's"
   at_home new other --name home-13 || no "two homes can't both have a home-13"
   for name in erf-installer 'x"y' ''; do ! at_home new wrong --name "$name" && [ ! -e "$ERF_FLEET/boxes/wrong" ] || no "takes the name '$name'"; done

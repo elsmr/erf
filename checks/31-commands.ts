@@ -1,6 +1,8 @@
 // bun checks/31-commands.ts   What `erf` makes of what someone types, and its help. Without a box, so not what the commands do.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timeOf } from "@erf/box/commands/apps-log.ts";
 import { type Container, mainOf } from "@erf/box/commands/apps-shell.ts";
@@ -138,6 +140,54 @@ for (const args of [["poeple"], ["wifi", "ad", "x"], ["people", "add"], ["name",
   assert.deepEqual([code, out], [2, ""], `erf ${args}`);
   assert(error.includes("There is no") || error.includes("Usage: erf people add <name>"), error);
 }
+
+// With a stand-in for the dashboard, which says what it was asked. Nothing is typed: `input` comes from a pipe.
+const FAKE = `
+const app = { name: "Photos", enabled: process.argv.includes("inputs") || process.argv.includes("folder"), busy: null, failure: null, running: false, healthy: null };
+const chosen = { now: null };
+const input = { id: "KEY", name: "Key", kind: "secret", required: false, default: null, options: {}, isSet: true };
+globalThis.fetch = async (url, { body } = {}) => {
+  const path = new URL(url).pathname.slice(5);
+  if (body) console.error("ASKED", path, body);
+  if (body && path.endsWith("/folders")) chosen.now = JSON.parse(body).media;
+  if (path === "folders") return Response.json([{ id: "k3f9", name: "Films", uses: [] }]);
+  if (path === "apps") return Response.json({ hostName: "maple", apps: { photos: app } });
+  return Response.json({ inputs: [input], sharing: { folders: [{ path: "media", name: "Films and series", now: chosen.now }] } });
+};
+const { execute } = await import("@erf/common/commands.ts");
+const { COMMANDS } = await import("@erf/box/erf.ts");
+await execute(COMMANDS, process.argv.slice(1)).catch((error) => { console.error(error.message); process.exit(error.constructor.name === "WrongUse" ? 2 : 1); });
+`;
+const fake = (argv: string[], input = "") => {
+  const { status, stdout, stderr } = spawnSync("bun", ["--no-install", "-e", FAKE, "--", ...argv], { encoding: "utf8", input, cwd: import.meta.dirname });
+  return { code: status, out: stdout.trimEnd().split("\n").at(-1), error: stderr, asked: [...stderr.matchAll(/^ASKED (.*)$/gm)].map(([, asked]) => asked) };
+};
+// A variable that is not there sends an empty line: that must not take away a password.
+for (const nothing of ["", "\n"]) {
+  const { code, error, asked } = fake(["inputs", "photos", "KEY"], nothing);
+  assert.deepEqual([code, asked], [2, []], error);
+  assert(error.includes("--clear"), error);
+}
+assert.deepEqual(fake(["inputs", "photos", "KEY"], "abc\n").asked, ['apps/photos/inputs {"KEY":"abc"}']);
+assert.deepEqual(fake(["inputs", "photos", "KEY", "--clear"]).asked, ['apps/photos/inputs {"KEY":null}']);
+assert.deepEqual([fake(["inputs", "photos", "--clear"]).code, fake(["apps", "install", "photos", "--yes", "--inputs"]).code], [2, 2]);
+assert.deepEqual(fake(["apps", "install", "photos", "--yes", "--inputs"], "KEY=abc\n").asked[0], 'apps/photos/install {"inputs":{"KEY":"abc"}}');
+assert.equal(fake(["folder", "give", "photos", "media", "films/Kids", "read"]).out, "Photos can read Films/Kids, as its Films and series.");
+assert.equal(fake(["folder", "give", "photos", "media", "Films", "change"]).out, "Photos can read and change Films, as its Films and series.");
+assert.equal(fake(["folder", "take", "Photos", "media"]).out, "Photos has no shared folder as its Films and series any more, and uses its own again.");
+
+// What cosign says is only for when it says no.
+const bin = mkdtempSync(join(tmpdir(), "erf-31-"));
+const cosignSays = (words: string, status: number) => {
+  writeFileSync(join(bin, "cosign"), `#!/bin/sh\necho "${words}" >&2\nexit ${status}\n`, { mode: 0o755 });
+  const open = `import { openIndex } from "@erf/common/release.ts"; openIndex(JSON.stringify({ index: '{"serial":1}', bundle: {} }), 0, { workflow: "x", ref: "y" });`;
+  return spawnSync(process.execPath, ["--no-install", "-e", open], { encoding: "utf8", cwd: import.meta.dirname, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).stderr;
+};
+const [yes, no] = [cosignSays("Verified OK", 0), cosignSays("no such key", 1)];
+rmSync(bin, { recursive: true });
+assert.equal(yes, "");
+assert(no.includes("no such key"), no);
+
 const { code, out, error } = erf(["people", "--json"]);
 assert.deepEqual([code, out], [1, ""], "no dashboard here");
 assert(!error.includes("Usage"), error);

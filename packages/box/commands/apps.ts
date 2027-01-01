@@ -130,6 +130,7 @@ function beforeInstalling(found: Found, detail: AppDetail) {
 /** Lines such as API_KEY=abc. Never says what is in one: it can be a password. */
 function readValues(text: string): InputValues {
   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0) throw new WrongUse("Nothing came in for --inputs, so nothing was changed. It takes lines NAME=value");
   const wrong = lines.findIndex((line) => !/^\w+=/.test(line));
   if (wrong !== -1) throw new WrongUse(`Line ${wrong + 1} of what came in is not NAME=value`);
   return Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1) || null]));

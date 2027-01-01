@@ -143,6 +143,10 @@ printf 'third %s\n' $marker | erf inputs checkasks PASSWORD > /tmp/check-188/lis
 tail -n 1 /tmp/check-188/list | grep -q "^PASSWORD  Password: set$" || fail "erf inputs PASSWORD: $(cat /tmp/check-188/list)"
 ! printf 'bad %s\n' $marker | erf inputs checkasks PASSWORD > /dev/null 2>&1 || fail "erf says that a password works with which the app does not start"
 idle; back; has PASSWORD "third $marker"
+for nothing in "" "\n"; do
+  code=0; printf "$nothing" | erf inputs checkasks PASSWORD > /tmp/check-188/list 2>&1 || code=$?
+  [ $code = 2 ] && grep -q -- --clear /tmp/check-188/list || fail "erf inputs with nothing in the pipe ends with $code: $(cat /tmp/check-188/list)"; has PASSWORD "third $marker"
+done
 erf inputs checkasks > /tmp/check-188/list; grep -q "^PASSWORD  Password: set$" /tmp/check-188/list || fail "erf inputs: $(cat /tmp/check-188/list)"
 act stop '{}'; works inputs "{\"KEY\":\"later $marker\"}"
 [ "$(app .running)" = false ] || fail "it runs again"

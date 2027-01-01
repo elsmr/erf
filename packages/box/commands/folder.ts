@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Access, AppDetail, BackupInfo, SharedFolder } from "@erf/contract/request.ts";
+import { findApp } from "./app.ts";
 import { type Call, call, changeApp, type Command, confirm, isSame, untilDone } from "./command.ts";
 
 const NOT_DONE = "The box did not do it: journalctl -u erf-apply says why.";
@@ -35,16 +36,21 @@ async function add(_: Call, name: string, limit?: string) {
   return { text: `${name} is there. To let an app use it: erf folder give <app> <its folder> "${name}" read|change`, json: await find() };
 }
 
-async function changeAccess(given: Call, app: string, folder: string, access: Access | null) {
-  await changeApp(given, app, "folders", { [folder]: access }, `${app} stops for this, and starts again when it is done. That can take a few minutes.`);
-  const now = (await call<AppDetail>(`apps/${app}`)).sharing?.folders.find(({ path }) => path === folder);
+/** `shared`: as people know it. */
+async function changeAccess(given: Call, asked: string, folder: string, access: Access | null, shared?: string) {
+  const { id, app: { name } } = await findApp(asked);
+  await changeApp(given, id, "folders", { [folder]: access }, `${name} stops for this, and starts again when it is done. That can take a few minutes.`);
+  const now = (await call<AppDetail>(`apps/${id}`)).sharing?.folders.find(({ path }) => path === folder);
   if (!isDeepStrictEqual(now?.now ?? null, access)) throw new Error(NOT_DONE);
-  return { text: "Done.", json: now };
+  const its = now?.name ?? folder;
+  const text = access ? `${name} ${CAN[access.can]} ${shared}, as its ${its}.` : `${name} has no shared folder as its ${its} any more, and uses its own again.`;
+  return { text, json: now };
 }
 
 async function give(call: Call, app: string, folder: string, shared: string, can: string) {
   const [name = "", ...inside] = shared.split("/");
-  return changeAccess(call, app, folder, { use: [(await findFolder(name)).id, ...inside].join("/"), can: can as Access["can"] });
+  const found = await findFolder(name);
+  return changeAccess(call, app, folder, { use: [found.id, ...inside].join("/"), can: can as Access["can"] }, [found.name, ...inside].join("/"));
 }
 
 async function remove(given: Call, asked: string) {

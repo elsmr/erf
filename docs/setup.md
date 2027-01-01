@@ -10,7 +10,7 @@ export ERF_FLEET=~/fleet     # a git repo with the settings of all your boxes; t
 erf new home
 ```
 
-This makes `boxes/home/host.nix`. For a box in another home, `erf new arjan --name home`: `arjan` to you, `home.local` there.
+This makes `boxes/home/host.nix`. For a box in another home, `erf new parents --name home`: `parents` to you, `home.local` there.
 
 What else can go in there: [your boxes in git](../templates/fleet/README.md).
 

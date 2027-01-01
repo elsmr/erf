@@ -83,15 +83,16 @@ const extension = (id: number, value: string) => {
 };
 const ENVIRONMENT = 23;
 
-/** Whether cosign says yes. What it has to say itself goes to the log. */
+/** Whether cosign says yes. Why not goes to the log. */
 function cosign(dir: string, ...args: string[]) {
-  const { status, signal, error } = spawnSync("cosign", args, {
+  const { status, signal, error, stderr } = spawnSync("cosign", args, {
     cwd: dir,
     // Sigstore's keys change. Without a cache cosign begins at those it was built with and catches up, however old it is.
     env: { ...process.env, TUF_ROOT: join(dir, "keys") },
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", "ignore", "pipe"],
     timeout: 120_000,
   });
+  if (status !== 0) process.stderr.write(stderr ?? "");
   if (status === null) throw new Error(`the program that checks new versions did not work: ${error?.message ?? signal}`);
   return status === 0;
 }
