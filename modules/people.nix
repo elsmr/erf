@@ -10,7 +10,9 @@ let
   erf = pkgs.writeShellScriptBin "erf" ''
     # Bun runs what a bunfig.toml in the current folder says, and an app can write one in its own.
     cd /
-    PATH=$PATH:${lib.makeBinPath [ pkgs.cosign ]}
+    PATH=$PATH:${lib.makeBinPath [ pkgs.cosign pkgs.curl pkgs.docker-client pkgs.socat pkgs.util-linux ]}
+    # For apps without a shell: packages/box/commands/apps-shell.ts.
+    export ERF_BUSYBOX=${pkgs.pkgsStatic.busybox}
     exec ${lib.getExe pkgs.bun} --no-install ${programs.box}/erf.ts "$@"
   '';
 

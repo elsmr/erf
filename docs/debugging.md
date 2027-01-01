@@ -45,6 +45,9 @@ ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=known_hosts -o HostKeyAlias=home.l
 
 `HostKeyAlias` has the box's name in the fleet. Get root with `sudo -i`.
 
+**In an app:** `erf home apps shell immich`, or one command: `erf home apps shell immich -- ls /data`. That also works for an app that keeps
+crashing. For a virtual machine, such as Home Assistant, it is the console.
+
 ## Logs
 
 As root:

@@ -163,6 +163,8 @@ let
     script "erf-vm" ''
       ${mac id}
       ${follow id app}
+      # Its console is for `erf apps shell`, and what it says goes to the log. Through cat: QEMU opens that by its name, which
+      # doesn't work for what systemd gives it, a socket.
       exec qemu-system-x86_64 -name ${id} -nodefaults -no-user-config -display none \
         -machine q35,accel=kvm -cpu host -smp ${toString app.vm.cpus} -m ${toString (megabytes app.vm.memory)} \
         -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
@@ -176,8 +178,8 @@ let
         -device qemu-xhci,id=xhci,addr=0x9 \
         -device virtio-serial-pci,addr=0xa -chardev socket,id=agent,path=/run/erf-vm/${id}/agent,server=on,wait=off \
         -device virtserialport,chardev=agent,name=org.qemu.guest_agent.0 \
-        -chardev stdio,id=console,signal=off -serial chardev:console \
-        -qmp unix:/run/erf-vm/${id}/qmp,server=on,wait=off
+        -chardev socket,id=console,path=/run/erf-vm/${id}/console,server=on,wait=off,logfile=/dev/stdout -serial chardev:console \
+        -qmp unix:/run/erf-vm/${id}/qmp,server=on,wait=off > >(exec cat)
     '';
 
   # What waits longer than this for its power button gets switched off.

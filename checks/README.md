@@ -57,6 +57,7 @@ each, so before a release, and by hand after a change to `erf-apply` or to how a
 - `cuts`: `erf-apply` is killed, and the power goes off at eleven moments of a change.
 - `parts`: one part of an app stops working while its page answers.
 - `no-page`: an app without a page, also in a backup.
+- `shell`: `erf apps shell` in a part with a shell, one without and one that crashes, and when the connection breaks off.
 - `push`: your own code with `erf app push`: new, changed, one that spoils its data and crashes, and a restart. It needs Docker and the
   VM on the same machine, so on GitHub.
 

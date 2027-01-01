@@ -3,7 +3,7 @@
 import { parseArgs } from "node:util";
 
 /** `flags`: the options without a value that were given. `say`: what happens meanwhile; not on stdout with --json. */
-export type Call = { flags: Record<string, true | undefined>; values: Record<string, string | undefined>; say: (line: string) => void };
+export type Call = { flags: Record<string, true | undefined>; values: Record<string, string | undefined>; /** What came after `--`, for a command with `behind`. */ behind?: string[]; say: (line: string) => void };
 /** `json`: what --json prints, on one line. For what shows something the API's own answer, so that the types of the contract hold. */
 export type Result = {
   text: string;
@@ -18,6 +18,8 @@ export type Command = {
   args?: string[];
   /** What each does: "yes" is there or not, "since <day>" has a value. All commands have --json and --help. */
   options?: Record<string, string>;
+  /** What can come after `--`, as people see it. That stays as it was typed, also what looks like an option. */
+  behind?: string;
   does: string;
   /** Only in its --help. */
   more?: string;
@@ -58,7 +60,8 @@ const readOptions = (options: Record<string, string> = {}) =>
     return { name, value, does, usage: `--${key}` };
   });
 
-const usageOf = ({ name, args = [], options }: Command) => ["erf", name, ...args, ...readOptions(options).map(({ usage }) => `[${usage}]`)].join(" ");
+const usageOf = ({ name, args = [], options, behind }: Command) =>
+  ["erf", name, ...args, ...readOptions(options).map(({ usage }) => `[${usage}]`), ...(behind ? [`[-- ${behind}]`] : [])].join(" ");
 
 /** In two columns; what is too long for the first goes on behind it. */
 export function columns(rows: [string, string][]) {
@@ -169,7 +172,9 @@ export function find(commands: Command[], argv: string[]): Command {
 }
 
 /** What was given to that command. Throws what is wrong with it. */
-export function parse({ name, args = [], options }: Command, argv: string[]) {
+export function parse({ name, args = [], options, behind }: Command, all: string[]) {
+  const end = behind && all.includes("--") ? all.indexOf("--") : all.length;
+  const [argv, rest] = [all.slice(0, end), end < all.length ? all.slice(end + 1) : undefined];
   const known = readOptions({ ...EVERYWHERE, ...options });
   const config = Object.fromEntries(known.map((option) => [option.name, { type: typeOf(option), ...(option.name === "help" && { short: "h" }) } as const]));
   const { values, positionals } = (() => {
@@ -188,10 +193,12 @@ export function parse({ name, args = [], options }: Command, argv: string[]) {
     args: given,
     flags: Object.fromEntries(entries.filter(([, value]) => value === true)) as Record<string, true | undefined>,
     values: Object.fromEntries(entries.filter(([, value]) => typeof value === "string")) as Record<string, string | undefined>,
+    behind: rest,
     /** Apart, as `--help` goes before it. */
     check() {
       const missing = args.find((arg, i) => readArg(arg).isRequired && !given[i]);
       if (missing) throw new WrongUse(`What is missing: ${missing}`);
+      if (rest?.length === 0) throw new WrongUse(`What is missing: ${behind}, after --`);
       // Not which: it could be a password.
       if (given.length > args.length) throw new WrongUse(`That is ${given.length - args.length} too many. A name with a space in it goes between quotes`);
       for (const [i, arg] of args.entries()) {
@@ -209,12 +216,12 @@ export const plain = (text: string) => text.replace(/[^\P{Cc}\n\t]/gu, "");
 export const tell = (line: string) => void process.stderr.write(`${line}\n`);
 
 async function run(commands: Command[], command: Command, argv: string[]) {
-  const { args, flags, values, check } = parse(command, argv);
+  const { args, flags, values, behind, check } = parse(command, argv);
   const print = ({ text, json, isDrawn }: Result) => console.log(flags.json ? JSON.stringify(json ?? null) : isDrawn ? text : plain(text));
   if (flags.help) return print(helpFor(commands, command));
   check();
   if (command.needsRoot && process.getuid!() !== 0) throw new Error(`Only root can do this: sudo erf ${command.name}`);
-  const results = command.run({ flags, values, say: (line) => (flags.json ? tell : console.log)(plain(line)) }, ...args);
+  const results = command.run({ flags, values, behind, say: (line) => (flags.json ? tell : console.log)(plain(line)) }, ...args);
   for await (const result of Symbol.asyncIterator in results ? results : [results]) print(result);
   const next = flags.json ? undefined : nextSteps(commands, command);
   if (next) tell(next);

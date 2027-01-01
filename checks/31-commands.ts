@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { type Container, mainOf } from "@erf/box/commands/apps-shell.ts";
 import { commandsFor } from "@erf/box/commands/status.ts";
 import { COMMANDS } from "@erf/box/erf.ts";
 import { COMMANDS as ON_A_COMPUTER } from "@erf/cli/erf.ts";
@@ -83,6 +84,22 @@ assert.deepEqual(parse(LOG, ["apps", "log", "photos", "--since", "2027-01-01", "
 assert.deepEqual(parse(LOG, ["apps", "log", "photos", "--since", "2027-01-01", "--json"]).flags, { json: true });
 for (const argv of [["--since", "x", "apps", "log", "photos"], ["apps", "log", "--since", "x", "photos"]]) assert.equal(wrong(argv), undefined, "its value is not a word");
 assert.match(wrong(["apps", "log", "photos", "--since"])!, /since/);
+
+// What is behind -- is for the app.
+const SHELL = find(COMMANDS, ["apps", "shell"]);
+const typed = ["apps", "shell", "photos", "--root", "--", "ls", "--json", "--", "-h"];
+assert.deepEqual([parse(SHELL, typed).args, parse(SHELL, typed).flags, parse(SHELL, typed).behind], [["photos"], { root: true }, ["ls", "--json", "--", "-h"]]);
+assert.equal(wrong(typed), undefined);
+assert.equal(wrong(["apps", "shell", "photos", "--"]), "What is missing: <command>, after --");
+assert.equal(wrong(["apps", "shell", "--", "ls"]), "What is missing: <app>");
+
+// Which part of an app that is.
+const part = (service: string, ...ports: string[]) => ({ Config: { Labels: { "com.docker.compose.service": service } }, HostConfig: { PortBindings: { "80/tcp": ports.map((HostPort) => ({ HostPort })) } } }) as unknown as Container;
+const [web, database, other] = [part("web", "8080"), part("database"), part("other", "53")];
+assert.equal(mainOf([database, web, other], 8080), web);
+assert.equal(mainOf([database]), database);
+assert.equal(mainOf([database, other]), undefined, "an app without a page");
+assert.equal(mainOf([database, other], 8080), undefined, "its page is on the box's own network");
 
 // Tab.
 assert.deepEqual(complete(COMMANDS, "erf wi"), ["wifi"]);

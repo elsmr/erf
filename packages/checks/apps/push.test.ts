@@ -77,6 +77,16 @@ test("a project with only a Dockerfile runs on the box, at the address that it s
   await agrees();
 });
 
+test("a command in the app, from this computer: what it prints and ends with is as it is", async () => {
+  const shell = (...command: string[]) => run([process.execPath, join(ROOT, "packages/cli/erf.ts"), "--target", `127.0.0.1:${ssh}`, "erf", "apps", "shell", "hello", "--", ...command], project);
+  expect(await shell("sh", "-c", 'echo "$0  $HOME"; ls /hello.py; exit 7', "a b")).toEqual({ code: 7, said: "a b  /root\n/hello.py\n" });
+  // What erf itself ends with when the box doesn't know a command: it would do this one again.
+  expect(await shell("sh", "-c", "echo once; exit 99")).toEqual({ code: 99, said: "once\n" });
+  expect(await run([process.execPath, join(ROOT, "packages/cli/erf.ts"), "--target", `127.0.0.1:${ssh}`, "erf", "apps", "shel"], project)).toMatchObject({ code: 2, said: expect.stringContaining("Did you mean erf apps shell?") });
+  // For ssh that is a connection that broke off.
+  expect(await shell("sh", "-c", "exit 255")).toEqual({ code: 254, said: "" });
+});
+
 test("only what the box needs of the project goes along, and erf pull brings that to the fleet", async () => {
   expect(await onBox("git -C /etc/nixos ls-files apps/hello")).toBe("apps/hello/app.toml\napps/hello/compose.yml");
   expect(await erf(["pull", "erf"])).toMatchObject({ code: 0 });

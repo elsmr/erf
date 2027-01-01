@@ -25,6 +25,7 @@ for module in /modules/*; do insmod $module; done
 ip link set lo up
 for card in eth0 eth1; do ip link set $card up; udhcpc -i $card -s /address; done
 httpd -p 80 -h /www
+while sleep 1; do setsid sh -c 'exec sh -i < /dev/ttyS0 > /dev/ttyS0 2>&1'; done &
 exec 3< /dev/$(basename $(dirname $(grep -l org.qemu.guest_agent.0 /sys/class/virtio-ports/*/name)))
 while sleep 1; do read -r asked <&3; case $asked in *guest-shutdown*) sync; poweroff -f ;; esac; done`);
 await putFile(`${DIR}/root/address`, `#!/bin/sh
@@ -108,6 +109,14 @@ test("Ann opens it from another device, and leaves a note in it", async () => {
   await comesHome();
   expect(await opens()).toBe("A small system");
   expect(await opens("cgi-bin/note?buy-milk")).toBe("buy-milk");
+});
+
+test("its console is there for root, and stays in its log", async () => {
+  const said = await onBox(`code=0; (sleep 3; printf '\\r'; sleep 1; printf 'echo it is $((40 + 2))\\r'; sleep 2; printf '\\021'; sleep 2) | script -qec "erf apps shell ${APP}" /dev/null || code=$?; echo "code $code"`);
+  expect(said).toContain("Ctrl+Q");
+  expect(said).toContain("it is 42");
+  expect(said).toEndWith("code 0");
+  expect(await onBox("journalctl --namespace=erf-apps --sync; journalctl --namespace=erf-apps -a CONTAINER_NAME=system -o cat --no-pager -n 20")).toContain("it is 42");
 });
 
 test("Ann closes the internet for it, while it runs", async () => {

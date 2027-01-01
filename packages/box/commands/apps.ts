@@ -7,6 +7,7 @@ import { asJson, change, detailOf, findApp, type Found, nameOf, networkLines, pa
 import { LOG } from "./apps-log.ts";
 import { NETWORK } from "./apps-network.ts";
 import { DEVICES, TILE } from "./apps-settings.ts";
+import { SHELL } from "./apps-shell.ts";
 import { ask, type Call, call, type Command, confirm, failureText, WrongUse } from "./command.ts";
 import { askFor } from "./inputs.ts";
 
@@ -293,6 +294,7 @@ export const APPS: Command[] = [
   { name: "apps stop", args: ["<app>"], does: "stop an app; it stays off, also when the box restarts", examples: ["erf apps stop immich"], routes: ["POST apps/:id/stop"], run: stop },
   { name: "apps restart", args: ["<app>"], does: "restart an app, such as one that doesn't answer", examples: ["erf apps restart immich"], routes: ["POST apps/:id/restart"], run: restart },
   ...LOG,
+  ...SHELL,
   {
     name: "apps update",
     args: ["<app>"],

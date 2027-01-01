@@ -1269,7 +1269,8 @@ async function passOn(box: string, target: Target, argv: string[], isKnown = fal
   const erf = (...args: string[]) => ["erf", ...args].map(quote).join(" ");
   const look = isKnown || words.length === 0 ? "" : `${erf("help", ...words)} > /dev/null 2>&1 < /dev/null || exit ${UNKNOWN}; `;
   // Or Ctrl-C would look like a connection that broke off: for both, ssh ends with 255.
-  const script = `trap "exit 130" INT; ${look}${erf(...argv)}`;
+  // So would a program in an app that ends with 255, as PHP does.
+  const script = `trap "exit 130" INT; ${look}${erf(...argv)}; code=$?; exit $((code == 255 ? 254 : code))`;
   const isCode = words[0] === "backup" && /^(replace-)?code$/.test(words[1] ?? "") && !argv.some((arg) => arg === "--help" || arg === "-h");
   const isTyped = isatty(0);
   const isAllHere = isTyped && isatty(1) && isatty(2) && !isCode;
@@ -1295,7 +1296,8 @@ async function passOn(box: string, target: Target, argv: string[], isKnown = fal
   }
   if (status === UNKNOWN && !isKnown) {
     needsUpdate(box, target, words);
-    return passOn(box, target, argv, true);
+    // The command in the app can have ended with that: not once more.
+    return words.join(" ") === "apps shell" ? status : passOn(box, target, argv, true);
   }
   if (isCode && status === 0) {
     keepCode(box, /(?:^Recovery code: +|"code":")([0-9A-Z-]+)/m.exec(Buffer.concat(printed).toString())?.[1] ?? stop("cannot read the recovery code, so there is no copy of it here"));
