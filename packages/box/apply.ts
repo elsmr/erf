@@ -1936,14 +1936,12 @@ async function downloadMissing() {
     const status = { id: `download-${app}`, state: "failed", app, patch: ACTIONS.start } as const;
     setStatus({ ...status, reason: "it has to be downloaded again, which is happening now" });
     const failure = await getImages(app, spec).catch(asFailed);
+    if (!failure) fs.rmSync(join(STATUS, `${status.id}.json`), { force: true });
     // Which ends its download.
     if (isStopped(app)) continue;
     if (failure) setStatus({ ...status, reason: failure.message, log: failure.log });
-    else {
-      fs.rmSync(join(STATUS, `${status.id}.json`), { force: true });
-      // It may be waiting for its next try.
-      await run("systemctl", "restart", "--no-block", serviceOf(spec));
-    }
+    // It may be waiting for its next try.
+    else await run("systemctl", "restart", "--no-block", serviceOf(spec));
   }
 }
 
