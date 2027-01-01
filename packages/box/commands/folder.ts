@@ -18,8 +18,8 @@ const CAN = { read: "can read", change: "can read and change" };
 
 async function list() {
   const folders = await listFolders();
-  const lines = folders.flatMap(({ id, name, limit, used, uses, busy, failure }) => [
-    `${name}  (${id}, ${used === null ? "" : `${Math.ceil(used / 1e6)} MB of `}at most ${limit}${busy ? `, busy: ${busy}` : ""})${failure ? `  ! ${failure}` : ""}`,
+  const lines = folders.flatMap(({ id, name, limit, used, uses, busy, failure, on }) => [
+    `${name}  (${id}, ${on ? `on the drive ${on.name}${on.isHere ? "" : ", which is away"}` : `${used === null ? "" : `${Math.ceil(used / 1e6)} MB of `}at most ${limit}`}${busy ? `, busy: ${busy}` : ""})${failure ? `  ! ${failure}` : ""}`,
     ...uses.map(({ app, folder, inside, can }) => `  ${app} ${CAN[can]}${inside ? `, only ${inside}` : ""}: as its ${folder}`),
   ]);
   return { text: lines.join("\n") || "There are no shared folders. To make one: erf folder add <name>", json: folders };

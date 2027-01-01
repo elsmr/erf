@@ -35,12 +35,14 @@ let
   # What is in state.json, perhaps written by hand, must not keep the whole box from changes: see sharedProblems in
   # packages/box/compose.ts for what else is not a folder.
   # Nothing here may touch what is on someone's drive, so those are left out.
-  sharedFolders = lib.filterAttrs (id: folder: builtins.match "[a-z0-9]{4,32}" id != null && !(folder ? drive)) (
-    let
-      inherit (cfg.state) folders;
-    in
-    if cfg.state ? folders && lib.isAttrs folders then folders else { }
-  );
+  sharedFolders =
+    lib.filterAttrs (id: folder: builtins.match "[a-z0-9]{4,32}" id != null && !(folder ? drive))
+      (
+        let
+          inherit (cfg.state) folders;
+        in
+        if cfg.state ? folders && lib.isAttrs folders then folders else { }
+      );
 
   place =
     { name, config, ... }:
