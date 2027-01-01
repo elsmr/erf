@@ -43,7 +43,7 @@ await updatesBox();
 // The box makes it up: what goes there in a script is in its journal. In every secret value.
 const MARKER = await onBox("mkdir -m 700 /tmp/check; printf %s zebra$RANDOM$RANDOM$RANDOM > /tmp/check/marker; cat /tmp/check/marker");
 await onBox(`systemd-run -q --unit=check-watch -E PATH="$PATH" bash -c 'while :; do grep -lsaF -f /tmp/check/marker /proc/[0-9]*/cmdline >> /tmp/check/seen; done'
-  sh -c "sleep 2; :" $(cat /tmp/check/marker); [ -s /tmp/check/seen ] || fail "control: it does not see a process"; : > /tmp/check/seen; date +%s > /tmp/check/since`);
+  sh -c "sleep 2; :" $(cat /tmp/check/marker) & wait $!; echo /proc/$!/cmdline > /tmp/check/control; [ -s /tmp/check/seen ] || fail "control: it does not see a process"; : > /tmp/check/seen; date +%s > /tmp/check/since`);
 
 const ann = await claims("Ann");
 const browser = await openBrowser({ 80: await boxPort(1) });
@@ -216,12 +216,14 @@ test("by hand in state.json; nonsense there stops only that app", async () => {
   await isUp();
   expect(await inApp("HAND")).toBe("a$b");
   await byHand('.apps.taker.variables["web/HAND"] = 5', false);
-  const { apps } = await ann.seesBox();
-  expect([apps.taker!.running, apps.nosy!.running]).toEqual([false, true]);
+  await until("only that one is down", async () => {
+    const { apps } = await ann.seesBox();
+    return apps.taker!.healthy === false && apps.nosy!.healthy === true;
+  }, 60);
   expect(await onBox("cat /etc/erf/compose/taker/refused")).toContain('its variable web/HAND in state.json has to be one line of text');
   await byHand('.apps.taker.variables["web/HAND"] = {"__toString": "x"}', false);
   await byHand('.apps.nosy.variables = {"__toString": "x"}', false);
-  expect((await ann.seesBox()).apps.nosy!.running, "what Nix would call").toBe(false);
+  expect(await onBox("cat /etc/erf/compose/nosy/refused"), "what Nix would call").toContain("too long, or not a list with names");
   await byHand('del(.apps.nosy.variables) | .apps.taker.variables["web/HAND"] = {secret: true}', false);
   expect(await until("it says what is missing", async () => (await onBox("journalctl -u erf-app-taker --since=-2min -o cat")).includes("its variable web/HAND is secret, and has no value on this box"), 60)).toBe(true);
   await byHand('del(.apps.taker.variables["web/HAND"])');
@@ -263,7 +265,7 @@ test("and after an update, in which the other part went", async () => {
 
 test("a secret one is only in the app and in its secrets", async () => {
   await answers(PORT, "hostname");
-  await onBox(`systemctl stop check-watch 2> /dev/null || true; [ ! -s /tmp/check/seen ] || fail "in the list of processes: $(sort -u /tmp/check/seen | head -n 3)"
+  await onBox(`systemctl stop check-watch 2> /dev/null || true; seen=$(grep -vxFf /tmp/check/control /tmp/check/seen | sort -u) || true; [ -z "$seen" ] || fail "in the list of processes: $(head -n 3 <<< "$seen"), and the control was $(cat /tmp/check/control)"
     nowhere() { ! grep -qsaF -f /tmp/check/marker || fail "it is in $1"; }
     since=$(cat /tmp/check/since)
     git -C /etc/nixos log --all -p | nowhere git

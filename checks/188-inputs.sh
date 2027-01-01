@@ -62,7 +62,7 @@ nixos-rebuild switch --flake /etc/nixos#box > /tmp/check-188/switch 2>&1 || { ta
 since=$(date +%s) marker=zebra$RANDOM$RANDOM$RANDOM; printf %s $marker > /tmp/check-188/marker
 (while [ -e /tmp/check-188 ]; do ! grep -lsaF -f /tmp/check-188/marker /proc/[0-9]*/cmdline >> /tmp/check-188/seen || true; done) > /dev/null 2>&1 &
 watcher=$!
-sh -c "sleep 3; :" $marker; [ -s /tmp/check-188/seen ] || fail "control: it does not see a process"
+sh -c "sleep 3; :" $marker & control=$!; wait $control; [ -s /tmp/check-188/seen ] || fail "control: it does not see a process"
 : > /tmp/check-188/seen
 
 browser=(-s -H "Origin: http://localhost" -H "X-Erf: 1" -H "Content-Type: application/json")
@@ -211,7 +211,8 @@ done
 ok "root checks it again"
 
 [ "$(jq -c .apps.checkasks state.json)" = '{"enabled":true}' ] || fail "in state.json: $(jq -c .apps.checkasks state.json)"
-kill $watcher; [ ! -s /tmp/check-188/seen ] || fail "in the list of processes: $(sort -u /tmp/check-188/seen | head -3)"
+# A look that was going on can still write down the control after the list was emptied.
+kill $watcher; seen=$(grep -vxF "/proc/$control/cmdline" /tmp/check-188/seen | sort -u) || true; [ -z "$seen" ] || fail "in the list of processes: $(head -n 3 <<< "$seen"), and the control was $control"
 nowhere() { ! grep -qsaF -f /tmp/check-188/marker || fail "it is in $1"; }
 git log --all -p | nowhere git
 journalctl --since=@$since -o export | nowhere "the journal"
