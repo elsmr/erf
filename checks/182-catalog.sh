@@ -558,6 +558,20 @@ skoop_has() {
   skoop_asks /api/library | grep tt0063350 > /dev/null && skoop_asks /media/tt0063350/movie/file | cmp - /root/check-182-file
 }
 
+# A virtual machine. First its page only says that the rest is being downloaded.
+homeassistant_gets_token() { token=$(json /auth/token -d grant_type=authorization_code -d "code=$1" -d client_id=http://localhost/ | jq -er .access_token); }
+homeassistant_sign_in() {
+  local flow; token=; flow=$(post /auth/login_flow "{\"client_id\":\"http://localhost/\",\"handler\":[\"homeassistant\",null],\"redirect_uri\":\"http://localhost/\"}" | jq -er .flow_id)
+  homeassistant_gets_token "$(post /auth/login_flow/$flow "{\"client_id\":\"http://localhost/\",\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -er .result)"
+}
+homeassistant_is_there() { json /api/onboarding | jq -e "any(.[]; .step == \"user\")"; }
+homeassistant_fill() {
+  until_ 1200 homeassistant_is_there || { echo "only says that it is getting ready"; return 1; }
+  homeassistant_gets_token "$(post /api/onboarding/users "{\"client_id\":\"http://localhost/\",\"name\":\"Ann\",\"username\":\"ann\",\"password\":\"correct horse\",\"language\":\"en\"}" | jq -er .auth_code)"
+  post /api/config/automation/config/garden "{\"alias\":\"Water the garden\",\"triggers\":[],\"actions\":[]}" > /dev/null
+}
+homeassistant_has() { homeassistant_sign_in && json /api/config/automation/config/garden | jq -e ".alias == \"Water the garden\"" > /dev/null; }
+
 vikunja_sign_in() { token=$(post /api/v1/login "{\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -er .token); }
 vikunja_fill() {
   post /api/v1/register "{\"username\":\"ann\",\"email\":\"ann@example.com\",\"password\":\"correct horse\"}" > /dev/null
@@ -694,7 +708,7 @@ if has_account; then
 fi
 ${app}_fill || fail "cannot fill $app"
 until_ 120 ${app}_has || fail "$app does not have what was put in it"
-d $app ps --format "{{.Names}} {{.Status}}"
+jq -e .apps.$app.devices /etc/erf/apps.json > /dev/null || d $app ps --format "{{.Names}} {{.Status}}"
 # In Hermes, Radicale, changedetection.io, AdGuard Home and Pi-hole nobody can change it.
 if has_account && declare -F ${app}_changes > /dev/null; then
   ${app}_changes "Second-horse-2" || fail "cannot change the password"
