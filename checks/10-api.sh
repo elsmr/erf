@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Drives the dashboard's API in the test box over HTTP: install, stop, start, restart, remove, usage numbers, requests
-# other websites could make a browser send, what the server's user cannot do, and stop and start during an install. How changes get applied: packages/checks/apps.
+# other websites could make a browser send, what the server's user cannot do, and stop and start during an install. The same with
+# `erf apps`. How changes get applied: packages/checks/apps.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
@@ -35,7 +36,7 @@ reset() {
   box <<'EOF'
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
 jq '.apps = { jackett: { enabled: false }, norish: { enabled: false, egress: { apps: ["jackett"] } } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
-rm -f /var/lib/erf/apply/*.json /tmp/check-10 /tmp/check-10-member; systemctl stop 'check-silent-*'
+rm -f /var/lib/erf/apply/*.json /tmp/check-10*; systemctl stop 'check-silent-*'
 ! command -v erf >/dev/null || erf people remove --all --yes
 git diff --quiet || git commit -qam "box: reset for checks/10"
 EOF
@@ -120,6 +121,65 @@ act jackett remove
 rm /data/apps/jackett/config/check-10
 [ "$(systemctl show -p InvocationID --value erf-dashboard)" = "$server" ] || fail "app changes restarted the dashboard"
 echo "ok: stop, start, restart, remove"
+
+# ends <code> <what it says> <command>: without a terminal
+ends() {
+  local want=$1 what=$2 code=0; shift 2
+  "$@" < /dev/null > /tmp/check-10-erf 2>&1 || code=$?
+  [ $code = $want ] && grep -qF -- "$what" /tmp/check-10-erf || fail "$* ended with $code, and not with $want and \"$what\": $(cat /tmp/check-10-erf)"
+}
+# reaches <jq condition>
+reaches() { erf apps network jackett --json | jq -e ".now | $1" > /dev/null || fail "jackett is not $1: $(erf apps network jackett --json)"; }
+ends 2 "add --yes" erf apps install jackett
+ends 0 "Internet: example.com" erf apps network jackett internet https://Example.com/x
+[ "$(app jackett '(.enabled | not) and .busy == null')" = true ] || fail "without --yes: $(app jackett .)"
+ends 0 "Jackett is installed, at http://erf.local:9117" erf apps install Jackett --yes
+reaches '.egress.internet == {mode: "listed", names: ["example.com"]}'
+ends 0 "example.com, example.org" erf apps network jackett internet example.org --also
+ends 0 "Home network: 192.168.77.1" erf apps network jackett home 192.168.77.1
+ends 0 "Other apps: Actual Budget, Jackett" erf apps network mealie apps jackett,actual
+ends 0 "Other apps: Nothing" erf apps network mealie apps standard
+ends 0 "Who can open it: Only your other apps" erf apps network jackett open apps
+ends 1 "First turn on Remote access" erf apps network jackett open my-devices
+for part in internet home open; do ends 0 "" erf apps network jackett $part standard; done
+reaches '.egress.internet.mode == "open" and .egress.lan.mode == "none" and .ingress.from == "lan"'
+ends 0 "Jackett" erf apps show jackett
+erf apps --json | jq -e '.jackett.healthy' > /dev/null || fail "erf apps: $(erf apps)"
+ends 0 "First password" erf apps account jackett
+echo "ok: erf apps install and network"
+
+erf apps log jackett --follow --json > /tmp/check-10-follow 2> /tmp/check-10-follow-error &
+follows=$!
+ends 0 "Jackett is stopped" erf apps stop jackett
+ends 1 "erf apps start jackett" erf apps restart jackett
+systemctl restart erf-dashboard
+for _ in $(seq 30); do ! erf apps > /dev/null 2>&1 || break; sleep 1; done
+since=$(date +%s)
+ends 0 "Jackett runs, at" erf apps start jackett
+before=$(systemctl show -p InvocationID --value erf-app-jackett)
+ends 0 "Jackett has restarted, at" erf apps restart jackett
+[ "$(systemctl show -p InvocationID --value erf-app-jackett)" != "$before" ] || fail "erf apps restart did not restart jackett"
+for _ in $(seq 30); do [ "$(jq -s "map(select(.time > $since)) | length > 0" /tmp/check-10-follow)" != true ] || break; sleep 1; done
+kill $follows || fail "following ended: $(cat /tmp/check-10-follow-error)"
+jq -se "map(select(.time > $since)) | length > 0" /tmp/check-10-follow > /dev/null || fail "following shows nothing new: $(tail -n 3 /tmp/check-10-follow)"
+jq -se '(map(.id) | unique | length) == length' /tmp/check-10-follow > /dev/null || fail "following shows lines twice"
+erf apps log jackett --since "$(date -d @$since '+%F %T')" --json | jq -e ".lines | length > 0 and all(.time >= $since)" > /dev/null || fail "erf apps log --since"
+ends 0 "Nothing in the log matches." erf apps log jackett --search nothing-says-this
+echo "ok: erf apps stop, start, restart and log"
+
+ends 0 "the colour #0b5cad" erf apps tile jackett color 0b5cad
+{ printf '\211PNG\r\n\032\n\0\0\0\rIHDR\0\0\002\0\0\0\002\0'; head -c 100 /dev/zero; } > /tmp/check-10-png
+erf apps tile jackett picture fills < /tmp/check-10-png | grep -qF "(fills)" || fail "no picture"
+[ "$(app jackett '.tile == {color: "#0b5cad", picture: "fills"}')" = true ] || fail "the tile: $(app jackett .tile)"
+ends 0 "as it came" erf apps tile jackett reset
+ends 2 "add --yes" erf apps remove jackett
+ends 1 "erf apps remove jackett" erf apps delete-data jackett --yes
+ends 0 "Its data stays" erf apps remove jackett --yes
+ends 2 "gone for good" erf apps delete-data jackett
+[ -d /data/apps/jackett/config ] || fail "its data is gone without --yes"
+ends 0 "is gone" erf apps delete-data jackett --yes
+[ ! -e /data/apps/jackett ] || fail "its data is still there"
+echo "ok: erf apps tile, remove and delete-data"
 
 head=$(git rev-parse HEAD)
 # expect <code> <what> <post arguments>

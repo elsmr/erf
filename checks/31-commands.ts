@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { type Command, WrongUse } from "@erf/box/commands/command.ts";
+import { WrongUse } from "@erf/box/commands/command.ts";
 import { asJson, complete, find, helpOf, overview, parse } from "@erf/box/commands/help.ts";
 import { COMMANDS } from "@erf/box/erf.ts";
 
@@ -11,9 +11,9 @@ const erf = (args: string[]) => {
   const { status, stdout, stderr } = spawnSync("bun", ["--no-install", ERF, ...args], { encoding: "utf8", input: "" });
   return { code: status, out: stdout.trimEnd(), error: stderr.trimEnd() };
 };
-const wrong = (argv: string[], commands = COMMANDS) => {
+const wrong = (argv: string[]) => {
   try {
-    parse(find(commands, argv), argv).check();
+    parse(find(COMMANDS, argv), argv).check();
   } catch (error) {
     assert(error instanceof WrongUse, `${argv}: ${error}`);
     return error.message.split("\n")[0];
@@ -61,12 +61,12 @@ assert.equal(wrong(["people", "add", "--", "-x"]), undefined, "a name that begin
 assert.equal(wrong(["inputs", "photos", "KEY"]), undefined, "a subject that takes words of its own");
 assert.equal(wrong(["--json", "wifi", "--yes", "forget", "Home"]), undefined, "options can be anywhere");
 
-// Options with a value, which none of the commands has yet.
-const LOG: Command = { name: "log", args: ["<app>"], options: { "since <day>": "from then on" }, does: "", examples: [], routes: [], run: async () => ({ text: "", json: null }) };
-assert.deepEqual(parse(LOG, ["log", "photos", "--since", "2027-01-01", "--json"]).values, { since: "2027-01-01" });
-assert.deepEqual(parse(LOG, ["log", "photos", "--since", "2027-01-01", "--json"]).flags, { json: true });
-for (const argv of [["--since", "x", "log", "photos"], ["log", "--since", "x", "photos"]]) assert.equal(wrong(argv, [LOG]), undefined, "its value is not a word");
-assert.match(wrong(["log", "photos", "--since"], [LOG])!, /since/);
+// Options with a value.
+const LOG = find(COMMANDS, ["apps", "log"]);
+assert.deepEqual(parse(LOG, ["apps", "log", "photos", "--since", "2027-01-01", "--json"]).values, { since: "2027-01-01" });
+assert.deepEqual(parse(LOG, ["apps", "log", "photos", "--since", "2027-01-01", "--json"]).flags, { json: true });
+for (const argv of [["--since", "x", "apps", "log", "photos"], ["apps", "log", "--since", "x", "photos"]]) assert.equal(wrong(argv), undefined, "its value is not a word");
+assert.match(wrong(["apps", "log", "photos", "--since"])!, /since/);
 
 // Tab.
 assert.deepEqual(complete(COMMANDS, "erf wi"), ["wifi"]);

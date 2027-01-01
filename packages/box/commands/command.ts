@@ -4,7 +4,9 @@ import { Writable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ADMIN_SOCKET } from "@erf/common/lib.ts";
-import type { BoxInfo } from "@erf/contract/request.ts";
+import { wordsFor } from "@erf/contract/messages.ts";
+import type { BoxInfo, Failure } from "@erf/contract/request.ts";
+import { boxNameOf } from "@erf/contract/text.ts";
 
 /** `flags`: the options without a value that were given. `say`: what happens meanwhile; not on stdout with --json. */
 export type Call = { flags: Record<string, true | undefined>; values: Record<string, string | undefined>; say: (line: string) => void };
@@ -69,14 +71,21 @@ export async function confirm({ flags }: Call, why: string, answer = "yes") {
   if ((await ask(`${text} Type ${answer} to go on: `)).trim() !== answer) throw new Error("Nothing was changed.");
 }
 
+/** As the dashboard's message about it. */
+export function failureText(app: string, failure: Failure, box: BoxInfo) {
+  const { title, text } = wordsFor({ kind: "change-failed", id: "", level: "info", since: failure.time, canDismiss: true, app, ...failure }, box, boxNameOf({ hostName: box.hostName, name: box.look?.name }));
+  return `${title}. ${text}`;
+}
+
 /** Asks for a change to an app and waits until it is done; `meanwhile` is said when the box agreed. Throws why it didn't work. */
 export async function changeApp({ say }: Call, app: string, path: string, body: unknown, meanwhile: string) {
   const since = Date.now() / 1000 - 1;
   await call(`apps/${app}/${path}`, body);
   say(meanwhile);
   await untilDone(async () => {
-    const { busy, failure } = (await call<BoxInfo>("apps")).apps[app]!;
-    return busy ? undefined : failure && failure.time >= since ? `${app}: ${failure.reason}` : null;
+    const box = await call<BoxInfo>("apps");
+    const { busy, failure } = box.apps[app]!;
+    return busy ? undefined : failure && failure.time >= since ? failureText(app, failure, box) : null;
   });
 }
 

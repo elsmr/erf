@@ -1,6 +1,6 @@
 // One app goes to a newer version, when an Admin asks for the one that they saw: with its data, and back to exactly what it was
 // when that doesn't work, also after a power cut. The others run on. And code that someone puts on the box goes the same way.
-// Needs a box that checks/01 just was on.
+// The same with `erf apps update`. Needs a box that checks/01 just was on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { cutPowerDuring, moments, onBox, putFile, until } from "../box.ts";
 import { note, SERVE } from "../notes.ts";
@@ -20,6 +20,7 @@ internet = { mode = "listed", names = ["example.org"], reason = "For posters." }
 apps.other.reason = "To search."`;
 const one = await makeRepo("a", `write_app $dir/apps/notes 9991 $(image busybox) "${SERVE}"`);
 const two = await makeRepo("b", app("notes", 9991, "2.0-1", { image: "older", serve: `${CHANGES}; ${SERVE}`, more: ASKS }));
+const four = await makeRepo("d", app("notes", 9991, "4.0-1", { serve: SERVE, more: ASKS.replace('"example.org"', '"example.org", "example.net"') }));
 const bad = await makeRepo("c", app("notes", 9991, "3.0-1", { image: "older", serve: `${CHANGES}; exit 1` }));
 const LIST = [listed("notes", "2.0-1", two), listed("notes", "1.0-1", one)];
 const CRASHES = "the app keeps crashing";
@@ -201,4 +202,20 @@ test("a newer one takes its place with the data, and one that spoils that and cr
   expect(await mine()).toBe("first\nsecond");
   expect(await onBox("git -C /etc/nixos status --porcelain")).toBe("");
   expect(await lastLine()).toMatchObject({ what: "app-push", app: "mine", by: "root", failure: { reverted: true } });
+});
+
+test("root updates it with erf, which asks first when the app wants to reach more", async () => {
+  const update = (options: string) => onBox(`code=0; erf apps update notes ${options} < /dev/null 2>&1 || code=$?; echo "ended with $code"`);
+  await serves();
+  await publish(4, [listed("notes", "4.0-1", four), ...LIST]);
+  await onBox("rm -f /var/lib/erf/updates.json");
+  await looks();
+  const asked = await update("");
+  expect(asked).toContain("Internet: example.net. For posters.");
+  expect(asked).not.toContain("example.org");
+  expect(asked).toEndWith("ended with 2");
+  expect((await ann.sees("apps/notes")).version).toBe("2.0-1");
+  expect(await update("--yes")).toMatch(/is updated, to version 4\.0, at http[^]*ended with 0$/);
+  expect((await ann.sees("apps/notes")).version).toBe("4.0-1");
+  expect(await update("")).toContain("There is nothing newer");
 });

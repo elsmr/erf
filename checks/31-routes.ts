@@ -6,27 +6,9 @@ import { join } from "node:path";
 import { COMMANDS } from "@erf/box/erf.ts";
 
 const STILL_TO_DO: Record<string, string[]> = {
-  "ERF-31.3": [
-    "GET apps",
-    "GET apps/:id",
-    "GET apps/:id/log",
-    "POST apps/:id/restart",
-    "POST apps/:id/start",
-    "POST apps/:id/stop",
-    "POST apps/:id/install",
-    "POST apps/:id/network",
-    "POST apps/:id/update",
-    "POST apps/:id/tile",
-    "GET apps/:id/devices",
-    "POST apps/:id/devices",
-    "POST apps/:id/account",
-    "POST apps/:id/remove",
-    "POST apps/:id/delete-data",
-  ],
   "ERF-31.4": [
     "GET metrics",
     "GET apps/:id/metrics",
-    "GET live",
     "GET apps/:id/destinations",
     "GET apps/:id/connections",
     "GET apps/:id/traffic",

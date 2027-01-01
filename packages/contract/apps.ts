@@ -1,7 +1,7 @@
 // How an app is doing and what it asks for, in the words of the dashboard. For the pages, and for `erf` on the box.
 import { appName } from "./messages.ts";
 import { reasonLine } from "./network.ts";
-import type { AppInfo, AppNetworkInfo, Asked, BackupInfo, BoxInfo } from "./request.ts";
+import type { AppInfo, AppNetworkInfo, Asked, BackupInfo, BoxInfo, SharedFolder } from "./request.ts";
 import { formatBytes, t } from "./text.ts";
 
 export const stateOf = ({ busy, enabled, running, healthy, failing, waitsFor }: AppInfo) => {
@@ -34,6 +34,16 @@ export const needsOf = ({ needs = {} }: AppInfo) => {
 /** When its data is deleted. */
 export const goneText = ([id, app]: [id: string, app: AppInfo], boxName: string, backups?: BackupInfo | null) =>
   [t("deleteData.text", { box: boxName, size: formatBytes(app.disk ?? 0) }), backups?.apps[id]?.backups.length && t("deleteData.backups")].filter(Boolean).join(" ");
+
+const appsOf = ({ uses, leaving = [] }: SharedFolder) => [...uses.map(({ app }) => app), ...leaving];
+const sharing = (found: string[], folders: SharedFolder[]): string[] => {
+  const near = folders.map(appsOf).filter((apps) => apps.some((app) => found.includes(app)));
+  const all = [...new Set([...found, ...near.flat()])];
+  return all.length > found.length ? sharing(all, folders) : all;
+};
+/** The other apps that restart when something is taken away from this one: as sharingWith in packages/box/apply.ts. */
+export const restartsWith = (id: string, folders: SharedFolder[], box: BoxInfo) =>
+  sharing([id], folders).flatMap((one) => (one !== id && box.apps[one]?.running ? [box.apps[one].name] : []));
 
 /** What to know before strangers get in. */
 export const openingLines = (to: "public" | "whole", app: AppInfo, info: AppNetworkInfo, boxName: string): string[] => {

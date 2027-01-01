@@ -4,15 +4,19 @@ import { ask, type Call, call, changeApp, type Command } from "./command.ts";
 const describe = ({ id, name, kind, isSet, value, default: standard }: AppInput) =>
   `${id}  ${name}: ${kind === "secret" || !isSet ? (isSet ? "set" : (standard ?? "not set")) : value}`;
 
+export function askFor({ name, kind, options, isSet }: AppInput) {
+  const choices = Object.entries(options).map(([value, label]) => `  ${value}  ${label}\n`).join("");
+  const isSecret = kind === "secret";
+  return ask(`${choices}${name}${isSecret ? " (not shown while you type)" : ""}${isSet ? "; empty takes away what is set" : ""}: `, isSecret);
+}
+
 async function inputs(given: Call, app: string, name?: string) {
   const inputsNow = async () => (await call<AppDetail>(`apps/${app}`)).inputs ?? [];
   const asked = await inputsNow();
   if (name === undefined) return { text: asked.map(describe).join("\n") || `${app} asks for nothing`, json: asked };
   const wanted = asked.find(({ id }) => id === name);
   if (!wanted) throw new Error(`${app} does not ask for ${name}. What it asks for: erf inputs ${app}`);
-  const options = Object.entries(wanted.options).map(([value, label]) => `  ${value}  ${label}\n`).join("");
-  const isSecret = wanted.kind === "secret";
-  const value = await ask(`${options}${wanted.name}${isSecret ? " (not shown while you type)" : ""}${wanted.isSet ? "; empty takes away what is set" : ""}: `, isSecret);
+  const value = await askFor(wanted);
   await changeApp(given, app, "inputs", { [name]: value || null }, `${app} restarts with it. If it doesn't work then, the old one comes back.`);
   const now = (await inputsNow()).find(({ id }) => id === name)!;
   return { text: describe(now), json: now };

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { type Access, type AppInfo, type AppSharing, type BoxInfo, idIn, isAccess, type SharedFolder, takenAway } from "@erf/contract/request.ts"
+import { restartsWith } from "@erf/contract/apps.ts"
 import { get } from "./api.ts"
 import { formatBytes, t } from "./text.ts"
 
@@ -40,16 +41,6 @@ export const accessText = (access: Access | null, folders?: SharedFolder[]) =>
 
 /** Taking away, also when it gets something else instead. */
 export const isLess = (now: Access | null, next: Access | null) => now !== null && takenAway({ one: now }, { one: next }).length > 0
-
-const appsOf = ({ uses, leaving = [] }: SharedFolder) => [...uses.map(({ app }) => app), ...leaving]
-const sharing = (found: string[], folders: SharedFolder[]): string[] => {
-  const near = folders.map(appsOf).filter((apps) => apps.some((app) => found.includes(app)))
-  const all = [...new Set([...found, ...near.flat()])]
-  return all.length > found.length ? sharing(all, folders) : all
-}
-/** The other apps that restart when something is taken away from this one: as sharingWith in packages/box/apply.ts. */
-const restartsWith = (id: string, folders: SharedFolder[], box: BoxInfo) =>
-  sharing([id], folders).flatMap((one) => (one !== id && box.apps[one]?.running ? [box.apps[one].name] : []))
 
 export const waitText = (app: AppInfo, boxName: string) =>
   [t("folders.waiting", { box: boxName }), app.running && t("folders.waiting.stop", { app: app.name })].filter(Boolean).join(" ")

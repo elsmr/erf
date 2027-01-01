@@ -1,6 +1,7 @@
 // `erf` on the box, for root: over SSH, and in the shell on the box's own screen. Goes through the dashboard's
 // socket, so the same rules and log apply.
 import { ADDRESS } from "./commands/address.ts";
+import { APPS } from "./commands/apps.ts";
 import { BACKUP } from "./commands/backup.ts";
 import { type Command, type Result, WrongUse } from "./commands/command.ts";
 import { CONNECTIONS } from "./commands/connections.ts";
@@ -47,6 +48,7 @@ const HELP: Command[] = [
 /** All there is: help, hints and completion come from this. In this order. */
 export const COMMANDS: Command[] = [
   ...NAME,
+  ...APPS,
   ...PEOPLE,
   ...DEVICES,
   ...SSH_KEYS,
