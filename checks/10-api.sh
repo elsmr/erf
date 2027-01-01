@@ -35,7 +35,7 @@ reset() {
 for _ in $(seq 600); do [ -e /var/lib/erf/inflight.json ] || break; sleep 1; done
 jq '.apps = { jackett: { enabled: false }, norish: { enabled: false, egress: { apps: ["jackett"] } } }' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json
 rm -f /var/lib/erf/apply/*.json /tmp/check-10 /tmp/check-10-member; systemctl stop 'check-silent-*'
-! command -v erf >/dev/null || erf people remove --all
+! command -v erf >/dev/null || erf people remove --all --yes
 git diff --quiet || git commit -qam "box: reset for checks/10"
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }

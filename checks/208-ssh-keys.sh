@@ -73,7 +73,7 @@ rm -rf $keys
 ok "the installer gets in, whatever is wrong with the files"
 
 root '
-erf people remove --all > /dev/null
+erf people remove --all --yes > /dev/null
 code=$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")
 expect 200 "an Admin" post ann.cookie codes/use "{\"code\":\"$code\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"check\"}"
 joins Ben member; joins Cas admin
@@ -148,9 +148,15 @@ sync
 cut_power
 root '
 when="after a power cut"; refused installer; works ann
+erf ssh-keys add Ann "$(cat new.pub)" | grep "^new@check is added. With it, Ann can do everything" > /dev/null; works new
+erf ssh-keys add Ann < cas.pub > /dev/null; works cas
+erf ssh-keys | grep "^new@check  Ann  Added " > /dev/null || fail "erf ssh-keys: $(erf ssh-keys)"
+asks() { ! erf "$@" < /dev/null > asked 2>&1 && grep -e "$wanted" asked | grep -e --yes > /dev/null || fail "$*: $(cat asked)"; }
+wanted="new@check of Ann" asks ssh-keys remove new@check; works new; wanted="no Admin" asks people role Ann member; wanted="no Admin" asks people last-day Ann 2020-01-31
+opens new; erf ssh-keys remove new@check --yes > /dev/null; is_ended new; refused new; works ann cas
 # The other keys of host.nix are the ones that this check itself comes in with.
 echo nonsense >> $keys/removed; restarts; when="with a mistake in what was removed"; works ann
-erf people remove --all > /dev/null; when=; refused ann
+erf people remove --all --yes > /dev/null; when=; refused ann
 rm -rf $keys; restarts
 '
 ok "the installer's key is removed, for good"

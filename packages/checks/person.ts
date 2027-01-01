@@ -67,10 +67,10 @@ export function visitor(password = PASSWORD) {
   };
 }
 
-/** The first one on a box without people. */
+/** The first one on a box without people. Also on 0.5.0, which only takes `--yes` behind `--all`. */
 export async function claims(name: string, password = PASSWORD) {
   const person = visitor(password);
-  const code = /[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/.exec(await onBox("erf people remove --all; erf claim-code"))![0];
+  const code = /[0-9A-Z]{4,5}-[0-9A-Z]{4,5}/.exec(await onBox("erf people remove --all --yes; erf claim-code"))![0];
   await person.does("codes/use", { code, password, name, device: "laptop" });
   return person;
 }

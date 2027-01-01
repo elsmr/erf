@@ -64,8 +64,9 @@ export async function ask(question: string, isSecret = false) {
 /** The command needs the option `yes`. `answer`: what to type, for what can't be undone the name of what goes. */
 export async function confirm({ flags }: Call, why: string, answer = "yes") {
   if (flags.yes) return;
-  if (!process.stdin.isTTY) throw new WrongUse(`${why}. To go on, add --yes`);
-  if ((await ask(`${why}. Type ${answer} to go on: `)).trim() !== answer) throw new Error("Nothing was changed.");
+  const text = why.replace(/\.?$/, ".");
+  if (!process.stdin.isTTY) throw new WrongUse(`${text} To go on, add --yes`);
+  if ((await ask(`${text} Type ${answer} to go on: `)).trim() !== answer) throw new Error("Nothing was changed.");
 }
 
 /** Asks for a change to an app and waits until it is done; `meanwhile` is said when the box agreed. Throws why it didn't work. */

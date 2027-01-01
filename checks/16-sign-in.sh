@@ -45,7 +45,7 @@ id() { sql "select id from user where name = \"$1\""; }
 device() { sql "select id from session where deviceName = \"$1\""; }
 good="correct horse battery"
 
-erf people remove --all; restart
+erf people remove --all --yes; restart
 [ "$(erf people)" = nobody ] || fail "not empty: $(erf people)"
 for path in apps devices people claim-code nope apps/jackett; do expect 401 "signed out, GET $path" as stranger $path; done
 for path in apps/jackett/install apps/jackett/restart devices/x/{remove,rename} people/add people/x/{change,remove,invite,invite/withdraw} me/name me/app-order password sign-out claim-code reset-people claim join nope; do
@@ -74,10 +74,10 @@ restart; claim=$(claim)
 [ ${#claim} = 11 ] && logged -F "Code for the first visit: $claim" || fail "the code for the first visit is not in the log: $claim"
 [ "$(claim)" = "$claim" ] || fail "another code for the first visit"
 erf people add Tom >/dev/null; refused code-refused 403 "that code, with someone on the box" use first $claim "$good" Eve
-erf people remove Tom; restart; [ "$(claim)" = "$claim" ] || fail "another code after a restart"
+erf people remove Tom --yes; restart; [ "$(claim)" = "$claim" ] || fail "another code after a restart"
 for name in Ann Eve; do echo "$(use race$name $claim "$good" $name)" > $work/won$name & done; wait
 [ "$(sort $work/wonAnn $work/wonEve | paste -sd" " -) $(sql "select count(*) from user")" = "200 403 1" ] || fail "two at once: $(cat $work/wonAnn $work/wonEve)"
-erf name Old >/dev/null; erf people remove --all; restart; [ "$(claim)" != "$claim" ] || fail "a used code comes back"
+erf name Old >/dev/null; erf people remove --all --yes; restart; [ "$(claim)" != "$claim" ] || fail "a used code comes back"
 [ "$(erf name --json)" = "{\"name\":null}" ] || fail "the next people see the name of before"
 claim=$(claim)
 for from in http://evil.example $url:8080; do
@@ -117,14 +117,14 @@ for part in HttpOnly SameSite=Strict "Path=/api" Max-Age=34560000; do grep -qF "
 sql .dump > $work/dump
 ! grep -qF -e "$good" -e "$(token first)" -e "$(token second)" -e "$claim" $work/dump || fail "a password, cookie or code can be read from the database"
 grep -qF "argon2id" $work/dump || fail "not argon2id"
-erf people remove Ann 2>/dev/null; restart
+erf people remove Ann --yes 2>/dev/null; restart
 # With letters that can be written in two ways.
 expect 200 "claiming as Zoe, with dots" use first $(claim) "$good" "$(printf "Zoe\314\210")"
 expect 200 "signing in as Zoe, written the other way" in_as first "$(printf "ZO\303\213")"
 # One whose small letter is one character, unlike its capital.
 expect 200 "claiming as J with a caron" use first $(claim) "$good" "$(printf "J\314\214an")"
 expect 200 "signing in as J with a caron" in_as first "$(printf "J\314\214an")"
-erf people remove --all; restart
+erf people remove --all --yes; restart
 expect 200 "claiming" use first $(claim) "$good" Ann
 echo "ok: a name and a password"
 
@@ -405,7 +405,17 @@ expect 404 "signing it out twice" as first devices/$own/remove "{}"
 
 invite=$(erf people add Lee admin | found); expect 200 "added by root" use lee $invite "$good"; expect 200 "Lee, an Admin" as lee people
 erf people | has "^Lee (admin)$" || fail "erf people: $(erf people)"
-erf people | has "^  $(device lee)  signed in .* lee$" || fail "erf people: $(erf people)"
+erf people | has "^  lee  Last used today. Signed in today.$" || fail "erf people: $(erf people)"
+[ "$(erf people --json | jq -r ".[] | select(.name == \"Lee\") | .devices[].name")" = lee ] || fail "erf people --json: $(erf people --json)"
+cp $work/lee $work/lee1; rm $work/lee; expect 200 "another device of that name" in_as lee Lee
+two=$(erf devices sign-out Lee 2>&1) && fail "signs out one of two: $two"
+one=$(sql "select id from session where deviceName = \"lee\" order by rowid limit 1"); one=${one:0:8}
+grep "^  $one  Lee  Last used" <<<"$two" >/dev/null || fail "two of that name: $two"
+erf devices | has "^lee ($one)  Lee " || fail "erf devices: $(erf devices)"
+erf devices rename $one "Old phone" | has "called Old phone now" && erf devices sign-out "old phone" >/dev/null
+expect 401 "the one that was renamed" as lee1 apps; expect 200 "the other one" as lee apps
+two=$(erf people remove Lee 2>&1 </dev/null) && fail "removes without a yes: $two"; [[ $two == *--yes* ]] || fail "what is missing: $two"
+erf people support Lee on | has "^Lee (admin, support)$" && erf people support Lee off | has "^Lee (admin)$" || fail "support: $(erf people)"
 erf people rename lee "Lee Ann"; erf people | has "^Lee Ann (admin)$" || fail "renamed by root: $(erf people)"
 expect 200 "still signed in" as lee people; erf people rename "lee ann" Lee
 erf people role lee member; in_as lee Lee >/dev/null; expect 403 "a role from root" as lee people
@@ -413,7 +423,7 @@ erf people last-day Lee 2020-01-31; expect 401 "a last day from root" as lee app
 erf people | has "^Lee (member, ended 2020-01-31)$" || fail "erf people: $(erf people)"
 [ -z "$(device lee)" ] || fail "still signed in after a last day in the past"
 erf people last-day Lee none; restart; expect 200 "no last day from root" in_as lee Lee
-erf people sign-out $(device lee); expect 401 "signed out by root" as lee apps
+erf devices sign-out lee; expect 401 "signed out by root" as lee apps
 expect 200 "reset by root" use lee $(erf people reset lee | found) "other horse battery"
 erf people | has "^Lee (member)$" || fail "erf people: $(erf people)"
 restart; expect 200 "a claim code at the console" use max $({ sleep 1; echo; } | erf claim-code --console | found) "$good" Max
@@ -423,7 +433,7 @@ restart; expect 200 "a new password at the console" use max2 $({ sleep 1; echo a
 as max2 session >/dev/null; [ "$(body .me.name)" = Ann ] || fail "the console made an invite for $(cat $work/body)"
 invite=$(erf people reset Lee | found); erf people withdraw lee
 refused code-refused 403 "withdrawn by root" as lee codes/look "{\"code\":\"$invite\"}"
-erf people remove max; erf people remove Lee; expect 401 "removed by root" as lee apps
+erf people remove max --yes; erf people remove Lee --yes; expect 401 "removed by root" as lee apps
 restart; good="other horse battery"; expect 200 "signing in" in_as ann Ann; sure ann
 expect 200 "adding Bob" as ann people/add "{\"name\":\"Bob\",\"role\":\"admin\"}"; bob=$(body .id)
 good="correct horse battery"; expect 200 "Bob" use bob $(body .code) "$good"; sure bob; bobs=$proof
@@ -435,7 +445,7 @@ mkdir $work/behind; cp $work/bob $work/busy? $work/behind/
   for n in 1 2 3 4; do for _ in 1 2 3; do as busy$n password/confirm "{\"password\":\"$good\"}" >/dev/null & done; done
   sleep 0.2; as bob people/add "{\"name\":\"Mallory\",\"role\":\"admin\"}" > $work/code
   wait
-) & sleep 0.4; erf people remove Bob; wait $!
+) & sleep 0.4; erf people remove Bob --yes; wait $!
 [ "$(cat $work/behind/code) $(sql "select count(*) from user where name = \"Mallory\"")" = "401 0" ] || fail "someone who was removed still adds an Admin: $(cat $work/behind/code)"
 good="other horse battery"
 echo "ok: root and the console can let anyone in again"
@@ -485,7 +495,7 @@ logged "wrong tries with a password for an unknown name" || fail "guessing names
 echo "ok: guessing is limited"
 
 claim=$(claim); touch "${file%.sqlite}.before-update.sqlite"
-erf people remove --all
+erf people remove --all --yes
 expect 401 "apps after root removed all" as known apps
 [ "$(erf people)" = nobody ] || fail "people left: $(erf people)"
 ! grep -qa -e argon2id -e people.invalid $file || fail "people are still in the file"
@@ -501,7 +511,7 @@ rm -rf $work
 # addresses.
 changed='
 cp $dir/server/api.js $dir/server/api.good.js; sed -i.bak "s/MAX_TOTAL = 60/MAX_TOTAL = 8/" $dir/server/api.js; restart
-'"${steps%%erf people remove --all; restart*}"'
+'"${steps%%erf people remove --all --yes; restart*}"'
 expect 200 "claiming" use known $(claim) "$good" Ann
 for n in $(seq 10); do expect 200 "signing in often" in_as known$n Ann; done
 expect 200 "a new device after that" in_as known Ann
@@ -528,7 +538,15 @@ chmod 700 $dir/state; sleep 2
 [ "$(left $sam)" = "0 0" ] || fail "sessions and invites left after a last day: $(left $sam)"
 logged "^the last day of Sam (member, until .*) is over: signed out$" || fail "the end is not in the log"
 expect 200 "others" as known apps
-erf people remove --all; rm -rf $work
+# As root writes them down; a box of the checks has keys of the installation as well.
+mkdir -p $dir/lib/ssh; echo "ssh-ed25519 AAAA $(id Ann) 1 laptop" > $dir/lib/ssh/admin
+erf ssh-keys | has "^laptop  Ann  Added " || fail "erf ssh-keys: $(erf ssh-keys)"
+for asked in "ssh-keys remove laptop" "people role Ann member" "people last-day Ann 2020-01-31" "people remove Ann" "people remove --all"; do
+  said=$(erf $asked 2>&1 </dev/null) && fail "does not ask: $asked"
+  [[ $said == *"the last SSH key"*--yes* ]] || fail "$asked: $said"
+done
+rm -r $dir/lib/ssh
+erf people remove --all --yes; rm -rf $work
 cp $dir/server/api.good.js $dir/server/api.js; restart
 echo "ok: a last day that passes ends access"
 
@@ -588,7 +606,7 @@ box ".apps.jackett.enabled = false"
 for other in "1 applied {\"enabled\":false}" "1 failed {\"deleteData\":true}" "-100 applied {\"deleteData\":true}"; do status $other; [ "$(now .icon)" = "$icon" ] || fail "gone after $other"; done
 status 1 applied "{\"deleteData\":true}"
 [ "$(now "[.icon, .tile] | @json")" = "[\"apps/jackett/icon.png\",null]" ] && expect 404 "its picture" ask $url/$icon && [ "$(sql "select count(*) from erf_setting where name like \"%:jackett\"")" = 0 ] || fail "left after its data was deleted"
-erf people remove --all; rm -rf $work $dir/lib/apply/x.json; restart
+erf people remove --all --yes; rm -rf $work $dir/lib/apply/x.json; restart
 echo "ok: a picture and a colour for an app"
 '
 
@@ -600,7 +618,7 @@ local_box() {
   address=$(bun -e 'console.log(Object.values(require("node:os").networkInterfaces()).flat().find((one) => one.family === "IPv4" && !one.internal).address)')
   [ "$(curl -s -o /dev/null -w "%{http_code}" "http://$address:$port/api/session")" = 403 ] || { echo "FAIL: the API answers the box's own address"; exit 1; }
   [ -n "${PLAYWRIGHT:-}" ] || return 0
-  for browser in chromium webkit firefox; do erf people remove --all; restart; URL=http://127.0.0.1:$port SERVER=$dir node "$repo/checks/16-browsers.mjs" $browser; done
+  for browser in chromium webkit firefox; do erf people remove --all --yes; restart; URL=http://127.0.0.1:$port SERVER=$dir node "$repo/checks/16-browsers.mjs" $browser; done
 }
 
 # KEEP leaves it running, with a code to get in, to look at the UI.
@@ -630,7 +648,7 @@ set -euo pipefail
 fail() { echo "FAIL: $1"; exit 1; }
 app() { runuser -u erf-jackett -- env DOCKER_HOST=unix:///run/user/39117/docker.sock DOCKER_CONFIG=/var/empty $docker "$@"; }
 drop() { app rm -f check-16; app rmi check-16; } >/dev/null 2>&1
-trap 'drop || true; systemctl is-active -q erf-app-jackett.target || systemctl stop user@39117; systemctl reload erf-egress; erf people remove --all; restart' EXIT
+trap 'drop || true; systemctl is-active -q erf-app-jackett.target || systemctl stop user@39117; systemctl reload erf-egress; erf people remove --all --yes; restart' EXIT
 
 # As in checks/10: an app on a network of its own, and one on the box's.
 docker=$(nix build --no-link --print-out-paths nixpkgs#docker-client.out)/bin/docker nft=$(nix build --no-link --print-out-paths nixpkgs#nftables)/bin/nft

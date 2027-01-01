@@ -101,7 +101,7 @@ if [ $app = uptimekuma ]; then
   stays() { ip netns exec check-home timeout 60 curl -sN --http1.1 --cacert $ca --resolve "$app.$domain:443:$me" -b /tmp/door/$1 -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==" "$at/socket.io/?EIO=4&transport=websocket" > /tmp/door/stream; }
   stays Cas & open=$!; sleep 5; kill -0 $open && [ -s /tmp/door/stream ] || fail "control: nothing stays open"
 fi
-erf people remove Cas; [ "$(code -b /tmp/door/Cas $at/)" = 401 ] || fail "Cas is still in after he was removed"
+erf people remove Cas --yes; [ "$(code -b /tmp/door/Cas $at/)" = 401 ] || fail "Cas is still in after he was removed"
 if [ $app = uptimekuma ]; then sleep 5; ! kill -0 $open 2>/dev/null || fail "what Cas had open stays open"; fi
 until_true is_in $at -b /tmp/door/Ann
 did "is in it with her account of the box, Ben as he may, and Cas until he is removed"

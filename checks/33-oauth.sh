@@ -12,6 +12,6 @@ jq ".oauth = { address: \"$url\", port: 8034, tools: true }" "$dir/etc/apps.json
 cp "$repo/checks/33-oauth.mts" "$dir/"; ln -s "$repo/node_modules/.pnpm/node_modules" "$dir/node_modules"
 export dir; bun "$dir/33-oauth.mts" || { tail -n 30 "$dir/log"; exit 1; }
 if [ -n "${PLAYWRIGHT:-}" ]; then
-  for browser in chromium webkit firefox; do erf people remove --all; restart; SERVER=$dir node "$repo/checks/33-browsers.mjs" $browser; done
+  for browser in chromium webkit firefox; do erf people remove --all --yes; restart; SERVER=$dir node "$repo/checks/33-browsers.mjs" $browser; done
 fi
 echo PASS

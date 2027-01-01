@@ -198,7 +198,7 @@ does() { local code; code=$(ann "$@"); [[ $code = 20[02] ]] || fail "$1 returned
 sees() { [ "$(ann $1)" = 200 ] && [ "$(jq -r "$2" /tmp/body)" = true ]; }
 # claims [password]
 claims() {
-  erf people remove --all; rm -f /root/ann
+  erf people remove --all --yes; rm -f /root/ann
   does codes/use "{\"code\":\"$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")\",\"password\":\"${1:-correct horse battery}\",\"name\":\"Ann\",\"device\":\"laptop\"}"
 }
 # With her password once more, which some changes ask for.

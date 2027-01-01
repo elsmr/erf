@@ -125,7 +125,7 @@ env -u SSL_CERT_FILE nixos-rebuild switch --flake /etc/nixos#box > $dir/switch 2
 cd $dir
 systemctl restart systemd-tmpfiles-resetup; [ ! -e /var/lib/erf-help ] || fail "the key of Ask for help is still there"
 is_off || fail "something runs before anyone asked"
-erf people remove --all > /dev/null
+erf people remove --all --yes > /dev/null
 code=$(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}")
 expect 200 "an Admin" post admin codes/use "{\"code\":\"$code\",\"password\":\"$good\",\"name\":\"Ann\",\"device\":\"check\"}"; jq -r .proof body > proof
 expect 200 "adding a Member" post admin people/add "{\"name\":\"Ben\"}"

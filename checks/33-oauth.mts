@@ -25,6 +25,11 @@ const sql = <T = Record<string, unknown>>(query: string, ...values: (string | nu
     db.close();
   }
 };
+/** `erf` on the box. */
+const erf = (...args: string[]) => {
+  const done = Bun.spawnSync(["bun", "--no-install", `${dir}/packages/box/erf.ts`, ...args]);
+  return { code: done.exitCode, out: done.stdout.toString().trim(), error: done.stderr.toString().trim() };
+};
 const restart = async () => {
   const done = Bun.spawnSync(["bash", "-c", '. "$checks/local-box.sh"; local_box_functions; restart'], { env: { ...process.env } });
   isTrue(done.exitCode === 0, `restart: ${done.stderr}`);
@@ -620,14 +625,18 @@ step("after a yes it is connected, until someone ends it", async () => {
   same(next.status, 200, "refreshing");
   const { ask: asked } = await ask(sam, { client_id: tool, scope: "openid profile offline_access" });
   const waiting = codeOf((await say(sam, asked.query, true)).body.to);
-  same((await ann.api(`connections/${all[1]!.id}/remove`, {})).status, 200, "an Admin ending a Member's");
+  const twice = erf("connections", "disconnect", "photos of ann");
+  const code = new RegExp(`^  (${all[1]!.id.slice(0, 8)})  Sam  Not checked`, "m").exec(twice.error)?.[1];
+  isTrue(twice.code === 1 && code, `two of that name, to root: ${twice.error}`);
+  isTrue(erf("connections").out.includes(`Photos of Ann (${code})  Sam  Not checked`), "root's list");
+  same(JSON.parse(erf("connections", "disconnect", code!, "--json").out), { name: "Photos of Ann", personName: "Sam", removed: true }, "root ending a Member's");
   same((await refreshAs(tool, next.refresh_token)).error, "invalid_grant", "refreshing after that");
   same((await userInfo(next.access_token)).status, 401, "its access token");
   same((await exchangeAs(tool, waiting)).access_token, undefined, "a code that wasn't used yet");
   same(await list(sam), [], "the list after that");
   same((await ann.api(`connections/${all[1]!.id}/remove`, {})).status, 404, "twice");
   same((await refreshAs(tool, anns.refresh_token)).status, 200, "Ann's goes on");
-  isTrue((await Bun.file(`${dir}/log`).text()).includes('Ann disconnected "Photos of Ann" (not checked) of Sam'), "not in the log");
+  isTrue((await Bun.file(`${dir}/log`).text()).includes('root disconnected "Photos of Ann" (not checked) of Sam'), "not in the log");
 });
 
 step("a site that gets the answer itself is asked about once, and again for more", async () => {

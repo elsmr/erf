@@ -53,7 +53,7 @@ cleanup() {
 settled; git checkout -q HEAD -- .
 rm -rf apps/check{loader,shelf,picky} /root/check-*; jq '.apps |= del(.checkloader, .checkshelf, .checkpicky) | del(.folders)' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git add -A; git diff --cached --quiet || git commit -qm "box: drop own apps"
-! command -v erf >/dev/null || erf people remove --all
+! command -v erf >/dev/null || erf people remove --all --yes
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
   box <<'EOF'

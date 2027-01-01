@@ -18,7 +18,7 @@ cleanup() {
   box <<'EOF'
 settled; rm -rf apps/checkasks; jq '.apps |= del(.checkasks)' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git add -A; git diff --cached --quiet || git commit -qm "box: drop own apps"
-rm -rf /tmp/check-188*; ! command -v erf >/dev/null || erf people remove --all
+rm -rf /tmp/check-188*; ! command -v erf >/dev/null || erf people remove --all --yes
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
   box <<<'for dir in /data/{apps,realms}/checkasks; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done; rm -f /var/lib/erf/secrets/apps/checkasks.env'

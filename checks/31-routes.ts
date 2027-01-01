@@ -68,7 +68,6 @@ const STILL_TO_DO: Record<string, string[]> = {
     "POST home-dns/off",
     "POST home-dns/app",
   ],
-  "ERF-31.7": ["POST people/:id/ssh-key", "GET ssh-keys", "POST ssh-keys/:id/remove", "GET connections", "POST connections/:id/remove", "GET devices", "POST devices/:id/rename"],
 };
 
 const NOT_FOR_A_COMMAND: Record<string, string[]> = {

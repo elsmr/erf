@@ -20,7 +20,7 @@ settled; rm -rf apps/check{reach,other,needs}; jq '.apps |= del(.checkreach, .ch
 git add -A; git diff --cached --quiet || git commit -qm "box: drop own apps"
 ip netns pids check-lan 2>/dev/null | xargs -r kill || true
 ip netns del check-lan 2>/dev/null || true; ip link del checklan 2>/dev/null || true
-rm -f /tmp/check-148*; ! command -v erf >/dev/null || erf people remove --all
+rm -f /tmp/check-148*; ! command -v erf >/dev/null || erf people remove --all --yes
 EOF
   out=$("$repo/checks/01-skeleton.sh") || { echo "$out"; return 1; }
   box <<<'for dir in /data/{apps,realms}/check{reach,other,needs}; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done'

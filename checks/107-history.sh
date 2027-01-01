@@ -29,7 +29,7 @@ until_true settled; systemctl stop check-s3 2>/dev/null || true
 rm -rf /etc/nixos/apps/checkpast /var/lib/check-s3 /root/check-*; cd /etc/nixos
 jq '.apps |= del(.checkpast) | del(.backup)' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git add -A; git diff --cached --quiet || git -c user.name=erf -c user.email=erf@localhost commit -qm "box: drop own apps"
-erf people remove --all
+erf people remove --all --yes
 rm -rf /var/lib/erf/secrets/{recovery-code,*-backup-away}* /var/lib/erf/backup/*.json /var/cache/erf-backup
 EOF
   "$repo/checks/01-skeleton.sh" | tail -n 1
@@ -64,7 +64,7 @@ services:
 YAML
 cd /etc/nixos; git add -A; git -c user.name=erf -c user.email=erf@localhost commit -qm "box: a check"
 nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "switch"; }
-erf people remove --all; rm -rf $H/* /root/check-*
+erf people remove --all --yes; rm -rf $H/* /root/check-*
 
 joins() { does $1 codes/use "{\"code\":\"$2\",\"password\":\"correct horse battery\",\"device\":\"$1's phone\"$3}"; }
 joins ann $(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}") ',"name":"Ann"'

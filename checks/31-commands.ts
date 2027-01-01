@@ -38,8 +38,7 @@ for (const { name, args, examples, isFinal, options = {} } of COMMANDS) {
     assert.equal(find(COMMANDS, argv).name, name, `the example is of this command: ${example}`);
     assert.equal(wrong(argv), undefined, example);
   }
-  // ERF-31.7: people remove.
-  if (isFinal && name !== "people remove") assert("yes" in options, `${name} can't be undone, so it asks first: see confirm`);
+  if (isFinal) assert("yes" in options, `${name} can't be undone, so it asks first: see confirm`);
   if (isFinal) assert(helpOf(COMMANDS, find(COMMANDS, name.split(" "))).includes("can't be undone"), name);
 }
 for (const command of shown) assert(helpOf(COMMANDS, command).includes(`erf ${command.name}`) && asJson(COMMANDS).commands.some(({ name }) => name === `erf ${command.name}`), command.name);

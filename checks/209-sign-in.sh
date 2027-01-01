@@ -139,7 +139,7 @@ box <<'EOF'
 until_true curl -sf -o /dev/null localhost/api/session
 [ "$(web Bob -o /dev/null -w "%{http_code}" http://$box/auth/jwks)" = 200 ] || fail "the box does not answer"
 acts immich start; is_in Bob || fail "control: Bob is out after a restart"
-erf people remove Bob
+erf people remove Bob --yes
 for _ in $(seq 50); do is_in Bob || break; sleep 0.2; done
 ! is_in Bob || fail "Bob is still in Immich"
 is_in Ann || fail "Ann went with him"
