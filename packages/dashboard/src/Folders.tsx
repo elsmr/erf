@@ -4,17 +4,18 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { get, post } from "@/lib/api"
 import { isRestoring, restoreTroubleOf, useBackups } from "@/lib/backups"
-import { accessOf, canText, type Draft, draftOf, isUsable, labelOf, type OwnFolder, spaceOf, takeText, useFolders, waitText } from "@/lib/folders"
+import { aboutDrive, isAdded, useDrives } from "@/lib/drives"
+import { accessOf, calledIn, callAs, canBeCalled, canText, type Draft, draftOf, isUsable, isWaiting, labelOf, listOf, type OwnFolder, placeOf, spaceOf, takeText, useFolders, waitText } from "@/lib/folders"
 import { FolderIcon, RemoveIcon } from "@/lib/icons"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { formatBytes, formatWhen, sentence, t } from "@/lib/text"
-import type { AppDetail, AppInfo, BackupInfo, BoxInfo, SharedFolder, SharedFolderSetting } from "@erf/contract/request.ts"
-import { HowFields, SaveAccess } from "./AppFolders.tsx"
+import type { AppDetail, AppInfo, BackupInfo, BoxInfo, Drive, SharedFolder, SharedFolderSetting } from "@erf/contract/request.ts"
+import { CalledField, HowFields, InsideButtons, SaveAccess } from "./AppFolders.tsx"
 import { FolderBackupSection, FolderWaits } from "./Backups.tsx"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
-import { AppIcon, AppState, Back, Choice, Rows, Section, Title } from "./parts.tsx"
+import { AppIcon, AppState, Back, Choice, Rows, Section, Title, WaitingRows } from "./parts.tsx"
 
 type Props = { box: BoxInfo; boxName: string; send: Send }
 
@@ -24,14 +25,26 @@ const Loading = ({ hasFailed }: { hasFailed: boolean }) => (
   </p>
 )
 
+const busyText = ({ busy, on }: SharedFolder) => t(busy === "remove" && on ? "folder.busy.removeOnly" : `folder.busy.${busy!}`)
+
 /** What is going on with the folder itself, or went wrong. */
 function State({ folder }: { folder: SharedFolder }) {
-  const { busy, failure, gone } = folder
+  const { busy, failure, gone, on } = folder
   if (busy) {
     return (
       <p className="flex items-center gap-2 text-muted-foreground" role="status">
         <LoaderCircle className="size-4 shrink-0 animate-spin" />
-        {t(`folder.busy.${busy}`)}
+        {busyText(folder)}
+      </p>
+    )
+  }
+  if (on && !failure) {
+    return (
+      <p>
+        {isWaiting(folder) && `${t("drive.waits", { drives: on.name })}. `}
+        <a className="rounded-md underline decoration-input underline-offset-3 hover:decoration-current" href={links.drive(on.drive)}>
+          {t("app.waitsForDrive.look")}
+        </a>
       </p>
     )
   }
@@ -109,11 +122,12 @@ export function Folders({ box, send }: Pick<Props, "box" | "send">) {
                     <span className="block font-medium">{folder.name}</span>
                     {folder.busy || folder.failure ? (
                       <span className={folder.busy ? "block text-xs text-muted-foreground" : "block text-xs text-destructive"}>
-                        {folder.busy ? t(`folder.busy.${folder.busy}`) : t(folder.gone ? `folder.gone.${folder.gone}` : "folder.notDeleted")}
+                        {folder.busy ? busyText(folder) : t(folder.gone ? `folder.gone.${folder.gone}` : "folder.notDeleted")}
                       </span>
                     ) : (
                       <>
                         {backups?.folders[folder.id]?.waiting && <span className="block text-xs text-destructive">{t("folderWaits.short")}</span>}
+                        {folder.on && <span className="block text-xs text-muted-foreground">{isWaiting(folder) ? t("drive.waits", { drives: folder.on.name }) : placeOf(folder.on)}</span>}
                         <span className="block text-xs text-muted-foreground">{usersIn(folder, box)}</span>
                       </>
                     )}
@@ -125,9 +139,11 @@ export function Folders({ box, send }: Pick<Props, "box" | "send">) {
             ))}
           </Rows>
         )}
-        <Button variant={folders?.length === 0 ? "default" : "outline"} asChild>
-          <a href={links.addFolder}>{t("folders.add")}</a>
-        </Button>
+        {(folders || hasFailed) && (
+          <Button variant={folders?.length === 0 ? "default" : "outline"} asChild>
+            <a href={links.addFolder}>{t("folders.add")}</a>
+          </Button>
+        )}
         {deleted.length > 0 && <Deleted deleted={deleted} send={send} load={load} />}
       </div>
     </div>
@@ -136,18 +152,68 @@ export function Folders({ box, send }: Pick<Props, "box" | "send">) {
 
 const KINDS = ["data", "media"] as const
 
-export function AddFolder({ box, boxName }: Omit<Props, "send">) {
+type PartProps = { drive: Drive; path?: string; set: (path?: string) => void; isWrong: boolean }
+
+/** `path`: undefined for all of the drive. */
+function PartFields({ drive, path, set, isWrong }: PartProps) {
+  const isTaken = drive.folders.length > 0
+  const names = { drive: drive.name! }
+  return (
+    <fieldset>
+      <legend className="pb-1.5 text-sm font-medium">{t("folder.part", names)}</legend>
+      <div className="divide-y border-y">
+        <Choice group="part" title={t("folder.part.all")} text={isTaken && t("folder.part.taken")} isChosen={path === undefined} isDisabled={isTaken} onChoose={() => set()} />
+        <Choice group="part" title={t("folder.part.one")} text="" isChosen={path !== undefined} onChoose={() => set("")} />
+      </div>
+      {path !== undefined && (
+        <div className="space-y-1.5 pt-4">
+          <label className="block text-sm font-medium" htmlFor="path">
+            {t("folder.part.name")}
+          </label>
+          <Input id="path" className="max-w-64" autoComplete="off" spellCheck={false} value={path} aria-invalid={isWrong} aria-describedby="path-text" onChange={(e) => set(e.target.value)} />
+          <p id="path-text" className={isWrong ? "text-sm text-destructive" : "text-xs text-muted-foreground"} role={isWrong ? "alert" : undefined}>
+            {t(isWrong ? "folder.inside.wrong" : "folder.part.text")}
+          </p>
+          <InsideButtons inside={drive.inside} chosen={path} choose={set} />
+        </div>
+      )}
+    </fieldset>
+  )
+}
+
+/** `drive`: the one that is chosen already, by its id. */
+export function AddFolder({ box, boxName, drive: wanted }: Omit<Props, "send"> & { drive?: string }) {
   const { backups } = useBackups(may(box, "backups.manage"))
+  const { drives, hasFailed } = useDrives(box)
   const [{ name, kind }, setFolder] = useState<{ name: string; kind: NonNullable<SharedFolderSetting["kind"]> }>({ name: "", kind: "data" })
+  const [where, setWhere] = useState<{ drive?: string; path?: string; isAll?: boolean }>({ drive: wanted })
   const [problem, setProblem] = useState<string>()
   const [isSending, setIsSending] = useState(false)
+  // Without them it can still be on the box.
+  if (!drives && !hasFailed) {
+    return (
+      <div>
+        <Back href={links.folders}>{t("folders.title")}</Back>
+        <div className="space-y-6">
+          <Title>{t("folders.add")}</Title>
+          <WaitingRows count={4} />
+        </div>
+      </div>
+    )
+  }
+  const added = (drives ?? []).filter(isAdded)
+  const drive = added.find(({ id, state }) => id === where.drive && state === "here")
+  // All of it is not for a drive that has one already.
+  const typed = drive && !where.isAll ? (where.path ?? (drive.folders.length > 0 ? "" : undefined)) : undefined
+  const path = typed?.split("/").map((part) => part.trim()).filter(Boolean).join("/")
+  const isWrong = path !== undefined && accessOf({ id: "none", inside: path, can: "read" }) === undefined
   const submit = (e: FormEvent) => {
     e.preventDefault()
     // The box says the same, in words for whoever writes a program.
     if (/[/\p{C}]/u.test(name) || [".", ".."].includes(name.trim())) return setProblem(t("folder.name.wrong"))
     setIsSending(true)
     setProblem(undefined)
-    post<{ id: string }>("folders/add", { name: name.trim(), kind })
+    post<{ id: string }>("folders/add", { name: name.trim(), ...(drive ? { drive: drive.id, ...(path && { path }) } : { kind }) })
       .then(({ id }) => go(links.folder(id)), (cause: Error) => setProblem(cause.message))
       .finally(() => setIsSending(false))
   }
@@ -161,20 +227,43 @@ export function AddFolder({ box, boxName }: Omit<Props, "send">) {
           <Input value={name} maxLength={60} autoComplete="off" placeholder={t("folder.name.example")} onChange={(e) => setFolder({ name: e.target.value, kind })} />
         </label>
         <fieldset>
-          <legend className="pb-1.5 text-sm font-medium">{t("folder.kind")}</legend>
+          <legend className="pb-1.5 text-sm font-medium">{t("folder.where")}</legend>
           <div className="divide-y border-y">
-            {KINDS.map((one) => (
-              <Choice key={one} group="kind" title={t(`folder.kind.${one}`)} text={t(`folder.kind.${one}.text`)} isChosen={kind === one} onChoose={() => setFolder({ name, kind: one })} />
-            ))}
+            <Choice group="where" title={t("folder.onBox", { box: boxName })} text={box.capacity && t("folder.onBox.free", { size: formatBytes(box.capacity.diskFree) })} isChosen={!drive} onChoose={() => setWhere({})} />
+            {added.map((one) => {
+              const isAllTaken = one.folders.some(({ path }) => path === null)
+              const text = one.state !== "here" && one.state !== "plugged" ? t(`drive.state.${one.state}`) : isAllTaken ? t("folder.allTaken") : aboutDrive(one)
+              return <Choice key={one.id} group="where" title={one.name!} text={text} isChosen={one === drive} isDisabled={one.state !== "here" || isAllTaken} onChoose={() => setWhere({ drive: one.id })} />
+            })}
           </div>
+          <a className="mt-3 inline-block rounded-md text-sm underline decoration-input underline-offset-3 hover:decoration-current" href={links.drives}>
+            {t("folder.otherDrive")}
+          </a>
         </fieldset>
-        {backups && Object.keys(backups.places).length === 0 && <p className="rounded-lg bg-warning-soft px-5 py-4">{t("notice.backupNone", { box: boxName })}</p>}
+        {drive ? (
+          <>
+            <PartFields drive={drive} path={typed} isWrong={isWrong} set={(path) => setWhere({ drive: drive.id, path, isAll: path === undefined })} />
+            <p>{t("folder.onDrive.safe")}</p>
+          </>
+        ) : (
+          <>
+            <fieldset>
+              <legend className="pb-1.5 text-sm font-medium">{t("folder.kind")}</legend>
+              <div className="divide-y border-y">
+                {KINDS.map((one) => (
+                  <Choice key={one} group="kind" title={t(`folder.kind.${one}`)} text={t(`folder.kind.${one}.text`)} isChosen={kind === one} onChoose={() => setFolder({ name, kind: one })} />
+                ))}
+              </div>
+            </fieldset>
+            {backups && Object.keys(backups.places).length === 0 && <p className="rounded-lg bg-warning-soft px-5 py-4">{t("notice.backupNone", { box: boxName })}</p>}
+          </>
+        )}
         {problem && (
           <p className="text-destructive" role="alert">
             {problem}
           </p>
         )}
-        <Button type="submit" disabled={isSending || !name.trim()}>
+        <Button type="submit" disabled={isSending || !name.trim() || isWrong || path === ""}>
           {t("folders.add.yes")}
         </Button>
       </form>
@@ -183,6 +272,9 @@ export function AddFolder({ box, boxName }: Omit<Props, "send">) {
 }
 
 type Use = SharedFolder["uses"][number]
+/** In a folder that takes any number, one has the name that someone gave it. */
+const ownText = ({ folder, folderName }: Use) =>
+  folderName === null && folder.includes("/") ? t("folder.beside", { own: calledIn(folder) }) : t("folder.as", { own: folderName ?? folder })
 
 export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
   const { folders, hasFailed, load } = useFolders(box)
@@ -199,7 +291,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
       </div>
     )
   }
-  const { uses, leaving = [], busy, gone, used } = folder
+  const { uses, leaving = [], busy, gone, used, on } = folder
   const names = { folder: folder.name, box: boxName, app: taking ? (box.apps[taking.app]?.name ?? taking.app) : "" }
   const backup = backups?.folders[id]
   const users = new Set([...uses.map(({ app }) => app), ...leaving])
@@ -210,7 +302,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
       .finally(() => document.getElementById("users")?.focus())
   }
   const remove = () =>
-    void send(`folders/${id}/remove`, { understood: true }, t("cant.deleteFolder", names))
+    void send(`folders/${id}/remove`, on ? {} : { understood: true }, t("cant.deleteFolder", names))
       .then((isTaken) => isTaken && go(links.folders))
       .finally(load)
   return (
@@ -229,7 +321,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
             {users.size > 0 && (
               <Rows>
                 {uses.map((use) => (
-                  <UseRow key={`${use.app}/${use.folder}`} id={use.app} box={box} text={`${sentence(canText(use.can, use.inside))} ${t("folder.as", { own: use.folderName ?? use.folder })}`}>
+                  <UseRow key={`${use.app}/${use.folder}`} id={use.app} box={box} text={`${sentence(canText(use.can, use.inside))} ${ownText(use)}`}>
                     <Button variant="ghost" asChild>
                       <a href={links.appFolder(use.app, use.folder)} aria-label={t("folder.changeOne", { app: box.apps[use.app]?.name ?? use.app })}>
                         {t("folder.change")}
@@ -253,6 +345,7 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
             )}
           </Section>
         )}
+        {on && <p>{t("folder.onDrive.safe")}</p>}
         {isUsable(folder) && !busy && backups && <FolderBackupSection id={id} backups={backups} load={loadBackups} boxName={boxName} stops={[...users].filter((app) => box.apps[app]?.running).map((app) => box.apps[app]!.name)} send={send} />}
         <div className="space-y-3">
           <p>
@@ -287,14 +380,14 @@ export function FolderPage({ id, box, boxName, send }: Props & { id: string }) {
         isOpen={isDeleting}
         onClose={() => setIsDeleting(false)}
         title={t("deleteFolder.title", names)}
-        text={[
+        text={on ? t("deleteFolder.onDrive", { drive: on.name }) : [
           used === null ? t("deleteFolder.text") : t("deleteFolder.textSize", { size: formatBytes(used) }),
           backup && t(backup.backups.length > 0 ? "deleteFolder.backup" : "deleteFolder.noBackup"),
         ]
           .filter(Boolean)
           .join(" ")}
         no={t("deleteData.no")}
-        yes={t("deleteFolder.yes")}
+        yes={t(on ? "deleteFolder.onDrive.yes" : "deleteFolder.yes")}
         onYes={remove}
       />
     </div>
@@ -336,9 +429,10 @@ function UseRow({ id, box, text, wait, children }: UseRowProps) {
 /** For one shared folder: which app, in the place of which of its folders, and what it may do. */
 export function GiveFolder({ id, box, boxName, send }: Props & { id: string }) {
   const { folders, hasFailed } = useFolders(box)
+  const { drives } = useDrives(box)
   const [app, setApp] = useState("")
   const [own, setOwn] = useState<OwnFolder[]>()
-  const [chosen, setChosen] = useState<{ path: string; draft?: Draft }>()
+  const [chosen, setChosen] = useState<{ path: string; draft?: Draft; called?: string }>()
   const [problem, setProblem] = useState<string>()
   useEffect(() => {
     if (!app) return
@@ -347,8 +441,9 @@ export function GiveFolder({ id, box, boxName, send }: Props & { id: string }) {
       ({ sharing }) => {
         if (!last.is) return
         const all = sharing?.folders ?? []
-        const useful = all.filter(({ share }) => share === "useful")
-        setOwn([...useful, ...all.filter((one) => !useful.includes(one))])
+        const own = all.filter(({ path }) => !listOf(path, all))
+        const useful = own.filter(({ share }) => share === "useful")
+        setOwn([...useful, ...own.filter((one) => !useful.includes(one))])
         if (useful.length === 1) setChosen({ path: useful[0]!.path })
       },
       (cause: Error) => last.is && setProblem(cause.message),
@@ -371,6 +466,10 @@ export function GiveFolder({ id, box, boxName, send }: Props & { id: string }) {
   const info = box.apps[app]
   const folder = own?.find(({ path }) => path === chosen?.path)
   const draft = folder && (chosen?.draft ?? { ...draftOf({ ...folder, now: null }), id })
+  // Unless all of it is a shared one: that is replaced, as with any other folder.
+  const isBeside = folder?.many === true && folder.now === null
+  const called = chosen?.called ?? callAs(shared.name)
+  const given = folder && isBeside ? { ...folder, path: `${folder.path}/${called}` } : folder
   return (
     <div>
       <Back href={links.folder(id)}>{shared.name}</Back>
@@ -420,7 +519,7 @@ export function GiveFolder({ id, box, boxName, send }: Props & { id: string }) {
                   key={one.path}
                   group="own"
                   title={labelOf(one)}
-                  text={one.now ? t("give.now", { access: folders.find((other) => one.now?.use.split("/")[0] === other.id)?.name ?? "" }) : t(one.share === "useful" ? "give.useful" : "folder.own")}
+                  text={one.now ? t("give.now", { access: folders.find((other) => one.now?.use.split("/")[0] === other.id)?.name ?? "" }) : t(one.many ? "give.beside" : one.share === "useful" ? "give.useful" : "folder.own")}
                   isChosen={one === folder}
                   onChoose={() => setChosen({ path: one.path })}
                 />
@@ -428,10 +527,11 @@ export function GiveFolder({ id, box, boxName, send }: Props & { id: string }) {
             </div>
           </Section>
         )}
-        {info && folder && draft && (
+        {info && folder && given && draft && (
           <>
-            <HowFields app={info} folder={folder} draft={draft} set={(draft) => setChosen({ path: folder.path, draft })} folders={folders} boxName={boxName} />
-            <SaveAccess id={app} box={box} boxName={boxName} folder={folder} next={accessOf(draft)} folders={folders} send={send} onDone={() => go(links.folder(id))} />
+            {isBeside && <CalledField app={info} list={folder} name={called} set={(called) => setChosen({ ...chosen, path: folder.path, called })} />}
+            <HowFields app={info} folder={folder} draft={draft} set={(draft) => setChosen({ ...chosen, path: folder.path, draft })} folders={folders} drives={drives} boxName={boxName} isBeside={isBeside} />
+            <SaveAccess id={app} box={box} boxName={boxName} folder={given} next={isBeside && !canBeCalled(called) ? undefined : accessOf(draft)} folders={folders} send={send} onDone={() => go(links.folder(id))} />
           </>
         )}
       </form>

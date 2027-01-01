@@ -12,9 +12,10 @@ import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { AppIcon, Back, Rows, Section, Title, WaitingRows } from "./parts.tsx"
 
-export function Callout({ title, text, action }: { title: string; text: ReactNode; action: ReactNode }) {
+/** `isCalm`: nothing is wrong. */
+export function Callout({ title, text, action, isCalm = false }: { title: string; text: ReactNode; action: ReactNode; isCalm?: boolean }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg bg-warning-soft px-5 py-4">
+    <div className={cn("flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg px-5 py-4", isCalm ? "border bg-card" : "bg-warning-soft")}>
       <div className="max-w-prose min-w-0 flex-[1_1_16rem]">
         <p className="font-medium break-words">{title}</p>
         <p>{text}</p>
@@ -355,13 +356,14 @@ export function AppBackupSection({ id, name, boxName, backups, load, sharing, sh
             {rich("backup.shared", {
               folders: shared.map((one, index) => {
                 const its = backups.folders[one]
+                const folder = sharedFolders?.find(({ id }) => id === one)
                 return (
                   <Fragment key={one}>
                     {index > 0 && ", "}
                     <a href={links.folder(one)} className="rounded-md text-foreground underline decoration-input underline-offset-3 hover:decoration-current">
-                      {sharedFolders?.find((folder) => folder.id === one)?.name ?? t("folder.unknown")}
+                      {folder?.name ?? t("folder.unknown")}
                     </a>
-                    {its?.on === false && <span className={its.policy === "required" ? "text-destructive" : undefined}> {t("backup.shared.off")}</span>}
+                    {(its?.on === false || folder?.on) && <span className={its?.policy === "required" ? "text-destructive" : undefined}> {t("backup.shared.off")}</span>}
                   </Fragment>
                 )
               }),

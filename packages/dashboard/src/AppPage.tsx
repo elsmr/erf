@@ -5,8 +5,9 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ApiError, get, post } from "@/lib/api"
-import { actionsFor, addressOf, appUrl, goneText, hasPage, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED, stateOf } from "@/lib/app"
+import { actionsFor, addressOf, appUrl, goneText, hasPage, hasSettings, isHere, isReady, lacksHttps, SETTINGS_NEED, stateText } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
+import { useDrives } from "@/lib/drives"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
 import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UsbIcon } from "@/lib/icons"
 import { missingIn, toSend } from "@/lib/inputs"
@@ -15,12 +16,12 @@ import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import type { Page } from "@/lib/settings"
 import { levelsOfApp, useZoom } from "@/lib/share"
-import { formatBytes, makersVersion, sentence, t } from "@/lib/text"
+import { formatBytes, makersVersion, rich, sentence, t } from "@/lib/text"
 import { useDestinations } from "@/lib/traffic"
 import { cn } from "@/lib/utils"
-import type { AppAccount, AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "@erf/contract/request.ts"
+import type { Access, AppAccount, AppDetail, AppInfo, BoxInfo, Busy, InputValues, LogPage, MetricsRange, NetworkChange, Notice, Permission, SharedFolder } from "@erf/contract/request.ts"
 import { isPart, mergeChanges, reasonLine } from "@erf/contract/network.ts"
-import { AppFolderPage, FoldersSection } from "./AppFolders.tsx"
+import { AppFolderPage, FoldersSection, MoreFolderPage } from "./AppFolders.tsx"
 import { DevicesSection } from "./AppDevices.tsx"
 import { InputsBefore, InputsSection } from "./AppInputs.tsx"
 import { AppLog, Lines } from "./AppLog.tsx"
@@ -56,7 +57,7 @@ function StateButton({ app, box, act }: StateButtonProps) {
     <div ref={whole} role="group" aria-label={app.name} tabIndex={-1} className="flex min-w-0 rounded-md max-sm:flex-1">
       {/* Always here, or a change of it is not read out. */}
       <p role="status" className="sr-only">
-        {t("home.wrong", { app: app.name, state: t(stateOf(app)) })}
+        {t("home.wrong", { app: app.name, state: stateText(app) })}
       </p>
       {actions.length === 0 ? (
         <div aria-hidden className="flex h-(--control-height) items-center text-sm font-medium whitespace-nowrap sm:px-2">
@@ -168,6 +169,24 @@ function WaitsForFiles({ app, folders }: { app: AppInfo; folders?: SharedFolder[
       title={t("app.waitsFor.title", { app: app.name, folders: names })}
       text={`${t("app.waitsFor.text", { app: app.name })}${ids[0] ? "" : ` ${t("app.waitsFor.ask")}`}`}
       action={ids[0] && <a href={links.folder(ids[0])}>{t("app.waitsFor.look")}</a>}
+    />
+  )
+}
+
+/** Nothing is wrong, and nobody stopped it. */
+function WaitsForDrive({ id, app }: { id: string; app: AppInfo }) {
+  const [drives, names] = [app.waitsForDrives ?? [], { app: app.name }]
+  return (
+    <Callout
+      isCalm
+      title={drives[0] ? t("app.waitsForDrive.title", { ...names, drives: drives.map(({ name }) => name).join(", ") }) : t("app.waitsForDrive.unknown", names)}
+      text={
+        <>
+          {t("app.waitsForDrive.text", names)}{" "}
+          {drives[0] && rich("app.waitsForDrive.without", { ...names, folders: <a key="folders" className="underline" href={links.appSettings(id, "folders")}>{t("app.waitsForDrive.folders")}</a> })}
+        </>
+      }
+      action={drives[0] && <a href={drives.length > 1 ? links.drives : links.drive(drives[0].id)}>{t("app.waitsForDrive.look")}</a>}
     />
   )
 }
@@ -579,7 +598,7 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
           )
         )
       case "folders":
-        return detail?.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} folders={folders} boxName={boxName} />
+        return detail?.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} sizes={detail.folders} folders={folders} boxName={boxName} />
       case "devices":
         return <DevicesSection id={id} app={app} boxName={boxName} send={send} />
       case "backup":
@@ -607,6 +626,7 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
 export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, change, setChange, range, setRange, tab, part, folder }: Props) {
   const { detail, status, isOfInstalled, load } = useDetail(id, may(box, "apps.install"), app)
   const { folders, isLoading: isLoadingFolders } = useFolders(box, may(box, "folders.manage"))
+  const { drives, hasFailed: hasNoDrives } = useDrives(box, folder !== undefined && may(box, "folders.manage"))
   // In memory only, as there can be a password in it.
   const [values, setValues] = useState<InputValues>({})
   const [missing, setMissing] = useState<string[]>([])
@@ -651,22 +671,26 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       )
     }
     if (part !== "folders" || !folder || !may(box, "folders.manage")) return undefined
-    const own = detail?.sharing?.folders.find(({ path }) => path === folder)
+    const all = detail?.sharing?.folders ?? []
+    // A new one is not among them yet: see `appFolder` in lib/route.ts.
+    const list = all.find(({ many, path }) => many && folder.startsWith(`${path}/`))
+    const own = all.find(({ path }) => path === folder) ?? (list && { path: folder, name: null, now: null, share: list.share, writes: list.writes })
     if (!own || !folders) return isLoading || own ? <WaitingRows count={3} /> : <p role="status">{t("tech.failed")}</p>
-    const { [folder]: chosen, ...others } = change.folders ?? {}
-    return (
-      <AppFolderPage
-        key={folder}
-        id={id}
-        box={box}
-        boxName={boxName}
-        folder={own}
-        folders={folders}
-        chosen={app.enabled ? undefined : chosen}
-        choose={(access) => setChange({ ...change, folders: access ? { ...others, [folder]: access } : others })}
-        send={(...sent) => send(...sent).finally(load)}
-      />
-    )
+    // What can be said of a folder on a drive depends on the drive.
+    if (!drives && !hasNoDrives) return <WaitingRows count={3} />
+    const props = {
+      id,
+      box,
+      boxName,
+      folder: own,
+      folders,
+      drives,
+      chosen: app.enabled ? undefined : change.folders?.[folder],
+      choose: (changes: Record<string, Access | null>) =>
+        setChange({ ...change, folders: Object.fromEntries(Object.entries({ ...change.folders, ...changes }).filter((one): one is [string, Access] => one[1] !== null)) }),
+      send: (...sent: Parameters<Send>) => send(...sent).finally(load),
+    }
+    return list ? <MoreFolderPage key={folder} {...props} list={list} /> : <AppFolderPage key={folder} {...props} />
   }
   const deeper = deeperPage()
   if (deeper && !app.enabled) return <div className="max-w-2xl">{deeper}</div>
@@ -728,6 +752,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
           </div>
           {lacksHttps(app) && !app.busy && <NeedsAddress app={app} box={box} />}
           {app.waitsFor && !app.busy && <WaitsForFiles app={app} folders={folders} />}
+          {app.waitsForDrives && !app.waitsFor && !app.running && !app.busy && <WaitsForDrive id={id} app={app} />}
           {own.length > 0 && !app.busy && <Notices notices={own} box={box} boxName={boxName} dismiss={dismiss} isAppPage />}
         </div>
         {app.enabled ? (

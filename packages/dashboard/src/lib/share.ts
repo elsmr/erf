@@ -78,7 +78,7 @@ type Zoom = { what?: string; steps: string[]; inside?: Inside }
 
 /** None for an app that has nothing and uses nothing. */
 function levelsInApp({ id, name, whole }: Inside, folders: SharedFolder[], link: string): Level[] {
-  const shared = folders.filter(({ uses }) => uses.some(({ app }) => app === id)).map((folder) => ({ name: folder.name, size: folder.used ?? 0, link: links.folder(folder.id) }))
+  const shared = folders.filter(({ uses, on }) => !on && uses.some(({ app }) => app === id)).map((folder) => ({ name: folder.name, size: folder.used ?? 0, link: links.folder(folder.id) }))
   return whole.total > 0 || shared.length > 0 ? [{ name, whole, link, shared }] : []
 }
 
