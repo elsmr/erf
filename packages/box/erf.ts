@@ -1,14 +1,17 @@
 // `erf` on the box, for root: over SSH, and in the shell on the box's own screen. Goes through the dashboard's
 // socket, so the same rules and log apply.
+import { ADDRESS } from "./commands/address.ts";
 import { BACKUP } from "./commands/backup.ts";
 import { type Command, type Result, WrongUse } from "./commands/command.ts";
 import { CONNECTIONS } from "./commands/connections.ts";
 import { DEVICES } from "./commands/devices.ts";
+import { DNS } from "./commands/dns.ts";
 import { FOLDER } from "./commands/folder.ts";
 import { asJson, complete, find, helpOf, nextSteps, overview, parse, shortUsage } from "./commands/help.ts";
 import { INPUTS } from "./commands/inputs.ts";
 import { NAME } from "./commands/name.ts";
 import { PEOPLE } from "./commands/people.ts";
+import { REMOTE } from "./commands/remote.ts";
 import { SSH_KEYS } from "./commands/ssh-keys.ts";
 import { UPDATE } from "./commands/update.ts";
 import { WIFI } from "./commands/wifi.ts";
@@ -52,6 +55,9 @@ export const COMMANDS: Command[] = [
   ...FOLDER,
   ...BACKUP,
   ...WIFI,
+  ...REMOTE,
+  ...ADDRESS,
+  ...DNS,
   ...UPDATE,
   ...HELP,
 ];

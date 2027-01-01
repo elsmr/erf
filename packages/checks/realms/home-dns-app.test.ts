@@ -27,9 +27,7 @@ const isDone = () => until("it is no longer busy", async () => (await now()).bus
 const BLOCKED = "0.0.0.0";
 const blocks = () => until("the app answers", async () => (await asks("home", "example.org")) === BLOCKED, 60);
 const picks = async (app: string | null) => {
-  await ann.confirms();
-  await ann.does("home-dns/app", { app });
-  await isDone();
+  await onBox(`erf dns app ${app ?? "none"} --yes`);
   expect(await now()).toMatchObject({ isOn: true, app, failure: null });
 };
 /** What a device misses that asks 5 times a second, each time once. Seconds from the first to the last miss. */

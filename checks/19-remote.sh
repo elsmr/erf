@@ -140,15 +140,17 @@ expect 403 "a Member, how it is" asked member remote
 echo > proof; expect 403 "with only the cookie" post admin remote/connect
 [ "$(jq -r .code body)" = password-needed ] && is_off || fail "does not ask for the password"
 look > look-before
-sure; expect 200 "connecting" post admin remote/connect
-link=$(link); [[ $link = https://198.51.100.1/* ]] || fail "the link: $link"
+link=$(erf remote on tailscale --json | jq -r .link)
+[ "$(erf remote on tailscale --json | jq -r .link)" = "$link" ] && erf remote | grep -qF "$link" || fail "another link each time"
+[[ $link = https://198.51.100.1/* ]] || fail "the link: $link"
 ! runuser -u nobody -- cat /run/erf/remote.json 2>/dev/null || fail "everyone on the box can read the link"
-expect 200 "cancelling" post admin remote/off; is_off || fail "cancelling leaves something"
+erf remote off > /dev/null < /dev/null; is_off || fail "cancelling leaves something"
 sure; post admin remote/connect > /dev/null & sleep 0.3; expect 200 "cancelling at once" post admin remote/off; wait; is_off || fail "cancelling at once leaves something"
 sure; expect 200 "connecting again" post admin remote/connect
 link=$(link)
 register anna "$link"
 becomes .state on; becomes .isConnected true
+erf remote | grep -q "^On, in the Tailscale of anna" || fail "erf remote: $(erf remote)"
 [ "$(now .address)" = "$(hostname).check.example" ] && [[ $(now .account) = anna* ]] || fail "says: $(cat body)"
 look | diff look-before - || fail "it takes a route or DNS from outside"
 grep -h remote-on /var/lib/erf/history/*.jsonl | jq -se "last | .by.name == \"Ann\" and (.account | startswith(\"anna\"))" > /dev/null || fail "not in the history"

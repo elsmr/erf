@@ -68,19 +68,22 @@ refuses box2.brabo.test $key name-in-use
 is_state off || fail "something began: $(cat /tmp/body)"
 tries $domain wide-key-for-both-of-them; [ "$(jq -c .others /tmp/body)" = "[\"other.test\"]" ] || fail "a wide key: $(cat /tmp/body)"
 is_state off || fail "a wide key is not asked about"
+says() { local wanted=$1 code=0; shift; "$@" > /tmp/said 2>&1 || code=$?; [ $code = $wanted ] || fail "$*: $code, $(cat /tmp/said)"; }
+says 2 erf address on $domain <<< wide-key-for-both-of-them; grep -q other.test /tmp/said && is_state off || fail "erf does not ask about a wide key: $(cat /tmp/said)"
+says 1 erf address on $domain <<< some-key-nobody-ever-made; is_state off || fail "erf takes any key"
 did "hears what is wrong with a key or a name"
 
-tries $domain $key; until_true is_state failed
+says 1 erf address on $domain <<< $key; grep -q "erf address again" /tmp/said || fail "erf does not say what to do: $(cat /tmp/said)"
 sees address ".problem == \"router-blocks\"" || fail "the router: $(cat /tmp/body)"
 [ "$(now)" = null ] || fail "the address changed already"
-does address/off "{}"; reaches off; [ ! -e /var/lib/erf/secrets/address.json ] || fail "cancelling leaves the key"
+says 0 erf address off; is_state off; [ ! -e /var/lib/erf/secrets/address.json ] || fail "cancelling leaves the key"
 [ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "cancelling leaves records: $(cat /tmp/https/records.json)"
 tries $domain $key; until_true is_state failed
 # Cut off in the middle, as by a power cut.
 echo "nameserver 127.0.0.2" > /etc/resolv.conf
 does address/again "{}"; until_true sees address ".step == \"certificate\" or .step == \"router\" or .step == \"switch\" or .state == \"on\""
 systemctl kill -s KILL erf-address; sleep 1; systemctl start --no-block erf-address
-reaches on; [ "$(now)" = $domain ] || fail "it says on, and is not"
+says 0 erf address again; reaches on; [ "$(now)" = $domain ] || fail "it says on, and is not"
 did "sets up the address"
 
 [ "$(code https://$domain/)" = 200 ] || fail "no dashboard"
@@ -312,7 +315,8 @@ fi
 
 box <<'EOF'
 sees address ".breaks == [\"Locked\"]" || fail "it does not say what stops working: $(cat /tmp/body)"
-does address/off "{}"; reaches off
+code=0; erf address off < /dev/null > /tmp/said 2>&1 || code=$?; [ $code = 2 ] && grep -q Locked /tmp/said || fail "erf address off does not ask: $(cat /tmp/said)"
+erf address off --yes > /tmp/said 2>&1 || fail "erf address off: $(cat /tmp/said)"; is_state off
 sees apps ".apps.locked | .enabled and .needsHttps != null and .url == null" || fail "$(jq -c .apps.locked /tmp/body)"
 acts locked remove
 [ "$(jq -c .apps.echo.ingress /etc/nixos/state.json)" = null ] || fail "it would be open again with the next address"

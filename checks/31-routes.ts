@@ -34,24 +34,6 @@ const STILL_TO_DO: Record<string, string[]> = {
     "POST notices/:id/dismiss",
     "GET history",
   ],
-  "ERF-31.6": [
-    "GET remote",
-    "POST remote/connect",
-    "POST remote/wireguard",
-    "POST remote/address",
-    "POST remote/devices/add",
-    "POST remote/devices/:id/remove",
-    "POST remote/off",
-    "GET address",
-    "POST address/on",
-    "POST address/again",
-    "POST address/off",
-    "POST address/tunnel",
-    "GET home-dns",
-    "POST home-dns/on",
-    "POST home-dns/off",
-    "POST home-dns/app",
-  ],
 };
 
 const NOT_FOR_A_COMMAND: Record<string, string[]> = {

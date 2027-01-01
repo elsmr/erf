@@ -15,7 +15,6 @@ const ann = await claims("Ann");
 await ann.installs("closed");
 
 const now = () => ann.sees("home-dns");
-const isDone = () => until("it is no longer busy", async () => (await now()).busy === null);
 const look = async () => JSON.parse(await onBox("cat /run/erf/home-dns.json")) as { asks: string[]; devices: number; problem: string | null };
 /** As DHCP does it. */
 const routerSays = (...servers: string[]) => onBox(`printf 'nameserver %s\\n' ${servers.join(" ")} | resolvconf -a enp0s5.dhcp`);
@@ -27,9 +26,7 @@ const boxFinds = (name: string) => works(`timeout 20 getent ahostsv4 ${name}`);
 test("it is off until someone turns it on", async () => {
   expect(await asks("home", "erf.internal")).toBe("timed out");
   expect(await now()).toMatchObject({ isOn: false, busy: null });
-  await ann.does("home-dns/on");
-  await isDone();
-  expect(await now()).toMatchObject({ isOn: true, failure: null });
+  expect(JSON.parse(await onBox("erf dns on --json"))).toMatchObject({ isOn: true, busy: null, failure: null });
   expect((await ann.ask("home-dns/on", {})).status, "twice").toBe(409);
 });
 
@@ -145,9 +142,8 @@ test("when it is broken for good, people hear it, other changes go on, and it ca
 
 test("off, nothing of it is left", async () => {
   expect((await ann.ask("home-dns/off", {}, { proof: false })).status, "without the password").toBe(403);
-  await ann.confirms();
-  await ann.does("home-dns/off");
-  await isDone();
+  expect(await onBox("erf dns off < /dev/null 2>&1 || echo ended with $?")).toMatch(/--yes[^]*ended with 2$/);
+  expect(JSON.parse(await onBox("erf dns off --yes --json"))).toMatchObject({ isOn: false, failure: null });
   expect(await asks("home", "erf.internal")).toBe("timed out");
   expect(await onBox(`{ nft list tables | grep home_dns; ss -lntuH "sport = 54"; ls -d /run/erf-home-dns /run/erf/home-dns.json; iptables -S; ip6tables -S; } 2>/dev/null | grep -E "home.dns|:54 |dport 54 " || echo nothing`)).toBe("nothing");
   expect(await onBox("jq 'has(\"homeDns\")' /etc/nixos/state.json")).toBe("false");

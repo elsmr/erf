@@ -49,13 +49,19 @@ sysctl -qw net.ipv4.ip_forward=0; systemctl reload firewall
 claims
 sees remote '.state == "off"' || fail "it is on already"
 [ "$(ann remote/wireguard {})" = 403 ] || fail "turns on without the password"
-confirms; does remote/wireguard {}
+wrong() { local code=0; erf "$@" > said 2>&1 < /dev/null || code=$?; [ $code = 2 ] || fail "erf $*: $code, $(cat said)"; }
+erf remote on wireguard > said || fail "erf remote on wireguard"; grep -q "UDP port 51820" said || fail "it doesn't say what to do in the router: $(cat said)"
 sees remote '.state == "wireguard" and .port == 51820 and .devices == [] and .lan != null' || fail "says: $(cat /tmp/body)"
-[ "$(ann remote/connect {})" = 500 ] || fail "Tailscale starts beside it"
+confirms; [ "$(ann remote/connect {})" = 500 ] || fail "Tailscale starts beside it"
+! erf remote on tailscale > said 2>&1 && grep -q "erf remote off" said || fail "erf remote on tailscale: $(cat said)"
 [ "$(ann remote/address '{"host":"1.2.3.4\nPostUp = id"}')" = 400 ] || fail "takes any address"
-does remote/address '{"host":"198.51.1.2"}'
+erf remote home-address 198.51.1.2 | grep -q 198.51.1.2 || fail "erf remote home-address"
 confirms; does people/add '{"name":"Ben"}'; confirms; does people/add '{"name":"Cas"}'
-adds phone $(person Ann); adds tablet $(person Ben); adds third $(person Cas)
+adds phone $(person Ann)
+wrong remote add tablet Ben; erf remote add tablet ben file > tablet.conf 2> said || fail "erf remote add: $(cat said)"
+erf remote add tv Ann qr 2> said | grep -q "▀" || fail "no QR code: $(cat said)"
+erf remote remove TV > /dev/null; erf remote > said; ! grep -q "  tv " said || fail "it is still there"
+adds third $(person Cas)
 [ "$(ann remote/devices/add '{"person":"nobody","name":"x"}')" = 404 ] || fail "a device of nobody"
 key=$(sed -n 's/^PrivateKey = //p' phone.conf)
 [ ${#key} = 44 ] || fail "no key"
@@ -122,6 +128,7 @@ cp own.conf phone.conf; connect phone; opens phone $box 80 || fail "control: her
 closed phone 198.51.1.2 80; closed phone 198.51.1.2 22
 did "keeps out who has no key, or another's address"
 
+erf remote | grep -q "  phone  (Ann. Last connected" || fail "erf remote: $(erf remote)"
 does remote/devices/$(id_of phone)/remove {}
 closed phone $box 80; closed phone $box 22; opens tablet $box 80 || fail "the tablet is out as well"
 does people/$(person Ben)/remove {}; closed tablet $box 80
@@ -152,7 +159,9 @@ box <<'EOF'
 until_true sees remote '.state == "wireguard" and (.devices | length) == 1'
 phone phone 1; connect phone; until_true opens phone $box 80; closed phone $box 8097
 finds $(hostname).internal | grep -q $box || fail "no DNS after a restart"
-does remote/off {}
+code=0; erf remote off < /dev/null > /tmp/said 2>&1 || code=$?; [ $code = 2 ] && grep -q -- --yes /tmp/said || fail "erf remote off does not ask: $(cat /tmp/said)"
+opens phone $box 80 || fail "it is off before anyone said yes"
+[ "$(erf remote off --yes --json)" = '{"state":"off"}' ] || fail "erf remote off"
 closed phone $box 80; ! ip link show erf-remote 2>/dev/null || fail "still there"
 [ ! -e /var/lib/erf/wireguard ] && [ ! -e /var/lib/erf/wireguard.json ] || fail "leaves its key"
 [ "$(systemctl show -P ActiveState erf-wireguard erf-wireguard-names | sort -u | xargs)" = inactive ] || fail "something still runs"

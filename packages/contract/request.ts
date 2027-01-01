@@ -384,6 +384,15 @@ export type AddressProblem =
   | "router-blocks"
   | "switch"
   | "unknown";
+const newKey = (name: string, rights: { key: string; type: string }[]) =>
+  `https://dash.cloudflare.com/profile/api-tokens?${new URLSearchParams({ permissionGroupKeys: JSON.stringify(rights), accountId: "*", zoneId: "all", name })}`;
+/** Cloudflare's page for a new key, with what it has to be able to do filled in. It can't fill in the domain. */
+export const CLOUDFLARE_KEY = newKey("erf", [
+  { key: "dns", type: "edit" },
+  { key: "zone", type: "read" },
+]);
+/** For a tunnel. People also read in words what it needs: the name of that right is not in Cloudflare's manual. */
+export const CLOUDFLARE_TUNNEL_KEY = newKey("erf tunnel", [{ key: "argotunnel", type: "edit" }]);
 
 /** For the box when the router has nobody else to ask, and the second one that people give their router. */
 export const PUBLIC_DNS = ["9.9.9.9", "8.8.8.8"] as const;

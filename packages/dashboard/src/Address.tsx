@@ -5,29 +5,16 @@ import { Input } from "@/components/ui/input"
 import { get, post } from "@/lib/api"
 import { links } from "@/lib/route"
 import { formatDate, sentence, t } from "@/lib/text"
-import type { AddressAnswer, AddressPage, AddressProblem, AddressStep } from "@erf/contract/request.ts"
+import { type AddressAnswer, type AddressPage, type AddressProblem, type AddressStep, CLOUDFLARE_KEY, CLOUDFLARE_TUNNEL_KEY } from "@erf/contract/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import { CopyField } from "./InviteLink.tsx"
 import { Back, Section, Title } from "./parts.tsx"
 
-/** Cloudflare's page for a new key, with what it has to be able to do filled in. It can't fill in the domain. */
-const CLOUDFLARE = `https://dash.cloudflare.com/profile/api-tokens?${new URLSearchParams({
-  permissionGroupKeys: JSON.stringify([
-    { key: "dns", type: "edit" },
-    { key: "zone", type: "read" },
-  ]),
-  accountId: "*",
-  zoneId: "all",
-  name: "erf",
-})}`
 const STEPS: AddressStep[] = ["names", "certificate", "router", "switch"]
 /** A new key helps. */
 const OF_KEY: AddressProblem[] = ["domain-not-there", "key-cant-change", "key-global", "key-wrong"]
 /** Only this box's router or lookups: other devices may find the name all the same. */
 const MAY_GO_ON: AddressProblem[] = ["name-not-found", "router-blocks"]
-
-/** For a tunnel. What it needs is also in words: the name of that right is not in Cloudflare's manual. */
-const FOR_TUNNEL = `https://dash.cloudflare.com/profile/api-tokens?${new URLSearchParams({ permissionGroupKeys: JSON.stringify([{ key: "argotunnel", type: "edit" }]), accountId: "*", zoneId: "all", name: "erf tunnel" })}`
 
 type Ask = (action: "on" | "again" | "off" | "tunnel", body?: Record<string, unknown>) => Promise<AddressAnswer | undefined>
 type Trouble = Pick<AddressAnswer, "problem" | "about">
@@ -79,7 +66,7 @@ function Form({ domain: known, boxName, ask, isBusy }: { domain?: string; boxNam
           <Input type="password" autoComplete="off" value={key} onChange={change(setKey)} />
         </label>
         <p className="text-xs text-muted-foreground">
-          <a className="underline underline-offset-4" href={CLOUDFLARE} target="_blank" rel="noreferrer">
+          <a className="underline underline-offset-4" href={CLOUDFLARE_KEY} target="_blank" rel="noreferrer">
             {t("https.key.make")}
           </a>{" "}
           {t("https.key.text")}
@@ -124,7 +111,7 @@ function Open({ isOn, boxName, ask, isBusy }: { isOn: boolean; boxName: string; 
             <Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
           </label>
           <p className="text-xs text-muted-foreground">
-            <a className="underline underline-offset-4" href={FOR_TUNNEL} target="_blank" rel="noreferrer">
+            <a className="underline underline-offset-4" href={CLOUDFLARE_TUNNEL_KEY} target="_blank" rel="noreferrer">
               {t("https.key.make")}
             </a>{" "}
             {t("https.open.key.text", { box: boxName })}
