@@ -4,7 +4,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import type { Access, BoxInfo, Drive, SharedFolder } from "@erf/contract/request.ts";
 import { onBox, restart, until } from "../box.ts";
 import { claims } from "../person.ts";
-import { type Format, makesDrive, onComputer, plugsIn, plugsInUntil, pullsOut, removesDrive } from "../usb.ts";
+import { breaks, type Format, makesDrive, mends, onComputer, plugsIn, plugsInUntil, plugsInWithCd, pullsOut, removesDrive } from "../usb.ts";
 
 setDefaultTimeout(600_000);
 type App = "camera" | "frame" | "player" | "shelf";
@@ -195,7 +195,19 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     await plugsIn(format);
     for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
 
+    // All of it can go as well with the drive lost, or broken.
+    if (format !== "exfat") await pullsOut();
+    if (format === "ext4") {
+      await breaks(format);
+      await plugsIn(format);
+      await until("the box can't read it", async () => (await driveOf(id))?.state === "failed");
+    }
+    if (format !== "exfat") await until("they wait for it", async () => (await app("camera")).waitsForDrives && (await app("shelf")).waitsForDrives);
     await gives("camera", "data", null);
+    await done();
+    await works("camera");
+    await inApp("camera", "echo own > /data/own");
+    if (format !== "exfat") expect(await app("frame"), "another one still waits").toMatchObject({ running: false, waitsForDrives: [{ id, name: "Arjan extra" }] });
     await gives("frame", "data", null);
     await gives("shelf", "media/Arjan extra", null);
     await gives("shelf", "media/Old films", null);
@@ -220,7 +232,8 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     expect(await folders()).toEqual([]);
     expect((await drives()).map(({ id }) => id)).not.toContain(id);
     await onBox(`! mountpoint -q /mnt/drives/${id}; [ -z "$(ls /data/folders)" ]`);
-    await pullsOut();
+    if (format !== "ntfs") await pullsOut();
+    if (format === "ext4") await mends(format);
     expect(await onComputer(format, OLD), "all as it was").toBe(before);
     expect(await onComputer(format, "cat New/Recordings/mine Films/newer/y")).toBe("mine\ny");
     await removesDrive(format);
@@ -261,6 +274,14 @@ test("a drive with the backups on it is ejected, but not while one is made; and 
   await ann.does("backups/places/usb/remove", { understood: true });
   await done();
 
+  await pullsOut();
+  await plugsInWithCd("backups");
+  const ofUsb = async () => (await drives()).filter(({ model }) => model?.startsWith("File")).map(({ uuid, state, trouble }) => (uuid === null ? "?" : trouble ?? state)).sort().join();
+  await until("only the parts of the drive are in the list", async () => (await ofUsb()) === "plugged,starts-computers");
+  await ann.does(`drives/${uuid}/eject`);
+  expect(await ofUsb(), "its CD is still there").toBe("ejected");
+  await ann.does(`drives/${uuid}/back`);
+  expect(await ofUsb()).toBe("plugged,starts-computers");
   await ann.does(`drives/${uuid}/eject`);
   await pullsOut();
   const other = await makesDrive("other", "exfat", "1G");
