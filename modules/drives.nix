@@ -74,23 +74,25 @@ let
         done
       )
 
+      uuid_of() { jq -r --arg id "$1" '.drives[$id].uuid // empty' /etc/erf/drives.json; }
+      # Whether what is mounted is the drive that is plugged in now, and not one that is gone.
+      is_same() { [ "$(stat -L -c %Hr:%Lr "/dev/disk/by-uuid/$(uuid_of "$id")" 2>/dev/null)" = "$(mountpoint -d "/mnt/drives/$id")" ]; }
+
       case $1 in
         mark) mark ;;
-        # A drive that is plugged in while its settings come: nothing else would start it.
+        # Those that were plugged in at a moment when systemd didn't start them for that.
         mount)
-          jq -r '.drives | to_entries[] | [.key, .value.uuid] | join(" ")' /etc/erf/drives.json | while read -r id uuid; do
-            [ ! -e "/dev/disk/by-uuid/$uuid" ] || systemctl start --no-block "mnt-drives-$id.mount"
+          for id in ''${id:-$(jq -r '.drives | keys[]' /etc/erf/drives.json)}; do
+            [ ! -e "/dev/disk/by-uuid/$(uuid_of "$id")" ] || systemctl start --no-block "mnt-drives-$id.mount"
           done ;;
         here)
-          device=/dev/disk/by-uuid/$(jq -r --arg id "$id" '.drives[$id].uuid' /etc/erf/drives.json)
-          # Pulled out and back within a moment: what is mounted is the one that is gone, under the name of then.
-          if [ "$(stat -L -c %Hr:%Lr "$device")" != "$(mountpoint -d "/mnt/drives/$id")" ]; then
-            systemctl restart --no-block "mnt-drives-$id.mount"; exit
-          fi
+          is_same || { systemctl restart --no-block "mnt-drives-$id.mount"; exit; }
           rm -f "$run/failed/$id"; touch "$run/here/$id"
           mark
           systemctl start --no-block erf-disk-usage.service ;;
         gone)
+          # Pulled out, and perhaps back while this stops its apps.
+          is_same || systemctl start --no-block "erf-drive-again@$id.service"
           rm -f "$run/here/$id"
           mark
           # Of the system that runs, and of one before it.
@@ -231,7 +233,15 @@ in
           ExecStart = "${lib.getExe script} failed %i";
         };
       };
-      erf-drives = lib.mkIf (drives != { }) {
+      "erf-drive-again@" = {
+      after = [ "mnt-drives-%i.mount" ];
+      restartIfChanged = false;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${lib.getExe script} mount %i";
+      };
+    };
+    erf-drives = lib.mkIf (drives != { }) {
         wantedBy = [ "multi-user.target" ];
         restartTriggers = [ (builtins.toJSON drives) ];
         serviceConfig = {
