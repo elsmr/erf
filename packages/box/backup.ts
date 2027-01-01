@@ -50,6 +50,7 @@ import {
 } from "@erf/common/backup-api.ts";
 import { uidsIn } from "@erf/common/app-file.ts";
 import { addHistory, claimedBy, HISTORY, record, withBy } from "@erf/common/changes.ts";
+import { readDrives } from "@erf/common/drives.ts";
 import { exec, INFLIGHT, isStopped, jsonFiles, PATIENCE, readIfThere, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, works, write } from "@erf/common/lib.ts";
 import {
   accessIn,
@@ -594,6 +595,8 @@ async function placeToTry(setting: PlaceSetting | null, current: Place | null, s
     // Or it could be the box's own disk, which breaks together with the box.
     const isThere = (await disks()).some(({ disk, isUsb }) => disk === setting.disk && isUsb);
     if (!isThere) throw new Problem("unplugged", "that is not a USB disk that is plugged in");
+    const drive = Object.values(readDrives().drives).find(({ uuid }) => uuid === setting.disk);
+    if (drive) throw new Problem("unknown", `"${drive.name}" has files for apps; first remove that drive`);
     return null;
   }
   if (current?.device && !fs.existsSync(current.device)) throw new Problem("unplugged", "the backup disk is not plugged in");
@@ -1537,6 +1540,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     type State = {
       apps: Record<string, { enabled?: boolean; running?: boolean; folders?: unknown }>;
       folders?: Record<string, unknown>;
+      drives?: Record<string, unknown>;
       backup?: { places?: Record<string, PlaceSetting> };
       uids?: unknown;
     };
@@ -1565,7 +1569,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
       Object.values(foldersIn(state.apps[id]!.enabled && state.apps[id]!.folders)).flatMap((value) => (accessIn(value) ? [idIn(accessIn(value)!)] : []));
     const used = Object.keys(state.apps).flatMap(usedBy);
     const awaitedFolders = !isNew ? [] : Object.keys(foldersIn(state.folders)).filter(
-      (id) => !fs.existsSync(folderDir(id)) && (inBackups.has(id) || used.includes(id) || stillWaiting.includes(keyOf(id))),
+      (id) => foldersIn(foldersIn(state.folders)[id]).drive === undefined && !fs.existsSync(folderDir(id)) && (inBackups.has(id) || used.includes(id) || stillWaiting.includes(keyOf(id))),
     );
     const waiting = !isNew ? [] : Object.entries(state.apps).flatMap(([id, { enabled }]) => {
       if (!enabled) return [];

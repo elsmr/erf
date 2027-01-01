@@ -215,8 +215,8 @@ box $'egress.internet = { mode = "open", reason = "Any website." }\negress.apps 
 is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own | [.network.egress.internet.mode, .reasons]')" \
   '["none",{"apps":{"gone":null,"jackett":"To search."},"devices":{"/dev/dri":"To play films."},"hostNetwork":{"reason":null},"internet":"Any website.","lan":null}]' "the page gets the reasons, also of what someone changed"
 
-# For editors, made from the same fields. After changing those: this command, with > apps/manifest-2.schema.json
+# For editors, made from the same fields. After changing those: this command, with > apps/manifest-3.schema.json
 schema=$(nix eval --json --impure --expr "(import $repo/lib/app-file.nix { inherit ((builtins.getFlake \"path:$repo\").inputs.nixpkgs) lib; }).schema" 2> /dev/null | jq .) || true
-is "$(diff <(echo "$schema") "$repo/apps/manifest-2.schema.json" > /dev/null 2>&1 && echo same)" same "apps/manifest-2.schema.json has the same fields"
+is "$(diff <(echo "$schema") "$repo/apps/manifest-3.schema.json" > /dev/null 2>&1 && echo same)" same "apps/manifest-3.schema.json has the same fields"
 [ $failed = 0 ] && echo PASS
 exit $failed

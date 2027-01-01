@@ -541,6 +541,11 @@ let
                   default = true;
                   description = "A hint: false when the app only has to read what is in it.";
                 };
+                many = mkOption {
+                  type = types.bool;
+                  default = false;
+                  description = "People can give it any number of shared folders, each under a name of its own inside this one, as `films/Holidays`, and not one in its place. Since manifestVersion 3.";
+                };
                 inherit reason;
               };
             }
@@ -652,6 +657,7 @@ let
     type = types.enum [
       1
       2
+      3
     ];
     description = "The version of the manifest that the file is written in.";
   };

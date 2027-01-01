@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { COMMANDS } from "@erf/box/erf.ts";
 
 const STILL_TO_DO: Record<string, string[]> = {
+  "ERF-232": ["GET drives", "POST drives/add", "POST drives/:id/remove", "POST drives/:id/eject", "POST drives/:id/back"],
   "ERF-31.4": [
     "GET metrics",
     "GET apps/:id/metrics",

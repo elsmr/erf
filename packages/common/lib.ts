@@ -29,6 +29,8 @@ export const INSTALL_ASKED = `${REQUESTS}/install-newest`;
  * app: see modules/realms.nix.
  */
 export const STOPPED_APPS = "/var/lib/erf/stopped";
+/** A file for each app with a shared folder on a drive that is away, with the ids of those drives; see modules/drives.nix. */
+const WAITING_APPS = "/run/erf-drives/waiting";
 
 /** The box's network card and its virtual machines as one network, and that card in it: see modules/vm.nix. */
 export const HOME_BRIDGE = "lan";
@@ -93,7 +95,16 @@ export function write(path: string, value: unknown) {
   syncDir(dirname(path));
 }
 
-export const isStopped = (app: string) => fs.existsSync(join(STOPPED_APPS, app));
+/** By someone, or because it waits for a drive. */
+export const isStopped = (app: string) => isStoppedByHand(app) || drivesAwaited(app).length > 0;
+export const isStoppedByHand = (app: string) => fs.existsSync(join(STOPPED_APPS, app));
+export const drivesAwaited = (app: string) => {
+  try {
+    return fs.readFileSync(join(WAITING_APPS, app), "utf8").split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+};
 export function setStopped(app: string, stopped: boolean) {
   if (stopped) fs.writeFileSync(join(STOPPED_APPS, app), "");
   else fs.rmSync(join(STOPPED_APPS, app), { force: true });

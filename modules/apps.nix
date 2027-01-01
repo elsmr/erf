@@ -216,6 +216,8 @@ let
             "!/run/erf-held/${name}"
             # Someone stopped it: see STOPPED_APPS in packages/common/lib.ts.
             "!/var/lib/erf/stopped/${name}"
+            # A drive that it uses is away: see drives.nix.
+            "!/run/erf-drives/waiting/${name}"
           ];
         };
         # The admin puts the token there: it must not end up in git or the store.

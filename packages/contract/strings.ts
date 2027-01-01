@@ -1103,6 +1103,8 @@ export const en = {
   "history.folder-taken": "{who} took the shared folder {folder} away from {app}",
   "history.folder-less": "{who} let {app} only read the shared folder {folder}, no longer change it",
   "history.folder-add": "{who} made the shared folder {folder}",
+  "history.drive-add": "{who} added the drive {drive}",
+  "history.drive-remove": "{who} removed the drive {drive}",
   "history.folder-remove": "{who} deleted the shared folder {folder}, with its files",
   "history.reach.internet": "anything on the internet",
   "history.reach.lan": "everything on the home network",

@@ -141,7 +141,8 @@ in
     };
   };
   systemd.services."erf-run@" = {
-    description = "Start, stop or look at an app for the dashboard, or write in the history";
+    description = "Start, stop or look at an app for the dashboard, eject a drive, or write in the history";
+    path = [ pkgs.util-linux ];
     restartIfChanged = false;
     # A failed unit would make every `erf deploy` undo itself.
     unitConfig.CollectMode = "inactive-or-failed";
@@ -149,6 +150,10 @@ in
     script = ''
       IFS=' ' read -r -t 10 -n 2000 asked what || exit 0
       case "$asked" in
+        eject | back)
+          # Of erf-backup, which has it for as long as it works with a place for backups.
+          exec 7>>/run/erf-places.lock; flock -n 7 || export BACKING_UP=1
+          exec ${lib.getExe pkgs.bun} --no-install ${programs.box}/drives.ts "$asked" "$what" ;;
         start | stop | inputs | account | note) exec ${lib.getExe pkgs.bun} --no-install ${programs.box}/apply.ts ${conf} "$asked" "$what" ;;
       esac
     '';

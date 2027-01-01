@@ -88,7 +88,7 @@ in
             builtins.toJSON (
               asked
               // {
-                schema = "${../apps/manifest-2.schema.json}";
+                schema = "${../apps/manifest-3.schema.json}";
                 apps = lib.genAttrs ids (id: {
                   file =
                     if hasFile (dir + "/${id}") "app.toml" then

@@ -30,6 +30,7 @@ import {
   HOME_BRIDGE,
   INFLIGHT,
   isStopped,
+  isStoppedByHand,
   jsonFiles,
   LOOK_ASKED,
   ownFolders,
@@ -48,7 +49,8 @@ import {
   write,
   works,
 } from "@erf/common/lib.ts";
-import { isClockSet, KEEP_REPLACED_DAYS, waitingList, whyWaiting } from "@erf/common/backup-api.ts";
+import { isClockSet, KEEP_REPLACED_DAYS, readConf, waitingList, whyWaiting } from "@erf/common/backup-api.ts";
+import { cantMount, folderOfDrive, isHere, mountOfDrive, plugged, readDrives, troubleOf, troubleText } from "@erf/common/drives.ts";
 import { drop, forgetRestores, isBeingRestored, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "@erf/common/changes.ts";
 import { accountIn, askedBy, enter, enteredIn, forgetAsked, keepAsked, nameAccount, takeBack } from "./inputs.ts";
@@ -58,6 +60,7 @@ import { type App, clear, digestsOf, download, forget, halt, leave, missingImage
 import type { AppVersion, Version } from "@erf/common/release.ts";
 import { appLine, type AppsFound, type AppsLock, type AppUpdates, fetchRepo, filesIn, limited, isOfErf, newAsks, newerThan, versionsToTake } from "@erf/common/versions.ts";
 import {
+  type Access,
   accessAfter,
   type AccessChange,
   accessIn,
@@ -70,6 +73,8 @@ import {
   type By,
   type Change as Told,
   type Device,
+  DRIVE,
+  type DriveSetting,
   foldersIn,
   foldersInBoth,
   idIn,
@@ -92,6 +97,7 @@ import {
   withoutPublic,
   type AddressInfo,
   networkAfter,
+  overlapping,
   parseRequest,
   REQUEST_ID,
   SHARED_FOLDER,
@@ -111,7 +117,7 @@ type Conf = {
   apps: Record<string, App & { /** Its folder. Missing in versions from before apps.lock. */ source?: string }>;
 };
 type Entry = AppPatch | undefined;
-type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string; homeDns?: HomeDnsSetting; /** Of own apps; see giveUids. */ uids?: Uids };
+type State = { version: number; apps: Record<string, AppPatch>; folders?: Record<string, SharedFolderSetting>; drives?: Record<string, DriveSetting>; backup?: { places?: Record<string, PlaceSetting> }; address?: string; homeDns?: HomeDnsSetting; /** Of own apps; see giveUids. */ uids?: Uids };
 type Claimed = { id: string; app: string; patch: AppPatch; by: string; /** For the history, once it is known how it went. */ line?: Told & { by: By } };
 /** A version of the platform; `source` is where Nix gets it, with the hash of what has to be in there. */
 type Wanted = {
@@ -263,7 +269,7 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
     if (line) record({ ...line, failure: { reason, reverted: false } });
     return null;
   };
-  const cant = (await machineProblem(request)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state) ?? portsProblem(request) ?? homeDnsProblem(request, state);
+  const cant = (await machineProblem(request)) ?? (await driveProblem(request, state)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state) ?? portsProblem(request) ?? homeDnsProblem(request, state);
   if (cant) return refuse(cant);
   if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
   if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
@@ -286,7 +292,7 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
   return { id, app, patch: { ...withoutValues(request), ...signIn, ...closed, ...opened }, by: userName(uid), ...(line && { line }) };
 }
 
-type Running = { name: string; enabled: boolean; ports?: Record<string, { type: string | null; name: string | null }>; needsHttps?: object; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; access?: unknown };
+type Running = { name: string; enabled: boolean; ports?: Record<string, { type: string | null; name: string | null }>; needsHttps?: object; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; hints?: Record<string, { many?: boolean }>; access?: unknown };
 /** As the running system has it. */
 const boxNow = () => readJson<{ dataDir: string; apps: Record<string, Running> }>("/etc/erf/apps.json");
 const appsNow = () => boxNow().apps;
@@ -359,6 +365,32 @@ const homeDnsProblem = ({ homeDns }: AppRequest, state: State) =>
   homeDns?.app === undefined || (state.apps[homeDns.app]?.enabled && Object.values(appsNow()[homeDns.app]?.ports ?? {}).some(({ type }) => type === "dns")) ? null : "that app can't answer lookups for the home";
 const httpsProblem = ({ app, enabled }: AppRequest, { address }: State) => (enabled && !address && appsNow()[app]?.needsHttps ? NO_ADDRESS : null);
 
+/** What is wrong with adding or removing a drive. */
+async function driveProblem({ app, drive }: AppRequest, state: State): Promise<string | null> {
+  if (!app.startsWith(DRIVE)) return null;
+  const id = app.slice(DRIVE.length);
+  const drives = foldersIn(state.drives);
+  if (!drive) {
+    const on = Object.values(state.folders ?? {}).filter((folder) => folder.drive === id).map(({ name }) => name);
+    if (on.length > 0) return `first remove the shared folders on it: ${on.join(", ")}`;
+    return Object.hasOwn(drives, id) ? null : "that drive is not there";
+  }
+  if (Object.hasOwn(drives, id) || Object.values(drives).some((one) => isObject(one) && one.uuid === drive.uuid)) return "that drive was added already";
+  const all = await plugged();
+  const found = all.find(({ uuid }) => uuid === drive.uuid);
+  if (!found) return "that drive is not plugged in";
+  const places = Object.values(state.backup?.places ?? {}).flatMap((place) => ("disk" in place ? [place.disk] : []));
+  const presets = Object.values(readConf().places).flatMap(({ disk }) => disk ?? []);
+  return troubleText(troubleOf(found, all, [...places, ...presets]), found.format);
+}
+
+/** Of one that was just added. A repair can take half an hour, and then other changes don't wait for how that ends. */
+async function driveFailure(app: string) {
+  const id = app.slice(DRIVE.length);
+  await wait(async () => (isHere(id) || cantMount(id) ? null : "not yet"), 30);
+  return cantMount(id) ? new Failed("the box can't read what is on that drive. Does it still work on a computer?", output("journalctl", "-q", "-n", "40", "-o", "cat", "-u", mountOfDrive(id))) : null;
+}
+
 /** What the dashboard said already, unless something changed since; and it can't be trusted. */
 function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequest, state: State): string | null {
   const shared = foldersIn(state.folders);
@@ -366,7 +398,12 @@ function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequ
   const RESTORING = "that shared folder is being put back from a backup; try again after that";
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
-    if (sharedFolder && !("name" in sharedFolder)) return Object.hasOwn(shared, id) ? null : "that shared folder is not there";
+    if (sharedFolder && !("name" in sharedFolder)) return !Object.hasOwn(shared, id) ? "that shared folder is not there" : state.folders?.[id]?.drive ? "what is on a drive is never in the backups" : null;
+    if (sharedFolder?.drive !== undefined) {
+      if (!Object.hasOwn(foldersIn(state.drives), sharedFolder.drive)) return "that drive is not there";
+      const other = overlapping(sharedFolder, shared);
+      if (other) return `"${nameIn({ use: other, can: "read" }, shared)}" has files there already`;
+    }
     // Files that stayed behind are not for who makes a folder with that id.
     if (sharedFolder) return Object.hasOwn(shared, id) || fs.existsSync(folderPath(id)) ? "that shared folder is there already" : null;
     if (!Object.hasOwn(shared, id) && !fs.existsSync(folderPath(id))) return "that shared folder is not there";
@@ -382,7 +419,18 @@ function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequ
   if (ids.some(isBusy)) return RESTORING;
   if (ids.some((id) => waitingList().includes(`${SHARED_FOLDER}${id}`))) return "the files of that shared folder are not back from the backups yet";
   if (!(enabled ?? state.apps[app]?.enabled)) return "the app is not installed";
-  return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared);
+  const hints = appsNow()[app]?.hints ?? {};
+  return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared, Object.keys(hints).filter((path) => hints[path]!.many)) ?? missingOnDrive(folders, state);
+}
+
+/** An app that can only read has nobody to make the folder. */
+function missingOnDrive(folders: Record<string, Access | null>, state: State): string | null {
+  const missing = Object.values(folders).find((access) => {
+    const { drive, path } = state.folders?.[access ? idIn(access) : ""] ?? {};
+    const inside = access?.use.split("/").slice(1) ?? [];
+    return access?.can === "read" && drive && isHere(drive) && !fs.existsSync(join(folderOfDrive(drive), path ?? "", ...inside));
+  });
+  return missing ? `there is no folder "${nameIn(missing, foldersIn(state.folders))}" on that drive` : null;
 }
 
 /** Nothing when nothing changes, and for a backup place: backup.ts asks for that, and knows more about it. */
@@ -394,6 +442,7 @@ function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["li
     const id = patch.homeDns.app;
     return state.homeDns ? { what: "home-dns-app", app: id === undefined ? null : (appsNow()[id]?.name ?? id), by } : { what: "home-dns-on", by };
   }
+  if (app.startsWith(DRIVE)) return patch.drive ? { what: "drive-add", drive: patch.drive.name, by } : { what: "drive-remove", drive: state.drives?.[app.slice(DRIVE.length)]?.name ?? app.slice(DRIVE.length), by };
   const shared = foldersIn(state.folders);
   if (app.startsWith(SHARED_FOLDER)) {
     const id = app.slice(SHARED_FOLDER.length);
@@ -481,7 +530,7 @@ const newJob = (requests: Claimed[]): Job => ({
   // Not of what runs: that is an older one when the version in git did not start.
   hasStarted: hasStarted(fs.realpathSync(join(PROFILES, "system"))),
   requests,
-  stopped: Object.keys(CONF.apps).filter(isStopped),
+  stopped: Object.keys(CONF.apps).filter(isStoppedByHand),
 });
 
 /** Null without a hash: Nix would then install whatever is there. */
@@ -710,13 +759,17 @@ const stateAt = (commit: string): State => JSON.parse(git("show", `${commit}:sta
 const filesAt = (commit: string, paths: string[]) => git("ls-tree", "-r", "-z", "--name-only", commit, "--", ...paths).split("\0").filter(Boolean);
 const lockAt = (commit: string): AppsLock => (git("ls-tree", commit, "--", APPS_LOCK) === "" ? {} : JSON.parse(git("show", `${commit}:${APPS_LOCK}`)));
 
-/** `app` can also be PLACE and a name, SHARED_FOLDER and an id, OWN_ADDRESS or HOME_DNS: these have their own part of the state. */
+/** `app` can also be PLACE and a name, SHARED_FOLDER or DRIVE and an id, OWN_ADDRESS or HOME_DNS: these have their own part of the state. */
 function entryOf(state: State, app: string): Entry {
   if (app === OWN_ADDRESS) return state.address ? { address: state.address } : undefined;
   if (app === HOME_DNS) return state.homeDns ? { homeDns: state.homeDns } : undefined;
   if (app.startsWith(SHARED_FOLDER)) {
     const sharedFolder = state.folders?.[app.slice(SHARED_FOLDER.length)];
     return sharedFolder && { sharedFolder };
+  }
+  if (app.startsWith(DRIVE)) {
+    const drive = state.drives?.[app.slice(DRIVE.length)];
+    return drive && { drive };
   }
   if (!app.startsWith(PLACE)) return state.apps[app];
   const place = state.backup?.places?.[app.slice(PLACE.length)];
@@ -735,6 +788,11 @@ function withEntry(state: State, app: string, entry: Entry): State {
     const id = app.slice(SHARED_FOLDER.length);
     const { [id]: _, ...others } = foldersIn(state.folders) as NonNullable<State["folders"]>;
     return { ...state, folders: entry?.sharedFolder ? { ...others, [id]: entry.sharedFolder as SharedFolderSetting } : others };
+  }
+  if (app.startsWith(DRIVE)) {
+    const id = app.slice(DRIVE.length);
+    const { [id]: _, ...others } = state.drives ?? {};
+    return { ...state, drives: entry?.drive ? { ...others, [id]: entry.drive } : others };
   }
   if (!app.startsWith(PLACE)) {
     const { [app]: _, ...others } = state.apps;
@@ -1070,6 +1128,8 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
       ? addressFailure(change.wanted.address)
       : change.wanted.homeDns
       ? homeDnsFailure()
+      : change.wanted.drive
+      ? driveFailure(change.app)
       : change.settingOnly && !working[ready.indexOf(change)]
       ? null
       : // With another shared folder it can be refused.
@@ -1234,7 +1294,7 @@ async function goingBack(job: Job | null): Promise<Job | null> {
 /** The version of what runs, with what people changed in apps since. If that doesn't work: what runs, and nothing else. */
 async function catchUp({ commit, system, attempt }: Job) {
   // Nor does what was taken away come back with an older system.
-  const { apps, folders } = stateAt("HEAD");
+  const { apps, folders, drives } = stateAt("HEAD");
   const lostSome = Object.keys(CONF.apps).filter((app) => hasMore(app, accessOf(apps[app])));
   for (const app of lostSome) await cutOff(app, accessOf(apps[app]));
   const withChanges = async () => {
@@ -1247,10 +1307,10 @@ async function catchUp({ commit, system, attempt }: Job) {
   // First: when this fails as well, for instance without the data disk, the changes are not why.
   await switchTo(system, false);
   const then = stateAt(commit);
-  const { folders: _, ...rest } = then;
+  const { folders: _, drives: __, ...rest } = then;
   const kept = Object.entries(then.apps).map(([app, entry]) => [app, entry.enabled ? withFolders(entry, foldersInBoth(accessOf(entry), accessOf(apps[app]))) : entry]);
   // Of the shared folders there are now: one without its line is lost to people, with all files in it.
-  const next = { ...rest, ...(folders && { folders }), apps: Object.fromEntries(kept) };
+  const next = { ...rest, ...(folders && { folders }), ...(drives && { drives }), apps: Object.fromEntries(kept) };
   // Also the images, or git would have something else than what runs, below a commit that is about more than images.
   const images = git("diff", "--no-renames", "--name-only", commit, "HEAD").split("\n").filter(isImages);
   if (images.length > 0) git("restore", "-q", "-s", commit, "-SW", "--", ...images);
@@ -1704,7 +1764,7 @@ async function processJob(claimed: Job) {
   if (job.update) return processUpdate(job, job.update);
 
   // They can be from before a restart into a version without that app.
-  const isKnown = ({ app }: Claimed) => app === OWN_ADDRESS || app === HOME_DNS || app.startsWith(PLACE) || app.startsWith(SHARED_FOLDER) || Object.hasOwn(CONF.apps, app);
+  const isKnown = ({ app }: Claimed) => app === OWN_ADDRESS || app === HOME_DNS || app.startsWith(PLACE) || app.startsWith(SHARED_FOLDER) || app.startsWith(DRIVE) || Object.hasOwn(CONF.apps, app);
   for (const { id } of job.requests.filter((request) => !isKnown(request))) setStatus({ id, state: "rejected", reason: "unknown app" });
   const known = job.requests.filter(isKnown);
 
@@ -1749,7 +1809,9 @@ async function processJob(claimed: Job) {
   }
   dropTaken();
   // Last: this can't be undone.
-  const gone = changes.filter(({ app, wanted }) => app.startsWith(SHARED_FOLDER) && !wanted.sharedFolder && !failures.has(app));
+  // What is on someone's drive stays there.
+  const isOnBox = ({ before }: Change) => !(before?.sharedFolder && "name" in before.sharedFolder && before.sharedFolder.drive);
+  const gone = changes.filter((change) => change.app.startsWith(SHARED_FOLDER) && !change.wanted.sharedFolder && isOnBox(change) && !failures.has(change.app));
   const emptied = changes.filter(({ app }) => !failures.has(app) && known.some((request) => request.app === app && request.patch.deleteData));
   const left = await failuresOf([...gone, ...emptied], ({ app }) => (app.startsWith(SHARED_FOLDER) ? deleteFolder(app.slice(SHARED_FOLDER.length)) : deleteData(app)));
   for (const claimed of known) {
@@ -1798,6 +1860,8 @@ async function downloadMissing() {
     if (!shouldRun(app, apps[app]) || isBeingRestored(app) || tellRefusal(app, spec)) continue;
     if ((await missingImages(spec).catch(() => [])).length === 0) {
       await tryWriteDown(app, spec);
+      // Its drive can have come back during something that it had to wait for: see driveIsHere.
+      if (unitState(spec.target) !== "active") await setRuntime(app, apps[app]);
       continue;
     }
     // Not `applying`, which would lock the app's controls for good if the power went out now.
@@ -1900,6 +1964,17 @@ async function startOrStop(action: string, asked: string) {
   fs.writeSync(0, "done");
 }
 
+/** Starts what waited for it; see modules/drives.nix. Of what is being changed now, erf-apply does that when it is done. */
+async function driveIsHere(id: string) {
+  const { apps } = readDrives();
+  const ready = Object.keys(apps).filter((app) => apps[app]!.includes(id) && !isStopped(app) && !isBeingChanged(app));
+  // Its Docker can run without the folder, for a download.
+  await Promise.all(ready.map((app) => halt(specOf(app)).catch((error: unknown) => console.log(`${app}: ${error}`))));
+  for (const app of ready) await setRuntime(app, { enabled: true });
+  // Their images can be gone, or from before an update.
+  await run("systemctl", "start", "--no-block", "erf-apply.service");
+}
+
 function tellInputs(app: string) {
   if (!Object.hasOwn(CONF.apps, app)) throw new Error("no such app here");
   // The socket: what goes to stdout is in the journal.
@@ -1926,6 +2001,10 @@ if (process.argv[3] === "hold") {
 }
 if (process.argv[3] === "start" || process.argv[3] === "stop") {
   await startOrStop(process.argv[3], process.argv[4] ?? "");
+  process.exit();
+}
+if (process.argv[3] === "drive-here") {
+  await driveIsHere(process.argv[4] ?? "");
   process.exit();
 }
 if (process.argv[3] === "inputs") {

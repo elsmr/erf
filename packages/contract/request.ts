@@ -13,6 +13,8 @@ export type AppPatch = {
   folders?: Record<string, Access | null>;
   /** Not of an app either: see SHARED_FOLDER. null takes it away, with its files. */
   sharedFolder?: SharedFolderSetting | Required<Pick<SharedFolderSetting, "backup">> | null;
+  /** Nor this: see DRIVE. null takes it away, and leaves its files. */
+  drive?: DriveSetting | null;
   /** Only erf-apply writes it: people sign in with their account of the box. */
   signIn?: true;
   /** Not of an app: see OWN_ADDRESS. null takes it away. */
@@ -69,9 +71,19 @@ export type Access = { use: string; can: "read" | "change" };
  * `limit`: such as 500G, or 50% of the disk. `kind`: as folders have it in app.toml. Without one it is `data`, for documents
  * and photos. `backup`: where someone chose otherwise than by its kind; on for `data`, off for `media`.
  */
-export type SharedFolderSetting = { name: string; kind?: "data" | "media"; limit: string; backup?: boolean };
+export type SharedFolderSetting = { name: string; kind?: "data" | "media"; limit: string; backup?: boolean } & OnDrive;
+/**
+ * Where its files are, when that is not the box's own disk: the id of one in `drives`, and the folder on it, or all of it.
+ * `limit` is NO_LIMIT then: an erf from before drives takes that for a mistake, and doesn't give the app an empty folder.
+ */
+type OnDrive = { drive?: string; path?: string };
+export const NO_LIMIT = "none";
 /** With an id after it: what a request has as its `app` when it is about a shared folder itself. */
 export const SHARED_FOLDER = "folder:";
+/** One in `drives` of state.json. `uuid`: of its file system, so the same in each port. */
+export type DriveSetting = { name: string; uuid: string };
+/** With an id after it: what a request has as its `app` when it is about a drive. */
+export const DRIVE = "drive:";
 export type AppRequest = Omit<AppPatch, "inputs"> & { app: string; inputs?: InputValues };
 
 export type ApplyStatus = {
@@ -123,6 +135,7 @@ export type Change =
       folders?: AccessChange[];
     }
   | { what: "folder-add" | "folder-remove"; folder: string }
+  | { what: "drive-add" | "drive-remove"; drive: string }
   | { what: "device-add" | "device-remove"; app: string; device: string }
   | { what: "restart"; app: string }
   | { what: "restore" | "put-back"; app: string }
@@ -208,6 +221,11 @@ export type AppInfo = {
    * to see those. Missing when it doesn't wait.
    */
   waitsFor?: string[];
+  /**
+   * It is off, and not `running`, until these drives are there again; then it starts by itself, unless someone stopped it. None
+   * for who doesn't get to see drives. Missing when it doesn't wait.
+   */
+  waitsForDrives?: { id: string; name: string }[];
   /** null while the app is not supposed to run, or when it can't be told yet. */
   healthy: boolean | null;
   /**
@@ -657,10 +675,13 @@ export type AppDevices = {
 /**
  * One in `GET /api/folders`, with `folders.manage`. `used`: bytes, null until an app uses it. `failure`: of adding or removing it.
  * `POST /api/folders/add` with `{ name, kind?, limit? }` answers its `id`. `POST /api/folders/<id>/remove` with
- * `{ understood: true }` deletes its files too, only when no app uses it; it takes the password again.
+ * `{ understood: true }` deletes its files too, only when no app uses it; it takes the password again. One on a drive has
+ * `{ name, kind?, drive, path? }`, and needs neither to be removed.
  */
 export type SharedFolder = {
   id: string;
+  /** Missing for one on the box's own disk. With it, `used` is null, and removing the folder leaves its files. Never in the backups. */
+  on?: { drive: string; name: string; path: string | null; isHere: boolean };
   name: string;
   kind: SharedFolderSetting["kind"] | null;
   limit: string;
@@ -684,7 +705,56 @@ export type SharedFolder = {
 export type AppSharing = {
   isChanging: boolean;
   /** `now`: as chosen, also while that is still being applied; null for its own. The rest: what app.toml says. */
-  folders: { path: string; name: string | null; now: Access | null; share: "useful" | "risky" | null; writes: boolean }[];
+  folders: {
+    path: string;
+    name: string | null;
+    now: Access | null;
+    share: "useful" | "risky" | null;
+    writes: boolean;
+    /** It takes any number, each under a name that someone makes up: `<path>/<name>`. Not one in its own place. */
+    many?: true;
+  }[];
+};
+
+// --- drives ---
+
+/** Why the box can't use one: it is a place for backups, only starts computers, or there are two with the same UUID. */
+export const DRIVE_TROUBLES = ["format", "empty", "starts-computers", "not-usb", "backups", "twins"] as const;
+export type DriveTrouble = (typeof DRIVE_TROUBLES)[number];
+/**
+ * One in `GET /api/drives`, with `folders.manage`: what is plugged in, and what was added. `POST /api/drives/add` with
+ * `{ uuid, name }` answers its `id`, and gives nobody anything; `POST /api/drives/<id>/remove` erases nothing, and needs that no
+ * shared folder is on it. `POST /api/drives/<uuid>/eject` stops the apps that use it, and answers once it can be unplugged;
+ * `/back` undoes that. What is on a drive is never in the backups.
+ */
+export type Drive = {
+  /** Missing until someone adds it, as `name`. */
+  id?: string;
+  name?: string;
+  /** Null for one without a file system. */
+  uuid: string | null;
+  label: string | null;
+  model: string | null;
+  size: number | null;
+  /** As `exfat`, `ntfs`, `hfsplus` or `apfs`. */
+  format: string | null;
+  /**
+   * `plugged`: and nobody added it. `starting`: it is being checked, which can take long after it was pulled out. `failed`: its
+   * files can't be read.
+   */
+  state: "plugged" | "starting" | "here" | "failed" | "ejected" | "away";
+  /** Of one that was not added: why it can't be. */
+  trouble?: DriveTrouble;
+  /** The name of the place for backups that it is. */
+  place?: string;
+  /** Bytes; only while it is here. */
+  free?: number;
+  isReadOnly?: true;
+  /** What is at its top, at most a minute old and not always all. */
+  inside?: string[];
+  folders: { id: string; name: string; path: string | null }[];
+  busy: "add" | "remove" | null;
+  failure: string | null;
 };
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -725,12 +795,16 @@ export function takenAway(had: Record<string, unknown>, has: Record<string, unkn
   });
 }
 
-/** Why an app can't get this, for the user. `own`: the folders of the app, null when that is not known. */
-export function accessProblem(chosen: Record<string, Access | null>, now: Record<string, unknown>, own: string[] | null, shared: Record<string, unknown>): string | null {
+/** The names in the folders that take any number. */
+export const isOneOfMany = (name: string, many: string[]) => many.some((folder) => name.startsWith(`${folder}/`) && !name.slice(folder.length + 1).includes("/"));
+
+/** Why an app can't get this, for the user. `own`: the folders of the app, null when that is not known. `many`: those that take any number. */
+export function accessProblem(chosen: Record<string, Access | null>, now: Record<string, unknown>, own: string[] | null, shared: Record<string, unknown>, many: string[] = []): string | null {
   const names = Object.keys(accessAfter({ enabled: true, folders: now }, { folders: chosen }).folders);
   for (const [name, access] of Object.entries(chosen)) {
     if (!access) continue;
     if (own && !own.some((folder) => isIn(name, folder))) return `the app has no folder "${name}"`;
+    if (many.some((folder) => isIn(name, folder) || isIn(folder, name)) && !isOneOfMany(name, many)) return `"${name}" takes shared folders by name: one folder in "${many.find((folder) => isIn(name, folder) || isIn(folder, name))}" for each`;
     if (!Object.hasOwn(shared, idIn(access))) return "that shared folder is not there";
     const other = names.find((one) => one !== name && (isIn(one, name) || isIn(name, one)));
     if (other) return `"${other}" already uses a shared folder, and one of the two is inside the other`;
@@ -744,7 +818,15 @@ export function nameIn(access: Access, shared: Record<string, unknown>) {
   return `${name}${access.use.slice(idIn(access).length)}`;
 }
 
-type Shares = { apps: Record<string, { enabled?: boolean; folders?: unknown }>; folders?: Record<string, unknown> };
+/** As the names of two folders on drives for people with another computer, which can take them for the same. */
+const onDrive = ({ drive, path }: OnDrive) => [drive, ...(path ? [path] : [])].join("/").normalize("NFC").toLowerCase();
+/** The shared folder that has some of the same files, if there is one. */
+export function overlapping(wanted: OnDrive, shared: Record<string, unknown>): string | undefined {
+  const places = Object.entries(shared).flatMap(([id, value]) => (isObject(value) && typeof value.drive === "string" ? [{ id, place: onDrive(value as OnDrive) }] : []));
+  return places.find(({ place }) => isIn(place, onDrive(wanted)) || isIn(onDrive(wanted), place))?.id;
+}
+
+type Shares = { apps: Record<string, { enabled?: boolean; folders?: unknown }>; folders?: Record<string, unknown>; drives?: Record<string, unknown> };
 /** `old`, a state.json from before, with the shared folders of `now`, and no more access than an app has now. */
 export function foldersAsNow<S extends Shares>(old: S, now: Shares): { state: S; /** Such as "jellyfin: Films". */ leftOut: string[] } {
   const accessOf = ({ apps }: Shares, app: string) => foldersIn(apps[app]?.enabled ? apps[app].folders : undefined);
@@ -754,7 +836,7 @@ export function foldersAsNow<S extends Shares>(old: S, now: Shares): { state: S;
     return { app, entry: { ...entry, ...(Object.keys(folders).length > 0 && { folders }) }, lost };
   });
   return {
-    state: { ...old, folders: now.folders, apps: Object.fromEntries(all.map(({ app, entry }) => [app, entry])) },
+    state: { ...old, folders: now.folders, drives: now.drives, apps: Object.fromEntries(all.map(({ app, entry }) => [app, entry])) },
     leftOut: all.flatMap(({ lost }) => lost),
   };
 }
@@ -1517,13 +1599,21 @@ const isFolders = (value: unknown): value is Record<string, Access | null> =>
   isObject(value) &&
   Object.keys(value).length <= MOST &&
   Object.entries(value).every(([name, access]) => FOLDER.test(name) && name.split("/").every(isPlain) && (access === null || isAccess(access)));
+const isOnDrive = ({ drive, path, limit, backup }: Record<string, unknown>) =>
+  typeof drive === "string" &&
+  FOLDER_ID.test(drive) &&
+  limit === NO_LIMIT &&
+  backup === undefined &&
+  (path === undefined || (typeof path === "string" && path.split("/").length <= 10 && path.split("/").every(isPlain)));
+const isOnBox = ({ path, limit, backup }: Record<string, unknown>) =>
+  path === undefined && ["undefined", "boolean"].includes(typeof backup) && isText(limit, /^([1-9]\d{0,3}[MGT]|[1-9]\d?%|100%)$/);
 const isSharedFolder = (value: unknown): value is SharedFolderSetting =>
-  hasOnly(value, ["name", "kind", "limit", "backup"]) &&
-  ["undefined", "boolean"].includes(typeof value.backup) &&
+  hasOnly(value, ["name", "kind", "limit", "backup", "drive", "path"]) &&
   typeof value.name === "string" &&
   isPlain(value.name) &&
   [undefined, "data", "media"].includes(value.kind as SharedFolderSetting["kind"]) &&
-  isText(value.limit, /^([1-9]\d{0,3}[MGT]|[1-9]\d?%|100%)$/);
+  (value.drive === undefined ? isOnBox(value) : isOnDrive(value));
+const isDrive = (value: unknown): value is DriveSetting => hasOnly(value, ["name", "uuid"]) && typeof value.name === "string" && isPlain(value.name) && isText(value.uuid, DISK);
 
 export const PLACE_NAME = /^[a-z0-9](-?[a-z0-9]){0,30}$/;
 // They end up in a command that root runs, and in a URL.
@@ -1611,9 +1701,15 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     if (!FOLDER_ID.test(app.slice(SHARED_FOLDER.length)) || keys.length !== 1) throw new Error("not a shared folder");
     if (hasOnly(sharedFolder, ["backup"]) && typeof sharedFolder.backup === "boolean") return { app, sharedFolder: { backup: sharedFolder.backup } };
     if (sharedFolder !== null && !isSharedFolder(sharedFolder)) {
-      throw new Error("a shared folder needs a name of at most 60 characters without /, and a limit such as 500G or 50%");
+      throw new Error("a shared folder needs a name of at most 60 characters without /, and a limit such as 500G or 50%, or a drive and maybe a path on it");
     }
     return { app, sharedFolder };
+  }
+  if (typeof app === "string" && app.startsWith(DRIVE)) {
+    const { drive } = patch;
+    if (!FOLDER_ID.test(app.slice(DRIVE.length)) || keys.length !== 1) throw new Error("not a drive");
+    if (drive !== null && !isDrive(drive)) throw new Error("a drive needs a name of at most 60 characters without /, and its uuid");
+    return { app, drive };
   }
   if (typeof app !== "string" || !isKnownApp(app)) throw new Error("unknown app");
   if (patch.update !== undefined) {
