@@ -219,6 +219,7 @@ const ADDRESS = process.env.ERF_OWN_ADDRESS;
 const DISK_USAGE = "/run/erf/disk.csv";
 const FOLDER_SIZES = "/run/erf/folders";
 const FOLDERS_INSIDE = "/run/erf/inside";
+const OWN_FOLDERS = "/run/erf/own";
 const MAX_QUEUED = 20;
 // Less than this on / and changes start to fail.
 const MIN_FREE = 2 ** 30;
@@ -289,6 +290,12 @@ function diskUsage() {
 
 /** Of all shared folders, as "<id>/<folder in it>". Written with DISK_USAGE. */
 const foldersInside = () => (fs.existsSync(FOLDERS_INSIDE) ? fs.readFileSync(FOLDERS_INSIDE, "utf8").split("\0").filter(isUse) : []);
+
+/** What an app has itself in `folder`, which takes any number of shared ones. Written with DISK_USAGE; the app chose the names. */
+function ownIn(id: string, folder: string): string[] {
+  const start = `${id}/${folder}/`;
+  return fs.existsSync(OWN_FOLDERS) ? fs.readFileSync(OWN_FOLDERS, "utf8").split("\0").flatMap((one) => (one.startsWith(start) ? [one.slice(start.length)] : [])).sort() : [];
+}
 
 /** But its page. One number for tcp and udp is one address. */
 const portsOf = ({ ports = {} }: App, isShown = (_: string) => true): AppPort[] =>
@@ -748,7 +755,7 @@ function sharingOf(id: string, app: App, apps: Box["apps"]): AppSharing {
     isChanging: changesOf(id, apps).some((patch) => patch.folders !== undefined),
     folders: paths.map((path) => {
       const { share = null, writes = true } = app.hints?.[path] ?? app.hints?.[isOneOfMany(path, many) ? dirname(path) : ""] ?? {};
-      return { path, name: app.folders[path] ?? null, now: accessIn(folders[path]), share, writes, ...(many.includes(path) && { many: true as const }) };
+      return { path, name: app.folders[path] ?? null, now: accessIn(folders[path]), share, writes, ...(many.includes(path) && { many: true as const, taken: ownIn(id, path) }) };
     }),
   };
 }

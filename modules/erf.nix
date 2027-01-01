@@ -334,6 +334,7 @@ in
             pkgs.btrfs-progs
             pkgs.coreutils
             pkgs.findutils
+            pkgs.gnugrep
             pkgs.gnused
             pkgs.jq
             pkgs.util-linux
@@ -362,6 +363,28 @@ in
             while read -r id on; do [ ! -e "/run/erf-drives/here/''${on%%/*}" ] || inside "/mnt/drives/$on" "$id"; done
         } > /run/erf/inside.tmp
         mv /run/erf/inside.tmp /run/erf/inside
+        # "<app>/<folder>/<name>": what an app has itself in a folder that takes any number of shared ones, of the names that one
+        # of those can have. From its data on, as find follows no link below that, and without what the box put there.
+        own() {
+          local id=$1 data=$2 folder=$3 given; local around=$data/$folder through=()
+          while [ "$around" != "$data" ]; do through+=(-o -path "$around"); around=''${around%/*}; done
+          given=$(dd if="$data/.erf-given" iflag=nofollow,nonblock bs=64K count=1 status=none 2>/dev/null | tr -d '\0')
+          find "$data" -regextype posix-extended -mindepth 1 -maxdepth $((''${#through[@]} / 3 + 1)) \
+            -path "$data/$folder/*" -regex '.*/[A-Za-z0-9._ -]{1,60}' -printf '%P\0' "''${through[@]}" -o -prune 2>/dev/null |
+            grep -zvxF -e "$given" | head -z -n 100 | sed -z "s|^|$id/|"
+        }
+        {
+          :
+          ${lib.concatStrings (
+            lib.mapAttrsToList (
+              id: app:
+              lib.concatMapStrings (folder: "own ${lib.escapeShellArgs [ id app.dataDir folder ]}\n") (
+                lib.attrNames (lib.filterAttrs (_: folder: folder.many) app.folders)
+              )
+            ) cfg.apps
+          )}
+        } > /run/erf/own.tmp
+        mv /run/erf/own.tmp /run/erf/own
       '';
     };
     systemd.timers.erf-disk-usage = {

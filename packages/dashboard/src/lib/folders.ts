@@ -34,13 +34,20 @@ export const listOf = (path: string, folders: OwnFolder[]) => folders.find((one)
 export const calledIn = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 /** As an app can have it in such a folder: FOLDER in packages/contract/request.ts. */
 export const canBeCalled = (name: string) => /^[A-Za-z0-9._ -]{1,60}$/.test(name) && name === name.trim() && name !== "." && name !== ".."
-/** What is wrong with the name of one in `list`. `taken`: where the app has a shared folder. `was`: this one, before. */
-export const calledProblem = (name: string, list: string, taken: string[], was?: string) => {
+/** What is wrong with the name of one in `list`. `given`: where the app has a shared folder. `was`: this one, before. */
+export const calledProblem = (name: string, { path: list, taken = [] }: OwnFolder, given: string[], was?: string) => {
   if (!canBeCalled(name)) return "folder.more.wrong"
-  return taken.some((path) => path !== was && isSameName(path, `${list}/${name}`)) ? "folder.more.taken" : undefined
+  return [...given, ...taken.map((one) => `${list}/${one}`)].some((path) => path !== was && isSameName(path, `${list}/${name}`)) ? "folder.more.taken" : undefined
 }
 /** "Café" → "Cafe" */
 export const callAs = (name: string) => name.normalize("NFKD").replace(/[^A-Za-z0-9._ -]/g, "").trim()
+
+/** What to call it in `list`, unless someone chooses a name: as it is called already, or else with more to it. */
+export function callIn(list: OwnFolder, given: string[], { name, on }: SharedFolder, inside = "") {
+  const own = callAs(calledIn(inside) || name)
+  const others = [...(on ? [callAs(t("folder.on.name", { what: own, drive: on.name }))] : []), ...Array.from({ length: 8 }, (_, n) => `${own} ${n + 2}`)]
+  return [own, ...others].find((one) => !calledProblem(one, list, given)) ?? own
+}
 
 /** Apps can be given it, or will be once it is made. */
 export const isUsable = ({ gone, busy }: SharedFolder) => !gone && busy !== "remove"

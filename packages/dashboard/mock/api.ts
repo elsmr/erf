@@ -805,7 +805,7 @@ const OWN_FOLDERS: Record<string, OwnFolder[]> = {
   hermes: [],
   immich: [own("database", "Albums, people and accounts", "risky"), own("library", "Photos and videos")],
   jellyfin: [own("config", "Accounts and settings", "risky"), own("media", "Films and series", "useful", false)],
-  skoop: [own("config", "Accounts, settings and what you watched", "risky"), { ...own("media", "Movies and shows", "useful"), many: true }],
+  skoop: [own("config", "Accounts, settings and what you watched", "risky"), { ...own("media", "Movies and shows", "useful"), many: true, taken: ["Movies", "Series"] }],
 }
 const ownFolders = (id: string) => OWN_FOLDERS[id] ?? [own("data", null)]
 const manyIn = (id: string) => ownFolders(id).flatMap(({ path, many }) => (many ? [path] : []))
@@ -1469,8 +1469,8 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       const nameOf = (id: string) => state.shared.find((one) => one.id === id)?.name ?? id
       // A folder inside it called "wrong" doesn't work, and is undone.
       const isWrong = Object.values(has).some(({ use }) => use.endsWith("/wrong"))
-      // Skoop makes those itself. Only root can see that, so the page hears it later.
-      const inTheWay = id === "skoop" && ["Movies", "Series"].find((one) => Object.keys(has).some((path) => !had[path] && path.toLowerCase() === `media/${one}`.toLowerCase()))
+      // One that it made within the last minute, so it is not in `taken` yet.
+      const inTheWay = id === "skoop" && ["Downloads"].find((one) => Object.keys(has).some((path) => !had[path] && path.toLowerCase() === `media/${one}`.toLowerCase()))
       if (inTheWay) {
         save({ access: { ...state.access, [id]: had } })
         setTimeout(() => saveApp(id, { failure: { action, reason: `the app has a "${inTheWay}" of its own there; choose another name`, reverted: false, time: now() } }), 1500)

@@ -720,6 +720,8 @@ export type AppSharing = {
     writes: boolean;
     /** It takes any number beside its own files, each under a name that someone makes up: `<path>/<name>`. Or one in its place. */
     many?: true;
+    /** With `many`: the names of what the app has there itself, at most a minute old, and not more than 100. */
+    taken?: string[];
   }[];
 };
 
