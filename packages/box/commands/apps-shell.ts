@@ -89,12 +89,12 @@ export function mainOf(containers: Container[], port?: number) {
 }
 
 async function choose(app: Found, containers: Container[], port?: number, asked?: string): Promise<Container> {
-  const { id, app: { name } } = app;
+  const { name } = app.app;
   const parts = containers.map(partOf).toSorted().join(", ");
   const found = asked === undefined ? mainOf(containers, port) : containers.find((one) => partOf(one) === asked);
   if (found) return found;
   if (asked !== undefined) throw new Error(`${name} has no part ${asked}. Its parts: ${parts}`);
-  if (!isTerminal()) throw new WrongUse(`${name} has more than one part. Say which, as in erf apps shell ${id} <part>: ${parts}`);
+  if (!isTerminal()) throw new WrongUse(`${name} has more than one part. Say which, with --part: ${parts}`);
   return choose(app, containers, port, (await ask(plain(`Which part of ${name}: ${parts}? `))).trim());
 }
 
@@ -177,7 +177,7 @@ async function welcome(found: Found, container: Container, isInside: boolean) {
     `A shell in ${app.name}, part ${partOf(container)}. To leave: exit`,
     ...own,
     folders.length > 0 ? `What you change in ${folders.join(", ")} stays. The rest ${rest}.` : `It has no folders of its own: what you change ${rest}.`,
-    `To change the rest for good: ${app.isOwn ? "its compose.yml or Dockerfile, where you made it" : `${inputs ? `erf inputs ${id}, or ` : ""}an app of your own with the id ${id} in your fleet`}.`,
+    `To change the rest for good: ${app.isOwn ? "its compose.yml or Dockerfile, where you made it" : `${inputs ? `erf apps settings ${id}, or ` : ""}an app of your own with the id ${id} in your fleet`}.`,
     "",
   ].join("\n");
 }
@@ -190,7 +190,7 @@ async function openConsole({ id, app: { name } }: Found, app: App) {
   return code;
 }
 
-async function shell({ flags, behind }: Call, asked: string, part?: string): Promise<never> {
+async function shell({ flags, values: { part }, behind }: Call, asked: string): Promise<never> {
   if (flags.json) throw new WrongUse("This has no --json: what comes out is the app's own");
   const found = await findApp(asked);
   const { id, app } = found;
@@ -207,12 +207,12 @@ async function shell({ flags, behind }: Call, asked: string, part?: string): Pro
 export const SHELL: Command[] = [
   {
     name: "apps shell",
-    args: ["<app>", "[part]"],
-    options: { root: "as root of its container, not as who the app runs as" },
+    args: ["<app>"],
+    options: { "part <part>": "which part of the app; without it, the one with its page", root: "as root of its container, not as who the app runs as" },
     behind: "<command>",
     does: "open a shell in an app, or run one command in it; for a virtual machine, open its console",
-    more: "Also for an app that has no shell or keeps crashing. Without a part, the one with its page. A command's output and exit code are its own, so there is no --json.",
-    examples: ["erf apps shell immich", "erf apps shell immich database", "erf apps shell immich -- ls -l /data"],
+    more: "Also for an app that has no shell or keeps crashing. A command's output and exit code are its own, so there is no --json.",
+    examples: ["erf apps shell immich", "erf apps shell immich --part database", "erf apps shell immich -- ls -l /data"],
     asks: "which part, when that isn't clear",
     needsRoot: true,
     // No route: what the dashboard can't do either.

@@ -96,7 +96,7 @@ async function add({ say }: Call, asked: string) {
   return { text, json: await networkNow(name) };
 }
 
-async function forget(call: Call, asked: string) {
+async function remove(call: Call, asked: string) {
   const info = await wifiInfo();
   const name = nameIn(info, asked);
   if (info && !info.networks.some((network) => network.name === name && network.known)) throw new Error("the box does not know that network. The ones it knows: erf wifi");
@@ -129,15 +129,15 @@ export const WIFI: Command[] = [
     run: add,
   },
   {
-    name: "wifi forget",
+    name: "wifi remove",
     args: ["<name>"],
     options: { yes: "don't ask" },
     does: "forget a Wi-Fi network, after asking if the box has no other connection",
     more: QUOTES,
-    examples: ['erf wifi forget "Our home"'],
+    examples: ['erf wifi remove "Our home"'],
     asks: "its name if the box has no other connection, without --yes",
     needsRoot: true,
     routes: ["POST wifi/forget"],
-    run: forget,
+    run: remove,
   },
 ];

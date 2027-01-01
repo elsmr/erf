@@ -148,11 +148,11 @@ sync
 cut_power
 root '
 when="after a power cut"; refused installer; works ann
-erf ssh-keys add Ann "$(cat new.pub)" | grep "^new@check is added. With it, Ann can do everything" > /dev/null; works new
-erf ssh-keys add Ann < cas.pub > /dev/null; works cas
+erf ssh-keys add "$(cat new.pub)" --person Ann | grep "^new@check is added. With it, Ann can do everything" > /dev/null; works new
+erf ssh-keys add --person Ann < cas.pub > /dev/null; works cas
 erf ssh-keys | grep "^new@check  Ann  Added " > /dev/null || fail "erf ssh-keys: $(erf ssh-keys)"
 asks() { ! erf "$@" < /dev/null > asked 2>&1 && grep -e "$wanted" asked | grep -e --yes > /dev/null || fail "$*: $(cat asked)"; }
-wanted="new@check of Ann" asks ssh-keys remove new@check; works new; wanted="no Admin" asks people role Ann member; wanted="no Admin" asks people last-day Ann 2020-01-31
+wanted="new@check of Ann" asks ssh-keys remove new@check; works new; wanted="no Admin" asks people change Ann --role member; wanted="no Admin" asks people change Ann --last-day 2020-01-31
 opens new; erf ssh-keys remove new@check --yes > /dev/null; is_ended new; refused new; works ann cas
 # The other keys of host.nix are the ones that this check itself comes in with.
 echo nonsense >> $keys/removed; restarts; when="with a mistake in what was removed"; works ann

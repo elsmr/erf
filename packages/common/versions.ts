@@ -1,4 +1,4 @@
-// Which versions of erf and of its apps this box can get, for root: `erf update`, see erf.ts. Only the lists that GitHub's
+// Which versions of erf and of its apps this box can get, for root: `erf updates`, see erf.ts. Only the lists that GitHub's
 // workflows signed say so, and where a version is and what has to be in it. Nobody can bring an address or a hash of their own.
 import * as fs from "node:fs";
 import { join } from "node:path";

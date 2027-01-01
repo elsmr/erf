@@ -47,10 +47,16 @@ export async function confirm({ flags, say }: Call, why: string, answer = "yes")
   if (!isSame((await ask(`${text} Type ${answer} to go on: `)).trim(), answer)) throw new Error("Nothing was changed.");
 }
 
+/** Words of the dashboard without "ask the person who set up the box": who is at the command line is that person, or asked already. */
+export function forAdmin(text: string) {
+  const without = text.replace(/(^|, or | If it doesn’t, | If this message stays, | )ask the person who set (?:it up|up .*?)\.(?= |$)/i, (_, before: string) => (before === ", or " ? "." : ""));
+  return without || "What happened is in the log: journalctl -u 'erf-*' -n 100";
+}
+
 /** As the dashboard's message about it. */
 export function failureText(app: string, failure: Failure, box: BoxInfo) {
   const { title, text } = wordsFor({ kind: "change-failed", id: "", level: "info", since: failure.time, canDismiss: true, app, ...failure }, box, boxNameOf({ hostName: box.hostName, name: box.look?.name }));
-  return `${title}. ${text}`;
+  return `${title}. ${forAdmin(text)}`;
 }
 
 /** Asks for a change to an app and waits until it is done; `meanwhile` is said when the box agreed. Throws why it didn't work. */

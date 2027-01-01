@@ -144,7 +144,7 @@ in
     description = "Start, stop or look at an app for the dashboard, eject a drive, or write in the history";
     path = [ pkgs.util-linux ];
     restartIfChanged = false;
-    # A failed unit would make every `erf deploy` undo itself.
+    # A failed unit would make every `erf boxes deploy` undo itself.
     unitConfig.CollectMode = "inactive-or-failed";
     # Which apps there are, apply.ts knows.
     script = ''

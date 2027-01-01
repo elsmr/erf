@@ -71,7 +71,7 @@ systemctl start erf-apply.path; until_true test -e /var/lib/erf/apply/check-151-
 [ ! -e /data/apps/notes ] || fail "its data is still there"
 did "asks for both at once: it is not installed on data that goes away"
 
-acts notes install; erf folder add Ours; erf folder give notes data Ours change
+acts notes install; erf folders add Ours; erf folders share Ours --app notes --as data
 in_app notes sh -c "echo ours > /data/shared"
 proof=; refuses 403 apps/notes/remove '{"deleteData":true}'
 EOF

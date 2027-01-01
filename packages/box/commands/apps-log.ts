@@ -14,10 +14,10 @@ const FEWER = "For fewer: --search, or a later --since. All of every app: journa
 const dayOf = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("sv");
 const lineText = ({ time, part, text }: LogLine) => `${new Date(time * 1000).toLocaleString("sv")}  ${part}  ${text}`;
 
-const SECONDS = { m: 60, h: 3600, d: 86_400 };
+const SECONDS = { s: 1, m: 60, h: 3600, d: 86_400 };
 /** In Unix seconds, of how long ago, a day, a time of today, or both of those. */
 export function timeOf(when: string) {
-  const [, count, unit] = /^(\d{1,6}) ?(m|min|minutes?|h|hours?|d|days?)(?: ago)?$/.exec(when) ?? [];
+  const [, count, unit] = /^(\d{1,6}) ?(s|sec|seconds?|m|min|minutes?|h|hours?|d|days?)(?: ago)?$/.exec(when) ?? [];
   if (count) return Date.now() / 1000 - Number(count) * SECONDS[unit![0] as keyof typeof SECONDS];
   const [, day, time] = /^(\d{4}-\d\d-\d\d)?[ T]?(\d\d:\d\d(?::\d\d)?)?$/.exec(when) ?? [];
   const seconds = new Date(`${day ?? dayOf(Date.now() / 1000)}T${time ?? "00:00"}`).getTime() / 1000;
@@ -46,12 +46,16 @@ function filterOf({ values }: Call) {
   return { only: { search, part }, since: since === undefined ? undefined : timeOf(since) };
 }
 
+/** Of `erf apps network`. */
+const OPTION = { internet: "internet", lan: "home", app: "apps" };
 /** Of an app that doesn't work, what it could not reach: its own log only says that a website doesn't answer. */
 async function blockedFor(found: Found) {
   // The log itself matters more, when something on the box doesn't work.
   const network = isBad(found.app) ? (await detailOf(found).catch(() => undefined))?.network : undefined;
   const blocked = network?.blocked.filter((place) => place.last > Date.now() / 1000 - 86_400 && isOpenTo(network.now.egress, place) === false) ?? [];
-  return blocked.length === 0 ? [] : [`The box keeps ${found.app.name} from ${blocked.slice(0, 3).map(({ name }) => name).join(", ")}. If it can't do without, allow that: erf apps network ${found.id}`];
+  const some = blocked.filter(({ to }) => to === blocked[0]!.to).slice(0, 3);
+  const allow = some[0] && `erf apps network ${found.id} --${OPTION[some[0].to]} ${some.map(({ id }) => id).join(",")} --also`;
+  return some.length === 0 ? [] : [`The box keeps ${found.app.name} from ${some.map(({ name }) => name).join(", ")}. If it can't do without, allow only that: ${allow}`];
 }
 
 async function show(given: Call, asked: string): Promise<Result> {

@@ -100,23 +100,25 @@ times() { local line; line=$(jq --arg id "$1" '[.lines[] | select(.id == $id)][0
 for one in example.org "$gateway" norish "*box"; do read -r counted listed <<<"$(times "$one")"; [ "$counted" = "$listed" ] || [ "$listed" = 50 ] || fail "$one: $counted times, but $listed are listed"; done
 inside "for i in \$(seq 70); do getent ahostsv4 $tag-\$i.example >/dev/null; done; true"
 # One that waits long for its answer counts later.
-for _ in $(seq 30); do [ "$(erf traffic jackett --search $tag --all --json | jq length)" = 70 ] && break; sleep 1; done
+for _ in $(seq 30); do [ "$(erf traffic --app jackett --search $tag --all --json | jq length)" = 70 ] && break; sleep 1; done
 one=$(api apps/jackett/traffic); two=$(api "apps/jackett/traffic?before=$(jq .older <<<"$one")")
 [ "$(jq -s --arg tag $tag '[.[].lines[].id | select(startswith($tag))] | [length, (unique | length)] == [70, 70]' <<<"$one$two")" = true ] || fail "pages: $(jq -sc '[.[].lines[].id]' <<<"$one$two" | head -c 900)"
 from=$(awk -F, '$1 == "jackett" { print $2 }' /run/erf/traffic.csv); inside 'curl -s -m 60 -o /dev/null "https://speed.cloudflare.com/__down?bytes=20000000"; true'; sleep 11
 got=$(($(awk -F, '$1 == "jackett" { print $2 }' /run/erf/traffic.csv) - from)); [ $got -gt 20000000 ] && [ $got -lt 24000000 ] || fail "20 MB received shows as $got"
 over "$(highest "apps/jackett/metrics?range=hour" received)" 1000000 && over "$(highest "apps/jackett/metrics?range=hour" sent)" 1000 || fail "the graph of the network doesn't show it"
-! journalctl -b -q -o cat --no-pager | grep -q "OUT=.* DST=" || fail "what was refused is in the box's own log as well"
+# All of it: a grep that stops at the first one cuts journalctl off, and with pipefail that looks like nothing found. With a digit, as
+# sudo writes this script to the log too.
+refused=$(journalctl -b -q --no-pager | grep "OUT=.* DST=[0-9]" || true); [ -z "$refused" ] || fail "what was refused is in the box's own log as well: $(head -n 3 <<<"$refused")"
 echo "ok: where it connects to, what was refused, and how much"
 
 # has <jq condition> <erf's arguments>...
 has() { erf "${@:2}" --json > /var/tmp/check-34-erf && jq -e --arg ip "$gateway" "$1" /var/tmp/check-34-erf >/dev/null || fail "erf ${*:2}: $(head -c 900 /var/tmp/check-34-erf)"; }
-has '.summary.cpu.highest > 0 and (.metrics.cpu | length) == 360' usage Jackett --range hour
+has '.summary.cpu.highest > 0 and (.metrics.cpu | length) == 360' usage --app Jackett --range hour
 has 'any(.uses[]; .app == "jackett" and .memory > 0) and .capacity.diskFree > 0' usage
-has 'any(.[]; .id == $ip) and all(.[]; .isAllowed | not)' traffic jackett --blocked
-has '.lines[0] | .times > 0 and (.connections | length) > 0' traffic jackett example.org
+has 'any(.[]; .id == $ip) and all(.[]; .isAllowed | not)' traffic --app jackett --blocked
+has '.lines[0] | .times > 0 and (.connections | length) > 0' traffic --app jackett --to example.org
 has '(.lines | length) > 70 and .older == null' traffic --all
-erf traffic jackett | grep -q "was blocked:" || fail "erf traffic: $(erf traffic jackett)"
+erf traffic --app jackett | grep -q "was blocked:" || fail "erf traffic: $(erf traffic --app jackett)"
 has '(.lines | length) == 20 and .older != null' traffic
 has 'any(.lines[]; .what == "install" and .app == "Jackett")' history --all
 erf history --all | grep -q "installed Jackett" || fail "erf history: $(erf history)"

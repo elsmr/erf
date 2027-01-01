@@ -76,7 +76,7 @@ in
     systemd.services."erf-ssh-ask@" = {
       description = "Add or remove an SSH key";
       restartIfChanged = false;
-      # A failed unit would make every `erf deploy` undo itself.
+      # A failed unit would make every `erf boxes deploy` undo itself.
       unitConfig.CollectMode = "inactive-or-failed";
       path = [
         config.programs.ssh.package

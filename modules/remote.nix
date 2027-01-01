@@ -100,7 +100,7 @@ in
     systemd.services."erf-remote-ask@" = {
       description = "Turn access from outside on or off";
       restartIfChanged = false;
-      # A failed unit would make every `erf deploy` undo itself.
+      # A failed unit would make every `erf boxes deploy` undo itself.
       unitConfig.CollectMode = "inactive-or-failed";
       path = [
         pkgs.tailscale

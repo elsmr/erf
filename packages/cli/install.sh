@@ -1,5 +1,5 @@
 # Installs a box on the machine that runs this, from /run/erf-install: box/ (its repo), tokens/ and
-# first-wifi.json. `erf install` puts them there, has the box's keys made, then starts the rest as a service, so that it goes on
+# first-wifi.json. `erf boxes install` puts them there, has the box's keys made, then starts the rest as a service, so that it goes on
 # and finishes when the computer that runs it goes away. The screen shows `status`.
 # /run is in memory: tokens and keys are only written to the box's own disk.
 set -euo pipefail
@@ -28,7 +28,7 @@ say() { printf '%s\n' "$@" > status.new; mv status.new status; }
 next() { step=$((step + 1)); doing=$1; echo "step $step of $steps: $doing"; say "Installing $name: step $step of $steps" "$doing" "" "Leave the machine on."; }
 failed() {
   [ ! -e outcome ] || return 0
-  say "Installing $name did not work. It stopped at $doing." "" "On your computer, run erf install again."
+  say "Installing $name did not work. It stopped at $doing." "" "On your computer, run erf boxes install again."
   echo "it stopped at $doing" > outcome
 }
 progress=
@@ -41,7 +41,7 @@ umount -R /mnt 2>/dev/null || true
 mountpoint -q /mnt
 
 next "finding out what to download"
-# The platform is what `erf install` sent, and satisfies the lock file.
+# The platform is what `erf boxes install` sent, and satisfies the lock file.
 nix copy --no-check-sigs --to /mnt "$(cat platform)"
 # Only for the screen; whatever is wrong shows in the next step.
 size=$(nix build --store /mnt --dry-run "$source.toplevel" 2>&1 | sed -n 's/.*, \([0-9.]* .iB\) unpacked.*/\1/p' | head -n 1) || true

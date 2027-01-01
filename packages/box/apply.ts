@@ -616,7 +616,7 @@ function readWanted(): Wanted | null {
   }
 }
 
-/** Files of `erf app push`: what is wrong in them the build says, as for any app of the box's own. */
+/** Files of `erf apps push`: what is wrong in them the build says, as for any app of the box's own. */
 function readPushed(): Required<Pick<Wanted, "app" | "files" | "by">> | null {
   const { app, files, by = null } = readIfThere<Partial<Wanted>>(UPDATE) ?? {};
   const isRight = typeof app === "string" && isId(app) && isObject(files) && isDeepStrictEqual(Object.keys(files).toSorted(), OWN_FILES) && Object.values(files).every((text) => typeof text === "string" && text.length <= 2 ** 16);
@@ -624,7 +624,7 @@ function readPushed(): Required<Pick<Wanted, "app" | "files" | "by">> | null {
 }
 
 const isInstalled = (app: string) => stateAt("HEAD").apps[app]?.enabled ?? false;
-/** `erf deploy` can't go on from a commit that comes in between. */
+/** `erf boxes deploy` can't go on from a commit that comes in between. */
 const isDeploying = () => unitState("erf-deploy-undo.timer") === "active";
 const updateOfApp = (app: string, more: Pick<Wanted, "by" | "lines" | "files" | "from"> & { version: string }): Job => ({
   ...newJob([]),
@@ -1683,7 +1683,7 @@ async function undoUpdate(job: Job, wanted: Update, { message }: Failed) {
     git("add", "--", APPS_LOCK);
   }
   if (git("status", "--porcelain", "--", ...files) !== "") git("commit", "-q", "-m", `Revert "${subjectOf(wanted)}"\n\n${message}`, "--", ...files);
-  // A switch can fail after it set the profile, which is where `erf deploy` goes back to.
+  // A switch can fail after it set the profile, which is where `erf boxes deploy` goes back to.
   const isBack = [CURRENT, join(PROFILES, "system")].every((path) => fs.realpathSync(path) === job.system);
   // Before the switch, or the old version would start on the new data. After a power cut in between, the new one can have
   // started on the old data.

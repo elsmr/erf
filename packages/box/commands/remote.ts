@@ -43,13 +43,13 @@ async function describeTunnel({ address, own, port, lan, host, outside, isShared
   return [
     t("remote.wireguard.on"),
     ...(isShared ? [`! ${t("remote.shared")}`] : []),
-    ...(host ? [] : ["! The box doesn't know the address of your home on the internet. To say it: erf remote home-address <address>"]),
-    ...(hasMoved ? [`! ${t("remote.host")}: ${t("remote.host.moved", { address: outside })} To use that: erf remote home-address ${outside}`] : []),
+    ...(host ? [] : ["! The box doesn't know the address of your home on the internet. To say it: erf remote change --home-address <address>"]),
+    ...(hasMoved ? [`! ${t("remote.host")}: ${t("remote.host.moved", { address: outside })} To use that: erf remote change --home-address ${outside}`] : []),
     "",
     `${t("remote.address")}: ${own ? `https://${own}` : `http://${address}`}`,
     `${t("remote.router")}: ${t("remote.router.text", { port, address: lan ?? hostname() })}`,
     ...(host ? [`${t("remote.host")}: ${host}`] : []),
-    devices.length > 0 ? "Devices:" : "No devices yet. To add one: erf remote add <device> <person> qr",
+    devices.length > 0 ? "Devices:" : "No devices yet. To add one: erf remote add <device> --person <person>",
     ...devices.map((device) => {
       const { person, seen, isOld } = device;
       const whose = people.find(({ id }) => id === person)?.name ?? "?";
@@ -122,9 +122,9 @@ async function turnOff(given: Call) {
   return show();
 }
 
-async function setHomeAddress(_: Call, host: string) {
+async function change({ values }: Call) {
   await tunnelNow();
-  await call("remote/address", { host });
+  await call("remote/address", { host: values["home-address"] });
   return show();
 }
 
@@ -137,14 +137,14 @@ function draw(code: string[]) {
   return lines.map((line) => (hasColors ? `\x1b[97;40m${line}\x1b[0m` : line)).join("\n");
 }
 
-async function addDevice(_: Call, device: string, asked: string, as: string) {
+async function addDevice({ flags, values }: Call, device: string) {
   const { host } = await tunnelNow();
-  if (!host) throw new Error("The box doesn't know the address of your home on the internet, which the device needs. First: erf remote home-address <address>");
-  const { id, name } = await findPerson(asked);
+  if (!host) throw new Error("The box doesn't know the address of your home on the internet, which the device needs. First: erf remote change --home-address <address>");
+  const { id, name } = await findPerson(values.person!);
   const { config, code } = await call<RemoteDeviceAdded>("remote/devices/add", { person: id, name: device });
   // Not on stdout, which can be going into the file. Not console.error either: Bun makes that red.
-  process.stderr.write(`${as === "qr" ? t("remote.devices.added", { device }) : `The file for the WireGuard app on ${device}`}. ${t("remote.devices.once")} Who has it gets in.\n\n`);
-  return as === "qr" ? { text: draw(code), isDrawn: true as const, json: { device, person: name, code } } : { text: config.trimEnd(), json: { device, person: name, config } };
+  process.stderr.write(`${!flags.file ? t("remote.devices.added", { device }) : `The file for the WireGuard app on ${device}`}. ${t("remote.devices.once")} Who has it gets in.\n\n`);
+  return !flags.file ? { text: draw(code), isDrawn: true as const, json: { device, person: name, code } } : { text: config.trimEnd(), json: { device, person: name, config } };
 }
 
 async function removeDevice(_: Call, asked: string) {
@@ -159,7 +159,7 @@ export const REMOTE: Command[] = [
   { name: "remote", does: "show how you use the box away from home: Tailscale or WireGuard, its devices, and the apps that are open to them", examples: ["erf remote"], routes: ["GET remote"], run: show },
   {
     name: "remote on",
-    args: ["tailscale|wireguard"],
+    args: ["<tailscale|wireguard>"],
     does: "turn on Tailscale or WireGuard, to use the box away from home; for Tailscale you get a link to sign in with",
     more: `Tailscale needs a free account. Everyone in that Tailscale can then get to the dashboard, SSH and the apps that are open away from home. It ends with a link for a browser; once someone signed in there, erf remote says "On", and with --json "state":"on" and "link":null.
 WireGuard needs no account, but a port opened in your router, and each device has to be added. Only those get in, to the same.
@@ -178,22 +178,25 @@ Only one of the two can be on: erf remote off comes first.`,
     run: turnOff,
   },
   {
-    name: "remote home-address",
-    args: ["<address>"],
-    does: "say where devices find your home on the internet, for WireGuard: an address or a name for it",
+    name: "remote change",
+    options: { "home-address <address>": "an address, or a name for it" },
+    needs: ["home-address"],
+    does: "say where devices find your home on the internet, for WireGuard",
     more: "Devices that were added before keep the old one: remove them and add them again.",
-    examples: ["erf remote home-address 203.0.113.7", "erf remote home-address home.example.com"],
+    examples: ["erf remote change --home-address 203.0.113.7", "erf remote change --home-address home.example.com"],
     routes: ["POST remote/address"],
-    run: setHomeAddress,
+    run: change,
   },
   {
     name: "remote add",
-    args: ["<device>", "<person>", "qr|file"],
-    does: "let someone's device in, for WireGuard, with a QR code to scan or a file",
-    more: `The person is one of erf people. What it prints is a secret, and shown only once: who has it gets to the dashboard, SSH and the apps that are open away from home.
-Into a file, for a computer: erf remote add laptop Ann file > laptop.conf
+    args: ["<device>"],
+    options: { "person <name>": "whose it is, as in erf people", file: "a file for the WireGuard app instead of a QR code" },
+    needs: ["person"],
+    does: "let someone's device in, for WireGuard, with a QR code to scan; with --file, a file instead",
+    more: `What it prints is a secret, and shown only once: who has it gets to the dashboard, SSH and the apps that are open away from home.
+Into a file, for a computer: erf remote add laptop --person Ann --file > laptop.conf
 Delete that file once WireGuard on the computer has it.`,
-    examples: ["erf remote add phone Ann qr", "erf remote add laptop Ann file"],
+    examples: ["erf remote add phone --person Ann", "erf remote add laptop --person Ann --file"],
     routes: ["POST remote/devices/add"],
     run: addDevice,
   },

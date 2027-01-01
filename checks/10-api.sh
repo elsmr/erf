@@ -131,17 +131,17 @@ ends() {
 # reaches <jq condition>
 reaches() { erf apps network jackett --json | jq -e ".now | $1" > /dev/null || fail "jackett is not $1: $(erf apps network jackett --json)"; }
 ends 2 "add --yes" erf apps install jackett
-ends 0 "Internet: example.com" erf apps network jackett internet https://Example.com/x
+ends 0 "Internet: example.com" erf apps network jackett --internet https://Example.com/x
 [ "$(app jackett '(.enabled | not) and .busy == null')" = true ] || fail "without --yes: $(app jackett .)"
 ends 0 "Jackett is installed, at http://erf.local:9117" erf apps install Jackett --yes
 reaches '.egress.internet == {mode: "listed", names: ["example.com"]}'
-ends 0 "example.com, example.org" erf apps network jackett internet example.org --also
-ends 0 "Home network: 192.168.77.1" erf apps network jackett home 192.168.77.1
-ends 0 "Other apps: Actual Budget, Jackett" erf apps network mealie apps jackett,actual
-ends 0 "Other apps: Nothing" erf apps network mealie apps standard
-ends 0 "Who can open it: Only your other apps" erf apps network jackett open apps
-ends 1 "First turn on Remote access" erf apps network jackett open my-devices
-for part in internet home open; do ends 0 "" erf apps network jackett $part standard; done
+ends 0 "example.com, example.org" erf apps network jackett --internet example.org --also
+ends 0 "Home network: 192.168.77.1" erf apps network jackett --home 192.168.77.1
+ends 0 "Other apps: Actual Budget, Jackett" erf apps network mealie --apps jackett,actual
+ends 0 "Other apps: Nothing" erf apps network mealie --apps standard
+ends 0 "Who can open it: Only your other apps" erf apps network jackett --open apps
+ends 1 "First turn on Remote access" erf apps network jackett --open my-devices
+ends 0 "" erf apps network jackett --internet standard --home standard --open standard
 reaches '.egress.internet.mode == "open" and .egress.lan.mode == "none" and .ingress.from == "lan"'
 ends 0 "Jackett" erf apps show jackett
 erf apps --json | jq -e '.jackett.healthy' > /dev/null || fail "erf apps: $(erf apps)"
@@ -167,11 +167,11 @@ erf apps log jackett --since "$(date -d @$since '+%F %T')" --json | jq -e ".line
 ends 0 "Nothing in the log matches." erf apps log jackett --search nothing-says-this
 echo "ok: erf apps stop, start, restart and log"
 
-ends 0 "the colour #0b5cad" erf apps tile jackett color 0b5cad
+ends 0 "the colour #0b5cad" erf apps tile jackett --color 0b5cad
 { printf '\211PNG\r\n\032\n\0\0\0\rIHDR\0\0\002\0\0\0\002\0'; head -c 100 /dev/zero; } > /tmp/check-10-png
-erf apps tile jackett picture fills < /tmp/check-10-png | grep -qF "(fills)" || fail "no picture"
+erf apps tile jackett --picture /tmp/check-10-png --fit fills | grep -qF "(fills)" || fail "no picture"
 [ "$(app jackett '.tile == {color: "#0b5cad", picture: "fills"}')" = true ] || fail "the tile: $(app jackett .tile)"
-ends 0 "as it came" erf apps tile jackett reset
+ends 0 "as it came" erf apps tile jackett --reset
 ends 2 "add --yes" erf apps remove jackett
 ends 1 "erf apps remove jackett" erf apps delete-data jackett --yes
 ends 0 "Its data stays" erf apps remove jackett --yes

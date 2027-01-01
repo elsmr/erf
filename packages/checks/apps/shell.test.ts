@@ -52,24 +52,24 @@ const before = await containers();
 
 test("a command in its main part: what it prints, reads and ends with is as it is", async () => {
   expect(await shell(`rooms -- sh -c 'cat; echo wrong >&2; exit 7'`, "one\\ntwo\\n")).toEqual({ out: "one\ntwo\n", error: "wrong\n", code: 7 });
-  expect(await shell(`Rooms web -- echo 'two  words $HOME' --json -- --help`)).toEqual({ out: "two  words $HOME --json -- --help\n", error: "", code: 0 });
+  expect(await shell(`Rooms --part web -- echo 'two  words $HOME' --json -- --help`)).toEqual({ out: "two  words $HOME --json -- --help\n", error: "", code: 0 });
   expect(await onBox("erf apps shell rooms -- cat /etc/passwd | grep -c ^root")).toBe("1");
   expect((await shell("rooms -- nothing-like-it")).code).toBe(127);
   for (const name of ["web", "bare"]) {
-    expect(await onBox(`{ erf apps shell rooms ${name} -- yes || true; } | head -n 1`)).toBe("y");
+    expect(await onBox(`{ erf apps shell rooms --part ${name} -- yes || true; } | head -n 1`)).toBe("y");
     await until(`${name}: it stops when nobody reads on`, async () => (await onBox("pgrep -xc yes || true")) === "0", 20);
   }
 });
 
 test("a part without a shell, as who it runs, with its folders, settings and processes", async () => {
   expect(await onBox("d rooms exec rooms-bare-1 sh 2>&1 || true"), "control").toContain("not found");
-  expect(await shell(`rooms bare -- sh -c 'id -u; echo "$TEXT"; echo \${#KEY}; cat /proc/1/cmdline | tr "\\0" " "; echo; echo hush > /notes/note; exit 5'`)).toEqual({
+  expect(await shell(`rooms --part bare -- sh -c 'id -u; echo "$TEXT"; echo \${#KEY}; cat /proc/1/cmdline | tr "\\0" " "; echo; echo hush > /notes/note; exit 5'`)).toEqual({
     out: "1000\ntwo  words $HOME\n16\n/bin/sleep infinity \n",
     error: "",
     code: 5,
   });
   expect(await onBox("cat /data/apps/rooms/notes/note")).toBe("hush");
-  expect((await shell("rooms bare --root -- id -u")).out).toBe("0\n");
+  expect((await shell("rooms --part bare --root -- id -u")).out).toBe("0\n");
   expect(await containers(), "nothing is left").toBe(before);
   expect(await onBox("journalctl --namespace=erf-apps --sync; journalctl --namespace=erf-apps -a -o cat --no-pager | grep -c 'two  words' || true"), "nor in its log").toBe("0");
 });
@@ -77,7 +77,7 @@ test("a part without a shell, as who it runs, with its folders, settings and pro
 test("a part that crashes again and again", async () => {
   await onBox("d rooms exec rooms-broken-1 touch /state/stop; d rooms restart -t 0 rooms-broken-1");
   await until("control: it crashes", async () => Number(await onBox("d rooms inspect -f '{{.RestartCount}}' rooms-broken-1")) > 2);
-  expect(await shell(`rooms broken -- sh -c 'sleep 15; echo $TEXT; ls /state; rm /state/stop'`)).toEqual({ out: "here\nstop\n", error: "", code: 0 });
+  expect(await shell(`rooms --part broken -- sh -c 'sleep 15; echo $TEXT; ls /state; rm /state/stop'`)).toEqual({ out: "here\nstop\n", error: "", code: 0 });
   await until("it runs again", async () => (await onBox("d rooms inspect -f '{{.State.Restarting}}' rooms-broken-1")) === "false");
   expect(await containers()).toBe(before);
 });
@@ -92,7 +92,7 @@ test("at a terminal it says what lasts, and nothing of the app gets that termina
   expect(user).toBe("erf-rooms");
   expect(tty).toStartWith("pts/");
   expect(tty).not.toBe(await onBox("cat /tmp/own"));
-  const beside = await atTerminal("rooms bare", "sleep 3; echo 'echo it is $((40 + 2))'; sleep 1; echo exit; sleep 2");
+  const beside = await atTerminal("rooms --part bare", "sleep 3; echo 'echo it is $((40 + 2))'; sleep 1; echo exit; sleep 2");
   expect(beside).toContain("it is 42");
   expect(beside).toContain("What you change in /notes stays. The rest is gone when you leave.");
 });
@@ -108,7 +108,7 @@ test("nor does it with its output in a file", async () => {
 test("when the connection breaks off, nothing stays behind", async () => {
   const sleeping = () => onBox("pgrep -fxc 'sleep 4321' || true");
   for (const name of ["web", "bare"]) {
-    await onBox(`systemd-run -q --unit=check-terminal-${name} $(command -v bash) -c "export PATH=$PATH; (sleep 3; echo sleep 4321; sleep 600) | script -qec 'erf apps shell rooms ${name}' /dev/null"`);
+    await onBox(`systemd-run -q --unit=check-terminal-${name} $(command -v bash) -c "export PATH=$PATH; (sleep 3; echo sleep 4321; sleep 600) | script -qec 'erf apps shell rooms --part ${name}' /dev/null"`);
     await until("control: it is in there", async () => (await sleeping()) !== "0");
     await onBox("pkill -KILL -x script");
     await until(`${name}: it is gone`, async () => (await sleeping()) === "0", 30);
@@ -119,7 +119,7 @@ test("when the connection breaks off, nothing stays behind", async () => {
 
 test("what it can't do, it says", async () => {
   expect(await shell("rooms")).toMatchObject({ out: "", code: 2, error: expect.stringContaining("erf apps shell rooms -- <command>") });
-  expect(await shell("rooms kitchen -- true")).toMatchObject({ out: "", code: 1, error: expect.stringContaining("bare, broken, web") });
+  expect(await shell("rooms --part kitchen -- true")).toMatchObject({ out: "", code: 1, error: expect.stringContaining("bare, broken, web") });
   expect(await shell("rooms --json -- true")).toMatchObject({ out: "", code: 2 });
   await ann.does("apps/rooms/stop");
   await ann.app("rooms");
@@ -130,7 +130,7 @@ test("what it can't do, it says", async () => {
 
 test("what an app puts in its home is not for the programs that ask its Docker", async () => {
   await onBox("cd /data/realms/rooms; echo 'trace = /data/realms/rooms/read' > .curlrc; chown erf-rooms: .curlrc; runuser -u erf-rooms -- curl -s localhost > /dev/null || true; rm read");
-  expect((await shell("rooms bare -- true")).code).toBe(0);
+  expect((await shell("rooms --part bare -- true")).code).toBe(0);
   expect(await onBox("ls /data/realms/rooms")).not.toContain("read");
 });
 

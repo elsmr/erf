@@ -44,7 +44,7 @@ await makes(NEW);
 await makes(BAD, 'boot.kernelParams = [ "rdinit=/nope" ];');
 await makes(NEXT, 'environment.etc.check.text = "";');
 
-/** As `erf install` leaves an empty box. */
+/** As `erf boxes install` leaves an empty box. */
 async function startsWith(version: string, url = `file://${MADE}/${version}.tar.gz`) {
   await onBox(`settled
     systemctl stop erf-apply.{timer,path} "erf-app-*.target" erf-dashboard "erf-backup*"; systemctl stop "user@[345]????.service"
@@ -264,7 +264,7 @@ test("Ann has all of it on an empty box, with the address", async () => {
   await startsWith(NEXT);
   await usesNames();
   await onBox(`[ ! -e ${SECRETS}/address.json ] && [ ! -e /data/apps/photos ] || fail "control: this is no empty box"`);
-  // What a person types on a new box, before `erf restore <box>`.
+  // What a person types on a new box, before `erf boxes restore <box>`.
   await choosesPlace(await claims("Ann", OTHER_PASSWORD));
   await onBox(`settled; erf-backup restore-config <<< ${paper.code} 2>&1`);
   // As tryOut in packages/cli/erf.ts.

@@ -114,5 +114,5 @@ test("what host.nix says about the time zone wins, and nobody can change it then
   expect(await onBox("date +%Z")).toBe("JST");
   expect((await ann.seesBox()).timeZone).toEqual({ name: "Asia/Tokyo", isFixed: true });
   expect((await ann.ask("time-zone", { timeZone: "Europe/Stockholm" })).status).toBe(409);
-  expect(await onBox("erf time-zone Europe/Stockholm 2>&1 || date +%Z")).toMatch(/host\.nix.*\nJST$/s);
+  expect(await onBox("erf time-zone set Europe/Stockholm 2>&1 || date +%Z")).toMatch(/host\.nix.*\nJST$/s);
 });

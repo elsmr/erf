@@ -4,13 +4,13 @@ import { nameIn } from "@erf/contract/request.ts";
 import type { AppAccount, AppDetail, AppInfo, AppInput, BackupInfo, InputValues, SharedFolder } from "@erf/contract/request.ts";
 import { formatBytes, formatDate, formatPart, makersVersion, t } from "@erf/contract/text.ts";
 import { asJson, change, detailOf, findApp, type Found, nameOf, networkLines, offText, pageOf, readBox } from "./app.ts";
+import { askFor, readValues, SETTINGS } from "./apps-inputs.ts";
 import { LOG } from "./apps-log.ts";
 import { NETWORK } from "./apps-network.ts";
 import { DEVICES, TILE } from "./apps-settings.ts";
 import { SHELL } from "./apps-shell.ts";
 import { VARIABLES } from "./apps-variables.ts";
 import { ask, type Call, call, type Command, confirm, failureText, WrongUse } from "./command.ts";
-import { askFor } from "./inputs.ts";
 
 // --- how they are ---
 
@@ -82,7 +82,7 @@ async function show(_: Call, asked: string) {
     ...(app.enabled ? [] : needsOf(app) ? [`${t("needs.title")}: ${needsOf(app)}`] : []),
     ...(uses ? [`Uses: ${uses}`] : []),
     ...(app.disk === null ? [] : [`${t("tech.data")}: ${dataDir}`]),
-    ...(detail.inputs ? [`${t("input.title")}: erf inputs ${id}`] : []),
+    ...(detail.inputs ? [`${t("input.title")}: erf apps settings ${id}`] : []),
     ...(detail.variables ? [`${t("variables.title")}: erf apps variables ${id}`] : []),
     ...(detail.canHaveDevices ? [`${t("given.title")}: erf apps devices ${id}`] : []),
     ...(app.account ? [`Its first account: erf apps account ${id}`] : []),
@@ -129,15 +129,6 @@ function beforeInstalling(found: Found, detail: AppDetail) {
   ].join("\n");
 }
 
-/** Lines such as API_KEY=abc. Never says what is in one: it can be a password. */
-function readValues(text: string): InputValues {
-  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
-  if (lines.length === 0) throw new WrongUse("Nothing came in for --inputs, so nothing was changed. It takes lines NAME=value");
-  const wrong = lines.findIndex((line) => !/^\w+=/.test(line));
-  if (wrong !== -1) throw new WrongUse(`Line ${wrong + 1} of what came in is not NAME=value`);
-  return Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1) || null]));
-}
-
 async function askAll([input, ...others]: AppInput[]): Promise<InputValues> {
   if (!input) return {};
   const value = await askFor(input);
@@ -162,7 +153,7 @@ async function install(given: Call, asked: string) {
   const done = await change(given, found, "install", { inputs }, `Installing ${app.name}. That can take a few minutes, and goes on when you leave.`);
   const { found: up, text } = await whenUp(done, `${app.name} is installed`);
   const first = up.app.account ? `The account that the box made in it: erf apps account ${id}` : up.app.signIn ? t("before.signIn", { box: up.boxName }) : t("installing.first", { app: app.name });
-  const others = detail.inputs ? [`What else it can use: erf inputs ${id}`] : [];
+  const others = detail.inputs ? [`What else it can use: erf apps settings ${id}`] : [];
   return { text: [`${text}.`, first, ...others].join("\n"), json: asJson(up) };
 }
 
@@ -267,7 +258,7 @@ export const APPS: Command[] = [
     args: ["<app>"],
     options: { ...YES, inputs: "what it asks for comes in as lines NAME=value" },
     does: "install an app, after showing what it gets",
-    more: "To change what it can reach before that: erf apps network. To let it use a shared folder after that: erf folder give.",
+    more: "To change what it can reach before that: erf apps network. To let it use a shared folder after that: erf folders share.",
     examples: ["erf apps install immich", "erf apps install immich --yes", "erf apps install karakeep --yes --inputs < settings.txt"],
     asks: "yes, without --yes; and for what the app can't do without, such as a password",
     routes: ["POST apps/:id/install"],
@@ -310,6 +301,7 @@ export const APPS: Command[] = [
     routes: ["POST apps/:id/update"],
     run: update,
   },
+  ...SETTINGS,
   ...NETWORK,
   ...VARIABLES,
   ...DEVICES,

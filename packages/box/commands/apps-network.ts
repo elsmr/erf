@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { openingLines } from "@erf/contract/apps.ts";
-import { changeOf, cleanName, isIp, type Part, type Parts, standardOf, withChange } from "@erf/contract/network.ts";
+import { changeOf, cleanName, isIp, mergeChanges, type Parts, standardOf, withChange } from "@erf/contract/network.ts";
 import { type AppDetail, type AppNetworkInfo, type Blocked, DOMAIN, type Openness, type PortExposure } from "@erf/contract/request.ts";
 import { formatWhen, t } from "@erf/contract/text.ts";
 import { detailOf, findApp, type Found, networkLines } from "./app.ts";
@@ -31,7 +31,7 @@ function describe(found: Found, detail: AppDetail) {
     ...section(t("network.blocked"), blocked.map(blockedLine)),
     ...section(t("network.used"), used),
     "",
-    `To change one: erf apps network ${found.id} open|internet|home|apps <what>. With examples: erf apps network --help`,
+    `To change it: erf apps network ${found.id} --open, --internet, --home or --apps. With examples: erf apps network --help`,
   ].join("\n");
 }
 
@@ -60,27 +60,38 @@ function refuseImpossible({ app, boxName }: Found, { exposures, publicNeeds }: A
   const names = { app: app.name, box: boxName };
   if (to === "public" || to === "whole") {
     if (!app.enabled) throw new Error(`First install ${app.name}; it can be opened to everyone after that.`);
-    const how = { address: ": erf address on <domain>", tunnel: ": erf address tunnel", links: "" }[publicNeeds ?? "links"];
+    const how = { address: ": erf address on <domain>", tunnel: ": erf address add-tunnel", links: "" }[publicNeeds ?? "links"];
     throw new Error(`${t(`exposure.public.${publicNeeds ?? "links"}`, names)}${how}`);
   }
   throw new Error(to === "private" ? `${t("exposure.private.not", names)}: erf remote on tailscale|wireguard` : `${app.name} is a virtual machine: it has an address of its own at home, which the box can't close.`);
 }
 
-/** Who can open the app, or one port of it. */
-async function openedAs(found: Found, info: AppNetworkInfo, port: string | undefined, what: string): Promise<Parts["exposure"] | null> {
-  const now = withChange(info, {}).exposure;
-  if (port !== undefined) {
-    const from = what === STANDARD ? standardOf(info).exposure.ports[port]! : opennessFrom(what);
+/** As in telemetry=apps,ssh=home. */
+const portsIn = (what: string, { ports = {} }: AppNetworkInfo) =>
+  listOf(what).map((typed) => {
+    const [, port = "", to = ""] = /^([^=]*)=(.*)$/.exec(typed) ?? [];
+    if (!port || !to) throw new WrongUse(`Say who can open which port, such as ${Object.keys(ports)[0] ?? "web"}=home: ${typed}`);
+    if (!Object.hasOwn(ports, port)) throw new WrongUse(`It has no port ${port} that can differ from the rest. Those that can: ${Object.keys(ports).join(", ") || "none"}`);
+    return [port, to] as const;
+  });
+
+/** Who can open the app, and ports of it. null: as the app came. */
+function openedAs(found: Found, info: AppNetworkInfo, what?: string, ports?: string): Parts["exposure"] | null {
+  if (what === STANDARD && ports === undefined) return null;
+  const opened = what === undefined ? withChange(info, {}).exposure : what === STANDARD ? standardOf(info).exposure : openedTo(found, info, opennessFrom(what));
+  const others = (ports === undefined ? [] : portsIn(ports, info)).map(([port, to]): [string, PortExposure] => {
+    const from = to === STANDARD ? standardOf(info).exposure.ports[port]! : opennessFrom(to);
     if (from === "public" || from === "whole") throw new WrongUse("Only the page of an app can be open to everyone");
     refuseImpossible(found, info, from);
-    return { ...now, ports: { ...now.ports, [port]: from } };
-  }
-  if (what === STANDARD) return null;
-  const to = opennessFrom(what);
+    return [port, from];
+  });
+  return { ...opened, ports: { ...opened.ports, ...Object.fromEntries(others) } };
+}
+function openedTo(found: Found, info: AppNetworkInfo, to: Openness): Parts["exposure"] {
   refuseImpossible(found, info, to);
   // Closing the app away from home closes all of it there.
   const isClosed = to === "apps" || to === "lan";
-  const ports = Object.entries(now.ports).map(([name, from]): [string, PortExposure] => [name, isClosed && from === "private" ? "lan" : from]);
+  const ports = Object.entries(withChange(info, {}).exposure.ports).map(([name, from]): [string, PortExposure] => [name, isClosed && from === "private" ? "lan" : from]);
   return { to, ports: Object.fromEntries(ports) };
 }
 
@@ -119,19 +130,19 @@ async function reached(found: Found, { internet, lan, apps }: Parts, part: "inte
   return both(isMore ? apps : [], named);
 }
 
-const PARTS: Record<string, Part> = { open: "exposure", internet: "internet", home: "lan", apps: "apps" };
-
-async function network(given: Call, asked: string, typed?: string, what?: string) {
+async function network(given: Call, asked: string) {
   const { found, detail, info } = await read(asked);
-  if (typed === undefined) return { text: describe(found, detail), json: info };
-  const port = Object.hasOwn(info.ports ?? {}, typed) && !Object.hasOwn(PARTS, typed) ? typed : undefined;
-  const part = port ? "exposure" : Object.hasOwn(PARTS, typed) ? PARTS[typed]! : undefined;
-  if (!part) throw new WrongUse(`Not one of ${[...Object.keys(PARTS), ...Object.keys(info.ports ?? {})].join(", ")}: ${typed}`);
-  if (!what) throw new WrongUse(`What is missing: <what>${part === "exposure" ? `, one of ${Object.keys(OPEN_TO).join(", ")}, ${STANDARD}` : ""}`);
-  if (given.flags.also && part === "exposure") throw new WrongUse("--also goes with internet, home or apps");
+  const { open, internet, home, apps, port } = given.values;
+  const isMore = given.flags.also === true;
+  const reaches = [["internet", internet], ["lan", home], ["apps", apps]] as const;
+  if (isMore && reaches.every(([, what]) => what === undefined)) throw new WrongUse("--also goes with --internet, --home or --apps");
+  if (open === undefined && port === undefined && reaches.every(([, what]) => what === undefined)) return { text: describe(found, detail), json: info };
   const now = withChange(info, {});
-  const value = part === "exposure" ? await openedAs(found, info, port, what) : await reached(found, now, part, what, given.flags.also === true);
-  const patch = changeOf(part, value);
+  const changes = [
+    ...(open === undefined && port === undefined ? [] : [changeOf("exposure", openedAs(found, info, open, port))]),
+    ...(await Promise.all(reaches.flatMap(([part, what]) => (what === undefined ? [] : [reached(found, now, part, what, isMore).then((value) => changeOf(part, value))])))),
+  ];
+  const patch = changes.reduce(mergeChanges, {});
   const wanted = withChange(info, patch);
   const { to } = wanted.exposure;
   if ((to === "public" || to === "whole") && to !== now.exposure.to) {
@@ -153,23 +164,27 @@ async function network(given: Call, asked: string, typed?: string, what?: string
 export const NETWORK: Command[] = [
   {
     name: "apps network",
-    args: ["<app>", "[open|internet|home|apps|<port>]", "[what]"],
-    options: { also: "beside what it can reach already, instead of only that", yes: "don't ask" },
-    does: "show who can open an app, what it can reach and what was blocked; with a part and what, change that one",
-    more: `open: who can open it. apps (only your other apps), home (only at home), my-devices (also away from home), link (anyone with
-  the link) or everyone. A port that can differ goes by its own name.
-internet: nothing, everything, or only these sites. example.com also covers www.example.com.
-home: which other devices at home. nothing, everything, or only these addresses.
-apps: which other apps. nothing, or only these.
-More than one goes with a comma in between. With ${STANDARD} each goes back to how the app came.
-Also of an app that is not installed yet. Without a part it also shows what was blocked.`,
+    args: ["<app>"],
+    options: {
+      "open <who>": "who can open it: apps, home, my-devices, link or everyone",
+      "internet <sites>": "which websites it can reach: only these, such as example.com; or nothing, or everything",
+      "home <addresses>": "which other devices at home it can reach: only these, such as 192.168.1.20; or nothing, or everything",
+      "apps <apps>": "which other apps it can reach: only these, or nothing",
+      "port <port>=<who>": "who can open one port, where that can differ",
+      also: "beside what it can reach already, instead of only that",
+      yes: "don't ask",
+    },
+    does: "show who can open an app, what it can reach and what was blocked; or change that, several at once",
+    more: `Who can open it: apps (only your other apps), home (only at home), my-devices (also away from home), link (anyone with the
+link) or everyone. More sites, addresses or apps go with a comma in between; example.com also covers www.example.com. With
+${STANDARD} each goes back to how the app came. Also of an app that is not installed yet.`,
     examples: [
       "erf apps network jackett",
-      "erf apps network jackett internet example.com,example.org",
-      "erf apps network jackett internet example.net --also",
-      "erf apps network jackett home 192.168.1.20",
-      "erf apps network jackett apps nothing",
-      "erf apps network immich open home",
+      "erf apps network jackett --internet example.com,example.org --home nothing",
+      "erf apps network jackett --internet example.net --also",
+      "erf apps network jackett --home 192.168.1.20",
+      "erf apps network immich --open my-devices",
+      "erf apps network clickstack --port telemetry=apps",
     ],
     asks: "yes before strangers can open it, without --yes",
     routes: ["POST apps/:id/network"],

@@ -28,8 +28,8 @@ async function describe({ isOn, ip, devices, app, apps, isAway, problem, busy, f
     ...(problem ? [`! ${t(`homeDns.${problem}`, { box })}`] : []),
     ...(name && isAway ? [`! ${t("homeDns.away", { app: name, box })}`] : []),
     "",
-    `${t("homeDns.who")}: ${name ? `${name}. ${t("homeDns.who.app")} To let ${box} answer: erf dns app none` : `${box}. ${t("homeDns.who.box")}`}`,
-    ...others.map(({ id, name }) => `To let ${name} answer: erf dns app ${id}`),
+    `${t("homeDns.who")}: ${name ? `${name}. ${t("homeDns.who.app")} To let ${box} answer: erf dns change --app none` : `${box}. ${t("homeDns.who.box")}`}`,
+    ...others.map(({ id, name }) => `To let ${name} answer: erf dns change --app ${id}`),
     ...(ip
       ? [
           "What has to be in your router, where only you can set it:",
@@ -70,7 +70,8 @@ async function turnOff(given: Call) {
   return change(given, "off", {}, t("homeDns.busy.off"), ({ isOn }) => !isOn);
 }
 
-async function pick(given: Call, asked: string) {
+async function pick(given: Call) {
+  const asked = given.values.app!;
   const info = await infoSettled();
   if (!info.isOn) throw new Error("Names at home are off. First: erf dns on");
   if (asked === "none") return info.app === null ? show() : change(given, "app", { app: null }, t("homeDns.busy.change"), ({ app }) => app === null);
@@ -104,12 +105,12 @@ export const DNS: Command[] = [
     run: turnOff,
   },
   {
-    name: "dns app",
-    args: ["<app>|none"],
-    options: { yes: "don't ask" },
+    name: "dns change",
+    options: { "app <app or none>": "which app answers; with none, the box itself", yes: "don't ask" },
+    needs: ["app"],
     does: "let an app answer the devices at home, for example to block ads; with none, the box does again",
     more: "The app then sees every website that a device at home looks up, and can send that device elsewhere. If it stops, the box answers until it is back.",
-    examples: ["erf dns app adguard", "erf dns app none"],
+    examples: ["erf dns change --app adguard", "erf dns change --app none"],
     asks: "yes for an app, without --yes",
     routes: ["POST home-dns/app"],
     run: pick,

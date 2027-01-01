@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# erf pull, erf deploy and what goes to a box's own erf, with two git repos on this computer: no box, no network, seconds instead of checks/13's
+# erf boxes pull, erf boxes deploy and what goes to a box's own erf, with two git repos on this computer: no box, no network, seconds instead of checks/13's
 # minutes. ssh, sudo and nix are stand-ins, and trying the new system out is left out: checks/13 has the real ones.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -43,7 +43,7 @@ sed -e "s|PATH: \`/usr/bin:|PATH: \`$work/bin:/usr/bin:|" \
   "$root/packages/cli/erf.ts" > "$cli"
 grep -q "$work/bin" "$cli" && grep -q 'process.env.BOX' "$cli" || { echo "FAIL: erf.ts changed, the stand-ins do not fit any more" >&2; exit 1; }
 
-erf() { bun "$cli" "$1" b --target box "${@:2}" < /dev/null > "$work/out" 2>&1; }
+boxes() { bun "$cli" boxes "$1" b --target box "${@:2}" < /dev/null > "$work/out" 2>&1; }
 on_box() { git -C "$BOX/etc/nixos" "$@"; }
 in_fleet() { git -C "$ERF_FLEET" "$@"; }
 box_commit() { on_box add -Af && on_box commit -qm "${1:-on the box}"; }
@@ -88,7 +88,7 @@ no() { echo "$*"; [ ! -s "$work/out" ] || sed 's/^/        | /' "$work/out" | he
 t_both_sides_merge() {
   perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; perl -pi -e 's/^h$/box/' "$BOX/etc/nixos/host.nix"
   echo '{"version":1,"apps":{"x":{"enabled":true}}}' > "$BOX/etc/nixos/state.json"; box_commit
-  erf deploy || no "deploy failed"
+  boxes deploy || no "deploy failed"
   grep -q fleet "$BOX/etc/nixos/host.nix" && grep -q box "$BOX/etc/nixos/host.nix" || no "a change got lost"
   grep -q '"x"' "$BOX/etc/nixos/state.json" && grep -q '"x"' "$dir/state.json" || no "the box's apps got lost"
 }
@@ -97,131 +97,131 @@ t_an_app_with_a_mistake_is_refused() {
   own_app own 'color = "red"'; own_app other 'name = "Other'; own_app slash 'folders.x = "/etc/hostname"'; own_app my-app
   local before; before=$(on_box rev-parse HEAD; in_fleet rev-parse HEAD)
   for _ in first second; do
-    ! erf deploy || no "deployed it"
+    ! boxes deploy || no "deployed it"
     for words in "own can't run: apps/own/app.toml, line 4: color: there is no such field" "apps/other/app.toml, line 4: " 'apps/slash/app.toml, line 4: folders.x: it has to be a table, not "/etc/hostname"' "apps/my-app: the name of this folder" "Nothing was changed on the box"; do
       grep -qF "$words" "$work/out" || no "does not say: $words"
     done
     [ "$(on_box rev-parse HEAD; in_fleet rev-parse HEAD)" = "$before" ] && [ -z "$(on_box status --short)" ] && [ ! -e "$BOX/var/lib/erf/deploy" ] || no "got something onto the box"
   done
-  own_app own; rm -r "$dir/apps/"{other,slash,my-app}; erf deploy || no "refuses it when it is right"
+  own_app own; rm -r "$dir/apps/"{other,slash,my-app}; boxes deploy || no "refuses it when it is right"
   [ -e "$BOX/etc/nixos/apps/own/app.toml" ] || no "did not deploy it"
 }
 t_own_apps_get_a_uid() {
   own_app own; own_app wish "uid = 50001"
   echo '{"version":1,"apps":{"x":{"enabled":true}},"uids":{"gone":55000}}' > "$BOX/etc/nixos/state.json"; box_commit
-  erf deploy || no "deploy failed"
+  boxes deploy || no "deploy failed"
   [ "$(bun -p 'const { apps, uids } = require(process.argv[1]); JSON.stringify([apps, uids])' "$BOX/etc/nixos/state.json")" = '[{"x":{"enabled":true}},{"gone":55000,"own":55001,"wish":50001}]' ] || no "the box has $(cat "$BOX/etc/nixos/state.json")"
   cmp -s "$BOX/etc/nixos/state.json" "$dir/state.json" || no "the fleet has others"
 }
 t_a_pushed_app_stays_when_something_else_is_deployed() {
   own_app hello; mkdir "$BOX/etc/nixos/apps"; mv "$dir/apps/hello" "$BOX/etc/nixos/apps"; echo '{"version":1,"apps":{"hello":{"enabled":true}},"uids":{"hello":55000}}' > "$BOX/etc/nixos/state.json"; box_commit "box: app hello"
-  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; boxes deploy || no "deploy failed"
   on_box diff --quiet HEAD~1 -- apps state.json && grep -q fleet "$BOX/etc/nixos/host.nix" || no "the app is not as it was pushed"
   [ -e "$dir/apps/hello/compose.yml" ] || no "the fleet does not have it"
 }
 t_newer_lock_stays() {
   lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit
   perl -pi -e 's/^a$/fleet/' "$dir/host.nix"
-  erf deploy || no "deploy failed"
+  boxes deploy || no "deploy failed"
   [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 2)" ] || no "the box went back to the old version"
 }
 t_the_lock_is_the_boxs() {
-  lock 3 > "$dir/flake.lock"; erf deploy || no "deploy failed"
+  lock 3 > "$dir/flake.lock"; boxes deploy || no "deploy failed"
   [ "$(cat "$BOX/etc/nixos/flake.lock" "$dir/flake.lock")" = "$(lock 1; lock 1)" ] || no "an old lock in the fleet changed the box"
-  lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit; lock 3 > "$dir/flake.lock"; erf deploy || no "deploy failed when both changed it"
+  lock 2 > "$BOX/etc/nixos/flake.lock"; box_commit; lock 3 > "$dir/flake.lock"; boxes deploy || no "deploy failed when both changed it"
   [ "$(cat "$BOX/etc/nixos/flake.lock" "$dir/flake.lock")" = "$(lock 2; lock 2)" ] || no "the box lost its lock"
 }
 t_the_versions_of_apps_are_the_boxs() {
-  echo '{"mine":1}' > "$dir/apps.lock"; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  echo '{"mine":1}' > "$dir/apps.lock"; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; boxes deploy || no "deploy failed"
   [ ! -e "$BOX/etc/nixos/apps.lock" ] && [ ! -e "$dir/apps.lock" ] || no "the fleet gave the box one"
-  echo '{"box":1}' > "$BOX/etc/nixos/apps.lock"; box_commit; echo '{"mine":1}' > "$dir/apps.lock"; perl -pi -e 's/^b$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed when both have one"
+  echo '{"box":1}' > "$BOX/etc/nixos/apps.lock"; box_commit; echo '{"mine":1}' > "$dir/apps.lock"; perl -pi -e 's/^b$/fleet/' "$dir/host.nix"; boxes deploy || no "deploy failed when both have one"
   [ "$(cat "$BOX/etc/nixos/apps.lock" "$dir/apps.lock")" = $'{"box":1}\n{"box":1}' ] || no "the box lost its versions"
 }
 t_another_version_only_when_asked() {
-  erf deploy --version 0.4.1 || no "deploy failed"
+  boxes deploy --version 0.4.1 || no "deploy failed"
   grep -q '"https://github.com/elsmr/erf/releases/download/v0.4.1/erf.tar.gz"' "$BOX/etc/nixos/flake.lock" || no "the box has another version: $(cat "$BOX/etc/nixos/flake.lock")"
-  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; boxes deploy || no "does not deploy after that"
   grep -q v0.4.1 "$BOX/etc/nixos/flake.lock" || no "a next deploy changed the version"
-  erf deploy --version feat/x || no "deploying a branch failed"
+  boxes deploy --version feat/x || no "deploying a branch failed"
   grep -q '"github:elsmr/erf?ref=feat/x"' "$BOX/etc/nixos/flake.lock" || no "not the branch: $(cat "$BOX/etc/nixos/flake.lock")"
-  ! erf deploy --version '../../x y' || no "takes anything for a version"
+  ! boxes deploy --version '../../x y' || no "takes anything for a version"
 }
 t_a_version_that_does_not_build_is_forgotten() {
-  touch "$HOME/build-fails"; ! erf deploy --version 0.4.1 || no "says that it worked"
+  touch "$HOME/build-fails"; ! boxes deploy --version 0.4.1 || no "says that it worked"
   [ "$(cat "$BOX/etc/nixos/flake.lock")" = "$(lock 1)" ] || no "the box has the version that does not build"
-  rm "$HOME/build-fails"; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  rm "$HOME/build-fails"; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; boxes deploy || no "does not deploy after that"
   [ "$(cat "$BOX/etc/nixos/flake.lock" "$dir/flake.lock")" = "$(lock 1; lock 1)" ] || no "a next deploy still brings that version"
 }
 t_a_version_is_only_for_deploy_and_install() {
   for command in pull check; do
-    erf $command --version 0.4.1; grep -q "^There is no --version here" "$work/out" || no "$command ignores --version"
+    boxes $command --version 0.4.1; grep -q "^There is no --version here" "$work/out" || no "$command ignores --version"
   done
 }
 t_state_is_the_boxs_when_the_box_did_not_change() {
   echo '{"version":1,"apps":{"mine":{}}}' > "$dir/state.json"
-  erf deploy || no "deploy failed"
+  boxes deploy || no "deploy failed"
   cmp -s "$dir/state.json" "$BOX/etc/nixos/state.json" || no "the fleet keeps its own state.json: $(cat "$dir/state.json")"
 }
 t_removed_on_the_box_changed_here_stops() {
   on_box rm -q extra.nix; box_commit; echo mine > "$dir/extra.nix"
-  ! erf deploy || no "deployed over a conflict"
-  ! erf deploy || no "the second deploy goes on, though nobody chose"
+  ! boxes deploy || no "deployed over a conflict"
+  ! boxes deploy || no "the second deploy goes on, though nobody chose"
 }
 t_binary_changed_on_both_sides_stops() {
-  printf 'a\0base' > "$BOX/etc/nixos/logo"; box_commit; erf pull || no "pull failed"
+  printf 'a\0base' > "$BOX/etc/nixos/logo"; box_commit; boxes pull || no "pull failed"
   printf 'a\0box' > "$BOX/etc/nixos/logo"; box_commit; printf 'a\0fleet' > "$dir/logo"
-  ! erf deploy || no "deployed over a conflict"
-  ! erf deploy || no "the second deploy goes on, though nobody chose"
+  ! boxes deploy || no "deployed over a conflict"
+  ! boxes deploy || no "the second deploy goes on, though nobody chose"
 }
 t_a_choice_deploys() {
   perl -pi -e 's/^a$/box/' "$BOX/etc/nixos/host.nix"; box_commit; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"
-  ! erf deploy || no "deployed over a conflict"
+  ! boxes deploy || no "deployed over a conflict"
   perl -0pi -e 's/<<<<<<<.*?\n(.*?)=======\n.*?>>>>>>>.*?\n/$1/s' "$dir/host.nix"; in_fleet commit -qam chose
-  erf deploy || no "does not deploy the choice"
+  boxes deploy || no "does not deploy the choice"
   grep -q fleet "$BOX/etc/nixos/host.nix" || no "the choice is not on the box"
 }
 t_a_file_git_ignores_here_stays_on_the_box() {
   echo keep > "$BOX/etc/nixos/notes.local"; box_commit
-  erf pull || no "pull failed"
-  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  boxes pull || no "pull failed"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; boxes deploy || no "deploy failed"
   [ -e "$BOX/etc/nixos/notes.local" ] || no "deploy removed the box's file"
 }
 t_export_ignore_does_not_remove_files() {
-  echo 'extra.nix export-ignore' > "$dir/.gitattributes"; erf deploy || no "refuses the admin's .gitattributes"
-  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "deploy failed"
+  echo 'extra.nix export-ignore' > "$dir/.gitattributes"; boxes deploy || no "refuses the admin's .gitattributes"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; boxes deploy || no "deploy failed"
   [ -e "$BOX/etc/nixos/extra.nix" ] || no "deploy removed the box's file"
 }
 # A box must not get further than its own directory in the fleet.
 t_file_names_are_not_options() {
   mkdir -p "$BOX/etc/nixos/--use-compress-program=touch $HOME"; : > "$BOX/etc/nixos/--use-compress-program=touch $HOME/ran"; box_commit
-  erf pull; erf deploy
+  boxes pull; boxes deploy
   [ ! -e "$HOME/ran" ] || no "a file name from the box ran a command here"
 }
 t_the_box_does_not_choose_what_is_fetched_here() {
   lock 1 '"type":"path","path":"/private"' > "$BOX/etc/nixos/flake.lock"; box_commit
-  ! erf deploy || no "fetches a directory of this computer for the box"
+  ! boxes deploy || no "fetches a directory of this computer for the box"
   cmp -s "$dir/flake.lock" <(lock 1) || no "the box's lock is in the fleet"
   on_box reset -q --hard HEAD^; echo '{ inputs.x.url = "path:/private"; }' > "$BOX/etc/nixos/flake.nix"; box_commit
-  ! erf deploy || no "fetches a new input for the box"
+  ! boxes deploy || no "fetches a new input for the box"
   cp "$BOX/etc/nixos/flake.nix" "$dir"; in_fleet commit -qam "it is right"
-  erf deploy || no "refuses what the admin has looked at"
+  boxes deploy || no "refuses what the admin has looked at"
 }
 t_a_box_that_updated_itself_is_pulled() {
   for version in 0.4.1 0.4.2 1.10.0; do
     released "https://github.com/elsmr/erf/releases/download/v$version/erf.tar.gz" > "$BOX/etc/nixos/flake.lock"; box_commit
-    erf pull || no "refuses $version"
+    boxes pull || no "refuses $version"
     cmp -s "$dir/flake.lock" "$BOX/etc/nixos/flake.lock" || no "the fleet does not have $version"
   done
-  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; erf deploy || no "does not deploy after that"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; boxes deploy || no "does not deploy after that"
   grep -q v1.10.0 "$BOX/etc/nixos/flake.lock" || no "deploy changed the version"
 }
 t_only_releases_of_erf_are_trusted() {
   local releases=https://github.com/elsmr/erf/releases/download good
   good=$releases/v0.4.2/erf.tar.gz
-  released "$releases/v0.4.1/erf.tar.gz" > "$BOX/etc/nixos/flake.lock"; box_commit; erf pull || no "refuses a release"
+  released "$releases/v0.4.1/erf.tar.gz" > "$BOX/etc/nixos/flake.lock"; box_commit; boxes pull || no "refuses a release"
   refuses() {
     echo "$1" > "$BOX/etc/nixos/flake.lock"; box_commit
-    ! erf pull || no "takes $1"
+    ! boxes pull || no "takes $1"
     grep -q "changed where its software comes from" "$work/out" || no "stops for another reason at $1"
     on_box reset -q --hard HEAD^
   }
@@ -248,7 +248,7 @@ t_nix_reads_here_what_was_checked() {
   local evil='{"nodes":{"erf":{"locked":{"type":"path","path":"/private"}},"root":{}}}' before; before=$(in_fleet rev-parse HEAD)
   refuses() {
     for _ in first second; do
-      ! erf deploy || no "takes $1"
+      ! boxes deploy || no "takes $1"
       [ "$(in_fleet rev-parse HEAD)" = "$before" ] && [ -z "$(in_fleet status --short)" ] || no "$1 changed the fleet"
     done
     grep -q "$2" "$work/out" || no "stops for another reason at $1"
@@ -273,26 +273,26 @@ t_nix_reads_here_what_was_checked() {
   done
 }
 t_only_names_that_clash_are_refused() {
-  echo '{ }' > "$dir/café.nix"; erf deploy || no "refuses an accent"
-  echo '{ }' > "$BOX/etc/nixos/größe.nix"; box_commit; erf pull && [ -e "$dir/größe.nix" ] || no "refuses an accent from the box"
+  echo '{ }' > "$dir/café.nix"; boxes deploy || no "refuses an accent"
+  echo '{ }' > "$BOX/etc/nixos/größe.nix"; box_commit; boxes pull && [ -e "$dir/größe.nix" ] || no "refuses an accent from the box"
   echo fleet > "$dir/Notes.md"; echo box > "$BOX/etc/nixos/notes.md"; box_commit
-  ! erf deploy || no "takes two names that are one file here"
+  ! boxes deploy || no "takes two names that are one file here"
   [ -z "$(in_fleet status --short)" ] && [ "$(cat "$dir/Notes.md")" = fleet ] || no "left half a pull behind"
 }
 t_a_new_history_is_not_trusted() {
   in_fleet rm -q boxes/b/.pulled; in_fleet commit -qm "from before .pulled"
-  erf pull || no "refuses a box from before .pulled"
+  boxes pull || no "refuses a box from before .pulled"
   in_fleet rm -q boxes/b/.pulled; in_fleet commit -qm "from before .pulled"
   lock 1 '"type":"path","path":"/private"' > "$BOX/etc/nixos/flake.lock"; on_box commit -qa --amend -m install
-  ! erf pull || no "a box's first commit decides what is trusted"
+  ! boxes pull || no "a box's first commit decides what is trusted"
   grep -q "changed where its software comes from" "$work/out" || no "stops for another reason"
   # What it tells the admin to do.
   eval "$(sed -n 's/.*Look at it: //p' "$work/out")" | grep -q '^+.*/private' || no "does not show the difference"
-  cp "$BOX/etc/nixos/flake.lock" "$dir"; in_fleet commit -qam "it is right"; erf pull || no "refuses what the admin has looked at"
+  cp "$BOX/etc/nixos/flake.lock" "$dir"; in_fleet commit -qam "it is right"; boxes pull || no "refuses what the admin has looked at"
 }
 t_links_do_not_lead_out() {
   echo precious > "$HOME/file"; ln -s "$HOME/file" "$BOX/etc/nixos/.pulled"; box_commit
-  erf pull
+  boxes pull
   [ "$(cat "$HOME/file")" = precious ] || no "pull wrote to a file outside the fleet: $(cat "$HOME/file")"
 }
 t_no_git_directory_from_the_box() {
@@ -304,7 +304,7 @@ t_no_git_directory_from_the_box() {
   sub=$(printf '100644 blob %s\tconfig\n100644 blob %s\tHEAD\n040000 tree %s\tobjects\n040000 tree %s\trefs\n' "$config" "$head" "$empty" "$empty" | on_box mktree)
   tree=$({ on_box ls-tree HEAD; printf '040000 tree %s\t.git\n' "$sub"; } | on_box mktree) || no "cannot make the tree"
   on_box update-ref HEAD "$(on_box commit-tree -p HEAD -m planted "$tree")"
-  erf pull; erf deploy
+  boxes pull; boxes deploy
   [ ! -e "$HOME/ran" ] || no "a git config from the box ran a command here"
   [ ! -e "$dir/.git" ] || no "the box's .git is in the fleet"
   [ -e "$dir/host.nix" ] || no "the fleet's copy is gone"
@@ -315,29 +315,29 @@ t_no_hook_from_the_box() {
   for hook in post-index-change post-checkout pre-commit reference-transaction; do
     printf '#!/bin/sh\necho %s >> "%s/ran"\n' "$hook" "$HOME" > "$BOX/etc/nixos/hooks/$hook"; chmod +x "$BOX/etc/nixos/hooks/$hook"
   done
-  box_commit; erf pull || no "pull failed"
-  echo x > "$dir/x"; erf deploy || no "deploy failed"
+  box_commit; boxes pull || no "pull failed"
+  echo x > "$dir/x"; boxes deploy || no "deploy failed"
   [ ! -e "$HOME/ran" ] || no "a hook from the box ran here: $(sort -u "$HOME/ran")"
 }
 t_messages_cannot_redraw_the_screen() {
   echo x > "$BOX/etc/nixos/x"; box_commit "$(printf 'fine\033[2K\033[1A')"
-  erf pull || no "pull failed"
+  boxes pull || no "pull failed"
   ! LC_ALL=C grep -q "$(printf '\033')" "$work/out" || no "control characters from the box reach the terminal"
 }
 t_a_pull_that_cannot_unpack_changes_nothing() {
   plant 100644 blob .GIT x || no "cannot make the tree"
-  erf pull
+  boxes pull
   [ -e "$dir/host.nix" ] || no "the fleet's copy is gone"
   [ -z "$(in_fleet status --short)" ] || no "left half a pull behind: $(in_fleet status --short)"
 }
 t_changes_nobody_committed_on_the_box_stop() {
   perl -pi -e 's/^h$/by hand/' "$BOX/etc/nixos/host.nix"; echo new > "$dir/new.nix"
-  ! erf deploy || no "deploys past a change that nobody committed"
+  ! boxes deploy || no "deploys past a change that nobody committed"
   grep -q "without committing" "$work/out" || no "does not say why"
 }
 t_another_history_stops() {
   rm -rf "$BOX/etc/nixos/.git"; git init -q "$BOX/etc/nixos"; box_commit "installed again"
-  ! erf pull || no "went on from another box's repo"
+  ! boxes pull || no "went on from another box's repo"
   [ -z "$(in_fleet status --short)" ] || no "changed the fleet"
 }
 t_a_git_that_is_too_old_stops_first() {
@@ -347,54 +347,55 @@ t_a_git_that_is_too_old_stops_first() {
   for version in 1.99.0 2.39.5 "2.44.9 (Apple Git-1)"; do
     is "$version"
     for command in pull deploy handover restore; do
-      ! erf $command || no "$command goes on with $version"
+      ! boxes $command || no "$command goes on with $version"
       grep -q "needs git 2.45" "$work/out" || no "$command does not say which git it needs, with $version"
     done
     [ "$(in_fleet rev-parse HEAD; in_fleet status --short)" = "$before" ] || no "$version changed the fleet"
   done
   in_fleet add -A; in_fleet commit -qm mine
-  for version in 2.45.0 "2.50.1 (Apple Git-155)" 2.100.0 3.0.0; do is "$version"; erf pull || no "refuses $version"; done
+  for version in 2.45.0 "2.50.1 (Apple Git-155)" 2.100.0 3.0.0; do is "$version"; boxes pull || no "refuses $version"; done
 }
 # By the name it has at home, but known by the key of its directory: another home can have a box with that name.
 at_home() { bun "$cli" "$@" < /dev/null > "$work/out" 2>&1; }
 only_asked() { [ "$(sort -u "$HOME/asked")" = "HostKeyAlias=b.local admin@$1" ] || no "asked another one than $1: $(cat "$HOME/asked")"; }
 t_new_with_another_name_at_home() {
   touch "$ERF_KEY.pub"
-  at_home new parents --name home-13 || no "new failed"
+  at_home boxes add parents --name home-13 || no "new failed"
   grep -q 'hostName = "home-13"' "$ERF_FLEET/boxes/parents/host.nix" || no "it has another name at home"
-  at_home new cabin && grep -q 'hostName = "cabin"' "$ERF_FLEET/boxes/cabin/host.nix" || no "without --name it is not the box's"
-  at_home new other --name home-13 || no "two homes can't both have a home-13"
-  for name in erf-installer 'x"y' ''; do ! at_home new wrong --name "$name" && [ ! -e "$ERF_FLEET/boxes/wrong" ] || no "takes the name '$name'"; done
-  ! at_home pull b --name x && grep -q "^There is no --name here" "$work/out" || no "pull ignores --name"
-  for name in wifi deploy help; do ! at_home new $name && grep -q "is a command already" "$work/out" || no "takes the name $name, which is a command"; done
+  at_home boxes add cabin && grep -q 'hostName = "cabin"' "$ERF_FLEET/boxes/cabin/host.nix" || no "without --name it is not the box's"
+  at_home boxes add other --name home-13 || no "two homes can't both have a home-13"
+  for name in erf-installer 'x"y' ''; do ! at_home boxes add wrong --name "$name" && [ ! -e "$ERF_FLEET/boxes/wrong" ] || no "takes the name '$name'"; done
+  ! at_home boxes pull b --name x && grep -q "^There is no --name here" "$work/out" || no "pull ignores --name"
+  # Its name is never the first word, so it can be any.
+  own_erf; at_home boxes add wifi && at_home wifi --box b && grep -q "^<wifi>" "$work/out" || no "a box called wifi is in the way of erf wifi: $(cat "$work/out")"
 }
 t_found_by_its_name_at_home() {
-  echo '  networking.hostName = "home-13";' >> "$BOX/etc/nixos/host.nix"; box_commit; erf pull || no "pull failed"
+  echo '  networking.hostName = "home-13";' >> "$BOX/etc/nixos/host.nix"; box_commit; boxes pull || no "pull failed"
   rm "$HOME/asked"; perl -pi -e 's/^a$/fleet/' "$dir/host.nix"
-  at_home deploy b || no "deploy failed"
+  at_home boxes deploy b || no "deploy failed"
   grep -q fleet "$BOX/etc/nixos/host.nix" || no "the change is not on the box"
   only_asked home-13.local
 }
 t_found_by_its_directory_otherwise() {
-  at_home pull b || no "pull failed"
+  at_home boxes pull b || no "pull failed"
   printf '  networking = { hostName = "b"; };\n  containers.x.config = {\n    networking.hostName = "container";\n  };\n' >> "$BOX/etc/nixos/host.nix"; box_commit
-  at_home pull b && at_home pull b || no "pull failed"
+  at_home boxes pull b && at_home boxes pull b || no "pull failed"
   only_asked b.local
   printf '  networking.hostName = "%s";\n' one other >> "$dir/host.nix"; in_fleet commit -qam "which is it"
-  ! at_home pull b && grep -q "more than one networking.hostName" "$work/out" || no "guesses"
-  erf pull || no "--target does not help"
+  ! at_home boxes pull b && grep -q "more than one networking.hostName" "$work/out" || no "guesses"
+  boxes pull || no "--target does not help"
 }
 t_another_box_with_that_name_is_refused() {
-  echo '  networking.hostName = "home-13";' >> "$BOX/etc/nixos/host.nix"; box_commit; erf pull || no "pull failed"
+  echo '  networking.hostName = "home-13";' >> "$BOX/etc/nixos/host.nix"; box_commit; boxes pull || no "pull failed"
   local before; before=$(in_fleet rev-parse HEAD)
   refuses() {
-    for command in "check b" "pull b" "deploy b" "handover b" "restore b" "restore b --list" "b wifi" "b backup code"; do
+    for command in "boxes check b" "boxes pull b" "boxes deploy b" "boxes handover b" "boxes restore b" "boxes restore b --list" "wifi --box b" "backup code"; do
       rm -f "$HOME/asked"
       at_home $command; [ $? = 4 ] || no "$command goes on, or does not say with its exit code that it is not the box"
       grep -q "$1" "$work/out" || no "$command does not say why"
       only_asked home-13.local
       # The box's own first try, and then why not.
-      [ "$(wc -l < "$HOME/asked")" -le "$([[ $command = b\ * ]] && echo 2 || echo 1)" ] || no "$command tries again: $(cat "$HOME/asked")"
+      [ "$(wc -l < "$HOME/asked")" -le "$([[ $command = boxes\ * ]] && echo 1 || echo 2)" ] || no "$command tries again: $(cat "$HOME/asked")"
     done
   }
   echo "Host key verification failed." > "$HOME/another-box"; refuses "home-13.local is not b"
@@ -421,47 +422,61 @@ t_what_is_behind_a_box_goes_to_its_own_erf() {
   local odd=$'O\'ur "h$HOME `id`\n*\\x '
   for code in 0 1 2; do
     echo $code > "$HOME/code"
-    printf 'from a pipe' | bun "$cli" --target box b wifi add "$odd" "" --json --target y > "$work/out" 2> "$work/err"
+    printf 'from a pipe' | bun "$cli" wifi --target box add "$odd" --box b "" --json -- --target y > "$work/out" 2> "$work/err"
     [ $? = $code ] || no "ends with something else than $code"
-    [ "$(cat "$work/out")" = "<wifi><add><$odd><><--json><--target><y>from a pipe" ] || no "the box gets something else"
+    [ "$(cat "$work/out")" = "<wifi><add><$odd><><--json><--><--target><y>from a pipe" ] || no "the box gets something else"
     [ "$(cat "$work/err")" = "on stderr" ] || no "stderr has something else: $(cat "$work/err")"
   done
-  echo 2 > "$HOME/code"; at_home b wifi ad; grep -q "^<wifi><ad>" "$work/out" || no "the box does not say itself what is wrong"
+  echo 2 > "$HOME/code"; at_home wifi ad --box b; grep -q "^<wifi><ad>" "$work/out" || no "the box does not say itself what is wrong"
 }
 t_an_older_erf_needs_an_update() {
   own_erf
   for age in new old; do
     [ $age = new ] || touch "$HOME/is-old"
-    at_home b wifi add Home || no "$age: does not do what it knows"
-    at_home b wifi forget Home; [ $? = 1 ] && grep -q "older erf, without erf wifi forget.*erf b update" "$work/out" || no "$age: does not say that it needs an update"
-    at_home b nonsense && grep -q "^<nonsense>" "$work/out" || no "$age: what nobody knows is for the box to say"
+    at_home wifi add Home || no "$age: does not do what it knows"
+    at_home wifi remove Home; [ $? = 1 ] && grep -q "older erf, without erf wifi remove.*erf boxes deploy b" "$work/out" || no "$age: does not say that it needs an update"
+    at_home nonsense --box b && grep -q "^<nonsense>" "$work/out" || no "$age: what nobody knows is for the box to say"
   done
 }
 t_a_copy_of_the_recovery_code_stays_here() {
   own_erf; printf '%s\n' "backup code" "backup replace-code" >> "$HOME/knows"
   local file=$HOME/secrets/b-recovery-code
   says() { printf '#!/bin/bash\n[ "$1" = help ] || printf %%s\\\\n %q\n' "$1" > "$work/bin/erf"; }
-  says $'Recovery sheet\n\nRecovery code:   ABCD-1234'; at_home b backup code || no "fails"
+  says $'Recovery sheet\n\nRecovery code:   ABCD-1234'; at_home backup code || no "fails"
   [ "$(cat "$file")" = ABCD-1234 ] && grep -q "^Recovery sheet" "$work/out" || no "keeps no copy"
-  says '{"code":"EFGH-5678","places":[]}'; at_home b backup replace-code --yes --json || no "fails"
+  says '{"code":"EFGH-5678","places":[]}'; at_home backup replace-code --yes --json || no "fails"
   [ "$(cat "$file")" = EFGH-5678 ] && [ "$(cat "$file".*)" = ABCD-1234 ] || no "does not keep both the new and the old one"
   [ "$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file")" = 600 ] || no "others can read it"
 }
 t_what_someone_may_have_meant() {
   says() { at_home "${@:2}"; [ $? = 2 ] && grep -qF "$1" "$work/out" || no "${*:2} does not say: $1"; }
-  says "erf b wifi" wifi b Home
-  says "erf <box> wifi" wifi add Home
-  says "Did you mean erf check?" chek b
-  says "Your boxes: b" nonsense
-  says "behind its name" --json b wifi
-  says "erf b help wifi" help b wifi
-  says "What is missing: push" app
+  says "erf wifi add Home --box b" b wifi add Home
+  says "erf apps settings photos --set KEY --box b" b inputs photos KEY
+  says "erf --box b" b
+  says "erf apps --box b --target x" --target x b apps
+  says "erf apps shell photos --box b -- rm x" b apps shell photos -- rm x
+  says "erf boxes install b --target x" install b --target x
+  ! { at_home b wifi add Home --password=hunter2; grep -q hunter2 "$work/out"; } || no "repeats what can be a password"
+  says "What is missing: --box <box>" apps push --box ""
+  says "That is now: erf boxes check b" check b
+  says "That is now: erf apps push --box b" app push b
+  says "That is now: erf apps install jellyfin" install jellyfin
+  says "That is now: erf people" devices
+  says "Did you mean erf boxes?" boxs
+  says "There is no erf nonsense" nonsense
+  says "What is missing: --box <box>" wifi --box
+  mkdir "$ERF_FLEET/boxes/c"; touch "$ERF_FLEET/boxes/c/host.nix"
+  says "Your boxes: b, c" wifi
+  says "Your boxes: b, c" apps push
+  at_home boxes && [ "$(head -n 2 "$work/out" | paste -sd" " -)" = "b c" ] || no "does not list them"
+  at_home wifi --help && grep -q "^  erf wifi add <name>" "$work/out" || no "help takes a box"
+  ERF_BOX=b at_home apps --box nope; [ $? = 1 ] && grep -q "no box called nope" "$work/out" || no "--box does not go before ERF_BOX"
 }
 t_secrets_are_refused() {
   echo "a secret of this computer" > "$HOME/secrets/token"; cp "$HOME/secrets/token" "$BOX/etc/nixos/oops"; box_commit
-  ! erf pull || no "committed a known secret"
+  ! boxes pull || no "committed a known secret"
   ! in_fleet grep -q "a secret of this computer" HEAD || no "committed a known secret"
-  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; ! erf deploy || no "deploy committed it"
+  perl -pi -e 's/^a$/fleet/' "$dir/host.nix"; ! boxes deploy || no "deploy committed it"
 }
 
 for name in $(declare -F | sed -n 's/^declare -f t_//p'); do check "$name"; done

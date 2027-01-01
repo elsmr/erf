@@ -42,10 +42,10 @@ test("an older backup, by its time and place", async () => {
   const { backups } = JSON.parse(await onBox("erf backup list jackett --json")) as AppBackup;
   const time = await onBox(`date -d @${backups.findLast(({ place }) => place === "s3")!.time} "+%Y-%m-%d %H:%M"`);
   expect(await onBox("erf backup list jackett")).toContain(time);
-  await onBox(`erf backup restore jackett "${time}" --from s3 --yes`);
+  await onBox(`erf backup restore jackett --at "${time}" --from s3 --yes`);
   await answers("jackett");
   expect(await rows()).toBe("1");
-  await expect(onBox("erf backup restore jackett 2020-01-31 --yes")).rejects.toThrow("no such backup");
+  await expect(onBox("erf backup restore jackett --at 2020-01-31 --yes")).rejects.toThrow("no such backup");
 });
 
 test("an app that is switched off is not backed up any more, until it is switched on", async () => {

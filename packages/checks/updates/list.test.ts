@@ -1,4 +1,4 @@
-// The box finds new versions by itself, with `erf update` and through the dashboard: only in a list that the release workflow
+// The box finds new versions by itself, with `erf updates` and through the dashboard: only in a list that the release workflow
 // signed, and only the version that someone saw. Needs a box that checks/01 just was on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, putFile, until } from "../box.ts";
@@ -37,8 +37,8 @@ const withStable = (index: Index, stable: string): Index => ({ ...index, erf: { 
 const goesWrong = (mode: string) => onBox(`echo ${mode} > ${MADE}/mode`);
 const goesWell = () => onBox(`rm ${MADE}/mode`);
 
-/** For the shell: `erf update`, with whether it worked on its last line. */
-const command = (version: string) => `NODE_EXTRA_CA_CERTS=${MADE}/web.crt PATH=${MADE}/bin:$PATH:${PATHS} erf update ${version} 2>&1 && echo true || echo false`;
+/** For the shell: `erf updates`, with whether it worked on its last line. */
+const command = (version: string) => `NODE_EXTRA_CA_CERTS=${MADE}/web.crt PATH=${MADE}/bin:$PATH:${PATHS} erf ${version ? `updates install ${version}` : "updates"} 2>&1 && echo true || echo false`;
 const resultOf = (printed: string) => {
   const lines = printed.split("\n");
   return { worked: lines.at(-1) === "true", text: lines.slice(0, -1).join("\n"), end: lines.at(-2) ?? "" };
@@ -167,7 +167,7 @@ test("a good version is installed, over https", async () => {
   expect(text).toEndWith("This box runs version 0.2.0.");
   expect(await ended()).toMatchObject(APPLIED);
   await runs("0.2.0");
-  // Or `erf pull` would not take it.
+  // Or `erf boxes pull` would not take it.
   expect(JSON.parse(await onBox("git -C /etc/nixos show HEAD:flake.lock | jq -c '.nodes.erf.locked | del(.lastModified, .narHash)'"))).toEqual({
     type: "tarball",
     url: "https://github.com/elsmr/erf/releases/download/v0.2.0/erf.tar.gz",

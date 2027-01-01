@@ -16,17 +16,22 @@ import {
   settingOf,
 } from "@erf/contract/request.ts";
 import { boxNameOf, diskName, formatBytes, formatDate, formatWhen, isOlderThan, sentence, t } from "@erf/contract/text.ts";
+import { quoted } from "@erf/common/commands.ts";
 import { exec } from "@erf/common/lib.ts";
-import { ask, type Call, call, type Command, confirm, isSame, untilDone, WrongUse } from "./command.ts";
+import { ask, type Call, call, type Command, confirm, forAdmin, isSame, untilDone, WrongUse } from "./command.ts";
 
 const look = () => call<BackupInfo>("backups");
+/** By its id, as people know it. */
+type NameOf = (app: string) => string;
+async function appNames(): Promise<NameOf> {
+  const { apps } = await call<BoxInfo>("apps");
+  return (id) => apps[id]?.name ?? id;
+}
 const nameOfBox = async () => boxNameOf(await call<Session>("session"));
 
 /** As someone can type it, to choose a backup. */
 const at = (seconds: number) => new Date(seconds * 1000).toLocaleString("sv").slice(0, 16);
 const sizeOf = (bytes: number | null | undefined) => (typeof bytes === "number" ? formatBytes(bytes) : "");
-/** For the shell. */
-const quoted = (name: string) => (/^[\w.:@/-]+$/.test(name) ? name : `'${name.replaceAll("'", `'\\''`)}'`);
 const table = (rows: string[][]) =>
   rows.map((row) => `  ${row.map((cell, i) => cell.padEnd(Math.max(...rows.map((other) => other[i]!.length)))).join("  ")}`.trimEnd());
 
@@ -50,14 +55,14 @@ const usersOf = ({ apps }: BackupInfo, folder: string) => Object.keys(apps).filt
 
 /** An app or a shared folder; "app:" or "folder:" before it says which of the two. Deleted ones only for `restore` and `list`. */
 async function find(info: BackupInfo, asked: string, withDeleted = false): Promise<Thing> {
-  const { apps } = await call<BoxInfo>("apps");
-  const all: (Thing & { title?: string })[] = [
-    ...Object.keys(info.apps).map((id) => ({ kind: "app" as const, id, name: id, title: apps[id]?.name })),
+  const nameOf = await appNames();
+  const all: Thing[] = [
+    ...Object.keys(info.apps).map((id) => ({ kind: "app" as const, id, name: nameOf(id) })),
     ...Object.entries(info.folders).map(([id, { name }]) => ({ kind: "folder" as const, id, name })),
     ...Object.entries((withDeleted && info.deleted) || {}).map(([id, { name }]) => ({ kind: "folder" as const, id, name, isDeleted: true as const })),
   ];
   const [, kind, name = ""] = /^(?:(app|folder):)?(.*)$/.exec(asked)!;
-  const found = all.filter((one) => (!kind || one.kind === kind) && [one.id, one.name, one.title].some((its) => its && isSame(its, name)));
+  const found = all.filter((one) => (!kind || one.kind === kind) && [one.id, one.name].some((its) => isSame(its, name)));
   if (!found[0]) throw new Error(`There is no app or shared folder called ${name}. What there is: erf backup`);
   if (found.length === 1) return found[0];
   const ways = found.map((one) => {
@@ -97,11 +102,11 @@ const SIGN_IN_AGAIN = ["sign-in-missing", "sign-in-refused", "sign-in-elsewhere"
 
 const aboutPlaces = ({ places }: BackupInfo) =>
   Object.entries(places).flatMap(([name, { warning }]) =>
-    warning ? [`${name}: ${t(troubleOf(warning))}${SIGN_IN_AGAIN.includes(warning.code) ? ` To sign in again: erf backup add-place ${name}` : ""}`] : [],
+    warning ? [`${name}: ${forAdmin(t(troubleOf(warning)))}${SIGN_IN_AGAIN.includes(warning.code) ? ` To sign in again: erf backup add-place ${name}` : ""}`] : [],
   );
 
 /** What needs someone, apart from choices. */
-function problemsOf(info: BackupInfo, box: string) {
+function problemsOf(info: BackupInfo, box: string, nameOf: NameOf) {
   const failing = aboutPlaces(info);
   // That there is no new backup says nothing more while a place fails.
   const isNews = (warning: BackupWarning | null): warning is BackupWarning =>
@@ -109,14 +114,14 @@ function problemsOf(info: BackupInfo, box: string) {
   const getBack = (name: string) => ` To get it back: erf backup restore ${quoted(name)}`;
   return [
     ...failing,
-    ...(isNews(info.config.warning) ? [`${t("backup.config", { box })}: ${t(troubleOf(info.config.warning))}`] : []),
+    ...(isNews(info.config.warning) ? [`${t("backup.config", { box })}: ${forAdmin(t(troubleOf(info.config.warning)))}`] : []),
     ...Object.entries(info.apps).flatMap(([id, app]) => {
       const trouble = isNews(app.warning) && appTroubleOf(app);
-      return trouble ? [`${id}: ${t(trouble)}${app.waiting ? getBack(id) : ""}`] : [];
+      return trouble ? [`${nameOf(id)}: ${t(trouble)}${app.waiting ? getBack(nameOf(id)) : ""}`] : [];
     }),
     ...Object.values(info.folders).flatMap(({ name, warning, waiting }) => {
       if (!isNews(warning)) return [];
-      return [`${name}: ${waiting ? `${t("folderWaits.short")}.${getBack(name)}; to go on without: erf backup start-empty ${quoted(name)}` : t(troubleOf(warning, "folder"))}`];
+      return [`${name}: ${waiting ? `${t("folderWaits.short")}.${getBack(name)}; to go on without: erf backup start-empty ${quoted(name)}` : forAdmin(t(troubleOf(warning, "folder")))}`];
     }),
   ];
 }
@@ -141,11 +146,11 @@ function restoreNote(name: string, restore?: RestoreInfo) {
 const lineOf = (name: string, [last]: Backup[], notes: string[], none = t("backup.never")) =>
   [name, last ? formatWhen(last.time) : none, sizeOf(last?.size), notes.filter(Boolean).join("; ")];
 
-function appLine([id, app]: [string, AppBackup]) {
+function appLine(name: string, app: AppBackup) {
   const own = ownFolders(app);
   const left = own.filter(({ on }) => !on);
   const choice = left.length === 0 ? "" : left.length === own.length ? t("backup.off") : t("backup.without", { folders: named(left) });
-  return lineOf(id, app.backups, [choice, restoreNote(id, app.restore)]);
+  return lineOf(name, app.backups, [choice, restoreNote(name, app.restore)]);
 }
 const folderLine = ({ name, backups, on, restore }: FolderBackup) =>
   lineOf(name, backups, [t(on ? "backup.folder.on" : "backup.folder.off"), restoreNote(name, restore)], on ? undefined : "-");
@@ -162,19 +167,19 @@ const placeLines = ({ places }: BackupInfo) =>
 
 function aboutSetup({ state, name, time, warning }: NonNullable<BackupInfo["setup"]>) {
   if (state === "checking" || state === "saving") return [`A change of the place ${name} is still going on.`];
-  return state === "failed" && !isOlderThan(time, 24) ? [`${t("backup.lastSetup", { when: formatWhen(time) })} ${name}: ${warning && t(troubleOf(warning))}`] : [];
+  return state === "failed" && !isOlderThan(time, 24) ? [`${t("backup.lastSetup", { when: formatWhen(time) })} ${name}: ${warning && forAdmin(t(troubleOf(warning)))}`] : [];
 }
 
 const SET_UP = "To set up backups: erf backup add-place <where>";
 
-function describe(info: BackupInfo, box: string) {
+function describe(info: BackupInfo, box: string, nameOf: NameOf) {
   const { places, running, next, apps, folders, deleted = {}, config, sheetShown, setup } = info;
   const lastSetup = setup ? aboutSetup(setup) : [];
   if (Object.keys(places).length === 0) return [`${t("backup.none")}. ${t("backup.none.text", { box })}`, ...lastSetup, SET_UP].join("\n");
   const all = [...Object.values(apps), ...Object.values(folders)];
   const warnings = [...Object.values(places), config, ...all].flatMap(({ warning }) => (warning && !isChoice(warning) ? [warning] : []));
   const isFirst = warnings.length > 0 && warnings.every(({ code }) => code === "never") && all.every(({ backups }) => backups.length === 0);
-  const problems = isFirst ? [] : problemsOf(info, box);
+  const problems = isFirst ? [] : problemsOf(info, box, nameOf);
   const title = isFirst ? "backup.first" : problems.length === 0 ? "backup.fine" : "backup.trouble";
   const todo = [...problems, ...lastSetup, ...(sheetShown === null ? [`${t("sheet.missing")}. ${t("sheet.missing.text", { box })} To see it: erf backup code`] : [])];
   const when = running ? `${t("backup.running")}.` : next === null ? "" : t("backup.next", { when: formatWhen(next) });
@@ -183,7 +188,7 @@ function describe(info: BackupInfo, box: string) {
     ...todo.map((one) => `  ! ${one}`),
     `\n${t("backup.what")}:`,
     ...table([
-      ...Object.entries(apps).map(appLine),
+      ...Object.entries(apps).map(([id, app]) => appLine(nameOf(id), app)),
       ...Object.values(folders).map(folderLine),
       ...Object.values(deleted).map(({ name, last, restore }) => lineOf(name, [last], [`shared folder, deleted; to get it back: erf backup restore ${quoted(name)}`, restoreNote(name, restore)])),
       lineOf(t("backup.config", { box }), config.backups, [t("backup.config.text")]),
@@ -194,8 +199,8 @@ function describe(info: BackupInfo, box: string) {
 }
 
 async function status() {
-  const [info, box] = await Promise.all([look(), nameOfBox()]);
-  return { text: describe(info, box), json: info };
+  const [info, box, nameOf] = await Promise.all([look(), nameOfBox(), appNames()]);
+  return { text: describe(info, box, nameOf), json: info };
 }
 
 async function now({ say }: Call) {
@@ -203,7 +208,7 @@ async function now({ say }: Call) {
   say("Backing up. It goes on when you leave; erf backup shows how it went.");
   const { hasWorked } = await untilOver("erf-backup.service");
   const info = await look();
-  const problems = [...(hasWorked ? [] : ["It stopped halfway: journalctl -u erf-backup says why."]), ...problemsOf(info, await nameOfBox())];
+  const problems = [...(hasWorked ? [] : ["It stopped halfway: journalctl -u erf-backup says why."]), ...problemsOf(info, await nameOfBox(), await appNames())];
   if (problems.length > 0) throw new Error([`${t("backup.trouble")}.`, ...problems.map((problem) => `  ! ${problem}`)].join("\n"));
   return { text: `${t("backup.fine")}.`, json: info };
 }
@@ -221,7 +226,7 @@ async function list(_: Call, asked: string) {
     ...(kind === "folder" ? [isDeleted ? "This shared folder is deleted. Only its newest backup is shown here." : `${t(isOn ? "backup.folder.on" : "backup.folder.off")}.`] : []),
   ];
   const lines = table(backups.map((one) => [at(one.time), sizeOf(one.size), one.place]));
-  const how = backups[0] ? ["Newest first:", ...lines, `\nTo restore one: erf backup restore ${quoted(asked)} "${at(backups[0].time)}"`] : [t("trouble.never")];
+  const how = backups[0] ? ["Newest first:", ...lines, `\nTo restore one: erf backup restore ${quoted(asked)} --at "${at(backups[0].time)}"`] : [t("trouble.never")];
   return { text: [`Backups of ${name}`, ...about, "", ...how].join("\n"), json: app ?? info.folders[id] ?? info.deleted?.[id] };
 }
 
@@ -235,8 +240,8 @@ const pick = (backups: Backup[], wanted?: string, from?: string) =>
 async function startsOf(apps: string[], since: number) {
   const box = (await call<BoxInfo>("apps")).apps;
   const there = apps.flatMap((id) => (box[id] ? [{ id, ...box[id] }] : []));
-  const failures = there.flatMap(({ id, failure }) => (failure && failure.time >= since ? [`${id} does not start: ${failure.reason}`] : []));
-  return { failures, waiting: there.filter(({ waitsFor = [] }) => waitsFor.length > 0).map(({ id }) => id) };
+  const failures = there.flatMap(({ name, failure }) => (failure && failure.time >= since ? [`${name} does not start: ${failure.reason}`] : []));
+  return { failures, waiting: there.filter(({ waitsFor = [] }) => waitsFor.length > 0).map(({ name }) => name) };
 }
 
 /** `stops`: the apps that start again after it. */
@@ -259,7 +264,8 @@ const stopsFor = (info: BackupInfo, { kind, id }: Thing) => (kind === "app" ? [i
 
 const GOES_ON = "It goes on when you leave; erf backup shows how far it is.";
 
-async function restore(given: Call, asked: string, when?: string) {
+async function restore(given: Call, asked: string) {
+  const { at: when } = given.values;
   const info = await look();
   const thing = await find(info, asked, true);
   const { kind, name, isDeleted } = thing;
@@ -267,11 +273,11 @@ async function restore(given: Call, asked: string, when?: string) {
   const backups = backupsOf(info, thing);
   const chosen = pick(backups, when, from);
   if (!chosen) throw new Error(`There is no such backup of ${name}. The ones there are: erf backup list ${quoted(asked)}`);
-  const stops = stopsFor(info, thing);
+  const [stops, nameOf] = [stopsFor(info, thing), await appNames()];
   const why = [
     `${name} gets back what it had ${formatWhen(chosen.time)}, from ${chosen.place}.`,
     t(isDeleted ? "deleted.restore.text" : "restore.kept"),
-    ...(stops.length > 0 ? [t("restore.stops", { apps: stops.join(", ") })] : []),
+    ...(stops.length > 0 ? [t("restore.stops", { apps: stops.map(nameOf).join(", ") })] : []),
     ...(kind === "app" ? [t("restore.accounts")] : []),
   ];
   await confirm(given, why.join(" ").replace(/\.$/, ""));
@@ -311,7 +317,8 @@ async function startEmpty(given: Call, asked: string) {
 
 // --- what is backed up ---
 
-async function choose(given: Call, wanted: "on" | "off", asked: string, folder?: string) {
+async function choose(given: Call, wanted: "on" | "off", asked: string) {
+  const { only: folder } = given.values;
   const info = await look();
   const thing = await find(info, asked);
   const { kind, id, name } = thing;
@@ -349,7 +356,7 @@ async function choose(given: Call, wanted: "on" | "off", asked: string, folder?:
   if (!on) return { text: `${what} is not backed up any more. ${t("folderWaits.empty.text")}`, json };
   const left = folder === undefined && kind === "app" ? ownFolders(after.apps[id]!).filter((one) => !one.on) : [];
   const isNothing = left.length > 0 && left.length === ownFolders(after.apps[id]!).length;
-  const also = left.map((one) => `\nNot in there: ${named([one])}. To back that up too: erf backup on ${id} ${quoted(one.name)}`);
+  const also = left.map((one) => `\nNot in there: ${named([one])}. To back that up too: erf backup on ${quoted(name)} --only ${quoted(one.name)}`);
   const noPlace = Object.keys(after.places).length === 0 ? `\n${t("trouble.no-place")} ${SET_UP}` : "";
   return { text: `${isNothing ? `Nothing of ${name} is backed up yet.` : `${what} goes into every backup from now on.`}${also.join("")}${noPlace}`, json };
 }
@@ -420,7 +427,7 @@ const followSetup = (name: string) =>
     if (setup?.name !== name || setup.state === "done") return null;
     if (setup.state !== "failed") return undefined;
     const other = setup.warning?.code === "other-host" ? [...(setup.fingerprint ? [`${t("setup.fingerprint")} ${setup.fingerprint}`] : []), "If it is the right one: the same command, with --trust-new-server"] : [];
-    return [`Nothing changed. ${setup.warning && t(troubleOf(setup.warning))}`, ...other].join("\n");
+    return [`Nothing changed. ${setup.warning && forAdmin(t(troubleOf(setup.warning)))}`, ...other].join("\n");
   });
 
 async function addPlace({ flags, say }: Call, where: string) {
@@ -486,11 +493,11 @@ export const BACKUP: Command[] = [
   },
   {
     name: "backup restore",
-    args: [WHAT, "[day or time]"],
-    options: { "from <place>": "only one that is in that backup place", ...YES },
+    args: [WHAT],
+    options: { "at <day or time>": "the last one of that day, or the one of that time; without it, the newest", "from <place>": "only one that is in that backup place", ...YES },
     does: "bring an app or shared folder back to a backup, by default the newest; what is there now is kept for a week",
-    more: `The times are in erf backup list; with only a day, it is the last one of that day, and with only a time, the one of today. A shared folder that was deleted comes back too. ${BOTH}`,
-    examples: ["erf backup restore photos", "erf backup restore photos 2027-01-31", 'erf backup restore photos "2027-01-31 03:12" --from offsite --yes'],
+    more: `The times are in erf backup list; only a time is one of today. A shared folder that was deleted comes back too. ${BOTH}`,
+    examples: ["erf backup restore photos", "erf backup restore photos --at 2027-01-31", 'erf backup restore photos --at "2027-01-31 03:12" --from offsite --yes'],
     asks: "yes, without --yes",
     routes: ["POST backups/apps/:id/restore", "POST backups/folders/:id/restore"],
     run: restore,
@@ -516,23 +523,24 @@ export const BACKUP: Command[] = [
   },
   {
     name: "backup on",
-    args: [WHAT, "[folder of the app]"],
-    does: "back up an app or shared folder every night; of an app, everything but films and the like, or only the folder you name",
-    more: `erf backup list shows the folders of an app. ${BOTH}`,
-    examples: ["erf backup on photos", "erf backup on jellyfin Films"],
+    args: [WHAT],
+    options: { "only <folder>": "only this folder of the app" },
+    does: "back up an app or shared folder every night; what is big and can be found again, such as films, stays out",
+    more: `To back up films and the like of an app as well, name that folder with --only; erf backup list shows its folders. ${BOTH}`,
+    examples: ["erf backup on photos", "erf backup on jellyfin --only Films"],
     routes: ["POST backups/apps/:id/on", "POST backups/folders/:id/on"],
-    run: (call, asked: string, folder?: string) => choose(call, "on", asked, folder),
+    run: (call, asked: string) => choose(call, "on", asked),
   },
   {
     name: "backup off",
-    args: [WHAT, "[folder of the app]"],
-    options: YES,
+    args: [WHAT],
+    options: { "only <folder>": "only this folder of the app", ...YES },
     does: "stop backing up an app or shared folder, or only one folder of an app; the backups there are stay",
     more: `erf backup list shows the folders of an app. ${BOTH}`,
-    examples: ["erf backup off photos", "erf backup off photos Thumbnails --yes"],
+    examples: ["erf backup off photos", "erf backup off photos --only Thumbnails --yes"],
     asks: "yes if it can't be made again, without --yes",
     routes: ["POST backups/apps/:id/off", "POST backups/folders/:id/off"],
-    run: (call, asked: string, folder?: string) => choose(call, "off", asked, folder),
+    run: (call, asked: string) => choose(call, "off", asked),
   },
   {
     name: "backup places",

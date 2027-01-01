@@ -1,12 +1,12 @@
 # Fleet
 
 One directory per box in `boxes/`, managed with the `erf` CLI: copies, as each box has its own repo in `/etc/nixos`, which
-also changes when someone uses its dashboard. `erf pull <box>` brings those changes here. `erf deploy <box>` does that
+also changes when someone uses its dashboard. `erf boxes pull <box>` brings those changes here. `erf boxes deploy <box>` does that
 first, then puts yours on the box; when both changed the same lines, it stops and lets you choose. `state.json` and
 `flake.lock` are always the box's: change apps on its dashboard, and give it another erf with
-`erf deploy <box> --version <version>`.
+`erf boxes deploy <box> --version <version>`.
 
-A box can have another name at home than here: `erf new parents --name home` makes `boxes/parents`, for a box that is `home.local`
+A box can have another name at home than here: `erf boxes add parents --name home` makes `boxes/parents`, for a box that is `home.local`
 there. Here, in `known_hosts` and in `~/.config/erf/secrets` it is `parents`, so other homes can have a `home` as well.
 
 `known_hosts` holds the boxes' public host keys: push after an install, or losing this computer means losing them.
@@ -68,16 +68,16 @@ In the box's `host.nix`, one directory or bucket per box:
 
 They can be set up in the dashboard too; those are in the box's `state.json`, and win. The sign-in is the
 secret `<box>-backup-offsite`: a password, a private SSH key made for this (`ssh-keygen -t ed25519 -N '' -f <file>`, the
-public half goes to the storage provider), or `<key id>:<secret key>` for `s3:https://<host>/<bucket>`. `erf install`
-puts it on the box. After the first backup, `erf <box> backup code` shows the recovery sheet to print and keeps a
+public half goes to the storage provider), or `<key id>:<secret key>` for `s3:https://<host>/<bucket>`. `erf boxes install`
+puts it on the box. After the first backup, `erf backup code --box <box>` shows the recovery sheet to print and keeps a
 copy of the recovery code in `~/.config/erf/secrets`. Without that code and the box, the backups cannot be opened.
 
 Have the provider keep what gets deleted: the box can delete its own backups, so whoever breaks into it can too. For a
 Storage Box, turn on automatic snapshots. For B2, use a key without `deleteFiles` and let the bucket drop hidden files
 after 30 days.
 
-`erf <box> backup replace-code` replaces the recovery code, but does not encrypt the backups anew: someone who opened
+`erf backup replace-code --box <box>` replaces the recovery code, but does not encrypt the backups anew: someone who opened
 them with the old one may have kept the key inside, and can read them as long as they can sign in to the place. If that
 is a worry, change that sign-in as well, or start over in an empty directory.
 
-A broken machine: `erf install <box>` on the new one, `erf restore <box>`, then `erf <box> backup restore <app>` for each app.
+A broken machine: `erf boxes install <box>` on the new one, `erf boxes restore <box>`, then `erf backup restore <app> --box <box>` for each app.

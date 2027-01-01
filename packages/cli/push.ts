@@ -1,4 +1,4 @@
-// What `erf app push` makes of a project with a Dockerfile: the id of the app, and the app.toml and compose.yml that the box gets.
+// What `erf apps push` makes of a project with a Dockerfile: the id of the app, and the app.toml and compose.yml that the box gets.
 // Of the project itself only those two go along, if they are there; the rest is what the Dockerfile puts in the image.
 
 import { check, isId, type Schema } from "@erf/common/app-file.ts";

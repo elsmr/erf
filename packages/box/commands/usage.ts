@@ -1,7 +1,7 @@
 import { type BoxInfo, type Metrics, METRICS_KINDS, type MetricsKind, type MetricsRange, RANGES, type SharedFolder } from "@erf/contract/request.ts";
 import { formatBytes, formatPart, formatRate, formatWait, formatWhen, t } from "@erf/contract/text.ts";
 import { findApp, TIME_ZONE } from "./app.ts";
-import { type Call, call, type Command, WrongUse } from "./command.ts";
+import { type Call, call, type Command } from "./command.ts";
 import { healthOf, showFacts, spaceIn } from "./status.ts";
 import { columns } from "./traffic.ts";
 
@@ -56,7 +56,7 @@ async function ofBox(range: MetricsRange) {
   ].toSorted((a, b) => (b.disk ?? 0) - (a.disk ?? 0));
   const rows = uses.map(({ name, cpu, cpuAverage, memory, disk }) => [name, shown(disk, formatBytes), shown(memory, formatBytes), shown(cpu, formatPart), shown(cpuAverage, formatPart)]);
   const table = columns([["", t("use.disk"), t("use.memory"), t("use.processor"), "average"], ...rows]);
-  const text = [showFacts([...spaceIn(box), ...healthOf(box)]), `${heading(range, metrics)}\n${graphs(metrics)}`, ...(uses.length > 0 ? [`${t("usage.apps")}:\n${table}`, "More of one app: erf usage <app>"] : []), TIME_ZONE].join("\n\n");
+  const text = [showFacts([...spaceIn(box), ...healthOf(box)]), `${heading(range, metrics)}\n${graphs(metrics)}`, ...(uses.length > 0 ? [`${t("usage.apps")}:\n${table}`, "More of one app: erf usage --app <app>"] : []), TIME_ZONE].join("\n\n");
   return { text, json: { range, capacity, health, uses, summary: summaryOf(metrics), metrics } };
 }
 
@@ -67,19 +67,17 @@ async function ofApp(asked: string, range: MetricsRange) {
   return { text, json: { app: id, range, disk: app.disk, summary: summaryOf(metrics), metrics } };
 }
 
-async function usage({ values }: Call, app?: string) {
-  const range = RANGES.find((one) => one === (values.range ?? "day"));
-  if (!range) throw new WrongUse(`--range is one of ${RANGES.join(", ")}`);
+async function usage({ values: { app, range: asked = "day" } }: Call) {
+  const range = RANGES.find((one) => one === asked)!;
   return app === undefined ? ofBox(range) : ofApp(app, range);
 }
 
 export const USAGE: Command[] = [
   {
     name: "usage",
-    args: ["[app]"],
-    options: { [`range <${RANGES.join("|")}>`]: "how far back; a day without it" },
+    options: { "app <app>": "only this app", [`range <${RANGES.join("|")}>`]: "how far back; a day without it" },
     does: "show how busy and how full the box is, and what each app uses",
-    examples: ["erf usage", "erf usage immich --range week"],
+    examples: ["erf usage", "erf usage --app immich --range week"],
     routes: ["GET apps", "GET folders", "GET metrics", "GET apps/:id/metrics"],
     run: usage,
   },

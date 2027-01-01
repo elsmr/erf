@@ -66,7 +66,7 @@ async function describe(page: AddressPage) {
     t("https.on.apps", { address: `https://immich.${page.domain}` }),
     t("https.on.local", { address: atHome() }),
     t("https.on.key", { zone: page.zone }),
-    `${t("https.open")}: ${page.hasTunnel ? t("https.open.on") : `off. ${t("https.open.text")} To turn that on: erf address tunnel`}`,
+    `${t("https.open")}: ${page.hasTunnel ? t("https.open.on") : `off. ${t("https.open.text")} To turn that on: erf address add-tunnel`}`,
   ].join("\n");
 }
 
@@ -201,7 +201,7 @@ async function addTunnel(given: Call) {
   const before = await pageNow();
   if (before.state !== "on") throw new Error("That needs an address. First: erf address on <domain>");
   if (!before.hasTunnel) {
-    await refuse(await call<AddressAnswer>("address/tunnel", { key: await askKey(TUNNEL_KEY) }), "address tunnel");
+    await refuse(await call<AddressAnswer>("address/tunnel", { key: await askKey(TUNNEL_KEY) }), "address add-tunnel");
     await result(given);
   }
   return { text: `${t("https.open")}: ${t("https.open.on")}`, json: await pageNow() };
@@ -238,10 +238,10 @@ export const ADDRESS: Command[] = [
     run: turnOff,
   },
   {
-    name: "address tunnel",
+    name: "address add-tunnel",
     does: "make a tunnel of Cloudflare, so that you can open links of an app to everyone; by itself it opens nothing",
     more: TUNNEL_KEY,
-    examples: ["erf address tunnel", "erf address tunnel < key.txt"],
+    examples: ["erf address add-tunnel", "erf address add-tunnel < key.txt"],
     asks: "the key, also from a pipe",
     routes: ["POST address/tunnel"],
     run: addTunnel,

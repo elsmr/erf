@@ -275,7 +275,7 @@ in
       systemd.services."erf-address-ask@" = {
         description = "Set up or remove the box's own address";
         restartIfChanged = false;
-        # A failed unit would make every `erf deploy` undo itself.
+        # A failed unit would make every `erf boxes deploy` undo itself.
         unitConfig.CollectMode = "inactive-or-failed";
         path = [
           pkgs.iproute2

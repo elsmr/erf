@@ -28,7 +28,7 @@ async function ofAll(given: Call) {
   const { lines, older } = await pagesOf("traffic", { ...(flags.blocked && { refused: "1" }), ...(values.search && { search: values.search }) }, flags.all ? Infinity : MOST);
   const rows = lines.map((line) => [formatWhen(line.last), apps[line.app]?.name ?? line.app, placeName(line), times(line), blocked(line)]);
   const more = older === null ? [] : [`These are the newest ${lines.length}; ${WITH_ALL}.`];
-  return { text: [rows.length > 0 ? columns(rows) : nothing(given), ...more, `Of one app: erf traffic <app>. To change what it can reach: erf apps network <app>. ${TIME_ZONE}`].join("\n\n"), json: { lines, older } };
+  return { text: [rows.length > 0 ? columns(rows) : nothing(given), ...more, `Of one app: erf traffic --app <app>. To change what it can reach: erf apps network <app>. ${TIME_ZONE}`].join("\n\n"), json: { lines, older } };
 }
 
 /** All lines of an app, the newest first. */
@@ -58,7 +58,7 @@ async function ofApp(given: Call, asked: string) {
     ...part(`What ${app.name} reached in the last 30 days:`, true, []),
   ];
   // Without a name of one: an app chooses what it looks up, and people copy what they see here.
-  const text = parts.length === 0 ? [nothing(given)] : [...parts, `Each time of one: erf traffic ${id} <place>`, `${t("traffic.text")} ${TIME_ZONE}`];
+  const text = parts.length === 0 ? [nothing(given)] : [...parts, `Each time of one: erf traffic --app ${id} --to <place>`, `${t("traffic.text")} ${TIME_ZONE}`];
   return { text: text.join("\n\n"), json: places };
 }
 
@@ -69,7 +69,7 @@ async function ofPlace(given: Call, asked: string, wanted: string) {
   const { id, app } = await findApp(asked);
   const all = await linesOf(id, given);
   const place = all.find((line) => isAsked(line, wanted));
-  if (!place) throw new Error(`${app.name} ${given.flags.blocked ? "was not kept from that" : "did not try to reach that"} in the last 30 days. What it did: erf traffic ${id}`);
+  if (!place) throw new Error(`${app.name} ${given.flags.blocked ? "was not kept from that" : "did not try to reach that"} in the last 30 days. What it did: erf traffic --app ${id}`);
   const ofIt = all.filter((line) => line.to === place.to && line.id === place.id);
   // One after another: the box reads only a few logs at a time.
   const lines = await Array.fromAsync(given.flags.all ? ofIt : ofIt.slice(0, DAYS), async (line) => {
@@ -89,14 +89,15 @@ async function ofPlace(given: Call, asked: string, wanted: string) {
 export const TRAFFIC: Command[] = [
   {
     name: "traffic",
-    args: ["[app]", "[place]"],
-    options: { blocked: "only what was blocked", "search <text>": "only places with this in their name", all: "all of the last 30 days, not only the newest" },
-    does: "show what apps connect to, and what the box blocked; with an app, all its places; with a place, each time",
+    options: { "app <app>": "only this app, with all its places", "to <place>": "each time that the app connected to this place", blocked: "only what was blocked", "search <text>": "only places with this in their name", all: "all of the last 30 days, not only the newest" },
+    does: "show what apps connect to, and what the box blocked; of all apps or of one",
     more: "To change what an app can reach: erf apps network <app>",
-    examples: ["erf traffic", "erf traffic immich --blocked", "erf traffic immich github.com", "erf traffic --search github"],
+    examples: ["erf traffic", "erf traffic --app immich --blocked", "erf traffic --app immich --to github.com", "erf traffic --search github"],
     routes: ["GET traffic", "GET apps/:id/traffic", "GET apps/:id/connections"],
-    run: async (call, app?: string, place?: string) => {
-      if (place !== undefined && call.values.search) throw new WrongUse("--search goes without a place");
+    run: async (call) => {
+      const { app, to: place, search } = call.values;
+      if (place !== undefined && app === undefined) throw new WrongUse("--to goes with --app");
+      if (place !== undefined && search) throw new WrongUse("--search goes without --to");
       return app === undefined ? ofAll(call) : place === undefined ? ofApp(call, app) : ofPlace(call, app, place);
     },
   },

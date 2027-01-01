@@ -1,6 +1,6 @@
 import type { AppConnection } from "@erf/contract/request.ts";
 import { formatDay, t, textOf } from "@erf/contract/text.ts";
-import { type Call, call, type Command } from "./command.ts";
+import { type Call, call, type Command, confirm } from "./command.ts";
 import { findOne, labelOf } from "./people.ts";
 
 type Named = AppConnection & { name: string };
@@ -15,8 +15,9 @@ async function list() {
   return { text: lines.join("\n") || "No apps are connected.", json: all.map(({ name: _, ...one }) => one) };
 }
 
-async function disconnect(_: Call, asked: string) {
+async function disconnect(given: Call, asked: string) {
   const { id, name, personName } = findOne(await listConnections(), asked, describe, `Nobody connected an app called ${asked}. The ones there are: erf connections`);
+  await confirm(given, `This takes away the access of ${name}, until ${personName} connects it again`);
   await call(`connections/${id}/remove`, {});
   return { text: `${name} of ${personName} is disconnected. ${t("disconnect.text")}`, json: { name, personName, removed: true } };
 }
@@ -33,9 +34,11 @@ export const CONNECTIONS: Command[] = [
   {
     name: "connections disconnect",
     args: ["<app>"],
+    options: { yes: "don't ask" },
     does: "take away the access of an app from elsewhere at once, until someone connects it again",
     more: "With more apps of that name, use the code that erf connections shows behind it.",
     examples: ['erf connections disconnect "Claude Code"'],
+    asks: "yes, without --yes",
     routes: ["POST connections/:id/remove"],
     run: disconnect,
   },

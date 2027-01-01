@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 export const REQUESTS = "/run/erf/requests";
 export const STATUS = "/var/lib/erf/apply";
 export const INFLIGHT = "/var/lib/erf/inflight.json";
-/** `version`, `url` and `narHash` of where to go, as in the index of releases: versions.ts. Or `app` and `files`, of `erf app push`. Only root can write it. */
+/** `version`, `url` and `narHash` of where to go, as in the index of releases: versions.ts. Or `app` and `files`, of `erf apps push`. Only root can write it. */
 export const UPDATE = "/var/lib/erf/update";
 /** What root found when it last looked for a new version: Found in updates.ts. */
 export const FOUND = "/var/lib/erf/updates.json";

@@ -117,7 +117,7 @@ ok "backup places, the recovery code and a restore; and the history is in the ba
 
 confirms; does ann people/add '{"name":"Ben"}'; ben=$(jq -r .id /tmp/body)
 does ann people/$ben/change '{"role":"admin"}'; sees ann '.[0] | .what == "person-change" and .person == "Ben" and .role == "admin" and .name == null'
-erf people rename Ben Benno; sees ann '.[0] | .by == "root" and .person == "Ben" and .name == "Benno"'
+erf people change Ben --name Benno; sees ann '.[0] | .by == "root" and .person == "Ben" and .name == "Benno"'
 does ann people/$ben/remove '{}'; sees ann '.[0] | .what == "person-remove" and .person == "Benno"'
 echo '{"version":"9.9.9","url":"https://example.invalid/erf.tar.gz","narHash":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","by":{"id":"x","name":"Ann"}}' > /var/lib/erf/.update; mv /var/lib/erf/.update /var/lib/erf/update
 until_true settled; sees ann '.[0] | .what == "update" and .version == "9.9.9" and .by.name == "Ann" and .failure.reverted == false'

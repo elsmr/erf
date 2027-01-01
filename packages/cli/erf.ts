@@ -11,7 +11,8 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { BOX_PORTS, type Checked, checkAll, ownApps, PUSHED, readSmall, uidsIn, wishIn, withUids } from "@erf/common/app-file.ts";
-import { asJson, type Command, columns, didYouMean, EXIT_CODES, execute, find, helpFor, overview, type Result, startOf, subjectOf, tell, wordsIn, WrongUse } from "@erf/common/commands.ts";
+import { asJson, type Command, columns, complete, EXIT_CODES, execute, find, fromJson, helpFor, overview, parse, quoted, renamed, type Result, subjectOf, tell, wordsIn, WrongUse } from "@erf/common/commands.ts";
+import { OF_A_BOX, OF_A_COMPUTER } from "@erf/common/renamed.ts";
 import { Refused } from "@erf/common/release.ts";
 import type { ApplyStatus } from "@erf/contract/request.ts";
 import { asksOf, filesFor, idOf, mountedFrom } from "./push.ts";
@@ -178,9 +179,9 @@ function wifiNetwork(name: string) {
 
 const boxes = () => {
   const dir = join(FLEET, "boxes");
-  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((box) => fs.existsSync(join(dir, box, "host.nix"))) : [];
+  return fs.existsSync(dir) ? fs.readdirSync(dir).toSorted().filter((box) => fs.existsSync(join(dir, box, "host.nix"))) : [];
 };
-const yourBoxes = () => (boxes().length > 0 ? `Your boxes: ${boxes().join(", ")}` : `There are none yet in ${FLEET}; to add one: erf new <box>`);
+const yourBoxes = () => (boxes().length > 0 ? `Your boxes: ${boxes().join(", ")}` : `There are none yet in ${FLEET}; to add one: erf boxes add <box>`);
 
 const dirOf = (box: string) => (boxes().includes(box) ? join(FLEET, "boxes", box) : stop(`there is no box called ${box}. ${yourBoxes()}`));
 
@@ -268,7 +269,7 @@ function create(box: string, home: string, apps: string[]): Result {
   fs.writeFileSync(join(dir, "host.nix"), host);
   fs.writeFileSync(join(dir, "state.json"), `${JSON.stringify(state, null, 2)}\n`);
   commitFleet(`${box}: new`, dir);
-  return { text: `${dir}\nNext: start the machine from the installer, then erf install ${box} --target erf-installer.local`, json: { box, name: home, folder: dir } };
+  return { text: `${dir}\nNext: start the machine from the installer, then erf boxes install ${box} --target erf-installer.local`, json: { box, name: home, folder: dir } };
 }
 
 // --- installer ---
@@ -389,7 +390,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
       saveKey(`${box}.installing`, installer);
     }
     say(`${target.host} is installing ${box} already (key ${fingerprint}); watching that`);
-    if (firstWifi) say(`note: it goes on with the Wi-Fi it was started with, not the one from now; to add that one later: erf ${box} wifi add`);
+    if (firstWifi) say(`note: it goes on with the Wi-Fi it was started with, not the one from now; to add that one later: erf wifi add <name> --box ${box}`);
     collectKeys(box, home, onInstaller, confirmed !== null);
     return watchInstall(box, dir, target, options);
   }
@@ -542,14 +543,14 @@ async function watchInstall(box: string, dir: string, target: Target, options: s
     if (ok && out === "done") break;
     if (ok && out !== "busy") stop(`the install failed: ${out}. The machine still runs the installer; fix it and run this again`);
     if (Date.now() - answered > quiet) {
-      stop(`the machine does not answer any more. If its screen said that it was done, and it is off now: take the USB stick out, turn it on, then erf check ${box}. Else run this again`);
+      stop(`the machine does not answer any more. If its screen said that it was done, and it is off now: take the USB stick out, turn it on, then erf boxes check ${box}. Else run this again`);
     }
   }
   saveKey(`${box}.installing`, null);
   commitFleet(`${box}: installed`, KNOWN_HOSTS);
   const address = `http://${homeOf(box)}.local`;
   const text = `
-Done. The machine turns itself off within a minute: then take the USB stick out and turn it on. After a minute, erf check ${box}
+Done. The machine turns itself off within a minute: then take the USB stick out and turn it on. After a minute, erf boxes check ${box}
 shows the code to open ${address} with`;
   return { text, json: { box, address } };
 }
@@ -724,7 +725,7 @@ If that is right, put the box's version of these in ${path}, commit, then run th
   git(FLEET, "read-tree", "-u", `--prefix=${path}/`, tree!);
   fs.writeFileSync(join(dir, PULLED), `${theirs}\n`);
   git(FLEET, "add", "--", join(dir, PULLED));
-  if (!merge.ok) stop(`you and ${box} both changed ${conflicts.join(", ")}. Both versions are in there now: choose, commit, then erf deploy ${box}`);
+  if (!merge.ok) stop(`you and ${box} both changed ${conflicts.join(", ")}. Both versions are in there now: choose, commit, then erf boxes deploy ${box}`);
   commitFleet(`${box}: ${message}`, dir);
 }
 
@@ -833,7 +834,7 @@ async function tryOut(box: string, target: Target, direct: boolean) {
     # Another version may not know this.
     erf deployed >/dev/null 2>&1 || true`,
   );
-  if (kept.status === 3) return undo(box, target, direct, "an app was changed on the box at the same time, or this took too long; run erf deploy again");
+  if (kept.status === 3) return undo(box, target, direct, "an app was changed on the box at the same time, or this took too long; run erf boxes deploy again");
   if (!kept.ok) return undo(box, target, direct, "the new configuration could not be kept");
   say((await check(box, target, direct, 60)).text);
 }
@@ -1043,13 +1044,13 @@ function prepareEmpty(box: string, target: Target, dir: string, isNew: boolean) 
     box,
     target,
     `mountpoint -q /data || { echo "the data disk is not there" >&2; exit 1; }
-    ! findmnt -rno TARGET | grep -v '^/data/given/' | grep -E '^/(data|root|home/admin|var/cache|var/lib/erf)/' >&2 || { echo "these are other disks or shares, and would be erased as well: take them out of host.nix, then erf deploy" >&2; exit 1; }
+    ! findmnt -rno TARGET | grep -v '^/data/given/' | grep -E '^/(data|root|home/admin|var/cache|var/lib/erf)/' >&2 || { echo "these are other disks or shares, and would be erased as well: take them out of host.nix, then erf boxes deploy" >&2; exit 1; }
     ${isNew ? asPulled(dir) : ""}
     cd /var/lib/erf; rm -rf new-repo; git clone -q /etc/nixos new-repo; rm -rf new-repo/.git; cat > new-repo/state.json
     git init -q -b master new-repo; git -C new-repo add -Af
     git -C new-repo -c user.name=erf -c user.email=erf@localhost commit -qm "box: handed over"
     nix build --out-link new-system "git+file:///var/lib/erf/new-repo#nixosConfigurations.box.config.system.build.toplevel"
-    grep -q '"places":{}' new-system/etc/erf/backup.json || { echo "host.nix has erf.backup.places, which is yours: take it out, then erf deploy" >&2; exit 1; }
+    grep -q '"places":{}' new-system/etc/erf/backup.json || { echo "host.nix has erf.backup.places, which is yours: take it out, then erf boxes deploy" >&2; exit 1; }
     cat new-system/etc/erf/apply.json`,
     { input: `${JSON.stringify({ version, apps: Object.fromEntries(installed) }, null, 2)}\n`, stdio: ["pipe", "pipe", "inherit"] },
   );
@@ -1097,7 +1098,7 @@ async function handover(box: string, target: Target, direct: boolean, yes: boole
   needGit();
   const dir = reach(box, target);
   const look = onBox(box, target, `! systemctl is-active -q handover || { echo "it is still erasing, and restarts after that" >&2; exit 1; }
-    grep -qF ${quote(must("ssh-keygen", ["-yf", KEY]).split(" ")[1]!)} /etc/ssh/authorized_keys.d/admin || { echo "your SSH key is one that was added in the dashboard, which this erases: put it in host.nix, then erf deploy" >&2; exit 1; }
+    grep -qF ${quote(must("ssh-keygen", ["-yf", KEY]).split(" ")[1]!)} /etc/ssh/authorized_keys.d/admin || { echo "your SSH key is one that was added in the dashboard, which this erases: put it in host.nix, then erf boxes deploy" >&2; exit 1; }
     cat ${HANDOVER} 2>/dev/null || echo new; (cd /data/apps && du -sh -- *; cd /data && du -sh -- folders/*) 2>/dev/null | tr '\\t' ' ' || true`);
   if (!look.ok) stop(`cannot start on ${box} now; run this again in a few minutes`);
   const [stage, ...stored] = look.out.split("\n");
@@ -1106,7 +1107,7 @@ async function handover(box: string, target: Target, direct: boolean, yes: boole
 - everyone on it, everything its apps stored, and its shared folders:
 ${plain(stored.join("\n")) || "(nothing)"}
 - its backup places with their sign-ins, and the recovery code. The backups themselves stay where they are, but only
-  open with that code: erf ${box} backup code keeps a copy of it here
+  open with that code: erf backup code --box ${box} keeps a copy of it here
 - the apps' passwords, the Wi-Fi networks it knows, its history and logs`,
     box,
     yes,
@@ -1133,7 +1134,7 @@ ${plain(stored.join("\n")) || "(nothing)"}
   if (found) {
     stop(`${box}: ${found}
 The handover is not done: ${box} still has its Wi-Fi networks and logs. Solve this first, for example by removing that app in the
-dashboard (erf ${box} claim-code), then run it again. That erases everything once more, also whoever signed in meanwhile`);
+dashboard (erf claim-code --box ${box}), then run it again. That erases everything once more, also whoever signed in meanwhile`);
   }
 
   const first = firstVisit(box, target);
@@ -1217,7 +1218,7 @@ async function restoreConfig(box: string, target: Target, direct: boolean, { fro
   if (!onBox(box, target, "erf-backup finish-restore", { stdio: ["ignore", OUT, "inherit"] }).ok) stop("the box is restored, but makes no backups yet; run it again");
   keepCode(box, code);
   pull(box, target);
-  return { text: `${box} has its settings and apps back. Then what was in each app: erf ${box} backup restore <app>`, json: { box, commit: pulledOf(dirOf(box)) } };
+  return { text: `${box} has its settings and apps back. Then what was in each app: erf backup restore <app> --box ${box}`, json: { box, commit: pulledOf(dirOf(box)) } };
 }
 
 // --- command line ---
@@ -1259,25 +1260,28 @@ const targetOf = async (box: string, asked: string | undefined) => {
 // --- what a box does itself ---
 
 /** What a box with this version of erf can do. Asked as on a box, as this package may not have that one. */
-const ofABox = () => (JSON.parse(must(process.execPath, ["--no-install", join(ERF, "packages/box/erf.ts"), "help", "--json"], { cwd: "/" })) as ReturnType<typeof asJson>).commands;
-const subjectsOfABox = () => ofABox().filter(({ name }) => name.split(" ").length === 2).map(({ name, usage, does }) => ({ name: name.slice(4), start: startOf(usage).slice(4), does }));
+function ofABox() {
+  const all = JSON.parse(must(process.execPath, ["--no-install", join(ERF, "packages/box/erf.ts"), "help", "--json"], { cwd: "/" })) as ReturnType<typeof asJson>;
+  return fromJson(all.commands.filter(({ name }) => name !== "erf help"));
+}
+/** With what this computer has for the same subject, such as `erf apps push`. */
+const everything = () => [...ofABox(), ...COMMANDS];
 
 /** What the script below ends with when that erf doesn't know the command. Its own are lower. */
 const UNKNOWN = 99;
 
 /**
- * `erf <box> …` is `erf …` on that box, as it is typed: what it prints, asks and ends with. First asks whether the box knows it,
- * as an older erf would say that the command is wrong.
+ * `erf … --box <box>` is `erf …` on that box, as it is typed: what it prints, asks and ends with. First asks whether the box knows
+ * it, as an older erf would say that the command is wrong. `words`: the command. `input`: a file instead of what is typed or piped.
  */
-async function passOn(box: string, target: Target, argv: string[], isKnown = false): Promise<number> {
-  const words = argv.filter((arg) => !arg.startsWith("-")).slice(0, 2);
+async function passOn(box: string, target: Target, argv: string[], words: string[], input?: number, isKnown = false): Promise<number> {
   const erf = (...args: string[]) => ["erf", ...args].map(quote).join(" ");
   const look = isKnown || words.length === 0 ? "" : `${erf("help", ...words)} > /dev/null 2>&1 < /dev/null || exit ${UNKNOWN}; `;
   // Or Ctrl-C would look like a connection that broke off: for both, ssh ends with 255.
   // So would a program in an app that ends with 255, as PHP does.
   const script = `trap "exit 130" INT; ${look}${erf(...argv)}; code=$?; exit $((code == 255 ? 254 : code))`;
   const isCode = words[0] === "backup" && /^(replace-)?code$/.test(words[1] ?? "") && !argv.some((arg) => arg === "--help" || arg === "-h");
-  const isTyped = isatty(0);
+  const isTyped = input === undefined && isatty(0);
   const isAllHere = isTyped && isatty(1) && isatty(2) && !isCode;
   // A terminal of ssh makes one of stdout and stderr. So when those go to different places, only questions get a terminal.
   const isApart = isTyped && !isAllHere;
@@ -1286,7 +1290,7 @@ async function passOn(box: string, target: Target, argv: string[], isKnown = fal
   // Before this terminal passes on all that is typed, as Ctrl-C does nothing then until there is a connection.
   if (isApart) reach(box, target);
   if (isApart) process.stdin.setRawMode(true);
-  const ssh = spawn("ssh", ["-q", ...(isAllHere ? ["-t"] : []), ...boxOptions(box, target), `admin@${target.host}`, command], { env: ENV, stdio: ["inherit", isCode ? "pipe" : "inherit", "inherit"] });
+  const ssh = spawn("ssh", ["-q", ...(isAllHere ? ["-t"] : []), ...boxOptions(box, target), `admin@${target.host}`, command], { env: ENV, stdio: [input ?? "inherit", isCode ? "pipe" : "inherit", "inherit"] });
   const printed: Buffer[] = [];
   ssh.stdout?.on("data", (chunk: Buffer) => {
     printed.push(chunk);
@@ -1297,12 +1301,12 @@ async function passOn(box: string, target: Target, argv: string[], isKnown = fal
 
   if (status === 255) {
     reach(box, target);
-    throw new Unreachable(`The connection to ${box} broke off. It may go on there: erf ${box} ${words[0] ?? ""}`.trimEnd());
+    throw new Unreachable(`The connection to ${box} broke off. It may go on there: erf ${[...words.slice(0, 1), "--box", box].join(" ")}`);
   }
   if (status === UNKNOWN && !isKnown) {
     needsUpdate(box, target, words);
     // The command in the app can have ended with that: not once more.
-    return words.join(" ") === "apps shell" ? status : passOn(box, target, argv, true);
+    return words.join(" ") === "apps shell" ? status : passOn(box, target, argv, words, input, true);
   }
   if (isCode && status === 0) {
     keepCode(box, /(?:^Recovery code: +|"code":")([0-9A-Z-]+)/m.exec(Buffer.concat(printed).toString())?.[1] ?? stop("cannot read the recovery code, so there is no copy of it here"));
@@ -1314,26 +1318,54 @@ async function passOn(box: string, target: Target, argv: string[], isKnown = fal
 
 /** Stops when this erf has a command that the one on the box doesn't have. */
 function needsUpdate(box: string, target: Target, words: string[]) {
-  const typed = `erf ${words.join(" ")} `;
-  const command = ofABox().map(({ name }) => name).filter((name) => typed.startsWith(`${name} `)).sort((a, b) => b.length - a.length)[0];
-  if (!command) return;
+  const command = `erf ${words.join(" ")}`;
+  if (!ofABox().some(({ name }) => `erf ${name}` === command)) return;
   // Up to 0.5.0 it has no help as JSON, but says how all of it is used.
   const { out } = onBox(box, target, "erf help --json 2> /dev/null || erf 2>&1 || true");
   const known = out.startsWith("{") ? (JSON.parse(out) as ReturnType<typeof asJson>).commands.map(({ name }) => name) : out.split("\n");
-  if (!known.some((line) => `${line} `.startsWith(`${command} `))) stop(`${box} has an older erf, without ${command}. To see the newer versions: erf ${box} update`);
+  // Not "erf updates": that it may not have either.
+  if (!known.some((line) => `${line} `.startsWith(`${command} `))) stop(`${box} has an older erf, without ${command}. Update it on its dashboard, or with erf boxes deploy ${box} --version <version>`);
 }
 
 // --- command line ---
 
 const TARGET = { "target <host[:port]>": "where the box is, when its name doesn't work" };
+const BOX = { "box <box>": "which box, when you have more than one; or set ERF_BOX" };
+
+/** The fleet, without asking the boxes. */
+function listBoxes(): Result {
+  const nameAtHome = (box: string) => {
+    try {
+      return homeOf(box);
+    } catch {
+      // Its host.nix has more than one. What is done with that box says so.
+      return null;
+    }
+  };
+  const all = boxes().map((box) => ({ box, name: nameAtHome(box), folder: join(FLEET, "boxes", box) }));
+  const lines = all.map(({ box, name }) => `${box}${name === box || name === null ? "" : `  (${name} in its own home)`}`);
+  return { text: lines.join("\n") || yourBoxes(), json: all };
+}
+
+/** Which one is meant, for what a box does itself. */
+function chosenBox(asked: string | undefined) {
+  // A variable of a script that is not there is not "whichever".
+  if (asked === "") throw new WrongUse("What is missing: --box <box>");
+  const [named, all] = [asked ?? process.env.ERF_BOX, boxes()];
+  if (named) return all.includes(named) ? named : stop(`there is no box called ${named}. ${yourBoxes()}`);
+  if (all.length === 0) return stop(`there is no box yet. ${yourBoxes()}`);
+  if (all.length > 1) throw new WrongUse(`Which box? Add --box ${all[0]}, or set ERF_BOX. ${yourBoxes()}`);
+  return all[0]!;
+}
 
 export const COMMANDS: Command[] = [
+  { name: "boxes", does: "show the boxes in your fleet; add, install or deploy one", examples: ["erf boxes"], routes: [], run: async () => listBoxes() },
   {
-    name: "check",
+    name: "boxes check",
     args: ["<box>"],
     options: TARGET,
     does: "check whether a box can be reached and its apps are up; shows the code for the first visit while nobody is on it",
-    examples: ["erf check home", "erf check home --target 192.168.1.20"],
+    examples: ["erf boxes check home", "erf boxes check home --target 192.168.1.20"],
     routes: [],
     run: async ({ values }, box: string) => {
       const target = await targetOf(box, values.target);
@@ -1342,21 +1374,21 @@ export const COMMANDS: Command[] = [
     },
   },
   {
-    name: "deploy",
+    name: "boxes deploy",
     args: ["<box>"],
     options: { "version <version>": "give it another erf: a release such as 0.5.0, or a branch or commit", ...TARGET },
-    does: "apply what you changed in the fleet on the box, after erf pull",
+    does: "apply what you changed in the fleet on the box, after erf boxes pull",
     more: "It is undone if the box or an app doesn't work with it.",
-    examples: ["erf deploy home", "erf deploy home --version 0.5.0"],
+    examples: ["erf boxes deploy home", "erf boxes deploy home --version 0.5.0"],
     routes: [],
     run: async ({ values }, box: string) => deploy(box, await targetOf(box, values.target), values.target === undefined, values.version),
   },
   {
-    name: "pull",
+    name: "boxes pull",
     args: ["<box>"],
     options: TARGET,
     does: "bring what changed on the box into the fleet",
-    examples: ["erf pull home"],
+    examples: ["erf boxes pull home"],
     routes: [],
     run: async ({ values }, box: string) => {
       pull(box, await targetOf(box, values.target));
@@ -1364,56 +1396,57 @@ export const COMMANDS: Command[] = [
     },
   },
   {
-    name: "app push",
-    args: ["<box>"],
-    options: { yes: "agree to what it asks for, such as the internet", ...TARGET },
+    name: "apps push",
+    options: { ...BOX, yes: "agree to what it asks for, such as the internet", ...TARGET },
     does: "build the project in this folder, and run it on the box as an app",
     more: `The folder needs a Dockerfile, and its name is the name of the app. Again after a change: the box goes to the new one, and back
 when that doesn't start.`,
-    examples: ["erf app push home"],
+    examples: ["erf apps push", "erf apps push --box home"],
     asks: "the name of the app when it wants something, such as the internet, without --yes",
     routes: [],
-    run: async ({ flags, values }, box: string) => push(box, await targetOf(box, values.target), flags.yes ?? false),
+    run: async ({ flags, values }) => {
+      const box = chosenBox(values.box);
+      return push(box, await targetOf(box, values.target), flags.yes ?? false);
+    },
   },
   {
-    name: "new",
+    name: "boxes add",
     args: ["<box>"],
     options: { "apps <a,b>": "what it has from the start", "name <name>": "what it is called in its own home, when that is not the same as here" },
     does: "add a box to the fleet",
     more: 'More than one box can be called "home" in its own home. Here each has its own name.',
-    examples: ["erf new home", "erf new parents --name home --apps immich,jellyfin"],
+    examples: ["erf boxes add home", "erf boxes add parents --name home --apps immich,jellyfin"],
     routes: [],
     run: async ({ values }, box: string) => {
       const home = values.name ?? box;
       checkName(box);
       checkName(home);
-      if ([...COMMANDS.map(subjectOf), ...subjectsOfABox().map(({ name }) => name)].includes(box)) stop(`erf ${box} is a command already, so the box needs another name here. At home it can be called ${box}: erf new <box> --name ${box}`);
       await claimName(home, false);
       return create(box, home, values.apps?.split(",").filter(Boolean) ?? []);
     },
   },
   {
-    name: "iso",
+    name: "installer build",
     options: { "system <system>": "aarch64-linux for ARM" },
     does: "build the installer for a USB stick",
-    examples: ["erf iso", "erf iso --system aarch64-linux"],
+    examples: ["erf installer build", "erf installer build --system aarch64-linux"],
     routes: [],
     run: async ({ values }) => iso(values.system ?? "x86_64-linux"),
   },
   {
-    name: "install",
+    name: "boxes install",
     args: ["<box>"],
     options: { "target <host[:port]>": "the machine that runs the installer", "wifi <network>": "works without a cable afterwards", "version <version>": "a release such as 0.5.0, or a branch or commit" },
     does: "ERASE the machine that runs the installer, and install the box on it",
     more: `There is no --yes: someone has to compare the key with the one on its screen, and look at the disk. The password of the
 Wi-Fi comes from ${SECRETS}/wifi-<network>, if that is there.`,
-    examples: ["erf install home --target erf-installer.local --version 0.5.0", "erf install home --target erf-installer.local --wifi Home"],
+    examples: ["erf boxes install home --target erf-installer.local --version 0.5.0", "erf boxes install home --target erf-installer.local --wifi Home"],
     asks: "the name of the box, after it has shown the disk and the key; which disk, if there are more; and the password of the Wi-Fi",
     isFinal: true,
     routes: [],
     run: async ({ values }, box: string) => {
       // First, as someone may mean an app, and would go on with the address of a box that is in use.
-      if (!boxes().includes(box)) stop(`there is no box called ${box}. ${yourBoxes()}\nTo install an app on a box: erf ${boxes()[0] ?? "<box>"} apps install <app>`);
+      if (!boxes().includes(box)) stop(`there is no box called ${box}. ${yourBoxes()}\nTo install an app on a box: erf apps install <app>`);
       if (!values.target) throw new WrongUse("Which machine? --target erf-installer.local, or its address");
       const target = await targetOf(box, values.target);
       await claimName(homeOf(box), true);
@@ -1421,13 +1454,13 @@ Wi-Fi comes from ${SECRETS}/wifi-<network>, if that is there.`,
     },
   },
   {
-    name: "restore",
+    name: "boxes restore",
     args: ["<box>"],
     options: { list: "only show the backups there are", "from <place>": "another backup place than the first", "backup <id>": "another one than the newest", yes: "don't ask", ...TARGET },
     does: "give a newly installed box its settings and apps back from its backups, without what was in them",
-    more: `After that, what was in each app: erf <box> backup restore <app>. The recovery code comes from ${SECRETS}/<box>-recovery-code,
+    more: `After that, what was in each app: erf backup restore <app> --box <box>. The recovery code comes from ${SECRETS}/<box>-recovery-code,
 if that is there.`,
-    examples: ["erf restore home", "erf restore home --list"],
+    examples: ["erf boxes restore home", "erf boxes restore home --list"],
     asks: "the recovery code, if there is no copy of it here; also from a pipe. And for the name of the box, without --yes",
     routes: [],
     run: async ({ flags, values }, box: string) => {
@@ -1441,12 +1474,12 @@ if that is there.`,
     },
   },
   {
-    name: "handover",
+    name: "boxes handover",
     args: ["<box>"],
     options: { yes: "don't ask", ...TARGET },
     does: "ERASE everything people left on it, to give the box to someone else",
     more: `That is: people, what the apps stored, backup places, passwords, Wi-Fi networks and history. Interrupted? Run it again.`,
-    examples: ["erf handover home"],
+    examples: ["erf boxes handover home"],
     asks: "the name of the box, without --yes",
     isFinal: true,
     routes: [],
@@ -1454,57 +1487,131 @@ if that is there.`,
   },
   {
     name: "help",
-    args: ["[command]", "[verb]"],
+    args: ["[subject]", "[verb]"],
     does: "show all commands, or how one is used",
-    examples: ["erf help", "erf help deploy", "erf help --json"],
+    examples: ["erf help", "erf help boxes deploy", "erf help --json"],
     routes: [],
-    run: async (_, ...words) => (words.length > 0 ? helpFor(COMMANDS, findHere(words)) : help()),
+    run: async (_, ...words) => (words.length > 0 ? helpHere(words) : help()),
+  },
+  {
+    name: "complete",
+    args: ["<line>"],
+    does: "what Tab can add to that line: docs/setup.md",
+    examples: ['erf complete -- "erf boxes d"'],
+    isHidden: true,
+    routes: [],
+    run: async (_, line: string) => {
+      const all = ofABox().map((command) => ({ ...command, options: { ...command.options, ...BOX, ...TARGET } }));
+      const words = complete([...all, ...COMMANDS], line, { box: boxes() });
+      return { text: words.join("\n"), json: words };
+    },
   },
 ];
 
-const isHere = (word: string) => COMMANDS.some((command) => subjectOf(command) === word);
+const OF_ALL = [...OF_A_COMPUTER, ...OF_A_BOX];
 
-/** Throws what someone may have meant. */
-function findHere(words: string[]) {
-  const [word = "", ...others] = words;
-  if (isHere(word)) return find(COMMANDS, words);
-  if (boxes().includes(word)) throw new WrongUse(`${word} says that itself: erf ${[word, "help", ...others].join(" ")}`);
-  const box = others.find((other) => boxes().includes(other));
-  const ofBox = subjectsOfABox().map(({ name }) => name);
-  if (ofBox.includes(word)) throw new WrongUse(`A box does that itself, so its name goes first: erf ${box ?? "<box>"} ${word}\n${yourBoxes()}`);
-  const meant = didYouMean(word, [...new Set(COMMANDS.map(subjectOf)), ...boxes(), ...ofBox], (one) => `erf ${ofBox.includes(one) ? `${box ?? "<box>"} ${one}` : one}`);
-  const there = box ? `All that ${box} can do itself: erf ${box}` : yourBoxes();
-  throw new WrongUse(`There is no command or box called ${word}.${meant}\n\nAll there is: erf\n${there}`);
+/** Of what this version of erf can do, without asking a box. */
+function helpHere(words: string[]): Result {
+  const all = everything();
+  const command = find(all, words);
+  const { text, json } = helpFor(all, command);
+  return { text: COMMANDS.includes(command) ? text : `${text}\n\nWith more than one box, say which: --box <box>, or set ERF_BOX. When its name doesn't work: --target <host[:port]>. ${yourBoxes()}`, json };
 }
 
 function help(): Result {
   const exitCodes = { ...EXIT_CODES, 4: "the box can't be reached" };
-  const [example = "home"] = boxes();
+  const there = ofABox();
   const others = `
-What a box does itself, with its name first. Where it says erf wifi, type erf ${example} wifi here:
+What a box does itself, with --box <box> when you have more than one:
 
-${columns([["erf <box>", "all of this, as that box has it"], ...subjectsOfABox().map(({ start, does }) => [`erf <box> ${start}`, does] as [string, string])])}
+${columns(there.filter(({ name }) => !name.includes(" ")).map(({ name, does }) => [`erf ${name}`, does]))}
+
+${yourBoxes()}
 `;
   const here = asJson(COMMANDS);
-  const named = (text: string, box: string) => text.replace(/^erf /, `erf ${box} `);
-  const there = ofABox().map((one) => ({ ...one, name: named(one.name, "<box>"), usage: named(one.usage, "<box>"), examples: one.examples.map((line) => named(line, example)) }));
   return {
     text: overview(COMMANDS, { title: "For your boxes, from this computer:", others, exitCodes }),
-    json: { ...here, runAs: "you", exitCodes, commands: [...here.commands, ...there] },
+    json: { ...here, runAs: "you", exitCodes, everywhere: [...here.everywhere, ...Object.entries({ ...BOX, ...TARGET }).map(([option, does]) => ({ option: `--${option}`, does: `of a box: ${does}` }))], commands: [...here.commands.map((one) => ({ ...one, isOfABox: false })), ...asJson(there).commands.map((one) => ({ ...one, isOfABox: true }))] },
   };
 }
 
+/** What is for this computer: which box, and where it is. Anywhere in the line, but not behind `--`. */
+function takeBox(argv: string[]) {
+  const end = argv.includes("--") ? argv.indexOf("--") : argv.length;
+  const take = (args: string[], name: string) => {
+    const at = args.findIndex((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
+    if (at === -1) return { args, value: undefined };
+    const isApart = args[at] === `--${name}`;
+    const value = isApart ? args[at + 1] : args[at]!.slice(name.length + 3);
+    if (!value) throw new WrongUse(`What is missing: --${name} <${name === "box" ? "box" : "host[:port]"}>`);
+    return { args: args.toSpliced(at, isApart ? 2 : 1), value };
+  };
+  const box = take(argv.slice(0, end), "box");
+  const target = take(box.args, "target");
+  if (target.args.some((arg) => /^--(box|target)(=|$)/.test(arg))) throw new WrongUse("--box and --target go once in a line");
+  return { box: box.value, target: target.value, argv: [...target.args, ...argv.slice(end)] };
+}
+
+/** A file on this computer goes along as what comes from a pipe. */
+function withFile(argv: string[]) {
+  const at = argv.findIndex((arg) => /^--picture(=|$)/.test(arg));
+  const file = argv[at] === "--picture" ? argv[at + 1] : argv[at]?.slice("--picture=".length);
+  if (at === -1 || !file || file === "-") return { argv, input: undefined };
+  if (!fs.existsSync(file)) throw new WrongUse(`There is no file ${file}`);
+  return { argv: argv.toSpliced(at, argv[at] === "--picture" ? 2 : 1, "--picture", "-"), input: fs.openSync(file, "r") };
+}
+
+type Given = ReturnType<typeof takeBox>;
+/** What takeBox took out, to put back in a hint. */
+const whereOf = ({ box, target }: Given) => [...(box ? [`--box ${quoted(box)}`] : []), ...(target ? [`--target ${quoted(target)}`] : [])];
+
+/** For who begins with the name of a box, as it was before. */
+function behindBox(all: Command[], box: string, given: Given) {
+  const at = given.argv.indexOf(box);
+  const others = given.argv.toSpliced(at, 1);
+  const where = whereOf({ ...given, box });
+  const now = others.length === 0 ? ["erf", ...where].join(" ") : renamed(OF_A_BOX, all, others, where);
+  if (now) return now;
+  const end = others.includes("--") ? others.indexOf("--") : others.length;
+  try {
+    const command = find(all, others);
+    parse(command, others).check();
+    return ["erf", ...others.slice(0, end).map(quoted), ...where, ...others.slice(end).map(quoted)].join(" ");
+  } catch {
+    // Not what is wrong with it: that could be a password.
+    return ["erf", "…", ...where].join(" ");
+  }
+}
+
 async function main(argv: string[]) {
-  const words = wordsIn(COMMANDS, argv);
-  const [word] = words;
+  const [word, verb] = wordsIn(COMMANDS, argv);
   if (word === undefined && argv.every((arg) => ["--json", "--help", "-h"].includes(arg))) return execute(COMMANDS, ["help", ...argv.filter((arg) => arg === "--json")]);
-  if (word === undefined || isHere(word)) return execute(COMMANDS, argv);
-  if (!boxes().includes(word)) return findHere(words);
-  // Behind the name everything is for the box, also options.
-  const [, target] = /^--target[= ](\S+) /.exec(argv.join(" ")) ?? [];
-  const behind = argv.slice(target === undefined ? 0 : argv[0] === "--target" ? 2 : 1);
-  if (behind[0] !== word) throw new WrongUse(`What is for ${word} goes behind its name: erf ${word} <command> [options]. Only --target goes before it`);
-  process.exit(await passOn(word, await targetOf(word, target), behind.slice(1)));
+  const isHere = word === "boxes" || word === "installer" || word === "complete" || (word === "apps" && verb === "push");
+  if (isHere) return execute(COMMANDS, argv, OF_A_COMPUTER);
+  const given = takeBox(argv);
+  if (word === "help" && given.box === undefined) return execute(COMMANDS, argv, OF_ALL);
+  const all = everything();
+  // A box can be called as a subject, which goes first.
+  if (word !== undefined && boxes().includes(word) && !all.some((command) => subjectOf(command) === word)) throw new WrongUse(`The name of a box goes behind --box now: ${behindBox(all, word, given)}`);
+  const command = (() => {
+    try {
+      return given.argv.every((arg) => arg.startsWith("-")) ? undefined : find(all, given.argv);
+    } catch (error) {
+      // Who means an app must not be sent to what erases a machine.
+      const isApp = word === "install" && verb !== undefined && !boxes().includes(verb);
+      const now = isApp ? `erf apps install ${quoted(verb)}` : renamed(OF_ALL, all, given.argv, whereOf(given));
+      if (now) throw new WrongUse(`That is now: ${now}`);
+      // That box can have a newer erf than this computer.
+      if (given.box === undefined) throw error;
+      return undefined;
+    }
+  })();
+  const isHelp = given.argv.slice(0, given.argv.includes("--") ? given.argv.indexOf("--") : undefined).some((arg) => arg === "--help" || arg === "-h");
+  if (command && isHelp && given.box === undefined) return execute(COMMANDS, ["help", ...command.name.split(" "), ...given.argv.filter((arg) => arg === "--json")]);
+  const box = chosenBox(given.box);
+  const { argv: passed, input } = command?.name === "apps tile" ? withFile(given.argv) : { argv: given.argv, input: undefined };
+  const named = command?.name.split(" ") ?? given.argv.filter((arg) => !arg.startsWith("-")).slice(0, 2);
+  process.exit(await passOn(box, await targetOf(box, given.target), passed, named, input));
 }
 
 if (import.meta.main) {

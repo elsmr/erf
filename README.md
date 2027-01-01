@@ -16,15 +16,16 @@ of this repo and an SSH key in `~/.ssh/erf_admin`.
 
 ```sh
 export ERF_FLEET=~/fleet     # the settings of your boxes: a git repo, made by the next command
-bun packages/cli/erf.ts new home
-bun packages/cli/erf.ts iso           # needs a Linux machine with Nix: ERF_LAB=root@<its address>
+bun packages/cli/erf.ts boxes add home
+bun packages/cli/erf.ts installer build   # needs a Linux machine with Nix: ERF_LAB=root@<its address>
 # Start the computer from the USB stick, then:
-bun packages/cli/erf.ts install home --target erf-installer.local --version 0.2.0
+bun packages/cli/erf.ts boxes install home --target erf-installer.local --version 0.2.0
 ```
 
 Then open `http://home.local`. The screen of the box shows a code: with that you choose your username and password.
 
-`bun packages/cli/erf.ts home` shows what the box can do from your computer too, over SSH, such as `… home wifi` or `… home backup`.
+`bun packages/cli/erf.ts` shows all you can do from your computer, also what the box does itself, over SSH: `… wifi`, `… backup`. With
+more boxes, `--box home` says which.
 
 New versions are in the dashboard, under Settings, Updates, and in [Releases](https://github.com/elsmr/erf/releases).
 
@@ -33,7 +34,7 @@ New versions are in the dashboard, under Settings, Updates, and in [Releases](ht
 In the folder of a project with a `Dockerfile`, with Docker running on your computer:
 
 ```sh
-erf app push home      # or bun <the clone of this repo>/packages/cli/erf.ts app push home
+erf apps push                 # or bun <the clone of this repo>/packages/cli/erf.ts apps push
 ```
 
 That builds it on your computer, sends it to the box over SSH and prints its address: no registry, no account. After a change, do

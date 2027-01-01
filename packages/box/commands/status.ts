@@ -8,7 +8,7 @@ import { timeOf, wordsFor } from "@erf/contract/messages.ts";
 import type { AppInfo, BoxInfo, Notice } from "@erf/contract/request.ts";
 import { boxNameOf, formatBytes, formatSpan, formatWhen, t } from "@erf/contract/text.ts";
 import { TIME_ZONE } from "./app.ts";
-import { type Call, call, type Command } from "./command.ts";
+import { type Call, call, type Command, forAdmin } from "./command.ts";
 
 // --- what is wrong, and what to do about it ---
 
@@ -48,7 +48,7 @@ export function commandsFor(notice: Notice): string[] {
     case "ssh-key":
       return ["erf ssh-keys"];
     case "update-available":
-      return ["erf update"];
+      return ["erf updates"];
     case "update-failed":
     case "undo-stuck":
       return [HISTORY_OF_CHANGES];
@@ -65,7 +65,10 @@ const nameOf = (notice: Notice) => ("app" in notice ? `${notice.kind}-${notice.a
 type Said = { level: Notice["level"]; title: string; text: string; commands: string[] };
 const nameOfBox = ({ hostName, look }: BoxInfo) => boxNameOf({ hostName, name: look?.name });
 const said = (box: BoxInfo) =>
-  (box.notices ?? []).map((notice) => ({ ...notice, name: nameOf(notice), ...wordsFor(notice, box, nameOfBox(box)), commands: commandsFor(notice) }));
+  (box.notices ?? []).map((notice) => {
+    const { title, text } = wordsFor(notice, box, nameOfBox(box));
+    return { ...notice, name: nameOf(notice), title, text: forAdmin(text), commands: commandsFor(notice) };
+  });
 
 const show = ({ level, title, text, commands }: Said, time: number | null = null) =>
   [`${level === "info" ? "-" : "!"} ${title}${time === null ? "" : ` (${formatWhen(time)})`}`, `  ${text}`, ...commands.map((command) => `    ${command}`)].join("\n");

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Wi-Fi in the test box with the kernel's simulated radios: the box's, a home router's (hostapd and dnsmasq) and a phone's,
-# those two in network namespaces. Networks come from `erf <box> wifi add` on this Mac, the dashboard's code and the box's own setup
+# those two in network namespaces. Networks come from `erf wifi add --box` on this Mac, the dashboard's code and the box's own setup
 # network. Not covered: real cards, their firmware, distance. Takes the box off the network for a few minutes.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -82,7 +82,7 @@ EOF
 touch "$work/fleet/boxes/erf/host.nix"
 echo "erf.local,erf.internal $(box <<<'cut -d" " -f1,2 /etc/ssh/ssh_host_ed25519_key.pub')" > "$work/fleet/known_hosts"
 # The box's own erf, from here.
-its_own=(env "ERF_FLEET=$work/fleet" "$repo/packages/cli/erf.ts" --target "$address" erf)
+its_own=(env "ERF_FLEET=$work/fleet" "$repo/packages/cli/erf.ts" --box erf --target "$address")
 adds=("${its_own[@]}" wifi add)
 # types <name> <password> [redirection]: at a terminal; what that shows is in $shown.
 types() {
@@ -93,8 +93,8 @@ types() {
 }
 # A QR code is as whole on a terminal here as on one of the box. checks/212 has the rest of it.
 if script --version > /dev/null 2>&1; then
-  for command in "remote on wireguard" "remote home-address 198.51.1.2" "people add Ann"; do "${its_own[@]}" $command > "$work/said" 2>&1 || fail "erf erf $command: $(cat "$work/said")"; done
-  SHELL=$BASH script -qec "$(quoted "${its_own[@]}" remote add tv Ann qr)" /dev/null < /dev/null > "$work/drawn" || fail "no QR code here: $(cat -v "$work/drawn")"
+  for command in "remote on wireguard" "remote change --home-address 198.51.1.2" "people add Ann"; do "${its_own[@]}" $command > "$work/said" 2>&1 || fail "erf erf $command: $(cat "$work/said")"; done
+  SHELL=$BASH script -qec "$(quoted "${its_own[@]}" remote add tv --person Ann)" /dev/null < /dev/null > "$work/drawn" || fail "no QR code here: $(cat -v "$work/drawn")"
   [ "$(grep -c $'\e\\[97;40m.*\e\\[0m' "$work/drawn")" -gt 20 ] && ! grep -q $'^\\[97;40m' "$work/drawn" || fail "the QR code on a terminal here: $(cat -v "$work/drawn" | head -n 6)"
   for command in "remote off --yes" "people remove Ann --yes"; do "${its_own[@]}" $command > "$work/said" 2>&1 || fail "erf erf $command: $(cat "$work/said")"; done
   echo "ok: a QR code from here"
@@ -185,7 +185,7 @@ for _ in $(seq 20); do info=$(dashboard info); [ "$(jq -c '.networks[] | select(
 [[ "$(dashboard add '{"name":"x","password":"short"}' | wrong)" == *"8 to 63"* ]] || fail "takes an impossible password"
 [ "$(dashboard add '{"name":"Our home","password":null}' | wrong)" = "that network needs its password" ] || fail "would connect to anyone's open network with this name"
 [ "$(dashboard add '{"name":"x","password":hunter2secret}' | wrong)" = "not JSON" ] || fail "takes what is not JSON"
-! journalctl -u erf-wifi --no-pager | grep -q hunter2secret || fail "a password is in the journal"
+[ -z "$(journalctl -u erf-wifi --no-pager | grep hunter2secret || true)" ] || fail "a password is in the journal"
 systemctl restart wpa_supplicant; address=; joined "Our home"
 [ "$(dashboard info | jq -r .connected)" = "Our home" ] || fail "the dashboard loses the Wi-Fi when wpa_supplicant restarts"
 # A wrong password for the network it is on: nothing breaks, now or after the router was off, and the old one stays.
@@ -220,11 +220,11 @@ code=0; erf wifi ad Elsewhere > /dev/null 2>&1 || code=$?
 said=$(erf wifi add Elsewhere <<<"some password") || fail "erf wifi add fails"
 [ "$said" = $'erf knows Elsewhere now\nand stays on Our home as long as that works' ] || fail "erf wifi add says: $said"
 [[ "$(erf wifi)" == *$'\n  Elsewhere'* ]] || fail "erf wifi does not list a new network: $(erf wifi)"
-said=$(erf wifi forget Elsewhere --json 2>/dev/null) || fail "erf wifi forget fails"
-[ "$(jq -c '[.name, .known, .connected]' <<<"$said")" = '["Elsewhere",false,false]' ] || fail "erf wifi forget --json says: $said"
-[[ "$(erf wifi)" != *Elsewhere* ]] || fail "erf wifi forget leaves it"
-! said=$(erf wifi forget Elsewhere 2>&1) || fail "forgets what it does not know"
-[[ "$said" == "the box does not know that network"* ]] || fail "erf wifi forget says: $said"
+said=$(erf wifi remove Elsewhere --json 2>/dev/null) || fail "erf wifi remove fails"
+[ "$(jq -c '[.name, .known, .connected]' <<<"$said")" = '["Elsewhere",false,false]' ] || fail "erf wifi remove --json says: $said"
+[[ "$(erf wifi)" != *Elsewhere* ]] || fail "erf wifi remove leaves it"
+! said=$(erf wifi remove Elsewhere 2>&1) || fail "forgets what it does not know"
+[[ "$said" == "the box does not know that network"* ]] || fail "erf wifi remove says: $said"
 ! said=$(erf wifi add Elsewhere < /dev/null 2>&1) || fail "takes a network without a password that is not there"
 [[ "$said" == "that network needs its password"* ]] || fail "erf wifi add without a password says: $said"
 systemctl start erf-dashboard
@@ -332,9 +332,9 @@ leaves
 
 # With a keyboard, while its own network is open.
 [[ "$(erf wifi)" == $'Cable: not connected\nWi-Fi: on Our home\n'* ]] || fail "erf wifi says: $(erf wifi)"
-! said=$(erf wifi forget "Our home" 2>&1) || fail "forgets the only way to the box just like that"
-[[ "$said" == *"--yes"* ]] || fail "erf wifi forget does not say how: $said"
-erf wifi forget "Our home" --yes > /dev/null || fail "cannot forget the only network"
+! said=$(erf wifi remove "Our home" 2>&1) || fail "forgets the only way to the box just like that"
+[[ "$said" == *"--yes"* ]] || fail "erf wifi remove does not say how: $said"
+erf wifi remove "Our home" --yes > /dev/null || fail "cannot forget the only network"
 opened "no network of its own after the last one was forgotten"
 [[ "$(erf wifi)" == *"erf-setup is open"*"knows no networks"* ]] || fail "erf wifi says: $(erf wifi)"
 dashboard() { setpriv --reuid erf --regid erf --init-groups "$@"; }

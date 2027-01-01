@@ -59,7 +59,7 @@ each, so before a release, and by hand after a change to `erf-apply` or to how a
 - `no-page`: an app without a page, also in a backup.
 - `shell`: `erf apps shell` in a part with a shell, one without and one that crashes, and when the connection breaks off.
 - `variables`: what people give an app in its environment, that a secret one is nowhere else, and that they stay. In a browser too, so on GitHub.
-- `push`: your own code with `erf app push`: new, changed, one that spoils its data and crashes, and a restart. It needs Docker and the
+- `push`: your own code with `erf apps push`: new, changed, one that spoils its data and crashes, and a restart. It needs Docker and the
   VM on the same machine, so on GitHub.
 
 ## Backups
@@ -105,7 +105,7 @@ minutes each, so before a release, and by hand after a change to that part. `cut
 moments of a power cut:
 
 - `versions`: good ones, files that are refused, and versions that break the dashboard or an app.
-- `list`: how the box finds them, with `erf update` and through the dashboard, from a stand-in for GitHub (`github.mts`).
+- `list`: how the box finds them, with `erf updates` and through the dashboard, from a stand-in for GitHub (`github.mts`).
 - `data`: apps that change their data, which an undone update puts back.
 - `apps`: new apps and newer versions from the signed list of apps, for apps that nobody installed, from the same stand-in.
 - `app`: one app that people have goes to a newer version, with its data, and back when that doesn't work; with power cuts. Also

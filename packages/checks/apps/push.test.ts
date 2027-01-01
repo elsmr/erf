@@ -1,4 +1,4 @@
-// Someone runs their own code on the box, with `erf app push` on their own computer: a new app, a change, one that breaks its data
+// Someone runs their own code on the box, with `erf apps push` on their own computer: a new app, a change, one that breaks its data
 // and crashes, and a restart. Needs a box that checks/01 just was on, on this machine, and Docker here.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import * as fs from "node:fs";
@@ -27,7 +27,7 @@ async function must(...command: string[]) {
 }
 const erf = (args: string[], cwd = project) => run([process.execPath, join(ROOT, "packages/cli/erf.ts"), ...args, "--target", `127.0.0.1:${ssh}`], cwd);
 const push = async (...more: string[]) => {
-  const { code, said } = await erf(["app", "push", "erf", ...more]);
+  const { code, said } = await erf(["apps", "push", ...more]);
   if (code !== 0) throw new Error(said);
   return said;
 };
@@ -64,8 +64,8 @@ test("a folder that can't be an app is refused, before anything happens", async 
   const jackett = join(work, "Jackett");
   fs.mkdirSync(empty);
   fs.cpSync(project, jackett, { recursive: true });
-  expect(await erf(["app", "push", "erf"], empty)).toMatchObject({ code: 1, said: expect.stringContaining("there is no Dockerfile") });
-  expect(await erf(["app", "push", "erf"], jackett)).toMatchObject({ code: 1, said: expect.stringContaining("an app of the catalog") });
+  expect(await erf(["apps", "push"], empty)).toMatchObject({ code: 1, said: expect.stringContaining("there is no Dockerfile") });
+  expect(await erf(["apps", "push"], jackett)).toMatchObject({ code: 1, said: expect.stringContaining("an app of the catalog") });
   expect(await onBox("git -C /etc/nixos rev-parse HEAD")).toBe(head);
 });
 
@@ -78,18 +78,18 @@ test("a project with only a Dockerfile runs on the box, at the address that it s
 });
 
 test("a command in the app, from this computer: what it prints and ends with is as it is", async () => {
-  const shell = (...command: string[]) => run([process.execPath, join(ROOT, "packages/cli/erf.ts"), "--target", `127.0.0.1:${ssh}`, "erf", "apps", "shell", "hello", "--", ...command], project);
+  const shell = (...command: string[]) => run([process.execPath, join(ROOT, "packages/cli/erf.ts"), "apps", "shell", "hello", "--target", `127.0.0.1:${ssh}`, "--", ...command], project);
   expect(await shell("sh", "-c", 'echo "$0  $HOME"; ls /hello.py; exit 7', "a b")).toEqual({ code: 7, said: "a b  /root\n/hello.py\n" });
   // What erf itself ends with when the box doesn't know a command: it would do this one again.
   expect(await shell("sh", "-c", "echo once; exit 99")).toEqual({ code: 99, said: "once\n" });
-  expect(await run([process.execPath, join(ROOT, "packages/cli/erf.ts"), "--target", `127.0.0.1:${ssh}`, "erf", "apps", "shel"], project)).toMatchObject({ code: 2, said: expect.stringContaining("Did you mean erf apps shell?") });
+  expect(await run([process.execPath, join(ROOT, "packages/cli/erf.ts"), "apps", "shel", "--target", `127.0.0.1:${ssh}`], project)).toMatchObject({ code: 2, said: expect.stringContaining("Did you mean erf apps shell?") });
   // For ssh that is a connection that broke off.
   expect(await shell("sh", "-c", "exit 255")).toEqual({ code: 254, said: "" });
 });
 
-test("only what the box needs of the project goes along, and erf pull brings that to the fleet", async () => {
+test("only what the box needs of the project goes along, and erf boxes pull brings that to the fleet", async () => {
   expect(await onBox("git -C /etc/nixos ls-files apps/hello")).toBe("apps/hello/app.toml\napps/hello/compose.yml");
-  expect(await erf(["pull", "erf"])).toMatchObject({ code: 0 });
+  expect(await erf(["boxes", "pull", "erf"])).toMatchObject({ code: 0 });
   expect(fs.readdirSync(join(fleet, "boxes/erf/apps/hello")).toSorted()).toEqual(["app.toml", "compose.yml"]);
 });
 
@@ -119,7 +119,7 @@ test("one that asks for the internet: only when someone agrees, and that once", 
   fs.writeFileSync(join(project, "app.toml"), 'manifestVersion = 2\nname = "hello"\nports.web.port = 8080\negress.internet.mode = "open"\n');
   const head = await onBox("git -C /etc/nixos rev-parse HEAD");
   // There is no terminal here.
-  expect(await erf(["app", "push", "erf"])).toMatchObject({ code: 2, said: expect.stringContaining("hello also asks for:\n- Internet: everything\n") });
+  expect(await erf(["apps", "push"])).toMatchObject({ code: 2, said: expect.stringContaining("hello also asks for:\n- Internet: everything\n") });
   expect(await onBox("git -C /etc/nixos rev-parse HEAD")).toBe(head);
   expect(await push("--yes")).toContain("- Internet: everything");
   expect(await onBox("jq -r .apps.hello.network.egress.internet.mode /etc/erf/apps.json")).toBe("open");
@@ -129,7 +129,7 @@ test("one that asks for the internet: only when someone agrees, and that once", 
 test("one that spoils its data and crashes is undone, and says why", async () => {
   const before = await visit();
   change("HTTPServer((", 'VISITS.write_text("0")\nraise SystemExit("no such luck")\nHTTPServer((');
-  const { code, said } = await erf(["app", "push", "erf"]);
+  const { code, said } = await erf(["apps", "push"]);
   expect(code).toBe(1);
   expect(said).toContain("no such luck");
   expect(said).toContain("keeps crashing. The one before is back, with its data");

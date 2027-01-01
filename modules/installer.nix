@@ -1,5 +1,5 @@
-# The USB stick a box is installed from: no screen needed, `erf install` finds it as erf-installer.local.
-# Who may log in comes from `erf iso`.
+# The USB stick a box is installed from: no screen needed, `erf boxes install` finds it as erf-installer.local.
+# Who may log in comes from `erf installer build`.
 {
   config,
   lib,
@@ -38,7 +38,7 @@
     '')
   ];
 
-  # The box's configuration comes from `erf install` and is built on the new disk.
+  # The box's configuration comes from `erf boxes install` and is built on the new disk.
   system.installer.channel.enable = false;
   system.extraDependencies = lib.mkForce [ ];
   system.tools = {
@@ -75,18 +75,18 @@
 
   erf.screen = ''
     if [ -e /run/erf-install/status ] && [ ! -e /run/erf-install/outcome ] && ! systemctl is-active -q erf-install; then
-      echo "The install was cut short. On your computer, run erf install again."
+      echo "The install was cut short. On your computer, run erf boxes install again."
     elif [ -e /run/erf-install/status ]; then
       cat /run/erf-install/status
     else
       echo "Ready to install. There is nothing to do on this screen."
       echo
       echo "On your computer, run:"
-      echo "    erf install <name> --target ${config.networking.hostName}.local"
+      echo "    erf boxes install <name> --target ${config.networking.hostName}.local"
     fi
     echo
     echo "Address:  $(addresses | paste -sd ' ')"
-    # To compare with what `erf install` shows.
+    # To compare with what `erf boxes install` shows.
     echo "Key:      $(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | cut -d ' ' -f 2)"
   '';
   systemd.services.erf-screen.path = [ config.services.openssh.package ];

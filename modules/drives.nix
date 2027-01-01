@@ -237,7 +237,7 @@ in
     ) drives;
 
     systemd.services = {
-      # A unit that stays failed would make every `erf deploy` undo itself.
+      # A unit that stays failed would make every `erf boxes deploy` undo itself.
       "erf-drive-failed@" = {
         restartIfChanged = false;
         serviceConfig = {

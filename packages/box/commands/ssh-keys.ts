@@ -19,8 +19,8 @@ async function list() {
   return { text: keys.map((key) => `${labelOf(keys, key)}  ${describe(key)}`).join("\n") || "There are no SSH keys.", json: keys };
 }
 
-async function add(_: Call, asked: string, given?: string) {
-  const { id, name } = await findPerson(asked);
+async function add({ values }: Call, given?: string) {
+  const { id, name } = await findPerson(values.person!);
   const key = given ?? (await ask("Public key, such as ssh-ed25519 AAAA…: "));
   if (!key.trim()) throw new WrongUse("What is missing: the public key");
   await call(`people/${id}/ssh-key`, { key });
@@ -47,10 +47,12 @@ export const SSH_KEYS: Command[] = [
   { name: "ssh-keys", does: "show the SSH keys that let someone in on the command line, and whose they are", examples: ["erf ssh-keys"], routes: ["GET ssh-keys"], run: list },
   {
     name: "ssh-keys add",
-    args: ["<person>", "[public key]"],
+    args: ["[public key]"],
+    options: { "person <name>": "whose it is" },
+    needs: ["person"],
     does: "let an Admin in over SSH, where they can do everything",
     more: "The public key is the one line in a file such as id_ed25519.pub, between quotes. They then use: ssh admin@<this box>",
-    examples: ["erf ssh-keys add Ann < id_ed25519.pub", 'erf ssh-keys add Ann "ssh-ed25519 AAAA… ann@laptop"'],
+    examples: ['erf ssh-keys add "ssh-ed25519 AAAA… ann@laptop" --person Ann', "erf ssh-keys add --person Ann < id_ed25519.pub"],
     asks: "the public key if you don't give it; also from a pipe",
     routes: ["POST people/:id/ssh-key"],
     run: add,

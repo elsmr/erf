@@ -1,4 +1,4 @@
-// What `erf app push` makes of a project, and what it refuses. No box, a second; packages/checks/apps/push.test.ts has the rest.
+// What `erf apps push` makes of a project, and what it refuses. No box, a second; packages/checks/apps/push.test.ts has the rest.
 
 import * as fs from "node:fs";
 import { join } from "node:path";

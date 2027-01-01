@@ -235,7 +235,7 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
       await works("shelf");
       expect(await inApp("shelf", "cat /media/Movies/own")).toBe("own");
     }
-    expect(await onBox("erf folder remove Recordings"), "nothing is lost, so it doesn't ask").toContain("still on the drive Arjan extra");
+    expect(await onBox("erf folders remove Recordings"), "nothing is lost, so it doesn't ask").toContain("still on the drive Arjan extra");
     await ann.does(`folders/${films}/remove`);
     await ann.does(`drives/${id}/remove`).catch(() => undefined);
     await done();

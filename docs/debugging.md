@@ -7,8 +7,8 @@
 - [A USB disk that doesn't work](#a-usb-disk-that-doesnt-work)
 - [It doesn't start](#it-doesnt-start)
 
-`erf` on your own computer is `bun packages/cli/erf.ts`. What the box's own `erf` does, you can do from there as well, with the name
-of the box first: `erf home wifi` is `erf wifi` on `home`. `erf` alone shows all of it.
+`erf` on your own computer is `bun packages/cli/erf.ts`. What the box's own `erf` does, you can do from there as well: `erf wifi`.
+With more than one box in your fleet, say which: `erf wifi --box home`, or set `ERF_BOX`. `erf` alone shows all of it.
 
 ## It can't be reached
 
@@ -24,7 +24,7 @@ Look at its screen first. It shows what the box knows itself:
 
 No screen? These work without one:
 
-- **By address:** `erf check home --target <address>`, or `erf --target <address> home wifi`. The router's list of devices has it.
+- **By address:** `erf boxes check home --target <address>`, or `erf wifi --box home --target <address>`. The router's list of devices has it.
 - **A cable from your computer straight into the box.** They give themselves addresses, and `home.local` and SSH work.
 - **Its own Wi-Fi:** after 3 minutes on no network, a box with Wi-Fi opens `home-setup`. The password is on its sticker.
 - **Tailscale,** if that was on.
@@ -45,7 +45,7 @@ ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=known_hosts -o HostKeyAlias=home.l
 
 `HostKeyAlias` has the box's name in the fleet. Get root with `sudo -i`.
 
-**In an app:** `erf home apps shell immich`, or one command: `erf home apps shell immich -- ls /data`. That also works for an app that keeps
+**In an app:** `erf apps shell immich --box home`, or one command: `erf apps shell immich --box home -- ls /data`. That also works for an app that keeps
 crashing. For a virtual machine, such as Home Assistant, it is the console.
 
 ## Logs
@@ -74,7 +74,7 @@ it makes again at the next change, without what you changed there.
 **From your computer,** whenever you can reach the box: change `boxes/home/host.nix`, then
 
 ```sh
-erf deploy home                         # --target <address> if its name doesn't work
+erf boxes deploy home                         # --target <address> if its name doesn't work
 ```
 
 If the box doesn't work with it, or can't be reached any more, it goes back by itself within 10 minutes.
@@ -89,8 +89,8 @@ git commit -am "why"
 nixos-rebuild switch --flake .#box      # for good
 ```
 
-Commit it: the next change in the dashboard is built from the last commit, and would take yours away. `erf deploy` also
-refuses while there is something uncommitted. Afterwards, `erf pull home` brings it to your fleet.
+Commit it: the next change in the dashboard is built from the last commit, and would take yours away. `erf boxes deploy` also
+refuses while there is something uncommitted. Afterwards, `erf boxes pull home` brings it to your fleet.
 
 `state.json` is the dashboard's. Change apps there.
 
@@ -126,7 +126,7 @@ For USB 2, `power/usb2_hardware_lpm` in `/sys` can say "enabled" while the box h
 
 - **After an update:** wait. After three failed starts the box takes the version before it.
 - **Choose an older one yourself:** hold the space bar while it starts.
-- **Read its disk:** start it from the [USB stick](setup.md#2-the-usb-stick), with a cable in. Don't run `erf install`: that
+- **Read its disk:** start it from the [USB stick](setup.md#2-the-usb-stick), with a cable in. Don't run `erf boxes install`: that
   erases the disk.
 
   ```sh
@@ -136,4 +136,4 @@ For USB 2, `power/usb2_hardware_lpm` in `/sys` can say "enabled" while the box h
   journalctl -D /mnt/var/log/journal -p warning -n 200
   ```
 
-- **Start over:** `erf install home`, then `erf restore home`, and `erf home backup restore <app>` for each app.
+- **Start over:** `erf boxes install home`, then `erf boxes restore home`, and `erf backup restore <app> --box home` for each app.

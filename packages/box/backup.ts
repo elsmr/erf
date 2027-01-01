@@ -99,7 +99,7 @@ const DEPLOY = "/var/lib/erf/deploy";
 const APPS_LOCK = "apps.lock";
 /** Has the secrets in it for as long as a restore of the settings takes. */
 const RESTORED = "/var/lib/erf/restored";
-/** In REPO: what `erf install` found in the machine, and the erf that it installed. The one of the backup can be years old. */
+/** In REPO: what `erf boxes install` found in the machine, and the erf that it installed. The one of the backup can be years old. */
 const INSTALLED = ["facter.json", "flake.nix", "flake.lock"];
 
 // On the apps' filesystem, because folders get moved between them.
@@ -1644,7 +1644,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     }
     if (gone.length > 0) console.log(`not installed, as this version doesn't have them or GitHub doesn't any more; what they stored stays in the backups: ${gone.join(", ")}`);
     if (!isNew) console.log("the shared folders stay as they are now");
-    if (leftOut.length > 0) console.log(`not given back, as these apps have less access now; erf folder give can do that:\n  ${leftOut.join("\n  ")}`);
+    if (leftOut.length > 0) console.log(`not given back, as these apps have less access now; erf folders share can do that:\n  ${leftOut.join("\n  ")}`);
     const own = waiting.filter((entry) => !entry.startsWith(STARTS_AFTER));
     console.log(own.length > 0 ? `waiting for their data: ${own.join(", ")}` : "no app is waiting for its data");
     for (const id of awaitedFolders) {

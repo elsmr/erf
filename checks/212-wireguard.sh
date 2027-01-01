@@ -55,13 +55,13 @@ sees remote '.state == "wireguard" and .port == 51820 and .devices == [] and .la
 confirms; [ "$(ann remote/connect {})" = 500 ] || fail "Tailscale starts beside it"
 ! erf remote on tailscale > said 2>&1 && grep -q "erf remote off" said || fail "erf remote on tailscale: $(cat said)"
 [ "$(ann remote/address '{"host":"1.2.3.4\nPostUp = id"}')" = 400 ] || fail "takes any address"
-erf remote home-address 198.51.1.2 | grep -q 198.51.1.2 || fail "erf remote home-address"
+erf remote change --home-address 198.51.1.2 | grep -q 198.51.1.2 || fail "erf remote change"
 confirms; does people/add '{"name":"Ben"}'; confirms; does people/add '{"name":"Cas"}'
 adds phone $(person Ann)
-wrong remote add tablet Ben; erf remote add tablet ben file > tablet.conf 2> said || fail "erf remote add: $(cat said)"
-erf remote add tv Ann qr 2> said | grep -q "▀" || fail "no QR code: $(cat said)"
+wrong remote add tablet; erf remote add tablet --person ben --file > tablet.conf 2> said || fail "erf remote add: $(cat said)"
+erf remote add tv --person Ann 2> said | grep -q "▀" || fail "no QR code: $(cat said)"
 # On a terminal it has colours, and a camera needs each line whole.
-erf remote remove TV > /dev/null; script -qec "erf remote add tv Ann qr" /dev/null < /dev/null > drawn || fail "erf remote add, on a terminal: $(cat -v drawn)"
+erf remote remove TV > /dev/null; script -qec "erf remote add tv --person Ann" /dev/null < /dev/null > drawn || fail "erf remote add, on a terminal: $(cat -v drawn)"
 [ "$(grep -c $'\e\\[97;40m.*\e\\[0m' drawn)" -gt 20 ] && ! grep -q $'^\\[97;40m' drawn || fail "the QR code on a terminal: $(cat -v drawn | head -n 6)"
 erf remote remove TV > /dev/null; erf remote > said; ! grep -q "  tv " said || fail "it is still there"
 adds third $(person Cas)
@@ -69,7 +69,7 @@ adds third $(person Cas)
 key=$(sed -n 's/^PrivateKey = //p' phone.conf)
 [ ${#key} = 44 ] || fail "no key"
 ! grep -rqF "$key" /var/lib/erf /run/erf /run/erf-dashboard /tmp/systemd-private-* 2>/dev/null || fail "the box keeps the key of a phone"
-! journalctl -b --no-pager | grep -qF "$key" || fail "the key of a phone is in the log"
+[ -z "$(journalctl -b --no-pager | grep -F "$key" || true)" ] || fail "the key of a phone is in the log"
 [ "$(stat -c '%a %U' /var/lib/erf/wireguard /var/lib/erf/wireguard/key | xargs)" = "700 root 600 root" ] || fail "others can read the box's key"
 did "turns on WireGuard, and adds devices whose keys the box does not keep"
 EOF

@@ -1,5 +1,5 @@
 # Wi-Fi, for homes without a cable where the box stands. Networks are not in the configuration or in git: only the box has
-# them, from `erf install`, `erf wifi`, the dashboard or a phone on its own <hostName>-setup network.
+# them, from `erf boxes install`, `erf wifi`, the dashboard or a phone on its own <hostName>-setup network.
 {
   config,
   lib,

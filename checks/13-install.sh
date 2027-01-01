@@ -56,19 +56,19 @@ box=$ERF_FLEET/boxes/testbox
 at="--target 127.0.0.1:$port"
 out=$work/out
 nix() { PATH=$PATH:/nix/var/nix/profiles/default/bin command nix "$@"; }
-erf() { local command=$1; shift; "$repo/packages/cli/erf.ts" $command testbox "$@"; }
-its_own() { "$repo/packages/cli/erf.ts" $at testbox "$@"; }
+boxes() { local command=$1; shift; "$repo/packages/cli/erf.ts" boxes $command testbox "$@"; }
+its_own() { "$repo/packages/cli/erf.ts" --box testbox $at "$@"; }
 ssh_to() { /usr/bin/ssh -F none -i "$key" -p "$port" -o IdentityAgent=none -o IdentitiesOnly=yes -o LogLevel=ERROR "$@"; }
 installer() { ssh_to -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@127.0.0.1 "$@"; }
 root() { ssh_to -o UserKnownHostsFile="$ERF_FLEET/known_hosts" -o HostKeyAlias=testbox.internal admin@127.0.0.1 sudo "$@"; }
 # Up to $1 minutes for the box to be up with its apps.
-healthy() { for _ in $(seq "$1"); do ! result=$(erf check $at 2>&1) || return 0; done; fail "$result"; }
+healthy() { for _ in $(seq "$1"); do ! result=$(boxes check $at 2>&1) || return 0; done; fail "$result"; }
 edit() { perl -pi -e "$1" "$box/host.nix"; }
 add() { edit "s|^  system.stateVersion|  $1\n\$&|"; }
 
 # The platform comes from a private repo that the box cannot read: only what the install copied can satisfy this lock file,
 # which names a commit that does not exist. A new one every time: Nix remembers what it saw in a commit.
-erf new --apps jackett --name home-13
+boxes add --apps jackett --name home-13
 if [ -n "$with_skoop" ]; then
   mkdir "$box/apps"; cp -R "$skoop" "$box/apps/"
   jq '.apps.skoop = { enabled: true }' "$box/state.json" > "$work/state.json"; mv "$work/state.json" "$box/state.json"
@@ -97,7 +97,7 @@ usb=$(installer 'echo /dev/disk/by-id/usb-*backup*:0')
 nvme=/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_erf-test
 # asks <disk>...: the confirmation names these disks as erased and no others.
 asks() {
-  ! echo wrong | erf install $at > "$out" || fail "installed without confirmation"
+  ! echo wrong | boxes install $at > "$out" || fail "installed without confirmation"
   [ "$(grep -A1 ERASES "$out" | grep -o '/dev/disk/.*' | sort)" = "$(printf '%s\n' "$@" | sort)" ] || fail "does not say what gets erased: $(cat "$out")"
 }
 asks $nvme
@@ -117,16 +117,16 @@ add "disko.devices.disk.media = { type = \"disk\"; device = \"$usb\"; content = 
 asks $nvme "$usb"
 cp "$work/host.nix" "$box/host.nix"
 edit 's|erf.disk.device = .*|erf.disk.device = "/dev/disk/by-id/nvme-gone";|'
-! echo testbox | erf install $at > "$out" 2>&1 || fail "installed on a disk that is not there"
+! echo testbox | boxes install $at > "$out" 2>&1 || fail "installed on a disk that is not there"
 grep -q "nvme-gone from the configuration is not a disk in this machine" "$out" || fail "wrong refusal: $(cat "$out")"
 cp "$work/host.nix" "$box/host.nix"
 # Another box that is called home-13 has its sign-in there under its own name.
 add 'erf.backup.places.offsite.repository = "sftp://x@example.org/x";'
 mkdir "$work/sign-ins"; echo x > "$work/sign-ins/home-13-backup-offsite"
-! echo testbox | ERF_SECRETS=$work/sign-ins erf install $at > "$out" 2>&1 && grep -q "needs a token in .*/testbox-backup-offsite" "$out" || fail "takes another box's sign-in: $(cat "$out")"
+! echo testbox | ERF_SECRETS=$work/sign-ins boxes install $at > "$out" 2>&1 && grep -q "needs a token in .*/testbox-backup-offsite" "$out" || fail "takes another box's sign-in: $(cat "$out")"
 cp "$work/host.nix" "$box/host.nix"
 edit 's|networking.hostName = .*|networking = { hostName = "home-13"; };|'
-! echo testbox | erf install $at > "$out" 2>&1 && grep -q "would be called home-13 at home" "$out" || fail "installs a box that it can't find afterwards: $(cat "$out")"
+! echo testbox | boxes install $at > "$out" 2>&1 && grep -q "would be called home-13 at home" "$out" || fail "installs a box that it can't find afterwards: $(cat "$out")"
 cp "$work/host.nix" "$box/host.nix"
 [ "$(lab du -k "$on_lab/disk.qcow2" | cut -f1)" -lt 10000 ] || fail "wrote to the disk before confirmation"
 # Ctrl-C at the question, from a terminal.
@@ -134,7 +134,7 @@ python3 - "$repo/packages/cli/erf.ts" "127.0.0.1:$port" <<'PY' || fail "Ctrl-C d
 import os, pty, sys
 pid, terminal = pty.fork()
 if pid == 0:
-    os.execv(sys.argv[1], [sys.argv[1], "install", "testbox", "--target", sys.argv[2]])
+    os.execv(sys.argv[1], [sys.argv[1], "boxes", "install", "testbox", "--target", sys.argv[2]])
 seen = b""
 while b"to continue:" not in seen:
     seen += os.read(terminal, 4096)
@@ -156,7 +156,7 @@ TZ=Europe/Stockholm ERF_SECRETS=$work/wifi python3 - "$repo/packages/cli/erf.ts"
 import os, pty, sys, time
 pid, terminal = pty.fork()
 if pid == 0:
-    os.execv(sys.argv[1], [sys.argv[1], "install", "testbox", "--target", sys.argv[2], "--wifi", "Home 13"])
+    os.execv(sys.argv[1], [sys.argv[1], "boxes", "install", "testbox", "--target", sys.argv[2], "--wifi", "Home 13"])
 seen = b""
 while b"to continue:" not in seen: seen += os.read(terminal, 4096)
 os.write(terminal, b"testbox\n")
@@ -183,16 +183,16 @@ cp "$ERF_FLEET/known_hosts" "$work/known_hosts"
 other=$(ssh-keygen -q -t ed25519 -N '' -f "$work/other" && cut -d' ' -f1,2 "$work/other.pub")
 unchanged() { cmp -s "$work/tried" "$ERF_FLEET/known_hosts" || fail "$1 changed the fleet's keys"; }
 grep -v '^testbox.installing' "$work/known_hosts" > "$work/tried"; echo "testbox.installing $other" >> "$work/tried"; cp "$work/tried" "$ERF_FLEET/known_hosts"
-! echo testbox | erf install $at > "$out" 2>&1 && grep -q "is not the one you confirmed" "$out" || fail "watches a machine with another key: $(cat "$out")"
+! echo testbox | boxes install $at > "$out" 2>&1 && grep -q "is not the one you confirmed" "$out" || fail "watches a machine with another key: $(cat "$out")"
 unchanged "a machine with another key"
 grep -v '^testbox.installing' "$work/known_hosts" > "$work/tried"; cp "$work/tried" "$ERF_FLEET/known_hosts"
-! echo wrong | erf install $at > "$out" 2>&1 && grep -qF "$fingerprint" "$out" || fail "watches a machine nobody confirmed: $(cat "$out")"
+! echo wrong | boxes install $at > "$out" 2>&1 && grep -qF "$fingerprint" "$out" || fail "watches a machine nobody confirmed: $(cat "$out")"
 unchanged "a machine nobody confirmed"
 sed "s|^testbox.local,.*|testbox.local,testbox.internal $other|" "$work/known_hosts" > "$work/tried"; cp "$work/tried" "$ERF_FLEET/known_hosts"
-! erf install $at < /dev/null > "$out" 2>&1 && grep -q "gives another key for testbox" "$out" || fail "takes a new key for the box: $(cat "$out")"
+! boxes install $at < /dev/null > "$out" 2>&1 && grep -q "gives another key for testbox" "$out" || fail "takes a new key for the box: $(cat "$out")"
 unchanged "a new key for the box"
 cp "$work/known_hosts" "$ERF_FLEET/known_hosts"
-erf install $at < /dev/null > "$work/again.log" 2>&1 || { touch "$work/done"; grep -m 3 -A 12 "^error" "$work/again.log" || true; tail -n 5 "$work/again.log"; fail "the install failed"; }
+boxes install $at < /dev/null > "$work/again.log" 2>&1 || { touch "$work/done"; grep -m 3 -A 12 "^error" "$work/again.log" || true; tail -n 5 "$work/again.log"; fail "the install failed"; }
 ! grep -q installing "$ERF_FLEET/known_hosts" || fail "the installer's key is still in the fleet repo"
 grep -q "is installing testbox already" "$work/again.log" || fail "started over instead of looking at what was going on"
 grep -q "connect a phone to home-13-setup, password [0-9A-Z]*-[0-9A-Z]*$" "$work/again.log" || fail "no text for a sticker"
@@ -220,12 +220,12 @@ root findmnt -no FSTYPE /data | grep -qx btrfs || fail "/data is not set up"
 ! grep -rq "PRIVATE KEY-----" "$ERF_FLEET/boxes" "$ERF_FLEET/known_hosts" || fail "a key ended up in the fleet repo"
 [ -z "$(git -C "$ERF_FLEET" status --short)" ] || fail "the install left the fleet repo dirty"
 ssh-keygen -F testbox.local -f "$ERF_FLEET/known_hosts" >/dev/null || fail "the host key is not known as testbox.local"
-! erf install $at < /dev/null 2>/dev/null || fail "would reinstall a running box"
+! boxes install $at < /dev/null 2>/dev/null || fail "would reinstall a running box"
 # As if this were the box of another home, that has the same name there.
 commit=$(git -C "$ERF_FLEET" rev-parse HEAD)
 perl -pi -e "s|^testbox.local,.*|testbox.local,testbox.internal $other|" "$ERF_FLEET/known_hosts"
 for command in check pull deploy restore handover; do
-  ! echo testbox | erf $command $at > "$out" 2>&1 && grep -q "127.0.0.1 is not testbox" "$out" || fail "$command goes to another box: $(cat "$out")"
+  ! echo testbox | boxes $command $at > "$out" 2>&1 && grep -q "127.0.0.1 is not testbox" "$out" || fail "$command goes to another box: $(cat "$out")"
 done
 ! its_own claim-code > "$out" 2>&1 && grep -q "127.0.0.1 is not testbox" "$out" || fail "the box's own commands go to another box: $(cat "$out")"
 git -C "$ERF_FLEET" diff --quiet "$commit" -- boxes || fail "another box changed the fleet"
@@ -246,7 +246,7 @@ succeeds() { result=$(act $1 $2); [ -z "$result" ] || fail "$2 $1: $result"; }
 opens() { curl -sf -m 10 --retry 10 --retry-all-errors --retry-delay 2 -o /dev/null http://127.0.0.1:$1; }
 curl -sf $dashboard/ | grep -q "<html" || fail "no dashboard"
 sign_in() { post codes/use "{\"code\":\"$(grep -m 1 -owE '[0-9A-Z]{4,5}-[0-9A-Z]{4,5}' "$1")\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"check\"}"; }
-its_own claim-code > "$out"; sign_in "$out" || fail "the code from erf testbox claim-code does not work"
+its_own claim-code > "$out"; sign_in "$out" || fail "the code from erf claim-code --box testbox does not work"
 opens $((port + 2)) || fail "jackett does not open"
 [ -z "$with_skoop" ] || opens $((port + 3)) || fail "skoop does not open"
 succeeds jackett remove
@@ -265,7 +265,7 @@ opens $((port + 2)) || fail "jackett does not open after installing it"
 succeeds jackett stop
 succeeds jackett start
 succeeds jackett remove
-erf pull $at
+boxes pull $at
 [ "$(jq .apps.jackett.enabled "$box/state.json")" = false ] || fail "pull did not bring the box's state"
 succeeds jackett install
 ok "the dashboard removes, installs, stops and starts an app; a failed install is undone; pull"
@@ -273,7 +273,7 @@ ok "the dashboard removes, installs, stops and starts an app; a failed install i
 add 'environment.etc.check-13.text = "deployed";'
 edit 's|^  imports = \[|$& ./media.nix|'
 echo '{ environment.etc.check-13-media.text = "one"; }' > "$box/media.nix"
-erf deploy $at 2>/dev/null
+boxes deploy $at 2>/dev/null
 [ "$(root cat /etc/check-13 /etc/check-13-media)" = deployedone ] || fail "deploy did not change the box"
 [ "$(jq .apps.jackett.enabled "$box/state.json")" = true ] || fail "deploy went by an old state"
 root git -C /etc/nixos log -1 --format=%s | grep -qx "box: deploy" || fail "the box did not record the deploy"
@@ -294,11 +294,11 @@ git -C /etc/nixos -c user.name=x -c user.email=x commit -q --allow-empty -m race
 RACE
 systemd-run -q --collect /run/current-system/sw/bin/bash /run/race
 BOX
-! erf deploy $at > "$out" 2>&1 || fail "kept a deploy over an app change"
+! boxes deploy $at > "$out" 2>&1 || fail "kept a deploy over an app change"
 grep -q "an app was changed on the box" "$out" || fail "wrong reason: $(cat "$out")"
 [ "$(root cat /etc/check-13)" = deployed ] || fail "the deploy that was not kept still runs"
 settled
-erf deploy $at 2>/dev/null
+boxes deploy $at 2>/dev/null
 [ "$(root cat /etc/check-13)" = raced ] || fail "deploying again after an app change did not work"
 ! root test -e /etc/nixos/media.nix -o -e /etc/check-13-media || fail "deploy left a deleted file on the box"
 settled
@@ -312,7 +312,7 @@ succeeds jackett stop
 on_box <<<'cd /etc/nixos; echo from the box > note.txt; git add note.txt; git -c user.name=x -c user.email=x commit -qm "a file the box made"'
 edit 's|= "raced"|= "together"|'
 echo '{ "version": 1, "apps": {} }' > "$box/state.json"
-erf deploy $at > "$out" 2>/dev/null
+boxes deploy $at > "$out" 2>/dev/null
 grep -q "on the box, .*: a file the box made" "$out" || fail "deploy does not say what had changed on the box: $(cat "$out")"
 [ "$(root cat /etc/check-13)" = together ] || fail "the admin's change is not on the box"
 [ "$(root cat /etc/nixos/note.txt)" = "from the box" ] && [ "$(from_box note.txt)" = "from the box" ] || fail "the box's file got lost"
@@ -321,30 +321,30 @@ settled; in_step
 # The same line: nothing happens to the box until the admin chose.
 on_box <<<'cd /etc/nixos; sed -i "s/= \"together\"/= \"box\"/" host.nix; git -c user.name=x -c user.email=x commit -qam "the same line"'
 edit 's|= "together"|= "fleet"|'
-! erf deploy $at > "$out" 2>&1 || fail "deployed over a change on the box"
+! boxes deploy $at > "$out" 2>&1 || fail "deployed over a change on the box"
 grep -q "both changed host.nix" "$out" && grep -q '^<<<<<<<' "$box/host.nix" || fail "does not let the admin choose: $(cat "$out")"
 [ "$(root cat /etc/check-13)" = together ] || fail "a conflict changed the box"
-! erf deploy $at > "$out" 2>&1 || fail "deployed conflict marks"
+! boxes deploy $at > "$out" 2>&1 || fail "deployed conflict marks"
 grep -q "still has both versions" "$out" || fail "wrong refusal: $(cat "$out")"
 perl -0pi -e 's/<<<<<<<.*?\n(.*?)=======\n.*?>>>>>>>.*?\n/$1/s' "$box/host.nix"
 git -C "$ERF_FLEET" commit -qam "chose the fleet's"
-erf deploy $at > "$out" 2>/dev/null
+boxes deploy $at > "$out" 2>/dev/null
 [ "$(root cat /etc/check-13)" = fleet ] || fail "the admin's choice is not on the box"
 settled; in_step
 on_box <<<'cd /etc/nixos; git rm -q note.txt; git -c user.name=x -c user.email=x commit -qm "file gone"'
-erf pull $at > /dev/null
+boxes pull $at > /dev/null
 ! [ -e "$box/note.txt" ] || fail "pull keeps a file the box removed"
 in_step
 # A box from before this was written down: from its install on, so changes next to earlier ones would count as a conflict.
 git -C "$ERF_FLEET" rm -q "$box/.pulled"; edit 's/^\{ lib/# mine\n$&/'; git -C "$ERF_FLEET" commit -qam "as it was before"
-erf pull $at > /dev/null
+boxes pull $at > /dev/null
 in_step; grep -q "^# mine" "$box/host.nix" || fail "pull lost the admin's change"
-edit 's|= "fleet"|= "raced"|'; erf deploy $at > /dev/null 2>&1
+edit 's|= "fleet"|= "raced"|'; boxes deploy $at > /dev/null 2>&1
 succeeds jackett start
 ok "deploy; an app change during a deploy wins; the box's changes come along"
 
 add 'services.openssh.enable = lib.mkForce false;'
-! erf deploy $at > "$out" 2>&1 || fail "a deploy that cuts the box off counts as a success"
+! boxes deploy $at > "$out" 2>&1 || fail "a deploy that cuts the box off counts as a success"
 grep -q "no SSH.*Back on the previous configuration" "$out" || fail "wrong outcome: $(cat "$out")"
 settled
 ok "a deploy that cuts the box off undoes itself"
@@ -363,7 +363,7 @@ usb=$(root lsblk -dno UUID /dev/disk/by-label/Backup)
 root cat /etc/nixos/state.json | jq --arg name "$mark" --arg disk "$usb" '.backup.places[$name] = { disk: $disk } | .apps.jackett.backup = { ".": true }' > "$work/state.json"
 root tee /etc/nixos/state.json < "$work/state.json" > /dev/null
 on_box <<<'cd /etc/nixos; git -c user.name=x -c user.email=x commit -qam "a place for backups"'
-erf deploy $at 2>/dev/null
+boxes deploy $at 2>/dev/null
 root systemctl start erf-backup.service
 root erf-backup status > "$out" || fail "no backup to hand over: $(cat "$out")"
 on_box <<BOX
@@ -402,13 +402,13 @@ BOX
 }
 [ "$(left | wc -l)" -gt 20 ] || fail "does not find what is there: $(left)"
 
-! echo wrong | erf handover $at || fail "wiped without confirmation"
+! echo wrong | boxes handover $at || fail "wiped without confirmation"
 root test -e /data/apps/jackett/config/$mark || fail "wiped without confirmation"
 edit 's|^  system.stateVersion|  erf.backup.places.mine.disk = "0000";\n$&|'
-git -C "$ERF_FLEET" commit -qam "a place in host.nix"; erf deploy $at 2>/dev/null
-! echo testbox | erf handover $at > "$out" 2>&1 && grep -q "erf.backup.places" "$out" || fail "hands over a box with the admin's backup place: $(cat "$out")"
+git -C "$ERF_FLEET" commit -qam "a place in host.nix"; boxes deploy $at 2>/dev/null
+! echo testbox | boxes handover $at > "$out" 2>&1 && grep -q "erf.backup.places" "$out" || fail "hands over a box with the admin's backup place: $(cat "$out")"
 root test -e /data/apps/jackett/config/$mark || fail "wiped before it was sure"
-edit '$_ = "" if /places.mine/'; git -C "$ERF_FLEET" commit -qam "and gone"; erf deploy $at 2>/dev/null
+edit '$_ = "" if /places.mine/'; git -C "$ERF_FLEET" commit -qam "and gone"; boxes deploy $at 2>/dev/null
 
 # An app that takes its time to stop and saves something at the end. And when the apps' data is gone, so is the power.
 root bash -s <<'BOX'
@@ -426,14 +426,14 @@ echo b > /proc/sysrq-trigger
 CUT
 systemd-run -q --collect --unit=cut /run/current-system/sw/bin/bash /run/cut
 BOX
-! echo testbox | erf handover $at > "$out" 2>&1 || fail "handover did not wait for the app to stop, or does not notice a power cut"
+! echo testbox | boxes handover $at > "$out" 2>&1 || fail "handover did not wait for the app to stop, or does not notice a power cut"
 grep -q "run it again" "$out" || fail "wrong reason: $(cat "$out")"
 [ "$(root cat /var/lib/erf/handover)" = started ] || fail "the power cut was not halfway: $(cat "$out")"
 # As if it stopped later, at an app that did not come up, and someone went in to solve that.
 for _ in $(seq 60); do ! root erf people add "$mark-later" > /dev/null 2>&1 || break; sleep 2; done
 root erf people | grep "$mark-later" > /dev/null || fail "nobody came in between the two"
 echo erased | root tee /var/lib/erf/handover > /dev/null
-echo testbox | erf handover $at > "$out"
+echo testbox | boxes handover $at > "$out"
 grep -q "^Done: testbox" "$out" || fail "does not say that it is done: $(cat "$out")"
 
 found=$(left)
@@ -458,13 +458,13 @@ ok "handover, with a power cut halfway"
 edit '$_ = "" if /secrets.CHECK/'
 version=${VERSION:-master} old_lock=$(git -C "$ERF_FLEET" rev-parse HEAD)
 before=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
-erf deploy $at --version "$version"
+boxes deploy $at --version "$version"
 after=$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)
 [ "$after" != "$before" ] && [ "$after" = "$(git -C "$repo" ls-remote https://github.com/elsmr/erf.git "refs/heads/$version" | cut -f1)" ] || fail "asked for $version, and got $after"
 settled; in_step; healthy 5
 # Not back by itself: neither with the next deploy nor with an old lock in the fleet repo.
 git -C "$ERF_FLEET" show "$old_lock:boxes/testbox/flake.lock" > "$box/flake.lock"; add 'environment.etc.check-13-last.text = "x";'
-erf deploy $at
+boxes deploy $at
 [ "$(root cat /etc/nixos/flake.lock | jq -r .nodes.erf.locked.rev)" = "$after" ] && root test -e /etc/check-13-last || fail "a deploy changed which erf the box has"
 ok "another version of erf, only when asked"
 [ -n "$with_skoop" ] && echo PASS || echo "PASS, without skoop"

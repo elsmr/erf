@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ann (Admin) makes a shared folder "Films": the download app may change it, the shelf may read it, and one app doesn't work
 # without. She takes it away from each, also with a file open and with a box that can't build, and in the end deletes it.
-# Also when the box starts an older system, which gave it to an app. Over the dashboard's API and with `erf folder`.
+# Also when the box starts an older system, which gave it to an app. Over the dashboard's API and with `erf folders`.
 # What the folder itself keeps apart: checks/183-shared.sh. About 10 minutes.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -129,7 +129,7 @@ can checkshelf "grep film /films/heat"; cannot checkshelf "echo x > /films/new"
 folder '.[0].uses | map([.app, .folder, .folderName, .can]) == [["checkloader", "films", "Films to use", "change"], ["checkpicky", "films", "Films to use", "read"], ["checkshelf", "films", "Films to use", "read"]]'
 asks ann apps/checkshelf; jq -e '.sharing | (.isChanging | not) and [.folders[] | [.path, .share, .now.can]] == [["config", null, null], ["films", "useful", "read"]]' /tmp/body >/dev/null || fail "its page has $(jq -c .sharing /tmp/body)"
 mkdir -p /data/folders/$id/Kids; systemctl start erf-disk-usage; folder '.[0].used > 0'; folder '.[0].inside | index("Kids") != null'
-erf folder | tee /tmp/out; grep -q "checkloader can read and change: as its films" /tmp/out
+erf folders | tee /tmp/out; grep -q "  Loader can read and change: as its Films to use" /tmp/out
 refuses 409 ann folders/$id/remove '{"understood":true}'
 ok "two at once: the shelf reads it, and an app is installed with it; she sees who can do what"
 
@@ -164,7 +164,7 @@ tells '.[0].what == "stop" and .[0].by == "box" and .[1].by.name == "Ann" and .[
 asks ann apps/checkpicky/start '{}'; sleep 5; no_way_in checkpicky; asks ann apps/checkpicky/stop '{}'
 ok "an app that doesn't work without stays stopped, and says which folder it misses"
 
-erf folder give checkloader films Films change; works checkloader; system > /root/check-older; echo $id > /root/check-id
+erf folders share Films --app checkloader --as films; works checkloader; system > /root/check-older; echo $id > /root/check-id
 cp host.nix /root/check-host.nix
 printf '{ imports = [ /etc/nixos/none ]; }\n' > host.nix; git add -A; git commit -qm "box: a mistake"
 does ann apps/checkloader/folders '{"films":null}'
@@ -206,7 +206,7 @@ EOF
 box <<'EOF'
 id=$(cat /root/check-id) proof=
 asks ann folders/add '{"name":"Notes"}'; notes=$(jq -r .id /tmp/body); settled
-erf folder take checkshelf films; erf folder give checkshelf config Notes read; confirms
+erf folders unshare Films --app checkshelf --as films; erf folders share Notes --app checkshelf --as config --read-only; confirms
 does ann apps/checkshelf/folders "{\"config\":null,\"films\":{\"use\":\"$id/Broken\",\"can\":\"read\"}}"
 app checkshelf '(.running | not) and (.failure.reason | contains("without its access to"))'; no_way_in checkshelf
 tells '.[0].what == "stop" and (.[1] | .failure.reverted and (.folders | map([.folder, .after]) == [["Films/Broken", "read"]])) and (.[2] | .failure == null and (.folders | map([.folder, .after]) == [["Notes", null]]))'
@@ -228,8 +228,8 @@ jq --arg use "$id/ Kids" '.apps.checkshelf.folders.films = { use: $use, can: "re
 nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "switch"; }
 findmnt -rno TARGET | grep -q "^/data/given/checkshelf/" || fail "control: it is not mounted"
 folder 'any(.id == "'$id'" and (.uses | map(.app) == ["checkshelf"]))'; refuses 409 ann folders/$id/remove '{"understood":true}'
-erf folder take checkshelf films; no_way_in checkshelf; [ -s /data/folders/$id/heat ]; erf folder remove Notes --yes
-erf folder give checkshelf films Films read; works checkshelf
+erf folders unshare Films --app checkshelf --as films; no_way_in checkshelf; [ -s /data/folders/$id/heat ]; erf folders remove Notes --yes
+erf folders share Films --app checkshelf --as films --read-only; works checkshelf
 ok "written in state.json by hand, in a way that nobody can ask for: it counts too"
 
 does ann apps/checkshelf/remove '{}'; [ "$(jq -c .apps.checkshelf state.json)" = '{"enabled":false}' ] || fail "left: $(jq -c .apps.checkshelf state.json)"
@@ -240,19 +240,19 @@ ok "removing an app ends its access, also when it is installed again"
 confirms; asks ann apps/checkshelf/folders "{\"films\":{\"use\":\"$id\",\"can\":\"read\"}}"
 result=$(spools '{"app":"folder:'$id'","sharedFolder":null}'); [[ $result = failed:*Shelf* ]] || fail "deleted while someone gave it: $result"
 settled; works checkshelf; can checkshelf "grep film /films/heat"
-erf folder take checkshelf films
+erf folders unshare Films --app checkshelf --as films
 proof=; refuses 409 ann folders/$id/remove '{}'; jq -e '.warning | contains("All files in Films go")' /tmp/body >/dev/null || fail "it does not say what goes"
 refuses 403 ann folders/$id/remove '{"understood":true}'
-! erf folder remove Films <<< Films 2>/dev/null || fail "it does not ask for --yes without a terminal"
+! erf folders remove Films <<< Films 2>/dev/null || fail "it does not ask for --yes without a terminal"
 [ -s /data/folders/$id/heat ] || fail "the files went before she said so"
 # Linux doesn't delete the one that the disk opens with.
 btrfs subvolume set-default /data/folders/$id
-! erf folder remove Films --yes 2>/dev/null || fail "it says that the files are gone"
+! erf folders remove Films --yes 2>/dev/null || fail "it says that the files are gone"
 folder '.[0] | .name == "Films" and .gone == "files-left"'; refuses 400 ann apps/checkloader/folders "{\"films\":{\"use\":\"$id\",\"can\":\"read\"}}"
 btrfs subvolume set-default 5 /data
-erf folder remove Films --yes; [ ! -e /data/folders/$id ] || fail "the files are still there"
+erf folders remove Films --yes; [ ! -e /data/folders/$id ] || fail "the files are still there"
 folder '. == []'; tells '.[0].what == "folder-remove" and .[0].by == "root" and .[0].failure == null and .[1].what == "folder-remove" and .[1].folder == "Films" and .[1].failure != null'
-erf folder add "Our notes" 10%; folder 'map([.name, .limit, .kind]) == [["Our notes", "10%", null]]'
+erf folders add "Our notes" --limit 10%; folder 'map([.name, .limit, .kind]) == [["Our notes", "10%", null]]'
 asks tom history; ! grep -q Films /tmp/body || fail "Tom reads what Ann did"
 ok "nobody deletes it while an app is given it; after her yes it goes, with its files"
 EOF

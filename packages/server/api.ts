@@ -369,7 +369,7 @@ function updatesInfo(all: ApplyStatus[], current: string | null, apps: Box["apps
   const last = all.findLast(({ version, state }) => version !== undefined && RELEASED.test(version) && state !== "applying");
   // erf-apply starts with the app's id when it is about one.
   const reason = (last?.reason ?? "unknown reason").replace(/^([\w-]+)(?=: )/, (id) => (Object.hasOwn(apps, id) ? apps[id]!.name : id));
-  // By `erf deploy` a box can get past a version that did not work.
+  // By `erf boxes deploy` a box can get past a version that did not work.
   const isPast = last !== undefined && current !== null && !isNewer(last.version!, current);
   return {
     checked,

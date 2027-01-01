@@ -366,7 +366,7 @@ in
       "erf-restore-ask@" = {
         description = "Take in what to restore";
         restartIfChanged = false;
-        # A failed unit would make every `erf deploy` undo itself.
+        # A failed unit would make every `erf boxes deploy` undo itself.
         unitConfig.CollectMode = "inactive-or-failed";
         serviceConfig = {
           ExecStart = "${lib.getExe erf-backup} ask";

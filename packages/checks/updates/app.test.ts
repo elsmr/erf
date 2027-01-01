@@ -163,7 +163,7 @@ test("a stop and a start leave those images, and after a week they go with the c
 
 // --- someone's own code ---
 
-/** As `erf app push` asks for it, but with an image from here. */
+/** As `erf apps push` asks for it, but with an image from here. */
 async function pushes(serve: string, { more = "", files = {}, uid }: { more?: string; files?: object; uid?: number } = {}) {
   await onBox(`dir=/tmp/push; rm -rf $dir; ${app("mine", 9993, "1.0-1", { serve, more })}; sed -i "${uid ? `s/^uid.*/uid = ${uid}/` : "/^uid/d"}" $dir/apps/mine/app.toml`);
   const texts = JSON.parse(await onBox("cd /tmp/push/apps/mine; jq -n --rawfile a app.toml --rawfile b compose.yml '{ \"app.toml\": $a, \"compose.yml\": $b }'")) as object;

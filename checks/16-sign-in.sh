@@ -77,7 +77,7 @@ erf people add Tom >/dev/null; refused code-refused 403 "that code, with someone
 erf people remove Tom --yes; restart; [ "$(claim)" = "$claim" ] || fail "another code after a restart"
 for name in Ann Eve; do echo "$(use race$name $claim "$good" $name)" > $work/won$name & done; wait
 [ "$(sort $work/wonAnn $work/wonEve | paste -sd" " -) $(sql "select count(*) from user")" = "200 403 1" ] || fail "two at once: $(cat $work/wonAnn $work/wonEve)"
-erf name Old >/dev/null; erf people remove --all --yes; restart; [ "$(claim)" != "$claim" ] || fail "a used code comes back"
+erf name set Old >/dev/null; erf people remove --all --yes; restart; [ "$(claim)" != "$claim" ] || fail "a used code comes back"
 [ "$(erf name --json)" = "{\"name\":null}" ] || fail "the next people see the name of before"
 claim=$(claim)
 for from in http://evil.example $url:8080; do
@@ -100,7 +100,7 @@ refused name-taken 409 "the name of someone else" use other $new "$good" aNN
 expect 200 "which keeps the code" as other codes/look "{\"code\":\"$new\"}"
 restart
 expect 200 "apps after a restart" as first apps
-soon=$(claim 0.0005); sleep 3.5
+soon=$(claim --hours 0.0005); sleep 3.5
 refused code-refused 403 "an expired code" use other $soon "$good" Eve
 echo "ok: a first visit, and a claim code that works once, for a while"
 
@@ -248,7 +248,7 @@ as sam5 session >/dev/null; [ "$(body ".me.name + .me.role")" = Samuelmember ] |
 expect 200 "which keeps the invite" as thief codes/look "{\"code\":\"$invite\"}"
 logged "^Sam (device .*) changed Sam (member) to Samuel (member)$" || fail "their own name is not in the log"
 expect 200 "other capitals" as sam me/name "{\"name\":\"SAMUEL\"}"
-erf people last-day Ann 2099-01-31; expect 200 "without an Admin who can manage people" as sam me/name "{\"name\":\"Sam\"}"; erf people last-day Ann none
+erf people change Ann --last-day 2099-01-31; expect 200 "without an Admin who can manage people" as sam me/name "{\"name\":\"Sam\"}"; erf people change Ann --last-day none
 in_as first Ann >/dev/null
 proof=; expect 403 "withdrawing by a member" as sam people/$sam/invite/withdraw "{}"
 expect 200 "withdrawing the invite, without the password again" as first people/$sam/invite/withdraw "{}"
@@ -388,9 +388,9 @@ named="[\"$host\",\"Ann$(printf "\047")s[2J <b>box</b> 🏡\"]"; [ "$(called)" =
 as sam apps >/dev/null; [ "$(body .look.name)" = "$(erf name --json | jq -r .name)" ] || fail "a member sees another name: $(body .look)"
 restart; [ "$(called)" = "$named" ] || fail "after a restart it is called $(called)"
 expect 200 "an empty name" as first look "{\"name\":\" \"}"; [ "$(called)" = "$before" ] || fail "still called $(called)"
-erf name "Living room" | has "^Living room$" && [ "$(called)" = "[\"$host\",\"Living room\"]" ] || fail "erf name: $(called)"
-for wrong in "Living room" "--reset x" --nope; do code=0; erf name $wrong 2>/dev/null || code=$?; [ $code = 2 ] || fail "erf name $wrong ended with $code"; done
-erf name --reset | has "^$host$" && [ "$(called)" = "$before" ] || fail "erf name --reset: $(called)"
+erf name set "Living room" | has "^Living room$" && [ "$(called)" = "[\"$host\",\"Living room\"]" ] || fail "erf name: $(called)"
+for wrong in "Living room" "set Living room" "reset x" --nope; do code=0; erf name $wrong 2>/dev/null || code=$?; [ $code = 2 ] || fail "erf name $wrong ended with $code"; done
+erf name reset | has "^$host$" && [ "$(called)" = "$before" ] || fail "erf name reset: $(called)"
 echo "ok: a name for the box"
 
 restart; sure first; expect 200 "signing in" in_as sam Sam; own=$(device sam)
@@ -403,27 +403,29 @@ wait $!
 [ "$(cat $work/slow)" = 401 ] || fail "a request from before that returned $(cat $work/slow)"
 expect 404 "signing it out twice" as first devices/$own/remove "{}"
 
-invite=$(erf people add Lee admin | found); expect 200 "added by root" use lee $invite "$good"; expect 200 "Lee, an Admin" as lee people
+invite=$(erf people add Lee --role admin | found); expect 200 "added by root" use lee $invite "$good"; expect 200 "Lee, an Admin" as lee people
 erf people | has "^Lee (admin)$" || fail "erf people: $(erf people)"
 erf people | has "^  lee  Last used today. Signed in today.$" || fail "erf people: $(erf people)"
 [ "$(erf people --json | jq -r ".[] | select(.name == \"Lee\") | .devices[].name")" = lee ] || fail "erf people --json: $(erf people --json)"
 cp $work/lee $work/lee1; rm $work/lee; expect 200 "another device of that name" in_as lee Lee
-two=$(erf devices sign-out Lee 2>&1) && fail "signs out one of two: $two"
+two=$(erf people sign-out Lee --device lee 2>&1) && fail "signs out one of two: $two"
 one=$(sql "select id from session where deviceName = \"lee\" order by rowid limit 1"); one=${one:0:8}
-grep "^  $one  Lee  Last used" <<<"$two" >/dev/null || fail "two of that name: $two"
-erf devices | has "^lee ($one)  Lee " || fail "erf devices: $(erf devices)"
-erf devices rename $one "Old phone" | has "called Old phone now" && erf devices sign-out "old phone" >/dev/null
+grep "^  $one  Last used" <<<"$two" >/dev/null || fail "two of that name: $two"
+erf people | has "^  lee ($one)  Last used" || fail "erf people: $(erf people)"
+erf people rename-device Lee --device $one --name "Old phone" | has "called Old phone now"
+two=$(erf people sign-out Lee --device "old phone" 2>&1 </dev/null) && fail "signs out without a yes: $two"; [[ $two == *--yes* ]] || fail "what is missing: $two"
+erf people sign-out Lee --device "old phone" --yes >/dev/null
 expect 401 "the one that was renamed" as lee1 apps; expect 200 "the other one" as lee apps
 two=$(erf people remove Lee 2>&1 </dev/null) && fail "removes without a yes: $two"; [[ $two == *--yes* ]] || fail "what is missing: $two"
-erf people support Lee on | has "^Lee (admin, support)$" && erf people support Lee off | has "^Lee (admin)$" || fail "support: $(erf people)"
-erf people rename lee "Lee Ann"; erf people | has "^Lee Ann (admin)$" || fail "renamed by root: $(erf people)"
-expect 200 "still signed in" as lee people; erf people rename "lee ann" Lee
-erf people role lee member; in_as lee Lee >/dev/null; expect 403 "a role from root" as lee people
-erf people last-day Lee 2020-01-31; expect 401 "a last day from root" as lee apps
+erf people change Lee --support on | has "^Lee (admin, support)$" && erf people change Lee --support off | has "^Lee (admin)$" || fail "support: $(erf people)"
+erf people change lee --name "Lee Ann"; erf people | has "^Lee Ann (admin)$" || fail "renamed by root: $(erf people)"
+expect 200 "still signed in" as lee people; erf people change "lee ann" --name Lee
+erf people change lee --role member; in_as lee Lee >/dev/null; expect 403 "a role from root" as lee people
+erf people change Lee --last-day 2020-01-31; expect 401 "a last day from root" as lee apps
 erf people | has "^Lee (member, ended 2020-01-31)$" || fail "erf people: $(erf people)"
 [ -z "$(device lee)" ] || fail "still signed in after a last day in the past"
-erf people last-day Lee none; restart; expect 200 "no last day from root" in_as lee Lee
-erf devices sign-out lee; expect 401 "signed out by root" as lee apps
+erf people change Lee --last-day none; restart; expect 200 "no last day from root" in_as lee Lee
+erf people sign-out lee --device lee --yes; expect 401 "signed out by root" as lee apps
 expect 200 "reset by root" use lee $(erf people reset lee | found) "other horse battery"
 erf people | has "^Lee (member)$" || fail "erf people: $(erf people)"
 restart; expect 200 "a claim code at the console" use max $({ sleep 1; echo; } | erf claim-code --console | found) "$good" Max
@@ -541,14 +543,14 @@ expect 200 "others" as known apps
 # As root writes them down; a box of the checks has keys of the installation as well.
 mkdir -p $dir/lib/ssh; echo "ssh-ed25519 AAAA $(id Ann) 1 laptop" > $dir/lib/ssh/admin
 erf ssh-keys | has "^laptop  Ann  Added " || fail "erf ssh-keys: $(erf ssh-keys)"
-for asked in "ssh-keys remove laptop" "people role Ann member" "people last-day Ann 2020-01-31" "people remove Ann" "people remove --all"; do
+for asked in "ssh-keys remove laptop" "people change Ann --role member" "people change Ann --last-day 2020-01-31" "people remove Ann" "people remove --all"; do
   said=$(erf $asked 2>&1 </dev/null) && fail "does not ask: $asked"
   [[ $said == *"the last SSH key"*--yes* ]] || fail "$asked: $said"
 done
 rm -r $dir/lib/ssh
 echo "{\"state\":\"on\",\"address\":\"100.64.0.7\"}" > $dir/run/erf/remote.json
 erf people reset Ann | has "^    http://maple.local/#/invite/" || fail "the link for at home: $(erf people reset Ann)"
-erf people support Ann on >/dev/null; said=$(erf people reset Ann); rm $dir/run/erf/remote.json
+erf people change Ann --support on >/dev/null; said=$(erf people reset Ann); rm $dir/run/erf/remote.json
 [[ $said == *"with Tailscale"*"http://100.64.0.7/#/invite/"* ]] || fail "the link for who helps from elsewhere: $said"
 erf people remove --all --yes; rm -rf $work
 cp $dir/server/api.good.js $dir/server/api.js; restart
@@ -693,8 +695,8 @@ enter=$(grep -o '/nix/store/[^ ]*-erf-cant-sign-in' "$screen") || fail "Enter on
 [ "$(systemctl show -p MainPID --value erf-screen)" != 0 ] || fail "the first screen shows nothing"
 shown=$(sleep 6 | timeout 8 script -qc "$screen" /dev/null || true)
 [[ $shown == *"$(erf claim-code | grep -oE '[0-9A-Z]{5}-[0-9A-Z]{5}')"* ]] || fail "the first screen does not show the code for the first visit: $shown"
-erf name "Ann's box" > /dev/null
-shown=$(sleep 6 | timeout 8 script -qc "$screen" /dev/null || true); erf name --reset > /dev/null
+erf name set "Ann's box" > /dev/null
+shown=$(sleep 6 | timeout 8 script -qc "$screen" /dev/null || true); erf name reset > /dev/null
 [[ $shown == *"Ann's box"*"http://$(hostname).local"* ]] || fail "the first screen does not show the box's name and address: $shown"
 # entered <typed>...: what the terminal shows after Enter on the first screen
 entered() { { sleep 5; for typed; do printf "$typed"; sleep 5; done; } | script -qc "$enter" /dev/null; }

@@ -1,5 +1,6 @@
 import { type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, type RemoteInfo, ROLES, type Session, type SshKey } from "@erf/contract/request.ts";
 import { boxNameOf, formatDate, formatDay, t } from "@erf/contract/text.ts";
+import { quoted } from "@erf/common/commands.ts";
 import { ask, type Call, call, type Command, confirm, isSame, WrongUse } from "./command.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
@@ -41,12 +42,10 @@ export const boxName = async () => boxNameOf(await call<Session>("session"));
 
 async function list() {
   const [people, devices] = await Promise.all([call<PersonInfo[]>("people"), call<DeviceInfo[]>("devices")]);
-  const lines = people.flatMap((person) => [
-    describe(person),
-    ...devices
-      .filter((device) => device.person === person.id)
-      .map((device) => `  ${labelOf(devices, device)}  ${describeDevice(device)}`),
-  ]);
+  const lines = people.flatMap((person) => {
+    const its = devices.filter((device) => device.person === person.id);
+    return [describe(person), ...its.map((device) => `  ${labelOf(its, device)}  ${describeDevice(device)}`)];
+  });
   const json = people.map((person) => ({ ...person, devices: devices.filter((device) => device.person === person.id) }));
   return { text: lines.join("\n") || "nobody", json };
 }
@@ -65,21 +64,20 @@ async function showInvite({ name, isSupport }: Pick<PersonInfo, "name" | "isSupp
   return { text: `${t("inviteLink.title", { name })}. ${text}\n\n    ${link}${share}`, json: { name, code, until, link } };
 }
 
-const add = async (_: Call, name: string, role?: string) => showInvite({ name, isSupport: false }, await call<Invite>("people/add", { name, role }));
+const add = async ({ values: { role } }: Call, name: string) => showInvite({ name, isSupport: false }, await call<Invite>("people/add", { name, role }));
 
 async function reset(_: Call, asked: string) {
   const person = await findPerson(asked);
   return showInvite(person, await call<Invite>(`people/${person.id}/invite`, {}));
 }
 
-async function change(asked: string, path: string, body: unknown = {}) {
-  const before = await findPerson(asked);
+async function change(before: PersonInfo, path: string, body: unknown = {}) {
   await call(`people/${before.id}/${path}`, body);
   const now = (await call<PersonInfo[]>("people")).find((person) => person.id === before.id)!;
   const text = [
     describe(now),
     ...(before.hasPassword && before.role !== now.role ? [`${now.name} is signed out everywhere, and has to sign in again.`] : []),
-    ...(path === "change" && before.invite !== null && now.invite === null ? [`The invite link they had doesn’t work anymore. For a new one: erf people reset "${now.name}"`] : []),
+    ...(path === "change" && before.invite !== null && now.invite === null ? [`The invite link they had doesn’t work anymore. For a new one: erf people reset ${quoted(now.name)}`] : []),
   ];
   return { text: text.join("\n"), json: now };
 }
@@ -94,17 +92,43 @@ async function lossesOf({ id, name, role }: PersonInfo) {
   ];
 }
 
-async function changeRole(given: Call, asked: string, role: string) {
-  const losses = role === "admin" ? [] : await lossesOf(await findPerson(asked));
+async function changePerson(given: Call, asked: string) {
+  const { name, role, support, "last-day": day } = given.values;
+  const person = await findPerson(asked);
+  const expiresAt = day === undefined ? undefined : day === "none" ? null : endOf(day);
+  const body = {
+    ...(name !== undefined && { name }),
+    ...(role !== undefined && { role }),
+    ...(support !== undefined && { isSupport: support === "on" }),
+    ...(expiresAt !== undefined && { expiresAt }),
+  };
+  if (Object.keys(body).length === 0) throw new WrongUse("What is missing: what to change, such as --role admin");
+  const isLess = (role !== undefined && role !== "admin") || (typeof expiresAt === "number" && isOver(expiresAt));
+  const losses = isLess ? await lossesOf(person) : [];
   if (losses.length > 0) await confirm(given, losses.join(" "));
-  return change(asked, "change", { role });
+  return change(person, "change", body);
 }
 
-async function changeLastDay(given: Call, asked: string, day: string) {
-  const expiresAt = day === "none" ? null : endOf(day);
-  const losses = expiresAt !== null && isOver(expiresAt) ? await lossesOf(await findPerson(asked)) : [];
-  if (losses.length > 0) await confirm(given, losses.join(" "));
-  return change(asked, "change", { expiresAt });
+// --- their devices ---
+
+async function findDevice(asked: string, device: string) {
+  const person = await findPerson(asked);
+  const devices = (await call<DeviceInfo[]>("devices")).filter((one) => one.person === person.id);
+  return { person, device: findOne(devices, device, describeDevice, `${person.name} has no device called ${device}. Those there are: erf people`) };
+}
+
+async function renameDevice({ values }: Call, asked: string) {
+  const { person, device } = await findDevice(asked, values.device!);
+  await call(`devices/${device.id}/rename`, { name: values.name });
+  const now = (await call<DeviceInfo[]>("devices")).find(({ id }) => id === device.id)!;
+  return { text: `That device of ${person.name} is called ${now.name} now.`, json: now };
+}
+
+async function signOut(given: Call, asked: string) {
+  const { person, device } = await findDevice(asked, given.values.device!);
+  await confirm(given, `This signs out ${device.name} of ${person.name}`);
+  await call(`devices/${device.id}/remove`, {});
+  return { text: `${device.name} of ${person.name} is signed out. ${t("removeDevice.text")}`, json: { name: device.name, personName: person.name, removed: true } };
 }
 
 async function remove(given: Call, asked?: string) {
@@ -164,15 +188,36 @@ async function atConsole() {
   return showInvite(person, await call<Invite>(`people/${person.id}/invite`, {}));
 }
 
+const SAME_NAME = "With more devices of that name, use the code that erf people shows behind it.";
+const DEVICE = { "device <device>": "which one, as erf people shows it" };
+
 export const PEOPLE: Command[] = [
-  { name: "people", does: "show who can use the box, and the devices they are signed in on", more: "To sign out a device: erf devices sign-out", examples: ["erf people"], routes: ["GET people"], run: list },
+  { name: "people", does: "show who can use the box, and the devices they are signed in on", examples: ["erf people"], routes: ["GET people", "GET devices"], run: list },
   {
     name: "people add",
-    args: ["<name>", `[${ROLE_NAMES}]`],
-    does: "add someone, as a member if you don't say, and show the link with which they choose a password",
-    examples: ["erf people add Ann", "erf people add Ann admin"],
+    args: ["<name>"],
+    options: { [`role <${ROLE_NAMES}>`]: "a member when you don't say" },
+    does: "add someone, and show the link with which they choose a password",
+    examples: ["erf people add Ann", "erf people add Ann --role admin"],
     routes: ["POST people/add"],
     run: add,
+  },
+  {
+    name: "people change",
+    args: ["<name>"],
+    options: {
+      "name <new name>": "what they sign in with; they stay signed in",
+      [`role <${ROLE_NAMES}>`]: "what they may do; this signs them out everywhere",
+      "support <on|off>": "mark them as helping with the box; they can do no more or less with it",
+      "last-day <yyyy-mm-dd or none>": "the last day on which they can sign in; after it they are signed out",
+      yes: "don't ask",
+    },
+    does: "change someone's name, role, support or last day, several at once",
+    more: "Only an Admin can have SSH keys: a member loses them.",
+    examples: ["erf people change Ann --role admin", 'erf people change Ann --name "Ann Peeters" --last-day 2027-01-31'],
+    asks: "yes if the last Admin or the last SSH key goes, without --yes",
+    routes: ["POST people/:id/change"],
+    run: changePerson,
   },
   { name: "people reset", args: ["<name>"], does: "make a new invite link for someone who forgot their password", examples: ["erf people reset Ann"], routes: ["POST people/:id/invite"], run: reset },
   {
@@ -181,44 +226,30 @@ export const PEOPLE: Command[] = [
     does: "make someone's invite link stop working",
     examples: ["erf people withdraw Ann"],
     routes: ["POST people/:id/invite/withdraw"],
-    run: (_, name: string) => change(name, "invite/withdraw"),
+    run: async (_, name: string) => change(await findPerson(name), "invite/withdraw"),
   },
   {
-    name: "people rename",
-    args: ["<name>", "<new name>"],
-    does: "change the name that someone signs in with; they stay signed in",
-    examples: ['erf people rename Ann "Ann Peeters"'],
-    routes: ["POST people/:id/change"],
-    run: (_, name: string, wanted: string) => change(name, "change", { name: wanted }),
+    name: "people sign-out",
+    args: ["<name>"],
+    options: { ...DEVICE, yes: "don't ask" },
+    needs: ["device"],
+    does: "sign someone out on one device, such as a lost one",
+    more: SAME_NAME,
+    examples: ['erf people sign-out Ann --device "Safari on iPhone"'],
+    asks: "yes, without --yes",
+    routes: ["POST devices/:id/remove"],
+    run: signOut,
   },
   {
-    name: "people role",
-    args: ["<name>", `<${ROLE_NAMES}>`],
-    options: { yes: "don't ask" },
-    does: "change what someone may do, and sign them out everywhere",
-    more: "Only an Admin can have SSH keys: a member loses them.",
-    examples: ["erf people role Ann admin"],
-    asks: "yes if the last Admin or the last SSH key goes, without --yes",
-    routes: ["POST people/:id/change"],
-    run: changeRole,
-  },
-  {
-    name: "people support",
-    args: ["<name>", "on|off"],
-    does: "mark someone as helping with the box; they can do no more or less with it",
-    examples: ["erf people support Ann on"],
-    routes: ["POST people/:id/change"],
-    run: (_, name: string, wanted: string) => change(name, "change", { isSupport: wanted === "on" }),
-  },
-  {
-    name: "people last-day",
-    args: ["<name>", "<yyyy-mm-dd>|none"],
-    options: { yes: "don't ask" },
-    does: "choose the last day on which someone can sign in; after it they are signed out",
-    asks: "yes if that day is over and the last Admin or the last SSH key goes, without --yes",
-    examples: ["erf people last-day Ann 2027-01-31", "erf people last-day Ann none"],
-    routes: ["POST people/:id/change"],
-    run: changeLastDay,
+    name: "people rename-device",
+    args: ["<name>"],
+    options: { ...DEVICE, "name <new name>": "what it is called then" },
+    needs: ["device", "name"],
+    does: "call a device of someone something else; it stays signed in",
+    more: SAME_NAME,
+    examples: [`erf people rename-device Ann --device "Safari on iPhone" --name "Ann's phone"`],
+    routes: ["POST devices/:id/rename"],
+    run: renameDevice,
   },
   {
     name: "people remove",
@@ -233,15 +264,14 @@ export const PEOPLE: Command[] = [
   },
   {
     name: "claim-code",
-    args: ["[hours]"],
-    options: { console: "ask who can't sign in first, as on the box's own screen" },
-    does: "show a code that makes a new Admin, by default within an hour",
+    options: { "hours <number>": "how long it works", console: "ask who can't sign in first, as on the box's own screen" },
+    does: "show a code that makes a new Admin, within an hour or as long as you say",
     more: "While nobody is on the box, it is the one for the first visit.",
-    examples: ["erf claim-code", "erf claim-code 24"],
+    examples: ["erf claim-code", "erf claim-code --hours 24"],
     asks: "a name, only with --console",
     routes: ["POST claim-code", "GET first-code"],
-    run: async ({ flags }, hours = "1") => {
-      if (!(Number(hours) > 0 && Number.isFinite(Number(hours)))) throw new WrongUse(`Not a number of hours: ${hours}`);
+    run: async ({ flags, values: { hours = "1" } }) => {
+      if (!(Number(hours) > 0 && Number.isFinite(Number(hours)))) throw new WrongUse(`--hours takes a number, not ${hours}`);
       return flags.console ? atConsole() : claimCode(Number(hours));
     },
   },
