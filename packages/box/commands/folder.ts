@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Access, AppDetail, BackupInfo, SharedFolder } from "@erf/contract/request.ts";
-import { choose } from "./backup.ts";
 import { type Call, call, changeApp, type Command, confirm, untilDone } from "./command.ts";
 
 const NOT_DONE = "The box did not do it: journalctl -u erf-apply says why.";
@@ -89,17 +88,6 @@ export const FOLDER: Command[] = [
     examples: ["erf folder take jellyfin media"],
     routes: ["POST apps/:id/folders"],
     run: (call, app: string, folder: string) => changeAccess(call, app, folder, null),
-  },
-  {
-    name: "folder backup",
-    args: ["<shared folder>", "on|off"],
-    options: { yes: "don't ask" },
-    does: "whether it goes into the backups",
-    more: "The same as erf backup on and erf backup off.",
-    examples: ["erf folder backup Films on"],
-    routes: ["POST backups/folders/:id/on", "POST backups/folders/:id/off"],
-    asks: "a yes before it stops, unless it can be made again; or --yes",
-    run: (call, folder: string, wanted: string) => choose(call, wanted as "on" | "off", folder.startsWith("folder:") ? folder : `folder:${folder}`),
   },
   {
     name: "folder remove",

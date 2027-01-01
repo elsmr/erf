@@ -110,7 +110,7 @@ test("Ann chooses otherwise per folder, and hears what is not saved", async () =
   expect((await backupsOf("photos")).warning).toMatchObject({ code: "off" });
   await switches("photos", "on");
 
-  await onBox("erf folder backup Films on");
+  await onBox("erf backup on Films");
   expect((await backsUp()).folders[id.films]!.backups).toHaveLength(1);
   await onBox(`btrfs subvolume create /data/folders/${id.films}/special > /dev/null`);
   expect((await backsUp()).folders[id.films]!.warning).toMatchObject({ code: "incomplete" });

@@ -311,7 +311,7 @@ async function startEmpty(given: Call, asked: string) {
 
 // --- what is backed up ---
 
-export async function choose(given: Call, wanted: "on" | "off", asked: string, folder?: string) {
+async function choose(given: Call, wanted: "on" | "off", asked: string, folder?: string) {
   const info = await look();
   const thing = await find(info, asked);
   const { kind, id, name } = thing;

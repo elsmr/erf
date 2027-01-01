@@ -53,7 +53,7 @@ assert.equal(wrong(["people", "--yes"]), "There is no --yes here.");
 assert.equal(wrong(["people", "add"]), "What is missing: <name>");
 assert.equal(wrong(["people", "add", ""]), "What is missing: <name>");
 assert.equal(wrong(["people", "add", "Ann", "boss"]), "Not one of admin, member: boss");
-assert.equal(wrong(["folder", "backup", "Films", "maybe"]), "Not one of on, off: maybe");
+assert.equal(wrong(["folder", "give", "jellyfin", "media", "Films", "maybe"]), "Not one of read, change: maybe");
 assert.equal(wrong(["name", "Living", "room"]), "That is 1 too many. A name with a space in it goes between quotes");
 assert.equal(wrong(["wifi", "add", "Home", "--password=hunter2"]), "There is no --password here.", "it may be a secret");
 assert.equal(wrong(["--nope"]), "There is no erf --nope.");
@@ -71,7 +71,7 @@ assert.match(wrong(["log", "photos", "--since"], [LOG])!, /since/);
 // Tab.
 assert.deepEqual(complete(COMMANDS, "erf wi"), ["wifi"]);
 assert.deepEqual(complete(COMMANDS, "erf wifi "), ["add", "forget"]);
-assert.deepEqual(complete(COMMANDS, "erf folder backup Films o"), ["on", "off"]);
+assert.deepEqual(complete(COMMANDS, "erf people add Ann "), ["admin", "member"]);
 assert.deepEqual(complete(COMMANDS, "erf wifi forget Home --y"), ["--yes"]);
 assert.deepEqual(complete(COMMANDS, "erf dep"), [], "not what is only for our own programs");
 
