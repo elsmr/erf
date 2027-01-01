@@ -3,17 +3,18 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, restart, until } from "../box.ts";
 import { claims } from "../person.ts";
-import { answers, type App, BUSYBOX, isUp, put, putBare, putClosed, putGuest, startOf, switches, works } from "./begin.ts";
+import { answers, type App, BUSYBOX, isUp, put, putBare, putClosed, putGuest, putNeighbour, startOf, switches, works } from "./begin.ts";
 
 setDefaultTimeout(240_000);
 await putClosed();
 await putBare();
+await putNeighbour();
 await putGuest();
 // Only its rules are tried, so it is not installed.
 await put("homely", `  web: { image: "${BUSYBOX}" }`, 'egress = { internet.mode = "open", lan.mode = "all", apps.jackett = { } }');
 await switches();
 const ann = await claims("Ann");
-for (const app of ["closed", "bare", "guest", "jackett"]) await ann.installs(app);
+for (const app of ["closed", "bare", "neighbour", "guest", "jackett"]) await ann.installs(app);
 
 // Two devices at home, and a home network that uses addresses of the internet.
 const [TV, PRINTER, ODD] = ["10.66.0.2", "10.66.0.3", "203.0.113.2"];
@@ -87,6 +88,12 @@ test("on the box's network it reaches any port of 127.0.0.1 that it opened itsel
   await onBox("echo x > /dev/udp/127.0.0.1/38296; sleep 1");
   expect(await onBox("stat -c %s /tmp/got-own"), "control").toBe("2");
   for (const place of [...others, "127.0.0.1 38297"]) expect(await works(`timeout 3 bash -c '</dev/tcp/${place.replace(" ", "/")}'`), `control: ${place}`).toBe(true);
+});
+
+test("on the box's network it reaches an app that it may use by its name, and nothing else of the box", async () => {
+  expect(await onBox("in_app neighbour wget -T 5 -qO- http://closed:9991/")).toBe("A");
+  expect(await reaches("neighbour", ["127.0.0.1 9117", `${me} 9117`, "127.0.0.1 80", "1.1.1.1 80"])).toEqual([]);
+  expect(await gets("bare", "http://closed:9991/"), "one that may not").not.toBe("yes");
 });
 
 test("a port that was its own is not when the box has it, nor does a connection outlive a grant", async () => {
