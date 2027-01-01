@@ -490,6 +490,8 @@ const SCENARIOS: Record<string, Scenario> = {
     box: { ...box, apps: { ...apps, skoop: { ...apps.skoop, ...on, disk: 33.6 * GB }, audiobookshelf: { ...apps.audiobookshelf, ...off, waitsForDrives: [{ id: AWAY.id!, name: AWAY.name! }] } } },
   },
   nodrives: { ...fine, drives: [] },
+  insidedrive: { ...fine, drives: DRIVES.filter(({ trouble }) => trouble === "not-usb") },
+  macdrive: { ...fine, drives: DRIVES.filter(({ trouble }) => trouble === "format") },
   memberdrives: { ...fine, box: { ...box, apps: { ...apps, audiobookshelf: { ...apps.audiobookshelf, ...off, waitsForDrives: [] } } }, people: asMember(fine.people) },
   // Nobody made a shared folder yet.
   nofolders: { ...fine, shared: [], access: {}, backups: { ...backups, folders: {} } },
