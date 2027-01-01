@@ -59,13 +59,13 @@ async function describe(remote: RemoteInfo) {
   const { link } = remote;
   if (remote.state === "waiting") {
     if (!link) return "Waiting for a link from Tailscale to sign in with. Does the internet work at home? To look again: erf remote";
-    return `${t("remote.waiting", { box: await boxName() })}\n\n    ${link}\n\nTo see whether that worked: erf remote`;
+    return `${t("remote.waiting", { box: await boxName() })}\n\n    ${link}\n\nOnce that worked, erf remote says "On".`;
   }
   const { account, address, isConnected, ends, own } = remote;
   return [
     t("remote.on", { account }),
     ...(!isConnected && !link ? [`! ${t("remote.offline")}`] : []),
-    ...(link ? [`! ${t("remote.finish")}\n\n    ${link}\n\nTo see whether that worked: erf remote`] : []),
+    ...(link ? [`! ${t("remote.finish")}\n\n    ${link}\n\nOnce that worked, erf remote doesn't show this link any more.`] : []),
     ...(!link && isEnding(remote) ? [`! ${t("remote.ends", { date: formatDate(ends!) })} For a link: erf remote on tailscale`] : []),
     "",
     `${t("remote.address")}: ${own?.isLed ? `https://${own.address}` : `http://${address}`}`,
@@ -86,7 +86,8 @@ async function show() {
 async function turnOn(_: Call, how: string) {
   const before = await remoteNow();
   if (how === "wireguard") {
-    if (before.state === "on" || before.state === "waiting") throw new Error(`Tailscale is on, ${ONE_OF_TWO}`);
+    if (before.state === "on") throw new Error(`Tailscale is on, ${ONE_OF_TWO}`);
+    if (before.state === "waiting") throw new Error(`Tailscale is waiting for someone to sign in, ${ONE_OF_TWO}`);
     if (before.state === "off") await call("remote/wireguard", {});
     return show();
   }
@@ -150,7 +151,8 @@ export const REMOTE: Command[] = [
     args: ["tailscale|wireguard"],
     does: "use the box away from home; for Tailscale you get a link to sign in with",
     more: `Tailscale needs a free account. Everyone in that Tailscale can then get to the dashboard, SSH and the apps that are open away from home. It ends with a link for a browser; once someone signed in there, erf remote says "On", and with --json "state":"on" and "link":null.
-WireGuard needs no account, but a port opened in your router, and each device has to be added. Only those get in, to the same.`,
+WireGuard needs no account, but a port opened in your router, and each device has to be added. Only those get in, to the same.
+Only one of the two can be on: erf remote off comes first.`,
     examples: ["erf remote on tailscale", "erf remote on wireguard"],
     routes: ["POST remote/connect", "POST remote/wireguard"],
     run: turnOn,
@@ -160,7 +162,7 @@ WireGuard needs no account, but a port opened in your router, and each device ha
     options: { yes: "don't ask" },
     does: "the box then only works at home; WireGuard's devices are removed",
     examples: ["erf remote off"],
-    asks: "yes, without --yes",
+    asks: "yes when it is on, without --yes",
     routes: ["POST remote/off"],
     run: turnOff,
   },
@@ -177,7 +179,7 @@ WireGuard needs no account, but a port opened in your router, and each device ha
     name: "remote add",
     args: ["<device>", "<person>", "qr|file"],
     does: "for WireGuard: let someone's device in, with a QR code to scan or a file",
-    more: `What it prints is a secret, and shown only once: who has it gets to the dashboard, SSH and the apps that are open away from home.
+    more: `The person is one of erf people. What it prints is a secret, and shown only once: who has it gets to the dashboard, SSH and the apps that are open away from home.
 Into a file, for a computer: erf remote add laptop Ann file > laptop.conf
 Delete that file once WireGuard on the computer has it.`,
     examples: ["erf remote add phone Ann qr", "erf remote add laptop Ann file"],
