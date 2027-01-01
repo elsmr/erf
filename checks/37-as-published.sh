@@ -41,7 +41,7 @@ cleanup
 
 box <<'EOS'
 mkdir -p apps/{uptimekuma,portainer}
-# The first is in the catalog as well, and keeps the uid that it has there.
+# The first is in the catalog as well, with another uid.
 cat > apps/uptimekuma/compose.yml <<'YML'
 services:
   uptime-kuma:
@@ -51,7 +51,7 @@ services:
     volumes: ["./data:/app/data"]
     ports: ["3001:3001"]
 YML
-printf '%s\n' 'manifestVersion = 1' 'version = "1-1"' 'name = "uptimekuma"' 'uid = 33001' 'ports.web.port = 3001' > apps/uptimekuma/app.toml
+printf '%s\n' 'manifestVersion = 1' 'version = "1-1"' 'name = "uptimekuma"' 'uid = 50119' 'ports.web.port = 3001' > apps/uptimekuma/app.toml
 cat > apps/portainer/compose.yml <<'YML'
 services:
   portainer:
@@ -79,7 +79,7 @@ curl -sfL localhost:3001 | grep -i "uptime kuma" > /dev/null || fail "Uptime Kum
 ok "Uptime Kuma runs, and the box wrote down its image"
 
 # Without its images, as on a new box with the settings restored.
-systemctl stop erf-app-uptimekuma.target user@33001; btrfs subvolume delete -R /data/realms/uptimekuma > /dev/null
+systemctl stop erf-app-uptimekuma.target "user@$(id -u erf-uptimekuma)"; btrfs subvolume delete -R /data/realms/uptimekuma > /dev/null
 settled; systemctl start erf-app-uptimekuma.target
 for _ in $(seq 120); do ! curl -sfL localhost:3001 > /dev/null || break; sleep 1; done
 curl -sfL localhost:3001 > /dev/null && [ "$(has uptimekuma "louislam/uptime-kuma:2@$digest")" = "$digest" ] || fail "does not come back with the same image"

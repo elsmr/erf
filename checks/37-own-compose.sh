@@ -58,7 +58,7 @@ cat > host.nix <<'NIX'
   erf.backup.places.usb.disk = "37373737-3737-3737-3737-373737373737";
 }
 NIX
-# As published, but for which images: an app says exactly which. In the catalog as well, so with the uid that it has there.
+# As published, but for which images: an app says exactly which. It is in the catalog as well, with another uid.
 mkdir -p apps/n8n
 for file in docker-compose.yml init-data.sh; do
   curl -sfL --retry 5 -o apps/n8n/$file https://raw.githubusercontent.com/n8n-io/n8n-hosting/fc0b09455883f663ce736ef3ff4eec76a0c203bb/docker-compose/withPostgres/$file
@@ -69,7 +69,7 @@ sed -i 's|image: postgres:18|&@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d
   s|image: n8nio/runners:.*|image: n8nio/runners:3.7.6@sha256:1f05131bfb134baeb44e393528e178e5d3e85457fa1b47312c089198035f0c44|' apps/n8n/compose.yml
 [ "$(grep -c "image: .*@sha256" apps/n8n/compose.yml)" = 3 ] || fail "other images than expected"
 {
-  printf '%s\n' 'manifestVersion = 1' 'version = "3.7.6-1"' 'uid = 35678' 'name = "n8n"' 'ports.web.port = 5678' 'startTimeout = 300'
+  printf '%s\n' 'manifestVersion = 1' 'version = "3.7.6-1"' 'uid = 50003' 'name = "n8n"' 'ports.web.port = 5678' 'startTimeout = 300'
   for name in POSTGRES_{USER,DB,PASSWORD,NON_ROOT_USER,NON_ROOT_PASSWORD} RUNNERS_AUTH_TOKEN; do echo "secrets.$name = \"\${hex:16}\""; done
 } > apps/n8n/app.toml
 # Its .env; the box makes what is not in there.
@@ -78,7 +78,7 @@ git add -A; git commit -qm "box: n8n"; nixos-rebuild switch --flake /etc/nixos#b
 settled
 
 # As a power cut leaves it just before Docker saves which folder a volume is.
-systemctl start user@35678; d n8n volume create n8n_n8n_storage > /dev/null
+systemctl start "user@$(id -u erf-n8n)"; d n8n volume create n8n_n8n_storage > /dev/null
 id=check-37-$(date +%s); echo '{ "app": "n8n", "enabled": true }' > /run/erf/requests/.$id; mv /run/erf/requests/.$id /run/erf/requests/$id.json
 until grep -qE '"state": "(applied|failed|reverted|rejected)"' /var/lib/erf/apply/$id.json 2>/dev/null; do sleep 1; done
 [ "$(jq -r .state /var/lib/erf/apply/$id.json)" = applied ] || fail "does not install: $(jq -r .reason /var/lib/erf/apply/$id.json)"
@@ -98,7 +98,7 @@ box <<'EOS'
 all_there "after a restart"
 systemctl start erf-backup-config; systemctl start erf-backup
 curl -sf --unix-socket /run/erf-dashboard/admin.sock localhost/api/backups | jq -e '.apps.n8n.warning == null' > /dev/null || fail "no backup"
-systemctl stop erf-app-n8n.target user@35678; rm -rf $data/*
+systemctl stop erf-app-n8n.target "user@$(id -u erf-n8n)"; rm -rf $data/*
 erf-backup restore n8n || fail "does not restore"
 all_there "after restoring the backup"
 # As on another box, where Docker knows nothing of it yet.

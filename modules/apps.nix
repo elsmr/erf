@@ -29,6 +29,7 @@ let
       known = cfg.checkedApps;
       asked = {
         given = cfg.state.uids or { };
+        catalog = lib.mapAttrs (_: app: app.uid) published;
         taken = lib.mapAttrsToList (_: app: app.uid) (
           lib.filterAttrs (id: _: isOn id && !builtins.pathExists (cfg.ownApps + "/${id}")) published
         );

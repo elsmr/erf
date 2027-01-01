@@ -89,6 +89,8 @@ type Asked = {
   /** Of state.json, and of the catalog's apps that are installed. */
   given: unknown;
   taken: number[];
+  /** Of all apps in the catalog. */
+  catalog: Uids;
 };
 type One = Pick<Asked, "schema" | "ports"> & { file: string; id: string };
 
@@ -384,9 +386,12 @@ export function checkAll({ schema, ports, apps }: Pick<Asked, "schema" | "ports"
   });
 }
 
-/** Only what state.json says, or what nobody else has: here nothing can be written down. */
-function uidOf(app: string, wishes: Record<string, number | undefined>, given: Uids, taken: number[]) {
-  const wish = wishes[app];
+/**
+ * Only what state.json says, or what nobody else has: here nothing can be written down. With the id of an app in the catalog it
+ * is the uid of that one: the box has its user by then, and NixOS never gives a user another uid.
+ */
+function uidOf(app: string, wishes: Record<string, number | undefined>, given: Uids, taken: number[], catalog: Uids) {
+  const wish = Object.hasOwn(catalog, app) ? catalog[app] : wishes[app];
   const others = [...Object.values(given), ...taken, ...Object.entries(wishes).flatMap(([other, one]) => (other === app ? [] : [one]))];
   if (Object.hasOwn(given, app)) return given[app];
   return wish === undefined || others.includes(wish) ? undefined : wish;
@@ -406,9 +411,9 @@ if (import.meta.main) {
     const { schema, ports, file, id } = JSON.parse(asked!) as One;
     fs.writeSync(1, JSON.stringify(check(JSON.parse(fs.readFileSync(schema, "utf8")) as Schema, id, textOf(file), ports)));
   } else {
-    const { given, taken, ...rest } = JSON.parse(fs.readFileSync(asked!, "utf8")) as Asked;
+    const { given, taken, catalog, ...rest } = JSON.parse(fs.readFileSync(asked!, "utf8")) as Asked;
     const wishes = mapValues(rest.apps, ({ file }, id) => (file && isId(id) ? wishIn(readSmall(file) ?? "") : undefined));
     const uids = uidsIn({ uids: given });
-    fs.writeFileSync(process.env.out!, JSON.stringify(mapValues(checkAll(rest), (checked, id) => ({ ...checked, uid: uidOf(id, wishes, uids, taken) }))));
+    fs.writeFileSync(process.env.out!, JSON.stringify(mapValues(checkAll(rest), (checked, id) => ({ ...checked, uid: uidOf(id, wishes, uids, taken, catalog) }))));
   }
 }

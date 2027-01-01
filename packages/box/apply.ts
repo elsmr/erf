@@ -896,6 +896,12 @@ async function writeDown(app: string, spec: App) {
 /** Not worth stopping a change or an update of the box. The next time it is tried again. */
 const tryWriteDown = (app: string, spec: App) => writeDown(app, spec).catch((error: unknown) => console.log(`the exact images of ${app} are not written down: ${error}`));
 
+/** NixOS never gives a user another uid. With the id of an app in the catalog, there is one before the app is. */
+function userNow(app: string) {
+  const line = fs.readFileSync("/etc/passwd", "utf8").split("\n").find((one) => one.startsWith(`erf-${app}:`));
+  return line === undefined ? undefined : Number(line.split(":")[2]);
+}
+
 /** For the box's own apps, before a build: without one an app has no user, so the box doesn't have it. */
 function giveUids() {
   if (isDeploying()) return;
@@ -904,7 +910,7 @@ function giveUids() {
   const { dataDir } = boxNow();
   const apps = ownApps(REPO).map(({ app, wish }) => {
     const owner = fs.statSync(join(dataDir, "apps", app), { throwIfNoEntry: false })?.uid;
-    return { app, wish: isUid(owner) ? owner : wish, hasData: isUid(owner) };
+    return { app, wish: isUid(owner) ? owner : (userNow(app) ?? wish), hasData: isUid(owner) };
   });
   // Also of an app that was removed: whoever has its uid can read what it left.
   const taken = Object.entries(CONF.apps).flatMap(([app, { uid, pins, dataDir }]) => (!pins && (state.apps[app]?.enabled || fs.existsSync(dataDir)) && !apps.some((own) => own.app === app) ? [uid] : []));

@@ -122,7 +122,7 @@ box 'uid = 39117'; expect ok "a catalog app with its uid makes way"
 is "$(value 'erf.apps.jackett' 2> /dev/null || echo gone)" gone "and is not offered"
 box 'uid = 39117' '{"own":{"enabled":true},"jackett":{"enabled":true}}'; off "it has no uid yet" "unless it is installed"
 box 'uid = "39117"' '{"jackett":{"enabled":true}}'; mv "$work/box/apps/own" "$work/box/apps/jackett"; expect ok "a catalog app that the box has a version of"
-is "$(value erf.apps | jq 'has("jackett")')" false "does not run on the data of that one"
+is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.jackett | [.isOwn, .uid]')" '[true,39117]' "takes its place, with its user"
 box 'uid = "x"'; echo '{ erf.apps.own.limits.memory = "50%"; imports = [ ./host-base.nix ]; }' > "$work/box/host-new.nix"; mv "$work/box/host.nix" "$work/box/host-base.nix"; mv "$work/box/host-new.nix" "$work/box/host.nix"; off "uid: it has to be a number" "one without a uid that host.nix says more about"
 
 # As the CLI does it on a Mac.

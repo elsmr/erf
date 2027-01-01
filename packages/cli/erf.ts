@@ -739,9 +739,11 @@ const sourceOf = (version: string) => {
 /** The box's state.json with a uid for each of its own apps, or null when they all have one. */
 function withUidsFor(dir: string): string | null {
   const state = JSON.parse(fs.readFileSync(join(dir, "state.json"), "utf8")) as { apps: Record<string, { enabled?: boolean }>; uids?: unknown };
-  const own = ownApps(dir);
+  const inCatalog = (app: string) => wishIn(readSmall(join(ERF, "apps", app, "app.toml")) ?? "");
+  // Of one with the id of an app in the catalog, the box has the user already: see uidOf in packages/common/app-file.ts.
+  const own = ownApps(dir).map(({ app, wish }) => ({ app, wish: inCatalog(app) ?? wish }));
   const catalog = Object.keys(state.apps).filter((app) => state.apps[app]!.enabled && !own.some((one) => one.app === app));
-  const taken = catalog.flatMap((app) => wishIn(readSmall(join(ERF, "apps", app, "app.toml")) ?? "") ?? []);
+  const taken = catalog.flatMap((app) => inCatalog(app) ?? []);
   const given = uidsIn(state);
   const uids = withUids(given, own.toSorted((a, b) => Number(state.apps[b.app]?.enabled ?? false) - Number(state.apps[a.app]?.enabled ?? false)), taken);
   return Object.keys(uids).length === Object.keys(given).length ? null : `${JSON.stringify({ ...state, uids }, null, 2)}\n`;

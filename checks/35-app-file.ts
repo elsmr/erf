@@ -285,9 +285,9 @@ const found = checkAll({
   },
 });
 // Who has which uid, as far as the box can say while it builds. A folder that can't be an app asks for nothing.
-const uidsOf = (apps: Record<string, unknown>, given = {}, taken: number[] = []) => {
+const uidsOf = (apps: Record<string, unknown>, given = {}, taken: number[] = [], catalog = {}) => {
   const [asked, out] = [join(dir, "asked"), join(dir, "out")];
-  fs.writeFileSync(asked, JSON.stringify({ schema: schemaFile, ports: BOX_PORTS, apps, given, taken }));
+  fs.writeFileSync(asked, JSON.stringify({ schema: schemaFile, ports: BOX_PORTS, apps, given, taken, catalog }));
   const { status } = spawnSync(process.execPath, [join(root, "packages/common/app-file.ts"), "all", asked], { env: { ...process.env, out }, stdio: "inherit" });
   return status === 0 && Object.values(JSON.parse(fs.readFileSync(out, "utf8")) as Record<string, { uid?: number }>).map(({ uid }) => uid ?? null);
 };
@@ -296,6 +296,8 @@ expect("next to a folder with a dash", uidsOf({ own: asks, "my-app": asks }), [5
 expect("two that ask for the same", uidsOf({ own: asks, other: asks }), [null, null]);
 expect("one of which has it", uidsOf({ own: asks, other: asks }, { own: 50001 }), [50001, null]);
 expect("of the catalog", uidsOf({ own: asks }, {}, [50001]), [null]);
+expect("with the id of one in the catalog, whose user is there", uidsOf({ own: asks }, {}, [], { own: 33001 }), [33001]);
+expect("the same, but it was there before that", uidsOf({ own: asks }, { own: 50001 }, [], { own: 33001 }), [50001]);
 expect("a name that JavaScript knows", uidsOf({ constructor: asks }), [50001]);
 fs.rmSync(dir, { recursive: true });
 expect("only the right one runs", Object.keys(found).filter((id) => found[id]!.app), ["fine"]);
