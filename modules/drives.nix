@@ -93,7 +93,8 @@ let
         # Those that were plugged in at a moment when systemd didn't start them for that.
         mount)
           for id in ''${id:-$(jq -r '.drives | keys[]' /etc/erf/drives.json)}; do
-            [ ! -e "/dev/disk/by-uuid/$(uuid_of "$id")" ] || systemctl start --no-block "mnt-drives-$id.mount"
+            uuid=$(uuid_of "$id")
+            [ -z "$uuid" ] || [ ! -e "/dev/disk/by-uuid/$uuid" ] || systemctl start --no-block "mnt-drives-$id.mount"
           done ;;
         here)
           is_same || { systemctl restart --no-block "mnt-drives-$id.mount"; exit; }
