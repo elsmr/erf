@@ -15,7 +15,8 @@ switch() { git add -A; git diff --cached --quiet || git commit -qm "box: a check
 # state <jq>
 state() { jq "$1" state.json > /tmp/state.json; cp /tmp/state.json state.json; }
 healthy() { curl -s --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | jq -e ".apps.$1.healthy" >/dev/null; }
-up() { local app; for app in "$@"; do for _ in $(seq 240); do ! healthy $app || continue 2; sleep 1; done; fail "$app does not run"; done; }
+# Also by systemd: an app can answer while it still starts, and stopping it then fails, as its service asks for its Docker again.
+up() { local app; for app in "$@"; do for _ in $(seq 240); do ! { healthy $app && systemctl -q is-active erf-app-$app.target; } || continue 2; sleep 1; done; fail "$app does not run"; done; }
 # in_app <app> <user> <script>
 in_app() { d $1 exec -u $2 $1-web-1 sh -c "$3" 2>&1; }
 can() { in_app "$@" >/tmp/out || fail "$1 as $2 can not: $3: $(cat /tmp/out)"; }
