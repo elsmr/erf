@@ -23,6 +23,8 @@ export type AppPatch = {
   homeDns?: HomeDnsSetting | null;
   /** Names of what someone entered. Not kept in state.json, and the values nowhere but in the app's own secrets: see inputs.ts. */
   inputs?: string[];
+  /** What people gave a part of the app in its environment, by `<part>/<NAME>`; null: as the app has it again. */
+  variables?: Record<string, Variable | null>;
   /** For good, and only of an app that is not installed, or together with removing it: its files, passwords and settings. */
   deleteData?: true;
   /** The version of the app to go to, and nothing else beside it: only the newest, see AppUpdate. Not kept in state.json. */
@@ -50,6 +52,17 @@ export type InputSpec = {
 };
 /** As the app gets them: choices with a space in between, yes-no as true or false. null: nothing any more, or its default. */
 export type InputValues = Record<string, string | null>;
+/** As it is in state.json. The value of a secret one is only in the app's own secrets: see inputs.ts. */
+export type Variable = string | { secret: true };
+/** As someone asks for them. Secret, unless `secret` is false. */
+export type VariableValues = Record<string, { value: string; secret?: boolean } | null>;
+/**
+ * One in AppDetail. `value`: what someone chose, missing when it is as the app has it. `own`: what the app has itself, missing when it
+ * has none. `from`: what it has comes from the box (its address, signing in), is a password that the box made, or is what
+ * someone entered for the app. Of the first two, people have to confirm a change: see isOfBox.
+ */
+export type AppVariable = { part: string; name: string; value?: Variable; own?: OwnVariable };
+export type OwnVariable = string | { from: "box" | "made" | "inputs" };
 /** One in AppDetail. `value`: what someone entered, never there for a secret. */
 export type AppInput = InputSpec & { id: string; isSet: boolean; value?: string };
 /** As in erf.backup.places.<name>, without its sign-in. `removed`: not to be used though host.nix has it. */
@@ -84,7 +97,7 @@ export const SHARED_FOLDER = "folder:";
 export type DriveSetting = { name: string; uuid: string };
 /** With an id after it: what a request has as its `app` when it is about a drive. */
 export const DRIVE = "drive:";
-export type AppRequest = Omit<AppPatch, "inputs"> & { app: string; inputs?: InputValues };
+export type AppRequest = Omit<AppPatch, "inputs" | "variables"> & { app: string; inputs?: InputValues; variables?: VariableValues };
 
 export type ApplyStatus = {
   id: string;
@@ -118,13 +131,13 @@ export const appNameOf = (name: string) => lettersForApps(name).replace(/[^a-z0-
 export type By = { id: string; name: string; /** Only of who installs an app. */ username?: string; email?: string } | "root" | "box" | null;
 /**
  * What the history can have in it. Lines stay for a year, so only add to this. The names of apps and people are as they were
- * then. `more` and `less`: what an app can reach since, and no longer; `*` as an id is all of it. `inputs`: only their names.
+ * then. `more` and `less`: what an app can reach since, and no longer; `*` as an id is all of it. `inputs`, `variables`: only their names.
  * `from`: who can open it since.
  * `folders`: what it could do in shared folders, and can since.
  */
 export type Change =
   | {
-      what: "install" | "remove" | "start" | "stop" | "network" | "inputs" | "backup" | "folders";
+      what: "install" | "remove" | "start" | "stop" | "network" | "inputs" | "variables" | "backup" | "folders";
       app: string;
       more?: Destination[];
       less?: Destination[];
@@ -132,6 +145,7 @@ export type Change =
       /** The same of ports that differ; `name`: what they are for. */
       ports?: { name: string; from: PortExposure }[];
       inputs?: string[];
+      variables?: string[];
       folders?: AccessChange[];
     }
   | { what: "folder-add" | "folder-remove"; folder: string }
@@ -273,7 +287,7 @@ export type Busy = {
 };
 /** `reason`: English, for clients that have no words of their own for `code`. */
 export type Failure = {
-  action: Action | "network" | "inputs" | "folders" | "delete-data" | "update";
+  action: Action | "network" | "inputs" | "variables" | "folders" | "delete-data" | "update";
   code?: ReasonCode;
   reason: string;
   reverted: boolean;
@@ -616,6 +630,12 @@ export type AppDetail = {
    * app, and is undone when that doesn't work. An install takes the same as `{ inputs }`.
    */
   inputs?: AppInput[];
+  /**
+   * Missing for a virtual machine. `POST /api/apps/<id>/variables` with `{ variables: VariableValues }` restarts the app, and is
+   * undone when that doesn't work; it takes the password. With `confirmed: true` when one is of the box, or the answer is a 409
+   * with the code `of-box`. Also of an app that is not installed, for when it is.
+   */
+  variables?: AppVariable[];
   /** Missing when the box didn't make one. `POST /api/apps/<id>/account` answers all of it, as an AppAccount; it takes the password. */
   account?: Pick<AppAccount, "name">;
   /** Only with `folders.manage`. */
@@ -628,7 +648,7 @@ export type AppDetail = {
   /** Missing for an own app that has none yet. */
   uid?: number;
   /** The containers it consists of. `image` as in compose.yml, with its digest. */
-  parts: { name: string; image: string }[];
+  parts: { name: string; image: string; /** Another part waits until it is done. */ startsOnly?: true }[];
   /** What its compose.yml asks for and it doesn't get, and what is written in another way there; missing for most apps. */
   leftOut?: string[];
   changed?: string[];
@@ -1134,6 +1154,8 @@ export type ErrorCode =
   | "last-admin"
   | "name-invalid"
   | "name-taken"
+  /** One of the variables to change is one that the box fills in: the same request with `confirmed: true` does it. */
+  | "of-box"
   | "password-long"
   /** Changing people takes the password again: ask for it, `POST /api/password/confirm`, then the same request once more. */
   | "password-needed"
@@ -1518,8 +1540,8 @@ export type RecoverySheet = { code: string; places: string[] };
 export const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** Changes only how erf treats the app: nothing to start or download. */
-export const isSetting = ({ enabled, running, inputs, folders, deleteData, update }: AppPatch) =>
-  update === undefined && enabled === undefined && running === undefined && inputs === undefined && folders === undefined && deleteData === undefined;
+export const isSetting = ({ enabled, running, inputs, variables, folders, deleteData, update }: AppPatch) =>
+  update === undefined && enabled === undefined && running === undefined && inputs === undefined && variables === undefined && folders === undefined && deleteData === undefined;
 
 export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...first,
@@ -1529,6 +1551,7 @@ export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...(second.egress && { egress: { ...first.egress, ...second.egress } }),
   ...(second.folders && { folders: { ...first.folders, ...second.folders } }),
   ...(second.inputs && { inputs: [...new Set([...(first.inputs ?? []), ...second.inputs])] }),
+  ...(second.variables && { variables: { ...first.variables, ...second.variables } }),
   ...(first.sharedFolder && second.sharedFolder && { sharedFolder: { ...first.sharedFolder, ...second.sharedFolder } }),
 });
 
@@ -1564,7 +1587,11 @@ const isGivenDevice = (value: unknown) =>
 export const isDevices = (value: unknown): value is Device[] => isListOf(value, isGivenDevice);
 
 /** For everything that is kept, logged or shown. */
-export const withoutValues = ({ app: _, inputs, ...patch }: AppRequest): AppPatch => ({ ...patch, ...(inputs && { inputs: Object.keys(inputs) }) });
+export const withoutValues = ({ app: _, inputs, variables, ...patch }: AppRequest): AppPatch => ({
+  ...patch,
+  ...(inputs && { inputs: Object.keys(inputs) }),
+  ...(variables && { variables: Object.fromEntries(Object.entries(variables).map(([key, one]) => [key, one && (one.secret === false ? one.value : { secret: true })])) }),
+});
 
 // It becomes a line in a file that systemd reads.
 const ONE_LINE = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,2000}$/u;
@@ -1574,6 +1601,46 @@ const isInputs = (value: unknown): value is InputValues =>
   value !== null &&
   !Array.isArray(value) &&
   Object.entries(value).every(([name, one]) => INPUT_NAME.test(name) && (one === null || (typeof one === "string" && ONE_LINE.test(one))));
+
+/** As in compose.ts, which uses no other file. Compose takes any name; these are in each log line and on a page. */
+const VARIABLE = /^([a-zA-Z0-9][a-zA-Z0-9._-]{0,99})\/([A-Za-z_][A-Za-z0-9_.-]{0,199})$/;
+/** A page full, and less than one argument of a program can have in Linux, where compose.ts gets them. */
+const MOST_VARIABLES = 60_000;
+export function readVariable(key: string): { part: string; name: string } | null {
+  const [, part, name] = VARIABLE.exec(key) ?? [];
+  return part && name ? { part, name } : null;
+}
+const isVariables = (value: unknown): value is VariableValues =>
+  isObject(value) &&
+  Object.keys(value).length <= MOST &&
+  Object.entries(value).every(
+    ([key, one]) =>
+      readVariable(key) !== null &&
+      (one === null || (hasOnly(one, ["value", "secret"]) && [undefined, true, false].includes(one.secret as boolean) && (one.value === "" || isText(one.value, ONE_LINE)))),
+  );
+/** Where the value of a secret one is, in the file with the app's secrets: a name that no app has, and that means nothing to a shell. */
+export const secretLineOf = (key: string) => `ERF_VAR_${[...key].map((letter) => letter.charCodeAt(0).toString(16)).join("")}`;
+/** What goes in that file, and what leaves it: also of one that is no longer secret. */
+export const secretsIn = (variables: VariableValues = {}): InputValues =>
+  Object.fromEntries(Object.entries(variables).map(([key, one]) => [secretLineOf(key), one && one.secret !== false ? one.value : null]));
+export const isOfBox = (own: OwnVariable | undefined) => typeof own === "object" && own.from !== "inputs";
+/** As chosen, once that is done. Nothing in state.json for what is as the app has it. */
+export const variablesAfter = (before: AppPatch["variables"], chosen: AppPatch["variables"]): Record<string, Variable> =>
+  Object.fromEntries(Object.entries({ ...before, ...chosen }).filter((entry): entry is [string, Variable] => entry[1] !== null));
+
+/** For the user, and never with a value in it. `before`: those that there are. */
+export function variablesProblem(parts: string[], variables: VariableValues, before: AppPatch["variables"] = {}): string | null {
+  for (const [key, one] of Object.entries(variables)) {
+    const { part, name } = readVariable(key)!;
+    if (!one) continue;
+    if (!parts.includes(part)) return `the app has no part "${part}". ${parts.length > 0 ? `Its parts are ${parts.join(", ")}` : "The box can't tell which it has"}`;
+    if (one.value === "" && one.secret !== false) return `${name} is secret, so it needs a value`;
+    if (one.value.trim() !== one.value) return `the value of ${name} has a space at its start or end`;
+  }
+  const all = variablesAfter(before, withoutValues({ app: "", variables }).variables);
+  if (Object.keys(all).length > MOST || new TextEncoder().encode(JSON.stringify(all)).length > MOST_VARIABLES) return `an app can have ${MOST} variables, and together they can't be longer than ${MOST_VARIABLES / 1000} kB`;
+  return null;
+}
 
 function fits({ kind, options }: InputSpec, value: string) {
   const chosen = kind === "choices" ? value.split(" ") : [value];
@@ -1732,14 +1799,14 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     if (keys.length !== 1 || typeof patch.update !== "string" || !/^[\w.+-]{1,100}$/.test(patch.update)) throw new Error("not a version to update to");
     return { app, update: patch.update };
   }
-  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "folders", "ingress", "egress", "deleteData", "devices"].includes(key))) {
-    throw new Error("expected app plus enabled, running, backup, inputs, folders, ingress, egress, devices and/or deleteData");
+  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "variables", "folders", "ingress", "egress", "deleteData", "devices"].includes(key))) {
+    throw new Error("expected app plus enabled, running, backup, inputs, variables, folders, ingress, egress, devices and/or deleteData");
   }
   const { deleteData, enabled = false, ...others } = patch;
   if (deleteData !== undefined && (deleteData !== true || enabled !== false || Object.keys(others).length > 0)) {
     throw new Error("deleteData must be true, and goes only with removing the app");
   }
-  const { backup, inputs, folders, ingress, egress, devices, ...switches } = patch;
+  const { backup, inputs, variables, folders, ingress, egress, devices, ...switches } = patch;
   if (!Object.values(switches).every((value) => typeof value === "boolean")) {
     throw new Error("enabled and running must be booleans");
   }
@@ -1754,5 +1821,8 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
   }
   if (folders !== undefined && !isFolders(folders)) throw new Error("folders must be folders of the app, each with a shared folder and read or change, or null");
   if (inputs !== undefined && !isInputs(inputs)) throw new Error("inputs must be names with one line of text, of at most 2000 characters");
+  if (variables !== undefined && !isVariables(variables)) {
+    throw new Error("variables must be <part>/<NAME>, each with a value of one line of at most 2000 characters and maybe secret: false, or null");
+  }
   return { app, ...patch };
 }

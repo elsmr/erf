@@ -23,7 +23,16 @@ import {
   type BoxInfo,
   type Busy,
   type By,
+  type AppVariable,
   inputProblem,
+  isOfBox,
+  type OwnVariable,
+  readVariable,
+  type Variable,
+  type VariableValues,
+  variablesAfter,
+  variablesProblem,
+  withoutValues,
   type InputSpec,
   type InputValues,
   type CodeInfo,
@@ -79,7 +88,7 @@ import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 type Shared = Omit<SharedFolder, "uses">
 /** `folders`: see `drivesOf`. */
 type PluggedDrive = Omit<Drive, "folders">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; /** Apps that got theirs. */ updated?: string[]; /** Apps of which a newer one came out since the page was opened. */ cameOut?: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; drives: PluggedDrive[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; /** Apps that got theirs. */ updated?: string[]; /** Apps of which a newer one came out since the page was opened. */ cameOut?: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; variables?: Record<string, Record<string, Variable>>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; drives: PluggedDrive[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -798,7 +807,7 @@ const detail = (id: string, { access }: Scenario): AppDetail => ({
   links: { website: "https://example.org", docs: "https://example.org/docs", releases: "https://example.org/releases" },
   dataDir: `/data/apps/${id}`,
   uid: 32000 + Object.keys(apps).indexOf(id),
-  parts: (id === "homeassistant" ? [] : ["server", "database"]).map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),
+  parts: id === "skoop" ? ["folders", "skoop"].map((name) => ({ name, image: `ghcr.io/elsmr/skoop:0.7.0@sha256:${"77ab19c4".repeat(8)}`, ...(name === "folders" && { startsOnly: true as const }) })) : (id === "homeassistant" ? [] : ["server", "database"]).map((name) => ({ name, image: `ghcr.io/example/${id}-${name}:1.4.2@sha256:${"77ab19c4".repeat(8)}` })),
 })
 type OwnFolder = Omit<AppSharing["folders"][number], "now">
 const own = (path: string, name: string | null, share: OwnFolder["share"] = null, writes = true): OwnFolder => ({ path, name, share, writes })
@@ -849,6 +858,26 @@ const INPUTS: Record<string, Record<string, InputSpec>> = {
     }),
   },
 }
+const OWN_VARIABLES: Record<string, Record<string, OwnVariable>> = {
+  skoop: {
+    "skoop/SKOOP_LIBRARY__MOVIES": "/media/Movies",
+    "skoop/SKOOP_LIBRARY__SERIES": "/media/Series",
+    "skoop/SKOOP_DAEMON__ORIGINS": { from: "box" },
+    "skoop/SKOOP_AUTH__OIDC__CLIENT_SECRET": { from: "box" },
+    "folders/BUN_BE_BUN": "1",
+  },
+}
+const standardVariables = (id: string): Record<string, OwnVariable> =>
+  OWN_VARIABLES[id] ?? { "server/LOG_LEVEL": "info", "server/PUBLIC_URL": { from: "box" }, "server/DB_PASSWORD": { from: "made" }, "database/POSTGRES_PASSWORD": { from: "made" }, "database/POSTGRES_INITDB_ARGS": "" }
+const VARIABLES: Record<string, Record<string, Variable>> = {
+  skoop: { "skoop/OTEL_EXPORTER_OTLP_ENDPOINT": "http://clickstack:4318", "skoop/OTEL_EXPORTER_OTLP_HEADERS": { secret: true }, "skoop/SKOOP_LIBRARY__MOVIES": "/media/Films" },
+  immich: { "worker/LOG_LEVEL": "debug" },
+}
+const variablesNow = (id: string, { variables }: Scenario) => variables?.[id] ?? VARIABLES[id] ?? {}
+function variablesOf(id: string, state: Scenario): AppVariable[] {
+  const [now, own] = [variablesNow(id, state), standardVariables(id)]
+  return Object.keys({ ...now, ...own }).map((key) => ({ ...readVariable(key)!, ...(now[key] !== undefined && { value: now[key] }), ...(own[key] !== undefined && { own: own[key] }) }))
+}
 const inputsOf = (id: string, { entered = {} }: Scenario): AppInput[] =>
   Object.entries(INPUTS[id] ?? {}).map(([one, spec]) => {
     const value = entered[id]?.[one] ?? null
@@ -873,7 +902,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     if (action === "network" || action === "devices") return "apps.network"
     if (action === "restart") return "apps.restart"
     if (action === "start" || action === "stop") return "apps.run"
-    return action === "install" || action === "cancel" || action === "inputs" || action === "account" ? "apps.install" : "apps.remove"
+    return action === "install" || action === "cancel" || action === "inputs" || action === "variables" || action === "account" ? "apps.install" : "apps.remove"
   }
   const others: Record<string, Permission> = {
     backups: "backups.manage",
@@ -1005,7 +1034,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id, state), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(state.updated?.includes(id) ? { version: updateOf(id).version } : hasUpdate(id) && { update: updateOf(id) }) })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id, state), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" ? { canHaveDevices: true } : { variables: variablesOf(id, state) }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(state.updated?.includes(id) ? { version: updateOf(id).version } : hasUpdate(id) && { update: updateOf(id) }) })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -1504,6 +1533,19 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     }
     if (action === "network") {
       applyNetwork(body as NetworkChange)
+      return json({}, 202)
+    }
+    if (action === "variables") {
+      const { variables, confirmed } = body as { variables: VariableValues; confirmed?: boolean }
+      const problem = variablesProblem(detail(id, state).parts.map((part) => part.name), variables, variablesNow(id, state))
+      if (problem) return json({ error: problem }, 400)
+      if (!confirmed && Object.keys(variables).some((key) => isOfBox(standardVariables(id)[key]))) return json({ error: "the box fills that in itself", code: "of-box" }, 409)
+      // Type "wrong" to see it being undone.
+      const isWrong = Object.values(variables).some((one) => one?.value === "wrong")
+      const failure = { action, code: "app-crashes", reason: "the app keeps crashing", reverted: true, time: now() } as const
+      if (!isWrong) save({ variables: { ...state.variables, [id]: variablesAfter(variablesNow(id, state), withoutValues({ app: id, variables }).variables) } })
+      saveApp(id, { busy: { action: "restart", queued: false } })
+      setTimeout(() => saveApp(id, { busy: null, failure: isWrong ? failure : null }), 3000)
       return json({}, 202)
     }
     if (action === "install" || action === "inputs") {

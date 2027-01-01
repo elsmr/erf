@@ -9,7 +9,7 @@ import { actionsFor, addressOf, appUrl, goneText, hasPage, hasSettings, isHere, 
 import { useBackups } from "@/lib/backups"
 import { useDrives } from "@/lib/drives"
 import { type Chosen, nameOf, takeText, useFolders } from "@/lib/folders"
-import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UsbIcon } from "@/lib/icons"
+import { AboutIcon, BackupsIcon, DiskIcon, FolderIcon, InputsIcon, LogIcon, LookIcon, MemoryIcon, NetworkIcon, OverviewIcon, ProcessorIcon, RemoveIcon, SettingsIcon, TrafficIcon, UsbIcon, VariablesIcon } from "@/lib/icons"
 import { missingIn, toSend } from "@/lib/inputs"
 import { EVERYTHING, useLive } from "@/lib/live"
 import { may } from "@/lib/people"
@@ -27,6 +27,7 @@ import { InputsBefore, InputsSection } from "./AppInputs.tsx"
 import { AppLog, Lines } from "./AppLog.tsx"
 import { NetworkPage, NetworkSection } from "./AppNetwork.tsx"
 import { TileSection } from "./AppTile.tsx"
+import { VariablesSection } from "./AppVariables.tsx"
 import { AppTraffic, Destinations } from "./AppTraffic.tsx"
 import { AppBackupSection, Callout } from "./Backups.tsx"
 import { Charts, RangeSwitch } from "./Chart.tsx"
@@ -583,6 +584,7 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
     ...page("folders", t("folders.section"), FolderIcon, detail?.sharing?.folders.length),
     ...page("devices", t("given.title"), UsbIcon, detail?.canHaveDevices),
     ...page("backup", t("backup.section"), BackupsIcon, may(box, "backups.manage") && (backups === undefined || backups?.apps[id])),
+    ...page("variables", t("variables.title"), VariablesIcon, detail?.variables),
     ...page("icon", t("tile.title"), LookIcon, may(box, "settings.manage")),
     ...page("about", t("about.title"), AboutIcon, true),
   ]
@@ -604,6 +606,8 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
         return <DevicesSection id={id} app={app} boxName={boxName} send={send} />
       case "backup":
         return <AppBackupSection id={id} name={app.name} boxName={boxName} backups={backups} load={loadBackups} sharing={detail?.sharing} sharedFolders={folders} send={send} />
+      case "variables":
+        return detail?.variables && <VariablesSection id={id} app={app} parts={detail.parts} variables={detail.variables} boxName={boxName} send={send} load={load} />
       case "icon":
         return <TileSection id={id} app={app} boxName={boxName} send={send} />
       default:

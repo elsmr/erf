@@ -1278,6 +1278,14 @@ async function restoreApp(id: string, from: string | undefined, wanted: string |
   await placeApp(id, app, next, secrets, covered);
 }
 
+/** Those of a backup, with the variables that people chose as they are now: what those are is in state.json, which stays. See secretLineOf in request.ts. */
+function withVariablesOf({ secretsFile }: App, secrets: string) {
+  if (!fs.existsSync(secretsFile)) return secrets;
+  const isVariable = (line: string) => line.startsWith("ERF_VAR_");
+  const now = fs.readFileSync(secretsFile, "utf8").split("\n").filter(isVariable);
+  return [...secrets.split("\n").filter((line) => line && !isVariable(line)), ...now].map((line) => `${line}\n`).join("");
+}
+
 /** `covered`: as in `lacking`; without it, `next` has everything. */
 async function placeApp(id: string, app: App, next: string, secrets: string | null, covered?: Map<string, boolean>) {
   const isWaiting = waitingApps(readConf()).includes(id);
@@ -1294,7 +1302,7 @@ async function placeApp(id: string, app: App, next: string, secrets: string | nu
   if (secrets !== null) {
     fs.mkdirSync(dirname(app.secretsFile), { recursive: true, mode: 0o700 });
     fs.rmSync(oldSecrets, { force: true });
-    writeSecret(newSecrets, secrets);
+    writeSecret(newSecrets, withVariablesOf(app, secrets));
     if (fs.existsSync(app.secretsFile)) {
       fs.mkdirSync(REPLACED_SECRETS, { recursive: true, mode: 0o700 });
       writeSecret(join(REPLACED_SECRETS, basename(old)), fs.readFileSync(app.secretsFile, "utf8"));

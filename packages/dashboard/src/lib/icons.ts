@@ -40,6 +40,7 @@ export {
   Usb as UsbIcon,
   Usb as DrivesIcon,
   Users as PeopleIcon,
+  Variable as VariablesIcon,
   Volume2 as SoundIcon,
   Wrench as TechnicalIcon,
 } from "lucide-react"

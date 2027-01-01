@@ -113,6 +113,7 @@ import {
   type AppPatch,
   type AppRequest,
   type AppSharing,
+  type AppVariable,
   type ApplyStatus,
   type Blocked,
   type BoxInfo,
@@ -128,6 +129,13 @@ import {
   ingressProblem,
   isAway,
   isUse,
+  isObject,
+  isOfBox,
+  type OwnVariable,
+  readVariable,
+  type Variable,
+  variablesAfter,
+  variablesProblem,
   inputProblem,
   type InputSpec,
   type InputValues,
@@ -197,6 +205,8 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   accountHasName?: boolean;
   /** Missing then too. */
   inputs?: Record<string, InputSpec>;
+  /** What people chose, as in state.json, so perhaps written by hand. Missing for a virtual machine. */
+  variables?: unknown;
   version?: string | null;
   /** What app.toml says about sharing its folders. */
   hints?: Record<string, { kind: FolderKind; share: "useful" | "risky" | null; writes: boolean; /** Missing then too. */ many?: boolean }>;
@@ -427,17 +437,17 @@ function statuses() {
   });
 }
 
-const actionOf = (patch: AppPatch): Action | "inputs" | "folders" | "delete-data" | "update" => {
+const actionOf = (patch: AppPatch): Action | "inputs" | "variables" | "folders" | "delete-data" | "update" => {
   if (patch.update !== undefined) return "update";
   if (patch.enabled !== undefined) return patch.enabled ? "install" : "remove";
   if (patch.deleteData) return "delete-data";
-  if (patch.running === undefined) return patch.folders ? "folders" : "inputs";
+  if (patch.running === undefined) return patch.folders ? "folders" : patch.variables && !patch.inputs ? "variables" : "inputs";
   return patch.running ? "start" : "stop";
 };
 
 function doing(patch: AppPatch): Busy["action"] {
   const action = actionOf(patch);
-  return action === "inputs" || action === "folders" ? "restart" : action;
+  return action === "inputs" || action === "variables" || action === "folders" ? "restart" : action;
 }
 
 function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | undefined): AppInfo["busy"] {
@@ -651,10 +661,28 @@ function metricsFor(id: string | null, query: URLSearchParams) {
 const isKnown = (id: string) => Object.hasOwn(readBox().apps, id);
 
 /** Only names and images: the rest of compose.json can hold passwords. None for an app that is refused. */
-const partsOf = ({ name: app, compose }: App) =>
-  Object.entries(readIfThere<{ services: Record<string, { image: string }> }>(join(compose, "compose.json"))?.services ?? {}).map(
-    ([name, { image }]) => ({ name, image: image.startsWith(PUSHED) ? app : image }),
+const partsOf = ({ name: app, compose }: App) => {
+  const about = readIfThere<PartsMade>(join(compose, "parts.json")) ?? {};
+  return Object.entries(readIfThere<{ services: Record<string, { image: string }> }>(join(compose, "compose.json"))?.services ?? {}).map(
+    ([name, { image }]) => ({ name, image: image.startsWith(PUSHED) ? app : image, ...(about[name]?.startsOnly && { startsOnly: true as const }) }),
   );
+};
+
+/** As compose.ts makes it: of each part, what its file says. */
+type PartsMade = Record<string, { startsOnly?: true; own: Record<string, OwnVariable> }>;
+
+const chosenIn = (variables: unknown) =>
+  Object.fromEntries(Object.entries(isObject(variables) ? variables : {}).filter((entry): entry is [string, Variable] => readVariable(entry[0]) !== null && (typeof entry[1] === "string" || isObject(entry[1]))));
+/** As chosen, also while that is still being applied. */
+const variablesNow = (id: string, { variables }: App, apps: Box["apps"]) => changesOf(id, apps).reduce((now, patch) => variablesAfter(now, patch.variables), chosenIn(variables));
+
+/** Also of a part that is gone, for who wants to take it away. */
+function variablesOf(id: string, app: App, apps: Box["apps"]): AppVariable[] {
+  const made = readIfThere<PartsMade>(join(app.compose, "parts.json")) ?? {};
+  const own = Object.fromEntries(Object.entries(made).flatMap(([part, { own }]) => Object.entries(own).map(([name, value]) => [`${part}/${name}`, value])));
+  const now = variablesNow(id, app, apps);
+  return Object.keys({ ...now, ...own }).map((key) => ({ ...readVariable(key)!, ...(now[key] !== undefined && { value: now[key] }), ...(own[key] !== undefined && { own: own[key] }) }));
+}
 
 /** What compose.ts did to the file of its maker. */
 const notesOf = ({ compose }: App) => readIfThere<{ leftOut: string[]; changed: string[] }>(join(compose, "notes.json"));
@@ -850,6 +878,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
   const isForApps = app.enabled && (networkNow(id, apps).ingress.from === "apps" || Object.entries(apps).some(([other, { enabled }]) => enabled && networkNow(other, apps).egress.apps.includes(id)));
   return {
     ...(inputs.length > 0 && { inputs }),
+    ...(app.variables !== undefined && { variables: variablesOf(id, app, apps) }),
     ...(account && { account: { name: account.name } }),
     ...(mayDo(caller, "folders.manage") && { sharing: sharingOf(id, app, apps) }),
     ...(app.devices !== undefined && { canHaveDevices: true as const }),
@@ -974,6 +1003,22 @@ async function changeInputs(id: string, body: Record<string, unknown>, by: By): 
   if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
   queue(id, { inputs }, by);
   return json({}, 202);
+}
+
+function changeVariables(id: string, { variables: asked, confirmed }: Record<string, unknown>, by: By): Response {
+  const { apps } = readBox();
+  const app = apps[id];
+  if (!isKnown(id) || !app) return json({ error: "unknown app" }, 404);
+  if (app.variables === undefined) return json({ error: "the app is a virtual machine, which has no variables" }, 404);
+  const { variables = {} } = parsed(id, { variables: asked });
+  if (Object.keys(variables).length === 0) return json({ error: "say what to change" }, 400);
+  const problem = variablesProblem(partsOf(app).map(({ name }) => name), variables, variablesNow(id, app, apps));
+  if (problem) return json({ error: problem }, 400);
+  const ofBox = variablesOf(id, app, apps).filter(({ part, name, own }) => Object.hasOwn(variables, `${part}/${name}`) && isOfBox(own));
+  if (ofBox.length > 0 && confirmed !== true) {
+    return json({ error: `the box fills in ${ofBox.map(({ name }) => name).join(", ")} itself. With something else the app may not work, or not be able to read what it saved before. Send confirmed: true to go on`, code: "of-box" }, 409);
+  }
+  return queued(id, { variables }, by);
 }
 
 async function change(id: string, action: Action | "restart", by: By, body: Record<string, unknown> = {}, confirm?: () => void): Promise<Response> {
@@ -1503,6 +1548,8 @@ const ROUTES: Record<string, Route> = {
   },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
+  // As inputs. And an app whose sign-in someone turns off with it is open to everyone at home.
+  "POST apps/:id/variables": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeVariables(id, body, byOf(caller)) },
   // Root decides whether that is the newest.
   "POST apps/:id/update": { needs: "settings.manage", run: ({ id, body, caller }) => updateApp(id, body, byOf(caller)) },
   "POST apps/:id/tile": { needs: "settings.manage", run: ({ id, body }) => changeLook(id, body) },

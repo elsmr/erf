@@ -98,11 +98,13 @@ export function sentencesOf(line: HistoryLine, box: string): string[] {
     case "backup":
     case "network":
     case "folders":
-    case "inputs": {
-      const { what, app, more = [], less = [], from, ports = [], inputs = [], folders = [] } = line;
+    case "inputs":
+    case "variables": {
+      const { what, app, more = [], less = [], from, ports = [], inputs = [], variables = [], folders = [] } = line;
       return [
-        ...(what === "network" || what === "inputs" || what === "folders" ? [] : [t(`history.${what}`, { who, app })]),
+        ...(what === "network" || what === "inputs" || what === "variables" || what === "folders" ? [] : [t(`history.${what}`, { who, app })]),
         ...(inputs.length > 0 ? [t("history.inputs", { who, app, what: inputs.join(", ") })] : []),
+        ...(variables.length > 0 ? [t(variables.length === 1 ? "history.variable" : "history.variables", { who, app, what: variables.join(", ") })] : []),
         ...(from ? [t(`history.from.${from}`, { who, app })] : []),
         ...ports.map(({ name, from }) => t(`history.port.${from}`, { who, app, port: name })),
         ...(more.length > 0 ? [t("history.more", { who, app, what: more.map(placeOf).join(", ") })] : []),

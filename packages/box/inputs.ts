@@ -1,5 +1,6 @@
 // What people entered for an app: lines in the file with its other secrets, which systemd reads as an EnvironmentFile, see
 // modules/realms.nix. So it is in the app's backup, and gone with its data. Also what is no secret: one place for all.
+// Of the variables that people chose only the secret ones, under a name of our own: see secretLineOf in request.ts.
 
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,6 +25,8 @@ function linesOf(file: string, names: string[]): Lines {
 function setLines(file: string, lines: Lines) {
   const others = read(file).filter((line) => !Object.hasOwn(lines, nameOf(line)));
   const all = [...others, ...Object.values(lines).filter((line) => line !== null)];
+  // An app that is not installed has none yet, and it would look as if it left something.
+  if (all.length === 0 && !fs.existsSync(file)) return;
   fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   writeSecret(file, all.map((line) => `${line}\n`).join(""));
   // Starts a backup of the settings, which looks at that folder and not at what is in the ones below it.

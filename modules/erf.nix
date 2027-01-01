@@ -229,6 +229,7 @@ in
         folders = lib.mapAttrs (_: folder: folder.name) app.folders;
         hints = lib.mapAttrs (_: folder: { inherit (folder) kind share writes many; }) app.folders;
         access = app.sharedFolders;
+        ${if app.runtime == "compose" then "variables" else null} = cfg.state.apps.${id}.variables or { };
         ${if app.page != null then "port" else null} = app.page.port;
         ${if app.page != null then "path" else null} = app.page.path;
         ports = lib.mapAttrs (_: port: { inherit (port) port protocol type name; }) app.ports;

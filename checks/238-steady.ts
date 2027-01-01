@@ -19,7 +19,7 @@ const settings = (id: string, parts: string[]) => parts.map((part) => `#/apps/${
 const WALKS = [
   ["#/", "#/usage", "#/usage/disk/other-apps", "#/usage/graph/memory/day", "#/usage/graph/received/week", "#/apps/immich", "#/apps/immich/log", "#/apps/immich/access", "#/apps/immich/settings", ...settings("immich", ["network", "folders", "backup"])],
   // One with an account, one with only a password, one that is stopped, and one that is not installed.
-  ["#/apps/jellyfin", "#/apps/jackett", "#/apps/skoop", "#/apps/navidrome", "#/apps/immich/space", "#/apps/immich/space/disk/other-apps", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("skoop", ["folders", "folders/media%2FArjan%20films"]), "#/settings/drives", "#/settings/drives/6FFF-B652", "#/settings/folders", "#/settings/folders/f1l2m3s4", "#/settings/folders/add", ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
+  ["#/apps/jellyfin", "#/apps/jackett", "#/apps/skoop", "#/apps/navidrome", "#/apps/immich/space", "#/apps/immich/space/disk/other-apps", ...settings("immich", ["icon", "about", "internet", "lan", "folders/library"]), ...settings("skoop", ["variables", "folders", "folders/media%2FArjan%20films"]), "#/settings/drives", "#/settings/drives/6FFF-B652", "#/settings/folders", "#/settings/folders/f1l2m3s4", "#/settings/folders/add", ...settings("paperless", ["inputs"]), ...settings("homeassistant", ["devices"])],
 ];
 
 const dir = mkdtempSync(join(tmpdir(), "erf-238-"));

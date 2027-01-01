@@ -83,6 +83,10 @@ import {
   type InputValues,
   PLACE,
   type PlaceSetting,
+  readVariable,
+  secretsIn,
+  variablesAfter,
+  variablesProblem,
   isAboutNetwork,
   isObject,
   isOneOfMany,
@@ -283,7 +287,13 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
       return refuse("the app is being put back from a backup; enter it again after that");
     }
   }
-  if (request.inputs) keepAsked(id, inputs);
+  if (request.variables) {
+    const before = state.apps[app]?.variables;
+    const problem = specOf(app).vm ? "the app is a virtual machine, which has no variables" : variablesProblem(partNames(specOf(app)), request.variables, isObject(before) ? before : {});
+    if (problem) throw new Error(problem);
+    if (isBeingRestored(app)) return refuse("the app is being put back from a backup; change it again after that");
+  }
+  if (request.inputs || request.variables) keepAsked(id, { ...inputs, ...secretsIn(request.variables) });
   if (enabled && !fs.existsSync(specOf(app).dataDir)) nameAccount(specOf(app), by);
   const signIn = enabled && specOf(app).canSignIn && !hasOwnAccounts(specOf(app)) && { signIn: true as const };
   // Or it would be open again as soon as someone installs it once more.
@@ -518,17 +528,18 @@ function lineOf(app: string, patch: AppPatch, by: By, state: State): Claimed["li
     const [added, gone] = [without(has, had), without(had, has)];
     return added || gone ? { what: added ? "device-add" : "device-remove", app: name, device: added || gone, by } : undefined;
   }
-  const { enabled, running, inputs, backup, deleteData } = patch;
+  const { enabled, running, inputs, variables, backup, deleteData } = patch;
   if (deleteData && enabled === undefined) return { what: "delete-data", app: name, by };
   const reach = isAboutNetwork(patch) ? reachChanged(network, networkAfter(network, standard, patch), (id) => apps[id]?.name ?? id, (port) => apps[app]!.ports?.[port]?.name ?? port) : {};
   // What the box could not take away before is only in the running system.
   const unfinished = Object.entries(accessNow(app)).filter(([folder]) => patch.folders?.[folder] === null);
   const before = { enabled: state.apps[app]?.enabled ?? false, folders: { ...Object.fromEntries(unfinished), ...accessOf(state.apps[app]) } };
   const folders = accessChanged(before.folders, accessAfter(before, patch).folders, shared, (folder) => apps[app]!.folders[folder] ?? folder);
-  const more = { app: name, by, ...reach, ...(folders.length > 0 && { folders }), ...(inputs && { inputs: inputs.map((id) => specOf(app).inputs[id]?.name ?? id) }) };
+  const more = { app: name, by, ...reach, ...(folders.length > 0 && { folders }), ...(inputs && { inputs: inputs.map((id) => specOf(app).inputs[id]?.name ?? id) }), ...(variables && { variables: Object.keys(variables).map((key) => readVariable(key)!.name) }) };
   if (enabled !== undefined) return { what: enabled ? "install" : "remove", ...more };
   if (running !== undefined) return { what: running ? "start" : "stop", ...more };
   if (inputs) return { what: "inputs", ...more };
+  if (variables) return { what: "variables", ...more };
   if (backup) return { what: "backup", ...more };
   if (folders.length > 0) return { what: "folders", ...more };
   return Object.keys(reach).length > 0 ? { what: "network", ...more } : undefined;
@@ -929,9 +940,10 @@ async function getImages(app: string, spec: App) {
 }
 
 /** Without what goes back to how the catalog has it: state.json does not have that. */
-function withoutNulls({ ingress, egress, ...rest }: AppPatch): AppPatch {
+function withoutNulls({ ingress, egress, variables, ...rest }: AppPatch): AppPatch {
+  const chosen = variablesAfter({}, variables);
   const parts = Object.entries(egress ?? {}).filter(([, part]) => part !== null);
-  return { ...rest, ...(ingress && { ingress }), ...(parts.length > 0 && { egress: Object.fromEntries(parts) }) };
+  return { ...rest, ...(ingress && { ingress }), ...(parts.length > 0 && { egress: Object.fromEntries(parts) }), ...(Object.keys(chosen).length > 0 && { variables: chosen }) };
 }
 
 const withFolders = ({ folders: _, ...entry }: AppPatch, folders: Record<string, unknown>): AppPatch => ({
@@ -1067,7 +1079,7 @@ async function appFailure(id: string, app: App, entry: Entry, since: number): Pr
   return failure(isCrashing ? "the app keeps crashing" : "the app started but doesn't respond");
 }
 
-type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** What it can reach, or who can open it. */ network: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean; /** The shared folders in which it can do less, by name. */ taken: string[]; /** Never to be logged, or written anywhere but by inputs.ts. */ inputs?: InputValues; /** Nothing else changes, so there is nothing to build. */ inputsOnly: boolean };
+type Change = { app: string; before: Entry; wanted: AppPatch; message: string; /** Nothing about the app itself changes. */ settingOnly: boolean; /** What it can reach, or who can open it. */ network: boolean; /** Not in git. */ running?: boolean; wasStopped: boolean; /** The shared folders in which it can do less, by name. */ taken: string[]; /** With the secret variables. Never to be logged, or written anywhere but by inputs.ts. */ inputs?: InputValues; /** Nothing else changes, so there is nothing to build. */ inputsOnly: boolean };
 
 /** The app gets what someone entered when it starts. One that is being installed starts after the build. */
 async function startAgain(app: string, before: Entry) {
@@ -1409,6 +1421,8 @@ async function checkAll(apps: string[], failureOf: (app: string) => Promise<Fail
 
 /** What it runs, and how: settings can make an app change its data too. */
 const partsOf = (app: App) => (refusal(app) ? null : fs.readFileSync(join(app.compose, "compose.json"), "utf8"));
+/** None of one that is refused. */
+const partNames = (app: App) => Object.keys(JSON.parse(partsOf(app) ?? "{}").services ?? {});
 const idOf = (app: App) => createHash("sha256").update(String(partsOf(app))).digest("hex");
 const copiesOf = ({ id }: Update) => join(COPIES, id);
 const keptPaths = () => (fs.existsSync(COPIES) ? jsonFiles(COPIES) : []);
@@ -1847,7 +1861,7 @@ async function processJob(claimed: Job) {
   const changes = unique(known.map(({ app }) => app)).map((app): Change => {
     const requests = known.filter((request) => request.app === app);
     const patch = requests.map((request) => request.patch).reduce(mergePatch);
-    const { running, inputs } = patch;
+    const { running, inputs, variables } = patch;
     const before = entryOf(state, app);
     // One by one: an app that is removed and installed again must not keep its access.
     const wanted = requests.reduce((entry, request) => entryAfter(entry, request.patch), before) ?? {};
@@ -1866,8 +1880,8 @@ async function processJob(claimed: Job) {
       running,
       wasStopped: job.stopped?.includes(app) ?? false,
       taken: unique(taken.map((access) => nameIn(access, foldersIn(state.folders)))),
-      ...(inputs && { inputs: askedBy(requests.map(({ id }) => id)) }),
-      inputsOnly: isDeepStrictEqual(Object.keys(patch), ["inputs"]) && taken.length === 0,
+      ...((inputs || variables) && { inputs: askedBy(requests.map(({ id }) => id)) }),
+      inputsOnly: Object.keys(patch).every((key) => key === "inputs" || (key === "variables" && isDeepStrictEqual(wanted, before))) && taken.length === 0,
     };
   });
 

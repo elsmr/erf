@@ -21,6 +21,8 @@ type Policy = {
   ports: string[];
   /** Names of the secrets that people enter. */
   entered: string[];
+  /** Of the passwords that the box made. */
+  made?: string[];
   /** Names that only have a value on the box: secrets, and all that people enter. */
   later?: string[];
   /** From app.toml. */
@@ -33,6 +35,8 @@ type Policy = {
   mounts?: Record<string, string>;
   /** Only when it uses a shared folder. */
   shared?: SharedFolders;
+  /** From state.json, so perhaps written by hand: see Variable in packages/contract/request.ts. Null: too long. */
+  variables?: unknown;
 };
 type SharedFolders = {
   /** From state.json, so perhaps written by hand. Folder in the app's data -> the shared one, or one inside it, that takes its place. */
@@ -267,6 +271,52 @@ function without(service: Service, { leaveOut = [] }: Policy): Service {
   return Object.fromEntries(Object.entries({ ...service, ...Object.fromEntries(Object.entries(lists).filter(([, list]) => list)) }).filter(([key]) => key === "image" || stays(key))) as Service;
 }
 
+// --- what people chose for its environment ---
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** As readVariable, and then secretLineOf, in packages/contract/request.ts. */
+const VARIABLE = /^([a-zA-Z0-9][a-zA-Z0-9._-]{0,99})\/([A-Za-z_][A-Za-z0-9_.-]{0,199})$/;
+const secretLineOf = (key: string) => `ERF_VAR_${[...key].map((letter) => letter.charCodeAt(0).toString(16)).join("")}`;
+const isSecret = (value: unknown) => isObject(value) && Object.keys(value).length === 1 && value.secret === true;
+const isLine = (value: unknown) => typeof value === "string" && /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{0,2000}$/u.test(value);
+
+/** Never with a value in it. */
+function variableProblems({ variables = {} }: Policy): string[] {
+  if (variables === null) return ["its variables in state.json are too long"];
+  if (!isObject(variables)) return ["its variables in state.json are not a list with names"];
+  return Object.entries(variables).flatMap(([key, value]) => [
+    ...(VARIABLE.test(key) ? [] : [`${named(key)} in its variables in state.json has to be a part and a name, such as web/LOG_LEVEL`]),
+    ...(isLine(value) || isSecret(value) ? [] : [`its variable ${named(key)} in state.json has to be one line of text, or { "secret": true }`]),
+  ]);
+}
+
+/** By name, as Compose takes them: the value of a secret one is only there when the app starts. */
+const chosenFor = (part: string, { variables }: Policy): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(isObject(variables) ? variables : {}).flatMap(([key, value]) => {
+      const [, of, name = ""] = VARIABLE.exec(key) ?? [];
+      return of === part ? [[name, typeof value === "string" ? value.replaceAll("$", "$$$$") : `\${${secretLineOf(key)}}`]] : [];
+    }),
+  );
+
+/** What a part has itself, for who wants to change it: a value, or where that comes from. */
+function ownOf(service: Service, { made = [], later = [] }: Policy) {
+  const fromOf = (value: string) => {
+    const names = [...value.matchAll(/\$\$|\$\{?([A-Za-z_]\w*)/g)].flatMap(([, name]) => name ?? []);
+    if (names.some((name) => made.includes(name))) return "made";
+    if (names.some((name) => /^(APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*)$/.test(name))) return "box";
+    return names.some((name) => later.includes(name)) ? "inputs" : null;
+  };
+  return Object.fromEntries(
+    Object.entries(environmentOf(service)).flatMap(([name, value]) => {
+      // Without a value it is the one that the app's service has under this name, if it does.
+      if (value === null && !later.includes(name)) return [];
+      const from = fromOf(value ?? `$${name}`);
+      return [[name, from ? { from } : String(value).replaceAll("$$", "$")]];
+    }),
+  );
+}
+
 // --- shared folders ---
 
 const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
@@ -406,7 +456,9 @@ if (input === "--without-empty") {
   fs.writeSync(1, text.replace(key, ""));
   process.exit(0);
 }
-const policy: Policy = JSON.parse(policyJson);
+const given: Policy = JSON.parse(policyJson);
+const secretLines = Object.entries(isObject(given.variables) ? given.variables : {}).filter(([, value]) => isSecret(value)).map(([key]) => [secretLineOf(key), key] as const);
+const policy: Policy = { ...given, entered: [...given.entered, ...secretLines.map(([line]) => line)] };
 const published: Compose = JSON.parse(fs.readFileSync(input, "utf8"));
 const isLeftOut = (key?: string) => key !== undefined && (policy.leaveOut ?? []).includes(key);
 const [changed, leftOut, unknown] = [new Set<string>(), new Map<string, string>(), new Set<string>()];
@@ -459,6 +511,11 @@ const services = Object.entries(compose.services ?? {}).map(([name, service]) =>
   return [name, pinned(without(known, policy))] as const;
 });
 
+for (const key of Object.keys(isObject(policy.variables) ? policy.variables : {})) {
+  const [, part, name] = VARIABLE.exec(key) ?? [];
+  if (part && !services.some(([one]) => one === part)) changed.add(`${named(name)} does nothing: the app has no part ${named(part)} any more`);
+}
+
 // What becomes a folder in the app's data.
 const mounts = services.flatMap(([, { volumes = [], user }]) =>
   volumes.filter((volume) => volume.type !== "tmpfs" && !shipped(volume, policy)).map((volume) => ({ ...volume, user, folder: folderOf(volume, policy) })),
@@ -494,6 +551,7 @@ for (const { reason, key } of whole) if (isLeftOut(key)) leftOut.set(key!, reaso
 const problems = [
   ...whole.filter(({ key }) => !isLeftOut(key)).map(({ reason, key }) => ({ key, reason: `it wants ${reason}` })),
   ...sharedProblems(mounts, policy).map((reason) => no(reason)),
+  ...variableProblems(policy).map((reason) => no(reason)),
   ...services.flatMap(([name, service]) => refusals(service, policy).map(({ reason, key }) => ({ key, reason: `its part "${named(name)}" wants ${reason}` }))),
 ];
 if (problems.length > 0 || services.length === 0) {
@@ -524,7 +582,7 @@ const volumes = Object.fromEntries(
 );
 // What modules/folders.nix mounts before the app starts.
 const { shared } = policy;
-const given = Object.entries(shared?.uses ?? {}).map(([name, { use, can }]) => {
+const folders = Object.entries(shared?.uses ?? {}).map(([name, { use, can }]) => {
   const own = `${policy.dataDir}/${name}`;
   const users = mounts.filter(({ folder }) => isIn(own, folder)).map(({ user }) => ownerOf(user).split(":")[0]!);
   const asked = Number(users.find((user) => user !== "-") ?? shared!.user);
@@ -548,13 +606,23 @@ const images = services.map(([, { image, platform }]): Image => ({
 }));
 
 const write = (name: string, text: string) => fs.writeFileSync(join(out, name), text);
-const running = Object.fromEntries(services.map(([name, service]) => [name, resolved(service, policy)]));
+const running = Object.fromEntries(
+  services.map(([name, service]) => {
+    const chosen = chosenFor(name, policy);
+    return [name, { ...resolved(service, policy), ...(Object.keys(chosen).length > 0 && { environment: { ...environmentOf(service), ...chosen } }) }];
+  }),
+);
+/** Those that another part waits for until they are done. */
+const startsOnly = services.flatMap(([, { depends_on }]) => (isObject(depends_on) ? Object.entries(depends_on).flatMap(([part, how]) => (isObject(how) && how.condition === "service_completed_successfully" ? [part] : [])) : []));
 const kept = Object.fromEntries(Object.entries(compose).filter(([key]) => !isLeftOut(key)));
 write("compose.json", JSON.stringify({ ...kept, services: running, ...(compose.volumes && { volumes }) }, null, 2));
 if (devices.length > 0) write("devices.json", JSON.stringify({ services: Object.fromEntries(devices) }));
 // "<uid>:<gid> <path>", ids as in the container, "-" to leave it to the image.
 write("directories", [...new Set([...directories, ...places])].map((line) => `${line}\n`).join(""));
-if (given.length > 0) write("folders", given.map((line) => `${line}\n`).join(""));
+if (folders.length > 0) write("folders", folders.map((line) => `${line}\n`).join(""));
 write("images.json", JSON.stringify(images));
+write("parts.json", JSON.stringify(Object.fromEntries(services.map(([name, service]) => [name, { ...(startsOnly.includes(name) && { startsOnly: true }), own: ownOf(service, policy) }]))));
+// "<name in the app's secrets> <part>/<name>"
+if (secretLines.length > 0) write("secrets", secretLines.map((line) => `${line.join(" ")}\n`).join(""));
 // What the app gets otherwise than its file says, for the box's people.
 if (changed.size + leftOut.size > 0) write("notes.json", JSON.stringify({ leftOut: [...leftOut.values()], changed: [...changed] }));

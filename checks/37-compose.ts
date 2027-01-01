@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { policyOf } from "@erf/cli/apps.ts";
 import { write } from "@erf/common/lib.ts";
 import { type App, pinsOf } from "@erf/box/realm.ts";
+import { secretLineOf } from "@erf/contract/request.ts";
 
 const SAMPLES = process.env.ERF_SAMPLES;
 const SCRIPT = join(import.meta.dirname, "../packages/box/compose.ts");
@@ -153,6 +154,32 @@ assert.equal(shared({ drive: "ab12", path: "Films", isKnown: true }), "k3f9/Kids
 assert.match(shared("500G"), /^k3f9\/Kids\tdata\/more\/Old films\trw\t500G\tb:\d+:31000:1 /, "the box's own are as they were");
 for (const folder of [{ drive: "ab12", path: "Films", isKnown: false }, { drive: "ab12", path: "../x", isKnown: true }, { drive: "../x", path: null, isKnown: true }, { drive: 5, path: 5, isKnown: true }, "none", null, 5]) assert.match(shared(folder), /the shared folder for "data\/more\/Old films" is not there/, JSON.stringify(folder));
 console.log("ok: a shared folder on a drive, and one that an older or a mistaken state.json has");
+
+// What people chose for its environment, in state.json.
+const chosen = (variables: unknown, service: object = {}, parts: object = {}, manifest: Manifest = {}) => {
+  const out = fs.mkdtempSync(join(tmp, "variables-"));
+  fs.writeFileSync(join(out, "in.json"), JSON.stringify({ name: "x", services: { web: { image: "busybox:1", ...service }, ...parts } }));
+  const { stderr } = spawnSync(process.execPath, [SCRIPT, join(out, "in.json"), JSON.stringify({ ...policyOf("x", app, manifest), variables }), out], { encoding: "utf8" });
+  const read = (name: string) => (fs.existsSync(join(out, name)) ? fs.readFileSync(join(out, name), "utf8") : "");
+  const of = (part: string) => JSON.parse(read("compose.json")).services[part].environment;
+  return { refused: stderr.trim(), of, parts: JSON.parse(read("parts.json") || "{}"), secrets: read("secrets"), notes: read("notes.json") };
+};
+fs.rmSync(join(app, "images.json"));
+const KEY = secretLineOf("web/KEY");
+const both = chosen({ "web/A": "a$1 ${B} $$", "web/KEY": { secret: true }, "web/x.y-z": "", "web/PATH": "/x" }, { environment: { A: "own", B: "b" } }, { worker: { image: "busybox:1", environment: ["A=own"] } });
+assert.deepEqual([both.refused, both.of("web"), both.of("worker")], ["", { A: "a$$1 $${B} $$$$", B: "b", KEY: `\${${KEY}}`, "x.y-z": "", PATH: "/x" }, { A: "own" }], "only that part, and a $ is a dollar sign");
+assert.equal(both.secrets, `${KEY} web/KEY\n`);
+assert.deepEqual(both.parts.web, { own: { A: "own", B: "b" } }, "what the app has itself");
+const filled = chosen(undefined, { environment: { URL: "${APP_URL}/x", ID: "${SIGN_IN_ID}", DB: "pg://a:${PASS}@db", ASKED: "${ASKED}", COST: "$$5", NONE: null }, depends_on: { first: { condition: "service_completed_successfully" } } }, { first: { image: "busybox:1" } }, { secrets: { PASS: "" }, inputs: { ASKED: { kind: "text" } }, signIn: { callbacks: ["/x"] } });
+assert.deepEqual(filled.parts, { web: { own: { URL: { from: "box" }, DB: { from: "made" }, ASKED: { from: "inputs" }, COST: "$5" } }, first: { startsOnly: true, own: {} } });
+assert.match(chosen({ "gone/A": "b" }).notes, /A does nothing: the app has no part gone any more/);
+assert.match(chosen({ "web/KEY": { secret: true } }, { command: `echo \${${KEY}}` }).refused, /entered \(ERF_VAR_\w+\) elsewhere/, "no secret in a command");
+for (const nonsense of [null, 5, "A=b", ["a"], { A: "b" }, { "web/A B": "c" }, { "../A": "b" }, { "web/A": 5 }, { "web/A": null }, { "web/A": "a\nb" }, { "web/A": "x".repeat(2001) }, { "web/A": { secret: false } }, { "web/A": { secret: true, value: "hunter2" } }]) {
+  const { refused } = chosen(nonsense);
+  assert.match(refused, /^erf: x can't be installed: .*variable.*state\.json/, JSON.stringify(nonsense));
+  assert(!refused.includes("hunter2"), "says what is in it");
+}
+console.log("ok: what people chose for a part, and nonsense in state.json");
 
 // Root writes images.json in a folder that came from someone else.
 const theirs = join(tmp, "theirs"), target = join(tmp, "of-root"), file = join(theirs, "images.json");

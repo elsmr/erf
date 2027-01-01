@@ -21,6 +21,14 @@ let
 
   attrsOrNone = value: if lib.isAttrs value then value else { };
 
+  # What people chose for its environment. Null when it is more than one argument can have: that would stop the whole build.
+  variablesOf =
+    id:
+    let
+      chosen = cfg.state.apps.${id}.variables or { };
+    in
+    if lib.stringLength (builtins.toJSON chosen) > 65536 then null else chosen;
+
   # compose.yml checked and resolved, once, at build time; see packages/box/compose.ts. For an app that is refused only `refused`,
   # with the reason: that must not keep the box and its other apps from changes and updates.
   resolve =
@@ -40,6 +48,8 @@ let
             { port, protocol, type, ... }:
             map (one: "${toString port}/${one}") (if type == "dns" then [ "tcp" "udp" ] else [ protocol ])
           ) (lib.attrValues app.ports);
+          ${if variablesOf id != { } then "variables" else null} = variablesOf id;
+          made = lib.attrNames app.secrets;
           entered = lib.attrNames (lib.filterAttrs (_: input: input.kind == "secret") app.inputs);
           later =
             lib.attrNames (app.secrets // app.inputs)
@@ -193,7 +203,12 @@ let
     '';
 
   # What people entered is in the same file; see packages/box/inputs.ts.
-  hasSecrets = app: app.secrets != { } || app.inputs != { } || app.signsIn;
+  hasSecrets =
+    id: app:
+    app.secrets != { }
+    || app.inputs != { }
+    || app.signsIn
+    || lib.any lib.isAttrs (lib.attrValues (attrsOrNone (variablesOf id)));
 
   # Someone stopped it: see STOPPED_APPS in packages/common/lib.ts.
   stopped = id: "/var/lib/erf/stopped/${id}";
@@ -339,6 +354,12 @@ let
       for name in ${toString (lib.attrNames app.secrets)}; do
         [ -n "''${!name:-}" ] || { echo "$name is empty"; exit 1; }
       done
+      # The same for what state.json says is secret.
+      if [ -e ${app.compose}/secrets ]; then
+        while read -r name variable; do
+          [ -n "''${!name:-}" ] || { echo "its variable $variable is secret, and has no value on this box"; exit 1; }
+        done < ${app.compose}/secrets
+      fi
       # Compose makes the new version of a container under another name first. Interrupted there, by a power cut or a
       # restart, it trips over that the next time.
       docker=${pkgs.docker-client}/bin/docker
@@ -598,7 +619,7 @@ in
             ExecStart = makeSecrets id app;
           };
         }
-      ) (lib.filterAttrs (_: hasSecrets) installed)
+      ) (lib.filterAttrs hasSecrets installed)
       // lib.mapAttrs' (
         id: app:
         lib.nameValuePair "erf-app-${id}" {
@@ -607,7 +628,7 @@ in
           requires = [
             "user@${toString app.uid}.service"
           ]
-          ++ lib.optional (hasSecrets app) "erf-secrets-${id}.service";
+          ++ lib.optional (hasSecrets id app) "erf-secrets-${id}.service";
           after = [
             "user@${toString app.uid}.service"
             "erf-secrets-${id}.service"
@@ -658,7 +679,7 @@ in
             # Its port opens once it runs with a sign-in of its own: that takes a while after the box's no longer stands in front.
             ExecStartPost = lib.mkIf (canHaveDoor app && !app.hasDoor) "+${openPort "add" app}";
             ExecStopPost = lib.mkIf (canHaveDoor app) "+${openPort "del" app}";
-            EnvironmentFile = lib.optional (hasSecrets app) app.secretsFile;
+            EnvironmentFile = lib.optional (hasSecrets id app) app.secretsFile;
             ExecStart = up id app;
             TimeoutStartSec = app.startTimeout + 180;
             # An app's words could say how urgent they are.

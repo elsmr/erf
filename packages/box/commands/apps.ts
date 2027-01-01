@@ -8,6 +8,7 @@ import { LOG } from "./apps-log.ts";
 import { NETWORK } from "./apps-network.ts";
 import { DEVICES, TILE } from "./apps-settings.ts";
 import { SHELL } from "./apps-shell.ts";
+import { VARIABLES } from "./apps-variables.ts";
 import { ask, type Call, call, type Command, confirm, failureText, WrongUse } from "./command.ts";
 import { askFor } from "./inputs.ts";
 
@@ -82,6 +83,7 @@ async function show(_: Call, asked: string) {
     ...(uses ? [`Uses: ${uses}`] : []),
     ...(app.disk === null ? [] : [`${t("tech.data")}: ${dataDir}`]),
     ...(detail.inputs ? [`${t("input.title")}: erf inputs ${id}`] : []),
+    ...(detail.variables ? [`${t("variables.title")}: erf apps variables ${id}`] : []),
     ...(detail.canHaveDevices ? [`${t("given.title")}: erf apps devices ${id}`] : []),
     ...(app.account ? [`Its first account: erf apps account ${id}`] : []),
     ...(["website", "docs"] as const).flatMap((kind) => (links?.[kind] ? [`${t(`app.${kind}`)}: ${links[kind]}`] : [])),
@@ -309,6 +311,7 @@ export const APPS: Command[] = [
     run: update,
   },
   ...NETWORK,
+  ...VARIABLES,
   ...DEVICES,
   {
     name: "apps account",
