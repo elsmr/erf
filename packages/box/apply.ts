@@ -84,6 +84,8 @@ import {
   type PlaceSetting,
   isAboutNetwork,
   isObject,
+  isOneOfMany,
+  isSameName,
   isSetting,
   mergePatch,
   ingressProblem,
@@ -420,7 +422,25 @@ function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequ
   if (ids.some((id) => waitingList().includes(`${SHARED_FOLDER}${id}`))) return "the files of that shared folder are not back from the backups yet";
   if (!(enabled ?? state.apps[app]?.enabled)) return "the app is not installed";
   const hints = appsNow()[app]?.hints ?? {};
-  return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared, Object.keys(hints).filter((path) => hints[path]!.many)) ?? missingOnDrive(folders, state);
+  const many = Object.keys(hints).filter((path) => hints[path]!.many);
+  return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared, many) ?? inTheWay(app, folders, state, many) ?? missingOnDrive(folders, state);
+}
+
+/** The app would no longer see its own. What it was given there before is an empty folder, until it starts without that. */
+function inTheWay(app: string, folders: Record<string, Access | null>, state: State, many: string[]): string | null {
+  const { dataDir } = specOf(app);
+  const given = readGiven(dataDir);
+  const taken = Object.entries(folders).find(([name, access]) => {
+    if (!access || !isOneOfMany(name, many) || Object.hasOwn(accessOf(state.apps[app]), name) || given.includes(name)) return false;
+    const around = join(dataDir, dirname(name));
+    return fs.existsSync(around) && fs.readdirSync(around).some((one) => isSameName(one, basename(name)));
+  });
+  return taken ? `the app has a "${basename(taken[0])}" of its own there; choose another name` : null;
+}
+/** See makeDirectories in modules/realms.nix. */
+function readGiven(dataDir: string): string[] {
+  const file = join(dataDir, ".erf-given");
+  return fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(file, "utf8").split("\n") : [];
 }
 
 /** An app that can only read has nobody to make the folder. */
@@ -1808,8 +1828,7 @@ async function processJob(claimed: Job) {
     });
   }
   dropTaken();
-  // Last: this can't be undone.
-  // What is on someone's drive stays there.
+  // Last: this can't be undone. What is on someone's drive stays there.
   const isOnBox = ({ before }: Change) => !(before?.sharedFolder && "name" in before.sharedFolder && before.sharedFolder.drive);
   const gone = changes.filter((change) => change.app.startsWith(SHARED_FOLDER) && !change.wanted.sharedFolder && isOnBox(change) && !failures.has(change.app));
   const emptied = changes.filter(({ app }) => !failures.has(app) && known.some((request) => request.app === app && request.patch.deleteData));

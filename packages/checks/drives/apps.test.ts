@@ -13,7 +13,7 @@ type App = "camera" | "frame" | "player" | "shelf";
 await onBox(`port=9981
   for app in camera frame player shelf; do write_app /etc/nixos/apps/$app $port $(image busybox) "exec httpd -f -p $port -h /etc"; port=$((port + 1)); done
   cd /etc/nixos/apps; sed -i 's/restart:/user: "1000:1000"\\n    restart:/' camera/compose.yml; sed -i 's/restart:/user: "33:33"\\n    restart:/' shelf/compose.yml
-  sed -i 's/manifestVersion = 1/manifestVersion = 3/' shelf/app.toml; printf '[folders."data/more"]\\nkind = "media"\\nmany = true\\n' >> shelf/app.toml
+  sed -i 's/manifestVersion = 1/manifestVersion = 3/' shelf/app.toml; printf '[folders.media]\\nkind = "media"\\nmany = true\\n' >> shelf/app.toml; sed -i 's|"./data:/data"|"./data:/data", "./media:/media"|' shelf/compose.yml
   switch`);
 const ann = await claims("Ann");
 for (const name of ["camera", "frame", "player", "shelf"]) await ann.installs(name);
@@ -85,33 +85,42 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     const films = await shares("Films", id, "Films");
     const recordings = await shares("Recordings", id, "New/Recordings");
     await done();
-    expect((await folders()).map(({ name, failure, on }) => ({ name, failure, on }))).toEqual([
+    const mine = (await folders()).map(({ name, failure, on }) => ({ name, failure, on }));
+    expect(mine.toSorted((a, b) => (a.name < b.name ? -1 : 1))).toEqual([
       { name: "Films", failure: null, on: { drive: id, name: "Arjan extra", path: "Films", isHere: true } },
       { name: "Recordings", failure: null, on: { drive: id, name: "Arjan extra", path: "New/Recordings", isHere: true } },
     ]);
     for (const path of [undefined, "Films/Kids", "films", "Films"]) expect((await ann.ask("folders/add", { name: "x", drive: id, path })).status, path).toBe(409);
     expect((await ann.ask("folders/add", { name: "x", drive: id, path: "../x" })).status).toBe(400);
-    expect((await ann.ask(`drives/${id}/remove`, {})).body.error).toContain("Films, Recordings");
+    expect((await ann.ask(`drives/${id}/remove`, {})).body.error).toContain("first remove the shared folders on it");
 
     await ann.confirms();
-    expect((await ann.ask("apps/shelf/folders", { "data/more": { use: films, can: "read" } })).status, "it only takes them by name").toBe(400);
+    await inApp("shelf", "mkdir -p /media/Movies /media/Series; echo own > /media/Movies/own");
+    await gives("shelf", "media/movies", { use: films, can: "read" });
+    await done();
+    expect((await app("shelf")).failure, "it has that itself").toMatchObject({ reason: 'the app has a "movies" of its own there; choose another name' });
+    const both = await ann.ask("apps/shelf/folders", { media: { use: films, can: "read" }, "media/Old films": { use: films, can: "read" } });
+    expect(both).toMatchObject({ status: 400, body: { error: '"media" can be one shared folder as a whole, or have some in it by name, but not both' } });
+    expect((await ann.ask("apps/shelf/folders", { "media/a/b": { use: films, can: "read" } })).status).toBe(400);
     await gives("camera", "data", { use: films, can: "change" });
     await gives("frame", "data", { use: `${films}/Kids`, can: "read" });
-    await gives("shelf", "data/more/Arjan extra", { use: recordings, can: "change" });
-    await gives("shelf", "data/more/Old films", { use: films, can: "read" });
+    await gives("shelf", "media/Arjan extra", { use: recordings, can: "change" });
+    await gives("shelf", "media/Old films", { use: films, can: "read" });
     await done();
     for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
     expect(await inApp("frame", "cat /data/up")).toBe("up");
-    expect(await inApp("shelf", 'cat "/data/more/Old films/heat"; ls /data/more')).toBe("heat\nArjan extra\nOld films");
+    expect(await inApp("shelf", 'cat "/media/Old films/heat"; ls /media')).toBe("heat\nArjan extra\nMovies\nOld films\nSeries");
+    expect((await ann.sees("apps/shelf")).sharing.folders.map(({ path, many }: { path: string; many?: true }) => [path, many ?? false])).toEqual([["data", false], ["media", true], ["media/Arjan extra", false], ["media/Old films", false]]);
+    expect(await onBox(`cd /data/apps/shelf/media; find . -mindepth 1 | sort | paste -sd,`), "nothing of the drive is in what backups and sizes see").toBe("./Arjan extra,./Movies,./Movies/own,./Old films,./Series");
     expect(await onTheBox(id)).toBe(before);
 
     await inApp("camera", "echo x > /data/newest; mkdir /data/newer; echo y > /data/newer/y; stat -c %u /data/newest /data/heat");
-    await inApp("shelf", 'umask 077; echo mine > "/data/more/Arjan extra/mine"');
-    expect(await inApp("shelf", 'cat "/data/more/Old films/newest" "/data/more/Old films/newer/y"')).toBe("x\ny");
+    await inApp("shelf", 'umask 077; echo mine > "/media/Arjan extra/mine"');
+    expect(await inApp("shelf", 'cat "/media/Old films/newest" "/media/Old films/newer/y"')).toBe("x\ny");
     expect(await inApp("camera", "stat -c %u /data/newest /data/heat"), "both are its own").toBe("1000\n1000");
     expect(await fails(inApp("frame", "echo x > /data/x")), "it can only read").toBe(true);
     // The frame is root in its containers, which is nobody special on the drive.
-    const closed = { camera: !(await fails(inApp("camera", "cat /data/Kids/closed"))), shelf: !(await fails(inApp("shelf", 'cat "/data/more/Old films/Kids/closed"'))), frame: !(await fails(inApp("frame", "cat /data/closed"))) };
+    const closed = { camera: !(await fails(inApp("camera", "cat /data/Kids/closed"))), shelf: !(await fails(inApp("shelf", 'cat "/media/Old films/Kids/closed"'))), frame: !(await fails(inApp("frame", "cat /data/closed"))) };
     console.log(`${format}: who reads a file with mode 600 of someone else: ${JSON.stringify(closed)}`);
 
     // What Linux still has in memory is lost with a drive that is pulled out.
@@ -176,11 +185,21 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
 
     await gives("camera", "data", null);
     await gives("frame", "data", null);
-    await gives("shelf", "data/more/Arjan extra", null);
-    await gives("shelf", "data/more/Old films", null);
+    await gives("shelf", "media/Arjan extra", null);
+    await gives("shelf", "media/Old films", null);
     await done();
     for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
-    expect(await inApp("shelf", "ls /data/more"), "no empty folder that looks as if the films are gone").toBe("");
+    expect(await inApp("shelf", "ls /media"), "no empty folder that looks as if the films are gone").toBe("Movies\nSeries");
+    if (format === "exfat") {
+      await gives("shelf", "media", { use: films, can: "read" });
+      await done();
+      await works("shelf");
+      expect(await inApp("shelf", "cat /media/heat"), "all of it from one shared folder, as before there was \"many\"").toBe("heat");
+      await gives("shelf", "media", null);
+      await done();
+      await works("shelf");
+      expect(await inApp("shelf", "cat /media/Movies/own")).toBe("own");
+    }
     for (const folder of [films, recordings]) await ann.does(`folders/${folder}/remove`);
     await ann.does(`drives/${id}/remove`).catch(() => undefined);
     await done();
