@@ -59,7 +59,7 @@ const isUp = () => until("it works", () => onBox(`systemctl is-active -q erf-app
 async function sets(variables: VariableValues, more = {}) {
   await ann.confirms();
   await ann.does("apps/taker/variables", { variables, ...more });
-  return (await ann.app("taker")).failure;
+  return (await ann.app("taker", 400)).failure;
 }
 const HARD = `${MARKER} "q" 'a' \\ \\n $HOME \${PASS} $(id) \`id\` #%n é =`;
 

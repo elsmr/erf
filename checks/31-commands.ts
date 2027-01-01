@@ -172,8 +172,8 @@ for (const nothing of ["", "\n"]) {
   assert(error.includes("--clear"), error);
 }
 assert.deepEqual(fake(["inputs", "photos", "KEY"], "abc\n").asked, ['apps/photos/inputs {"KEY":"abc"}']);
-assert.deepEqual(fake(["inputs", "photos", "KEY", "--clear"]).asked, ['apps/photos/inputs {"KEY":null}']);
-assert.deepEqual([fake(["inputs", "photos", "--clear"]).code, fake(["apps", "install", "photos", "--yes", "--inputs"]).code], [2, 2]);
+assert.deepEqual(fake(["inputs", "photos", "--clear", "KEY"]).asked, ['apps/photos/inputs {"KEY":null}']);
+assert.deepEqual([fake(["inputs", "photos", "KEY", "--clear", "KEY"]).code, fake(["apps", "install", "photos", "--yes", "--inputs"]).code], [2, 2]);
 assert.deepEqual(fake(["apps", "install", "photos", "--yes", "--inputs"], "KEY=abc\n").asked[0], 'apps/photos/install {"inputs":{"KEY":"abc"}}');
 assert.equal(fake(["folder", "give", "photos", "media", "films/Kids", "read"]).out, "Photos can read Films/Kids, as its Films and series.");
 assert.equal(fake(["folder", "give", "photos", "media", "Films", "change"]).out, "Photos can read and change Films, as its Films and series.");
