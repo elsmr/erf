@@ -6,10 +6,12 @@ type Texts = typeof en;
 export type Key = keyof Texts;
 type Forms<T> = T extends string ? T : T[keyof T];
 type Names<T> = T extends `${string}{${infer Name}}${infer Rest}` ? Name | Names<Rest> : never;
-export type Values<K extends Key, V> = [Names<Forms<Texts[K]>>] extends [never] ? [] : [Record<Names<Forms<Texts[K]>>, V>];
+/** A pair is chosen by {count}, also when it isn't in the text. */
+type Needed<T> = Names<Forms<T>> | (T extends string ? never : "count");
+export type Values<K extends Key, V> = [Needed<Texts[K]>] extends [never] ? [] : [Record<Needed<Texts[K]>, V>];
 
 /** Without anything to fill in. */
-export type PlainKey = { [K in Key]: [Names<Forms<Texts[K]>>] extends [never] ? K : never }[Key];
+export type PlainKey = { [K in Key]: [Needed<Texts[K]>] extends [never] ? K : never }[Key];
 
 const plural = new Intl.PluralRules("en");
 // Bun has none.
