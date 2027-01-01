@@ -1,6 +1,6 @@
 // `erf` on the box, for root: over SSH, and in the shell on the box's own screen. Goes through the dashboard's
 // socket, so the same rules and log apply.
-import { type Command, WrongUse } from "./commands/command.ts";
+import { type Command, type Result, WrongUse } from "./commands/command.ts";
 import { FOLDER } from "./commands/folder.ts";
 import { asJson, complete, find, helpOf, nextSteps, overview, parse, shortUsage } from "./commands/help.ts";
 import { INPUTS } from "./commands/inputs.ts";
@@ -8,6 +8,11 @@ import { NAME } from "./commands/name.ts";
 import { PEOPLE } from "./commands/people.ts";
 import { UPDATE } from "./commands/update.ts";
 import { WIFI } from "./commands/wifi.ts";
+
+const helpFor = (command: Command) => ({
+  text: helpOf(COMMANDS, command),
+  json: asJson(COMMANDS.filter(({ name }) => `${name} `.startsWith(`${command.name} `))),
+});
 
 const HELP: Command[] = [
   {
@@ -18,8 +23,7 @@ const HELP: Command[] = [
     routes: [],
     run: async (_, ...words) => {
       if (words.length === 0) return { text: overview(COMMANDS), json: asJson(COMMANDS) };
-      const command = find(COMMANDS, words);
-      return { text: helpOf(COMMANDS, command), json: asJson(COMMANDS.filter(({ name }) => `${name} `.startsWith(`${command.name} `))) };
+      return helpFor(find(COMMANDS, words));
     },
   },
   {
@@ -34,15 +38,24 @@ const HELP: Command[] = [
 ];
 
 /** All there is: help, hints and completion come from this. In this order. */
-export const COMMANDS: Command[] = [...NAME, ...PEOPLE, ...INPUTS, ...FOLDER, ...WIFI, ...UPDATE, ...HELP];
+export const COMMANDS: Command[] = [
+  ...NAME,
+  ...PEOPLE,
+  ...INPUTS,
+  ...FOLDER,
+  ...WIFI,
+  ...UPDATE,
+  ...HELP,
+];
 
 async function run(command: Command, argv: string[]) {
   const { args, flags, values, check } = parse(command, argv);
-  if (flags.help) return console.log(helpOf(COMMANDS, command));
+  const print = ({ text, json }: Result) => console.log(flags.json ? JSON.stringify(json ?? null) : text);
+  if (flags.help) return print(helpFor(command));
   check();
   if (command.needsRoot && process.getuid!() !== 0) throw new Error(`Only root can do this: sudo erf ${command.name}`);
   const results = command.run({ flags, values, say: flags.json ? console.error : console.log }, ...args);
-  for await (const { text, json } of Symbol.asyncIterator in results ? results : [results]) console.log(flags.json ? JSON.stringify(json ?? null) : text);
+  for await (const result of Symbol.asyncIterator in results ? results : [results]) print(result);
   const next = flags.json ? undefined : nextSteps(COMMANDS, command);
   if (next) console.error(next);
 }

@@ -139,7 +139,10 @@ systemctl kill -s KILL erf-apply; systemctl reset-failed erf-apply; systemctl st
 back; has PASSWORD "second $marker"
 ok "also when erf-apply is cut off in between"
 
-printf 'third %s\n' $marker | erf inputs checkasks PASSWORD > /dev/null; idle; has PASSWORD "third $marker"
+printf 'third %s\n' $marker | erf inputs checkasks PASSWORD > /tmp/check-188/list; has PASSWORD "third $marker"
+tail -n 1 /tmp/check-188/list | grep -q "^PASSWORD  Password: set$" || fail "erf inputs PASSWORD: $(cat /tmp/check-188/list)"
+! printf 'bad %s\n' $marker | erf inputs checkasks PASSWORD > /dev/null 2>&1 || fail "erf says that a password works with which the app does not start"
+idle; back; has PASSWORD "third $marker"
 erf inputs checkasks > /tmp/check-188/list; grep -q "^PASSWORD  Password: set$" /tmp/check-188/list || fail "erf inputs: $(cat /tmp/check-188/list)"
 act stop '{}'; works inputs "{\"KEY\":\"later $marker\"}"
 [ "$(app .running)" = false ] || fail "it runs again"

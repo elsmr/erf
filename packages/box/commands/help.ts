@@ -28,6 +28,7 @@ function columns(rows: [string, string][]) {
   const width = Math.max(...rows.map(([left]) => left.length).filter((length) => length <= 46));
   return rows.map(([left, right]) => `  ${left.padEnd(width)}  ${right}`).join("\n");
 }
+const stepsAfter = (commands: Command[], command: Command) => withSubject(commands, command.name).filter((other) => other !== command);
 const listed = (commands: Command[]) => columns(commands.map((command) => [usageOf(command), command.does]));
 
 // --- help ---
@@ -40,23 +41,25 @@ More about one: erf <subject> --help
 Everything at once, for scripts and agents: erf help --json
 Exit codes: ${Object.entries(EXIT_CODES).map(([code, means]) => `${code} ${means}`).join("; ")}`;
 
+/** Of a subject with verbs, those as well. */
 export function helpOf(commands: Command[], command: Command) {
-  const all = withSubject(commands, command.name);
-  if (all.length > 1) return `${listed(all)}\n\nMore about one: ${all[1] ? `erf ${all[1].name} --help` : ""}`;
-  const { does, more, examples, asks, isFinal, options } = command;
+  const verbs = stepsAfter(commands, command);
+  const { does, more, asks, isFinal, options } = command;
+  const examples = [...command.examples, ...verbs.map((verb) => verb.examples[0]!)];
   return [
-    `${usageOf(command)}\n\n  ${does}`,
+    verbs.length > 0 ? listed([command, ...verbs]) : `${usageOf(command)}\n\n  ${does}`,
     ...(more ? [more] : []),
     ...(asks ? [`Asks for ${asks}.`] : []),
     ...(isFinal ? ["This can't be undone."] : []),
     columns(readOptions({ ...options, ...EVERYWHERE }).map(({ usage, does }) => [usage, does])),
     `For example:\n\n${examples.map((example) => `    ${example}`).join("\n")}`,
+    ...(verbs[0] ? [`More about one: erf ${verbs[0].name} --help`] : []),
   ].join("\n\n");
 }
 
 /** After showing how things are. */
 export function nextSteps(commands: Command[], command: Command) {
-  const steps = withSubject(commands, command.name).filter((other) => other !== command);
+  const steps = stepsAfter(commands, command);
   return steps.length > 0 ? `\nWhat you can do:\n${listed(steps)}` : undefined;
 }
 
@@ -99,16 +102,21 @@ const didYouMean = (typed: string, known: string[], show: (word: string) => stri
   return word === undefined ? "" : ` Did you mean ${show(word)}?`;
 };
 
-const isWord = (arg: string) => !arg.startsWith("-");
+const typeOf = ({ value }: { value?: string }) => (value ? "string" : "boolean");
+/** Without the options and their values, wherever those are; an option means the same in each command. */
+function wordsIn(commands: Command[], argv: string[]) {
+  const options = commands.flatMap((command) => readOptions(command.options)).map((option) => [option.name, { type: typeOf(option) }] as const);
+  return parseArgs({ args: argv, options: Object.fromEntries(options), strict: false, allowPositionals: true }).positionals;
+}
 const isNamed = ({ name }: Command, words: string[]) => name.split(" ").every((word, i) => word === words[i]);
 
 export function find(commands: Command[], argv: string[]): Command {
-  const words = argv.filter(isWord);
+  const words = wordsIn(commands, argv);
   const found = commands.filter((command) => isNamed(command, words)).sort((a, b) => b.name.length - a.name.length)[0];
-  const [subject = "", verb] = words;
+  const [subject = argv[0] ?? "", verb] = words;
   if (!found) throw new WrongUse(`There is no erf ${subject}.${didYouMean(subject, [...new Set(shown(commands).map(subjectOf))], (word) => `erf ${word}`)}\n\nAll there is: erf`);
   const all = withSubject(commands, found.name);
-  if (verb === undefined || found.args || all.length < 2) return found;
+  if (found.name !== subject || verb === undefined || all.length < 2) return found;
   const verbs = all.flatMap(({ name }) => name.split(" ").slice(1, 2));
   throw new WrongUse(`There is no erf ${subject} ${verb}.${didYouMean(verb, verbs, (word) => `erf ${subject} ${word}`)}\n\n${listed(all)}`);
 }
@@ -116,12 +124,13 @@ export function find(commands: Command[], argv: string[]): Command {
 /** What was given to that command. Throws what is wrong with it. */
 export function parse({ name, args = [], options }: Command, argv: string[]) {
   const known = readOptions({ ...EVERYWHERE, ...options });
-  const config = Object.fromEntries(known.map((option) => [option.name, { type: option.value ? "string" : "boolean", ...(option.name === "help" && { short: "h" }) } as const]));
+  const config = Object.fromEntries(known.map((option) => [option.name, { type: typeOf(option), ...(option.name === "help" && { short: "h" }) } as const]));
   const { values, positionals } = (() => {
     try {
       return parseArgs({ args: argv, options: config, allowPositionals: true });
     } catch (error) {
-      const unknown = argv.find((arg) => arg.startsWith("--") && !known.some((option) => option.name === arg.slice(2).split("=")[0]));
+      // Without what is behind the =: it could be a password.
+      const unknown = argv.filter((arg) => /^--./.test(arg)).map((arg) => arg.split("=")[0]!).find((arg) => !known.some((option) => arg === `--${option.name}`));
       if (unknown === undefined) throw new WrongUse((error as Error).message);
       throw new WrongUse(`There is no ${unknown} here.${didYouMean(unknown.slice(2), known.map((option) => option.name), (word) => `--${word}`)}`);
     }
@@ -136,7 +145,8 @@ export function parse({ name, args = [], options }: Command, argv: string[]) {
     check() {
       const missing = args.find((arg, i) => readArg(arg).isRequired && !given[i]);
       if (missing) throw new WrongUse(`What is missing: ${missing}`);
-      if (given.length > args.length) throw new WrongUse(`That is too much: ${given.slice(args.length).join(" ")}. A name with a space in it goes between quotes`);
+      // Not which: it could be a password.
+      if (given.length > args.length) throw new WrongUse(`That is ${given.length - args.length} too many. A name with a space in it goes between quotes`);
       for (const [i, arg] of args.entries()) {
         const { oneOf } = readArg(arg);
         if (oneOf && given[i] !== undefined && !oneOf.includes(given[i])) throw new WrongUse(`Not one of ${oneOf.join(", ")}: ${given[i]}`);
@@ -151,7 +161,7 @@ export function parse({ name, args = [], options }: Command, argv: string[]) {
 export function complete(commands: Command[], line: string) {
   const typed = line.trimStart().split(/\s+/).slice(1);
   const last = typed.at(-1) ?? "";
-  const before = typed.slice(0, -1).filter(isWord);
+  const before = wordsIn(commands, typed.slice(0, -1));
   const all = shown(commands);
   const names = all.map(({ name }) => name.split(" ")).filter((words) => words.length > before.length && before.every((word, i) => word === words[i]));
   const command = all.filter((one) => isNamed(one, before)).sort((a, b) => b.name.length - a.name.length)[0];

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Access, AppDetail, BackupInfo, BoxInfo, SharedFolder } from "@erf/contract/request.ts";
-import { type Call, call, type Command, confirm, untilDone } from "./command.ts";
+import type { Access, AppDetail, BackupInfo, SharedFolder } from "@erf/contract/request.ts";
+import { type Call, call, changeApp, type Command, confirm, untilDone } from "./command.ts";
 
 const NOT_DONE = "The box did not do it: journalctl -u erf-apply says why.";
 
@@ -35,14 +35,8 @@ async function add(_: Call, name: string, limit?: string) {
   return { text: `${name} is there. To let an app use it: erf folder give <app> <its folder> "${name}" read|change`, json: await find() };
 }
 
-async function changeAccess({ say }: Call, app: string, folder: string, access: Access | null) {
-  const since = Date.now() / 1000 - 1;
-  await call(`apps/${app}/folders`, { [folder]: access });
-  say(`${app} stops for this, and starts again when it is done. That can take a few minutes.`);
-  await untilDone(async () => {
-    const { busy, failure } = (await call<BoxInfo>("apps")).apps[app]!;
-    return busy ? undefined : failure && failure.time >= since ? `${app}: ${failure.reason}` : null;
-  });
+async function changeAccess(given: Call, app: string, folder: string, access: Access | null) {
+  await changeApp(given, app, "folders", { [folder]: access }, `${app} stops for this, and starts again when it is done. That can take a few minutes.`);
   const now = (await call<AppDetail>(`apps/${app}`)).sharing?.folders.find(({ path }) => path === folder);
   if (!isDeepStrictEqual(now?.now ?? null, access)) throw new Error(NOT_DONE);
   return { text: "Done.", json: now };
@@ -71,7 +65,7 @@ async function remove(given: Call, asked: string) {
   if (uses.length === 0) {
     const { backups = [] } = (await call<BackupInfo>("backups")).folders[id] ?? {};
     const left = backups.length > 0 ? "Only what is in the backups by now stays" : "No backup has them";
-    await confirm(given, name, `All files in ${name} go with it, for good. ${left}`);
+    await confirm(given, `All files in ${name} go with it, for good. ${left}`, name);
   }
   await call(`folders/${id}/remove`, { understood: uses.length === 0 });
   await untilDone(async () => {

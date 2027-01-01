@@ -1,10 +1,10 @@
 import type { AppDetail, AppInput } from "@erf/contract/request.ts";
-import { ask, type Call, call, type Command } from "./command.ts";
+import { ask, type Call, call, changeApp, type Command } from "./command.ts";
 
 const describe = ({ id, name, kind, isSet, value, default: standard }: AppInput) =>
   `${id}  ${name}: ${kind === "secret" || !isSet ? (isSet ? "set" : (standard ?? "not set")) : value}`;
 
-async function inputs(_: Call, app: string, name?: string) {
+async function inputs(given: Call, app: string, name?: string) {
   const inputsNow = async () => (await call<AppDetail>(`apps/${app}`)).inputs ?? [];
   const asked = await inputsNow();
   if (name === undefined) return { text: asked.map(describe).join("\n") || `${app} asks for nothing`, json: asked };
@@ -13,11 +13,9 @@ async function inputs(_: Call, app: string, name?: string) {
   const options = Object.entries(wanted.options).map(([value, label]) => `  ${value}  ${label}\n`).join("");
   const isSecret = wanted.kind === "secret";
   const value = await ask(`${options}${wanted.name}${isSecret ? " (not shown while you type)" : ""}${wanted.isSet ? "; empty takes away what is set" : ""}: `, isSecret);
-  await call(`apps/${app}/inputs`, { [name]: value || null });
-  return {
-    text: `${app} restarts with it. If it doesn't work then, the old one comes back; erf inputs ${app} shows what is set.`,
-    json: (await inputsNow()).find(({ id }) => id === name),
-  };
+  await changeApp(given, app, "inputs", { [name]: value || null }, `${app} restarts with it. If it doesn't work then, the old one comes back.`);
+  const now = (await inputsNow()).find(({ id }) => id === name)!;
+  return { text: describe(now), json: now };
 }
 
 export const INPUTS: Command[] = [

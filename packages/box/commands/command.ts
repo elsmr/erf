@@ -4,13 +4,14 @@ import { Writable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ADMIN_SOCKET } from "@erf/common/lib.ts";
+import type { BoxInfo } from "@erf/contract/request.ts";
 
 /** `flags`: the options without a value that were given. `say`: what happens meanwhile; not on stdout with --json. */
 export type Call = { flags: Record<string, true | undefined>; values: Record<string, string | undefined>; say: (line: string) => void };
 /** `json`: what --json prints, on one line. For what shows something the API's own answer, so that the types of the contract hold. */
 export type Result = { text: string; json: unknown };
 export type Command = {
-  /** What comes after `erf`: a subject, which shows how things are, or a subject and a verb. */
+  /** What comes after `erf`: a subject, which shows how things are, or a subject and a verb. Never three words. */
   name: string;
   /** As people see them: "<must be there>", "[may be there]". With only words and a | between them, it is one of those. */
   args?: string[];
@@ -30,7 +31,7 @@ export type Command = {
   isHidden?: true;
   /** What it does of the dashboard's API, as in ROUTES: checks/31-routes.ts. */
   routes: string[];
-  /** Gets what `args` says, counted and checked. More than one result for what keeps coming: each is printed at once. */
+  /** Gets what `args` says, counted and checked; what is in [] can be undefined. More than one result for what keeps coming: each is printed at once. */
   run: (call: Call, ...args: string[]) => Promise<Result> | AsyncIterable<Result>;
 };
 
@@ -60,11 +61,22 @@ export async function ask(question: string, isSecret = false) {
   return answer;
 }
 
-/** Before what can't be undone; the command needs the option `yes`. */
-export async function confirm({ flags }: Call, name: string, why: string) {
+/** The command needs the option `yes`. `answer`: what to type, for what can't be undone the name of what goes. */
+export async function confirm({ flags }: Call, why: string, answer = "yes") {
   if (flags.yes) return;
   if (!process.stdin.isTTY) throw new WrongUse(`${why}. To go on, add --yes`);
-  if ((await ask(`${why}. Type ${name} to go on: `)).trim() !== name) throw new Error("Nothing was changed.");
+  if ((await ask(`${why}. Type ${answer} to go on: `)).trim() !== answer) throw new Error("Nothing was changed.");
+}
+
+/** Asks for a change to an app and waits until it is done; `meanwhile` is said when the box agreed. Throws why it didn't work. */
+export async function changeApp({ say }: Call, app: string, path: string, body: unknown, meanwhile: string) {
+  const since = Date.now() / 1000 - 1;
+  await call(`apps/${app}/${path}`, body);
+  say(meanwhile);
+  await untilDone(async () => {
+    const { busy, failure } = (await call<BoxInfo>("apps")).apps[app]!;
+    return busy ? undefined : failure && failure.time >= since ? `${app}: ${failure.reason}` : null;
+  });
 }
 
 /** Waits while `look` answers undefined; what it answers then is why it did not work, or null. */

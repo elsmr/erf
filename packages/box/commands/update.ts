@@ -11,10 +11,12 @@ async function list() {
   const { channels, versions } = index.erf;
   const current = currentVersion();
   const isWithdrawn = versions.some(({ version, withdrawn }) => version === current && withdrawn);
-  const newer = versions.filter(({ version, withdrawn }) => !withdrawn && isNewer(version, current));
+  const newer = versions
+    .filter(({ version, withdrawn }) => !withdrawn && isNewer(version, current))
+    .map((one) => ({ ...one, notes: one.notes.map((note) => note.replaceAll("{box}", () => box)) }));
   const blocks = newer.map(({ version, date, kind, notes, restart }) => {
     const about = [date, kind, ...(isNewer(version, channels.stable) ? ["beta"] : []), ...(restart ? ["needs a restart"] : [])];
-    return [`${version}  (${about.join(", ")})`, ...notes.map((note) => `  - ${note.replaceAll("{box}", () => box)}`)].join("\n");
+    return [`${version}  (${about.join(", ")})`, ...notes.map((note) => `  - ${note}`)].join("\n");
   });
   const runs = current ? `version ${current}${isWithdrawn ? ", which was withdrawn" : ""}` : "a version without a number";
   const old = `This list is from ${index.signed.slice(0, 10)}. Maybe nothing came out since; if you know of something newer, this box is kept from seeing it.`;

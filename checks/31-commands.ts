@@ -24,8 +24,12 @@ const wrong = (argv: string[], commands = COMMANDS) => {
 // The table itself.
 const shown = COMMANDS.filter(({ isHidden }) => !isHidden);
 assert.equal(new Set(COMMANDS.map(({ name }) => name)).size, COMMANDS.length, "a name is there once");
-for (const { name, examples, isFinal, options = {} } of COMMANDS) {
-  const [subject] = name.split(" ");
+const kinds = COMMANDS.flatMap(({ options = {} }) => Object.keys(options)).map((option) => option.split(" <"));
+for (const [option, value] of kinds) assert(kinds.every(([other, its]) => other !== option || (its === undefined) === (value === undefined)), `--${option} has a value in one command and not in another`);
+for (const { name, args, examples, isFinal, options = {} } of COMMANDS) {
+  const [subject, verb, ...rest] = name.split(" ");
+  assert.equal(rest.length, 0, `${name}: a subject and a verb, no more`);
+  assert(verb || !args || !COMMANDS.some((other) => other.name.startsWith(`${name} `)), `erf ${name} can't take both a verb and something else: a typo would be taken for the second`);
   assert(COMMANDS.some((command) => command.name === subject), `erf ${subject} alone shows how things are`);
   assert(!["json", "help"].some((option) => option in options), `${name}: all commands have that option`);
   assert(examples.length > 0, `${name} has an example`);
@@ -34,6 +38,8 @@ for (const { name, examples, isFinal, options = {} } of COMMANDS) {
     assert.equal(find(COMMANDS, argv).name, name, `the example is of this command: ${example}`);
     assert.equal(wrong(argv), undefined, example);
   }
+  // ERF-31.7: people remove.
+  if (isFinal && name !== "people remove") assert("yes" in options, `${name} can't be undone, so it asks first: see confirm`);
   if (isFinal) assert(helpOf(COMMANDS, find(COMMANDS, name.split(" "))).includes("can't be undone"), name);
 }
 for (const command of shown) assert(helpOf(COMMANDS, command).includes(`erf ${command.name}`) && asJson(COMMANDS).commands.some(({ name }) => name === `erf ${command.name}`), command.name);
@@ -49,7 +55,10 @@ assert.equal(wrong(["people", "add"]), "What is missing: <name>");
 assert.equal(wrong(["people", "add", ""]), "What is missing: <name>");
 assert.equal(wrong(["people", "add", "Ann", "boss"]), "Not one of admin, member: boss");
 assert.equal(wrong(["folder", "backup", "Films", "maybe"]), "Not one of on, off: maybe");
-assert.equal(wrong(["name", "Living", "room"]), "That is too much: room. A name with a space in it goes between quotes");
+assert.equal(wrong(["name", "Living", "room"]), "That is 1 too many. A name with a space in it goes between quotes");
+assert.equal(wrong(["wifi", "add", "Home", "--password=hunter2"]), "There is no --password here.", "it may be a secret");
+assert.equal(wrong(["--nope"]), "There is no erf --nope.");
+assert.equal(wrong(["people", "add", "--", "-x"]), undefined, "a name that begins with a dash");
 assert.equal(wrong(["inputs", "photos", "KEY"]), undefined, "a subject that takes words of its own");
 assert.equal(wrong(["--json", "wifi", "--yes", "forget", "Home"]), undefined, "options can be anywhere");
 
@@ -57,6 +66,7 @@ assert.equal(wrong(["--json", "wifi", "--yes", "forget", "Home"]), undefined, "o
 const LOG: Command = { name: "log", args: ["<app>"], options: { "since <day>": "from then on" }, does: "", examples: [], routes: [], run: async () => ({ text: "", json: null }) };
 assert.deepEqual(parse(LOG, ["log", "photos", "--since", "2027-01-01", "--json"]).values, { since: "2027-01-01" });
 assert.deepEqual(parse(LOG, ["log", "photos", "--since", "2027-01-01", "--json"]).flags, { json: true });
+for (const argv of [["--since", "x", "log", "photos"], ["log", "--since", "x", "photos"]]) assert.equal(wrong(argv, [LOG]), undefined, "its value is not a word");
 assert.match(wrong(["log", "photos", "--since"], [LOG])!, /since/);
 
 // Tab.
@@ -70,6 +80,7 @@ assert.deepEqual(complete(COMMANDS, "erf dep"), [], "not what is only for our ow
 for (const args of [[], ["--help"], ["help"], ["-h"]]) assert.deepEqual(erf(args), { code: 0, out: overview(COMMANDS), error: "" }, `erf ${args}`);
 assert.deepEqual(JSON.parse(erf(["help", "--json"]).out), JSON.parse(JSON.stringify(asJson(COMMANDS))));
 assert.deepEqual(JSON.parse(erf(["--json"]).out), JSON.parse(JSON.stringify(asJson(COMMANDS))));
+assert.deepEqual(JSON.parse(erf(["wifi", "--help", "--json"]).out).commands.length, 3);
 assert.equal(erf(["wifi", "add", "--help"]).out, erf(["help", "wifi", "add"]).out);
 for (const args of [["poeple"], ["wifi", "ad", "x"], ["people", "add"], ["name", "--nope"], ["help", "poeple"]]) {
   const { code, out, error } = erf(args);

@@ -91,7 +91,7 @@ async function forget(call: Call, name: string) {
   const info = await wifiInfo();
   if (info && !info.networks.some((network) => network.name === name && network.known)) throw new Error("the box does not know that network. The ones it knows: erf wifi");
   const isOnlyWay = info?.connected === name && !info.cable;
-  if (isOnlyWay) await confirm(call, name, `${hostname()} is only connected through ${name}; without it nobody can reach it over the network`);
+  if (isOnlyWay) await confirm(call, `${hostname()} is only connected through ${name}; without it nobody can reach it over the network`, name);
   await change("forget", { name, evenIfConnected: isOnlyWay || call.flags.yes === true });
   return { text: `${hostname()} does not know ${name} any more`, json: await networkNow(name) };
 }
