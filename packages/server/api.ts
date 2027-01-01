@@ -342,14 +342,20 @@ function isFull() {
 type Inflight = { undoing?: { isStuck: boolean }; update?: Going; stopped?: string[] };
 /** To another version. With `app` or `lines` it is about apps. */
 type Going = { version: string; app?: string; lines?: object };
-const unsaved = { files: [] as string[] };
+const REPO = "/etc/nixos";
+const unsaved: { files?: string[] } = {};
 /** As `erf deploy` looks at it. A new file that git doesn't know, Nix doesn't see either. */
 async function unsavedNotices(): Promise<Notice[]> {
-  // Meanwhile erf-apply writes there itself, each time just before a commit.
-  if (!fs.existsSync(INFLIGHT)) {
-    unsaved.files = await exec("git", ["-C", "/etc/nixos", "diff", "--name-only", "-z", "HEAD"]).then(({ stdout }) => stdout.split("\0").filter(Boolean), () => []);
+  // During a change erf-apply writes there itself, each time just before a commit. After a start in the middle of one, it is done with that.
+  const isBusy = () => unsaved.files !== undefined && fs.existsSync(INFLIGHT);
+  if (!isBusy()) {
+    // It is root's, which git refuses otherwise.
+    const git = exec("git", ["-c", `safe.directory=${REPO}`, "-C", REPO, "diff", "--name-only", "-z", "HEAD"]);
+    const files = await git.then(({ stdout }) => stdout.split("\0").filter(Boolean), () => []);
+    if (!isBusy()) unsaved.files = files;
   }
-  return unsaved.files.length > 0 ? [{ kind: "unsaved", id: "unsaved", level: "warn", since: null, canDismiss: true, files: unsaved.files }] : [];
+  const { files = [] } = unsaved;
+  return files.length > 0 ? [{ kind: "unsaved", id: "unsaved", level: "warn", since: null, canDismiss: true, files }] : [];
 }
 const isStuck = () => readIfThere<Inflight>(INFLIGHT)?.undoing?.isStuck ?? false;
 

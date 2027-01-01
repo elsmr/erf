@@ -1,14 +1,15 @@
 # Changes that last
 
-The box is yours, and you can change anything on it. NixOS makes it from the last commit in `/etc/nixos`, a git repo: at an update, and
-when an app is installed, removed or changed. So what is in there stays. What NixOS makes and you change elsewhere doesn't.
+The box is yours, and you can change anything on it. NixOS makes it from the last commit in `/etc/nixos`, a git repo. It does that again at
+an update, when an app is installed, removed or changed, and now and then by itself, for new versions in the catalog. So what is in there
+stays. What NixOS makes and you change elsewhere doesn't.
 
 | You change | It lasts |
 |---|---|
 | Anything in the dashboard, or with `erf` on the box | Always |
 | `host.nix`, and commit it | Always |
-| `host.nix`, without a commit | Until the next update or change to an app. The file stays, and a message says that it isn't saved |
-| A file in `/etc` that NixOS makes, or a service you start or stop by hand | Until the next update, change to an app or restart |
+| `host.nix`, without a commit | Until NixOS makes the box again. Your change stays in the file, and a message says that it isn't saved |
+| A file in `/etc` that NixOS makes, or a service you stop by hand | Until NixOS makes the box again, or it restarts |
 | Your own files in `/home` or `/root` | Always, but they are not in the backups |
 
 `state.json` is the dashboard's: change apps there, or with `erf`.

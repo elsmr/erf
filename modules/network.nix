@@ -112,11 +112,11 @@ in
       '';
     };
     # After that, and at an SSH login. PAM doesn't show it for `ssh <box> <command>`, and so not for what `erf` does from a computer.
-    users.motd = lib.mkDefault ''
-      What you change on ${hostName} lasts when it is in /etc/nixos/host.nix.
+    users.motd = lib.mkIf (config.users.motdFile == null) (lib.mkDefault ''
+      What you change on ${hostName} lasts once it is in /etc/nixos/host.nix and committed.
       To try it: sudo nixos-rebuild test --flake /etc/nixos#box
       To keep it: https://github.com/elsmr/erf/blob/master/docs/changes.md
-    '';
+    '');
     erf.screen = ''
       # avahi picks another name when a device on the network already has this one.
       name=$(busctl call org.freedesktop.Avahi / org.freedesktop.Avahi.Server GetHostName 2>/dev/null | cut -d '"' -f 2)

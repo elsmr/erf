@@ -486,14 +486,10 @@ in
     programs.git = {
       enable = true;
       package = lib.mkDefault pkgs.gitMinimal;
-      config = {
-        # Without a name, git refuses what someone wants to keep in the box's repo.
-        user = {
-          name = lib.mkDefault "root";
-          email = lib.mkDefault "root@localhost";
-        };
-        # Root's, and the dashboard and an admin without sudo look at it too.
-        safe.directory = "/etc/nixos";
+      # Without a name, git refuses what someone wants to keep in the box's repo.
+      config.user = {
+        name = lib.mkDefault "root";
+        email = lib.mkDefault "root@localhost";
       };
     };
   };
