@@ -80,7 +80,7 @@ export function Drives({ box, boxName }: Omit<Props, "send">) {
             <p className="text-muted-foreground">{t("drives.text")}</p>
           </div>
           {!drives && (hasFailed ? <p role="status">{t("drives.failed")}</p> : <WaitingRows count={3} />)}
-          {drives?.length === 0 && <p>{t("drives.none", { box: boxName })}</p>}
+          {drives?.every(({ trouble }) => trouble === "not-usb") && <p>{t("drives.none", { box: boxName })}</p>}
           {usable.length > 0 && (
             <Rows>
               {usable.map((drive) => (
