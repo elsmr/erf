@@ -5,8 +5,6 @@
 // Usage: compose.ts <resolved.json> <policy as JSON> <output directory>. Runs while the system is built (realms.nix), so
 // without internet.
 //        compose.ts --without-empty <compose.yml>   prints it without keys that have nothing below them
-//        compose.ts --idmap <owner> <main> <uid> <subidBase>   for modules/folders.nix: of a folder on a drive that is of
-//        `owner`, as only the box itself can see
 
 import * as fs from "node:fs";
 import { join, normalize } from "node:path";
@@ -291,8 +289,8 @@ function withShared(volume: Volume, policy: Policy): Volume[] {
 }
 
 const isPath = (value: unknown): value is string => typeof value === "string" && !/[\x00-\x1f\x7f]/.test(value) && !value.split("/").some((part) => ["", ".", ".."].includes(part));
-const isFolder = (folder: SharedFolders["folders"][string] = "") =>
-  typeof folder === "string" ? /^\d+[KMGT%]$/.test(folder) : folder.isKnown && /^[a-z0-9]{4,32}$/.test(folder.drive) && (folder.path === null || isPath(folder.path));
+const isFolder = (folder?: SharedFolders["folders"][string] | null) =>
+  typeof folder === "string" ? /^\d+[KMGT%]$/.test(folder) : folder?.isKnown === true && /^[a-z0-9]{4,32}$/.test(folder.drive) && (folder.path === null || isPath(folder.path));
 
 /** What state.json says about shared folders that can't be, in words for the box's people. */
 function sharedProblems(mounts: (Volume & { folder: string })[], { dataDir, shared }: Policy): string[] {
@@ -321,14 +319,12 @@ const MAIN_ON_DISK = 1000;
 const BOX_ON_DISK = DISK_IDS + 65535;
 
 /** For X-mount.idmap: "b:<on disk>:<on the box>:<how many>", for the ids that the app has in its containers. */
-const idmap = (main: number, app: Ids) => [...ranges(main, app, MAIN_ON_DISK, DISK_IDS), `b:${BOX_ON_DISK}:${BOX_ON_DISK}:1`].join(" ");
-type Ids = Pick<SharedFolders, "uid" | "subidBase">;
-/** `owner`: who its main user is on the disk, and the other way round. Everyone else has their own id there, above `base`. */
-function ranges(main: number, { uid, subidBase }: Ids, owner: number, base: number) {
+function idmap(main: number, { uid, subidBase }: SharedFolders) {
   const onBox = (id: number) => (id === 0 ? uid : subidBase + id - 1);
-  const onDisk = (id: number) => base + (id === main ? owner : id === owner ? main : id);
-  const starts = [...new Set([0, main, owner].flatMap((id) => [id, id + 1]))].filter((id) => id < 65535).sort((a, b) => a - b);
-  return starts.map((id, index) => `b:${onDisk(id)}:${onBox(id)}:${(starts[index + 1] ?? 65535) - id}`);
+  const onDisk = (id: number) => DISK_IDS + (id === main ? MAIN_ON_DISK : id === MAIN_ON_DISK ? main : id);
+  const starts = [...new Set([0, main, MAIN_ON_DISK].flatMap((id) => [id, id + 1]))].filter((id) => id < 65535).sort((a, b) => a - b);
+  const ranges = starts.map((id, index) => `b:${onDisk(id)}:${onBox(id)}:${(starts[index + 1] ?? 65535) - id}`);
+  return [...ranges, `b:${BOX_ON_DISK}:${BOX_ON_DISK}:1`].join(" ");
 }
 
 /** What an app asks for and doesn't get, in words for the box's people. `key`: how `leaveOut` names it. */
@@ -403,11 +399,6 @@ const resolved = ({ devices: _, ...service }: Service, policy: Policy): Service 
 });
 
 const [input, policyJson, out] = process.argv.slice(2) as [string, string, string];
-if (input === "--idmap") {
-  const [owner, main, uid, subidBase] = process.argv.slice(3).map(Number) as [number, number, number, number];
-  fs.writeSync(1, ranges(main, { uid, subidBase }, owner, 0).join(" "));
-  process.exit(0);
-}
 if (input === "--without-empty") {
   // Common in examples, with only comments below it. Compose refuses it.
   const text = fs.readFileSync(policyJson, "utf8");

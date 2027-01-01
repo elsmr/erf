@@ -10,15 +10,17 @@ const EJECTED = join(RUN, "ejected");
 /** "<id> <bytes free> <ro or rw>", of those that are here. Written with the use of the box's own disk, every minute. */
 const ROOM = "/run/erf/drives";
 
-/** `apps`: the drives that each waits for. */
-type Drives = { dataDir: string; drives: Record<string, DriveSetting>; apps: Record<string, string[]> };
+/** `apps`: the drives that each waits for. `folders`: where the shared ones are that are on one, as "<its id>/<path>". */
+type Drives = { dataDir: string; drives: Record<string, DriveSetting>; folders: Record<string, string>; apps: Record<string, string[]> };
 // Read every time: switching to a new system replaces it. Missing on a box that has not switched to this version yet.
-export const readDrives = (): Drives => readIfThere<Drives>("/etc/erf/drives.json") ?? { dataDir: "/data", drives: {}, apps: {} };
+export const readDrives = (): Drives => readIfThere<Drives>("/etc/erf/drives.json") ?? { dataDir: "/data", drives: {}, folders: {}, apps: {} };
 export const uuidsIn = ({ drives }: Drives) => Object.values(drives).map(({ uuid }) => uuid);
 export const folderOfDrive = (id: string) => `/mnt/drives/${id}`;
 export const mountOfDrive = (id: string) => `mnt-drives-${id}.mount`;
 /** Mounted, and apps can use it. */
 export const isHere = (id: string) => fs.existsSync(join(RUN, "here", id));
+/** Its Docker was started without the drive, for a download. */
+export const runsWithout = (app: string) => fs.existsSync(join(RUN, "without", app));
 export const cantMount = (id: string) => fs.existsSync(join(RUN, "failed", id));
 
 // --- plugged in ---

@@ -1553,7 +1553,10 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     const state = { ...old, apps: Object.fromEntries(Object.entries(withoutPublic(old.apps)).map(([id, entry]) => [id, gone.includes(id) ? { ...entry, enabled: false } : entry])) };
     // Someone may have had to enter the way to the backups on this box.
     const { places } = current.backup ?? {};
-    const choices = { ...state.backup, places: { ...state.backup?.places, ...places } };
+    // A drive that has files for apps since is no place for backups any more.
+    const taken = Object.values(foldersIn(state.drives)).map((drive) => foldersIn(drive).uuid);
+    const allowed = Object.entries({ ...state.backup?.places, ...places }).filter(([, place]) => !("disk" in place && taken.includes(place.disk)));
+    const choices = { ...state.backup, places: Object.fromEntries(allowed) };
     const withData = new Set(
       (await savedAt(name, "data", code)).flatMap((backup) => [...tagged(backup, "app"), ...tagged(backup, `${INCOMPLETE}app`)]),
     );
@@ -1712,7 +1715,7 @@ async function printStatus() {
   );
   const appLines = Object.entries(apps).flatMap(([id, app]) => [
     line(id, app),
-    ...app.shared.map(({ folder, id, inside }) => `  its ${folder} is not in there, but in ${nameOf(keyOf(id))}${inside ? `/${inside}` : ""}, ${keyOf(id)}`),
+    ...app.shared.map(({ folder, id, inside, isOnDrive }) => isOnDrive ? `  its ${folder} is on a drive, which has no backups` : `  its ${folder} is not in there, but in ${nameOf(keyOf(id))}${inside ? `/${inside}` : ""}, ${keyOf(id)}`),
   ]);
   const folderLines = Object.entries(folders).map(([id, folder]) => `${line(keyOf(id), folder)}${folder.on ? "" : "  not backed up"}  "${folder.name}"`);
   console.log([line("the box", config), ...appLines, ...folderLines, ...placeLines].join("\n"));
