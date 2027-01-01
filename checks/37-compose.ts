@@ -140,6 +140,23 @@ fs.writeFileSync(empty, "services:\r\n  x:\r\n    environment:\r\n    image: a\r
 assert.equal(execFileSync(process.execPath, [SCRIPT, "--without-empty", empty], { encoding: "utf8" }), "services:\r\n  x:\r\n    image: a\r\n");
 console.log("ok: the exact image that was written down");
 
+// A shared folder on a drive, in a folder of the app that takes more of them.
+const shared = (folder: unknown, name = "data/more/Old films") => {
+  const out = fs.mkdtempSync(join(tmp, "shared-"));
+  fs.writeFileSync(join(out, "in.json"), JSON.stringify({ name: "x", services: { part: { image: "busybox:1", user: "1000:1000", ...bind("/data/apps/x/data", "/data") } } }));
+  const uses = { [name]: { use: "k3f9/Kids", can: "change" } };
+  const policy = { ...policyOf("x", join(tmp, "none"), {}), shared: { uses, folders: { k3f9: folder }, givenDir: "/data/given/x", uid: 31000, subidBase: 524288, user: 0 } };
+  const { stderr } = spawnSync(process.execPath, [SCRIPT, join(out, "in.json"), JSON.stringify(policy), out], { encoding: "utf8" });
+  return stderr.trim() || fs.readFileSync(join(out, "folders"), "utf8");
+};
+assert.equal(shared({ drive: "ab12", path: "Films", isKnown: true }), "k3f9/Kids\tdata/more/Old films\trw\t-\t-\tab12/Films/Kids\t1000\t31000\t524288\n");
+assert.match(shared("500G"), /^k3f9\/Kids\tdata\/more\/Old films\trw\t500G\tb:\d+:31000:1 /, "the box's own are as they were");
+for (const folder of [{ drive: "ab12", path: "Films", isKnown: false }, { drive: "ab12", path: "../x", isKnown: true }, { drive: "../x", path: null, isKnown: true }, "none"]) assert.match(shared(folder), /the shared folder for "data\/more\/Old films" is not there/, JSON.stringify(folder));
+const idmap = (...ids: number[]) => spawnSync(process.execPath, [SCRIPT, "--idmap", ...ids.map(String)], { encoding: "utf8" }).stdout;
+assert.equal(idmap(501, 1000, 31000, 524288), "b:0:31000:1 b:1:524288:500 b:1000:524788:1 b:502:524789:498 b:501:525287:1 b:1001:525288:64534", "its main user is who has the drive, and the other way round");
+assert.equal(idmap(1234567, 0, 31000, 524288), "b:1234567:31000:1 b:1:524288:65534", "also one with a high number");
+console.log("ok: a shared folder on a drive, and one that an older or a mistaken state.json has");
+
 // Root writes images.json in a folder that came from someone else.
 const theirs = join(tmp, "theirs"), target = join(tmp, "of-root"), file = join(theirs, "images.json");
 fs.mkdirSync(theirs);

@@ -79,6 +79,8 @@ In `packages/checks/drives`, by hand after a change to `modules/drives.nix` and 
 drive (`usb.ts`), so that it can be pulled out without a word:
 
 - `plugged`: backups on a drive with exFAT, NTFS and ext4, which comes back after it was pulled out while the box wrote on it. 3 minutes.
+- `apps`: files that were on such a drive, for apps to use: added, given, pulled out while an app writes, ejected, a start without it,
+  and removed, with every file as it was. And a drive with the backups is not ejected while one is made. 12 minutes.
 
 ## Realms
 

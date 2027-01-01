@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import { dirname } from "node:path";
 import { readConf } from "@erf/common/backup-api.ts";
-import { type Ejected, ejectedPath, hostPath, mountOfDrive, plugged, type Plugged, readDrives } from "@erf/common/drives.ts";
+import { type Ejected, ejectedPath, hostIdOf, hostPath, isStillIn, mountOfDrive, plugged, type Plugged, readDrives } from "@erf/common/drives.ts";
 import { readIfThere, run, wait, write } from "@erf/common/lib.ts";
 
 const EFFORT = 60;
@@ -48,9 +48,9 @@ function isInUse(device: string) {
 async function switchOff(disk: string, parts: Plugged[]) {
   const device = fs.realpathSync(`/sys/block/${disk}/device`);
   const host = /\/(host\d+)\//.exec(device)![1]!;
-  for (const { uuid, label, model, size, format } of parts) if (uuid) {
+  for (const { uuid, label, model, size, format, isEfi } of parts) if (uuid && !isEfi) {
     fs.mkdirSync(dirname(ejectedPath(uuid)), { recursive: true });
-    write(ejectedPath(uuid), { uuid, label, model, size, format, host } satisfies Ejected);
+    write(ejectedPath(uuid), { uuid, label, model, size, format, host, hostId: hostIdOf(host)! } satisfies Ejected);
   }
   // Without it, it only stops those inside a computer.
   for (const name of fs.readdirSync(`${device}/scsi_disk`)) fs.writeFileSync(`${device}/scsi_disk/${name}/manage_system_start_stop`, "1");
@@ -61,7 +61,7 @@ async function switchOff(disk: string, parts: Plugged[]) {
 /** What is mounted then comes with the device: see modules/drives.nix. */
 async function getBack(uuid: string) {
   const before = readIfThere<Ejected>(ejectedPath(uuid));
-  if (!before || !fs.existsSync(hostPath(before.host))) throw new Refused("that drive is not plugged in any more; plug it in again");
+  if (!before || !isStillIn(before)) throw new Refused("that drive is not plugged in any more; plug it in again");
   fs.writeFileSync(`${hostPath(before.host)}/scan`, "- - -");
   const isBack = async () => (await plugged()).some((one) => one.uuid === uuid);
   if (await wait(async () => ((await isBack()) ? null : "away"), EFFORT)) throw new Refused("the drive does not come back; pull it out and plug it in again");
