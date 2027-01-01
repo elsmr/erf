@@ -120,18 +120,19 @@ moments of a power cut:
 
 ## Still in shell
 
-- `209-sign-in.sh`: Immich with the accounts of the box, for two people, until one is removed; and an Immich from before. 10 minutes, so by hand after a change to signing in to apps. `209-sign-in.sh forgejo`, or another app with `[signIn]`: a Member and an Admin in that one, also after the box got another address.
-- `103-https.sh`: an address with HTTPS, from a wrong key to removing it, with a Cloudflare, DNS server and Let's Encrypt on the box itself; signing in with a passkey, in Chrome; and an app that is open to everyone, on GitHub also through Cloudflare. By hand after a change to `address.ts`, `address.nix` or passkeys.
-- `215-door.sh <app>`: an app with one account behind the box's sign-in, and with its own again. 5 minutes, by hand after a change to how that app starts.
+- `209-sign-in.sh`: Immich with the accounts of the box, for two people, until one is removed; and an Immich from before. 10 minutes; after a change to signing in to apps. `209-sign-in.sh forgejo`, or another app with `[signIn]`: a Member and an Admin in that one, also after the box got another address.
+- `103-https.sh`: an address with HTTPS, from a wrong key to removing it, with a Cloudflare, DNS server and Let's Encrypt on the box itself; signing in with a passkey, in Chrome; and an app that is open to everyone, on GitHub also through Cloudflare. After a change to `address.ts`, `address.nix` or passkeys.
+- `215-door.sh <app>`: an app with one account behind the box's sign-in, and with its own again. 5 minutes; after a change to how that app starts.
 
 `150-delete-data.sh` starts from the same box: an app that is removed, with all that it left behind; with two power cuts.
 
 ## On GitHub
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
-more than texts; all of `packages/checks` before a release, side by side,
-on its own file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); and by hand whatever you ask for. `all` is these and `10`, `107`, `13`, `14`, `16`, `19`, `34`, `35`, `148`, `183`, `208`,
-`188`, `212` and `182`, that one for each app in `apps/` but Norish: hours of work, so not without a reason. What failed is on the
+more than texts; all of `packages/checks` and the scripts that are still in shell before a release, side by side, on its own
+file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); `182` for each app in `apps/` but Norish on Sundays; and by
+hand whatever you ask for. `all` is these, `148` and `182`: hours of work, so not without a reason. A new script goes into one of the
+lists there, or the pull request is red: one that nothing runs is broken before anyone knows. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
 the older:
 
@@ -146,7 +147,7 @@ something else in it changes, and each night when the code did: `checks/01` then
 takes 5 minutes more the first time, until someone makes one for all:
 `gh workflow run boxes.yml --ref master -f check=01-skeleton`.
 
-`13` runs there without skoop. Not there: `08b` and `11`, which need it.
+`13` runs there without skoop.
 
 ## Which one, for which change
 
@@ -156,6 +157,7 @@ What a mistake would cost decides, not how much there is to run. A pull request 
 |---|---|
 | Texts, pages, an app in the catalog that others can undo | nothing |
 | An API, a setting, an app that is new in the catalog | the one check of that part, once, at most 5 minutes |
+| How every app runs | `182-catalog`, before the next release |
 | Data, updates, what keeps apps apart, who may do what | the same, and one person who tries to break it: half an hour, once |
 
 All moments of a power cut only after a change to how `erf-apply`, a backup or the start does that. A mistake that costs no data and
@@ -168,8 +170,7 @@ nobody's access can be found by using it.
 - A power cut loses what the box had not written out, not what the machine under it still had in memory.
 - `checks/14` takes the box off its network for minutes; it runs on by itself.
 - `checks/01` formats the data disk of a Lima box that is not btrfs yet.
-- `checks/08b` and `11` need skoop, so the private fleet repo, which has the app (`ERF_FLEET`), and its token in the box's
-  `/var/lib/erf/secrets/skoop`. `13` leaves it out without the repo or `~/.config/erf/secrets/skoop`.
+- `checks/13` also installs skoop, when it has the private fleet repo (`ERF_FLEET`) and `~/.config/erf/secrets/skoop`.
 - `24-restore.test.mts` needs no box, and runs for each pull request. On a Mac it needs GNU's cp and du: `brew install coreutils`.
 - `checks/19` brings its own Headscale and cuts the box's power. Not on a Lima box.
 - `checks/13` makes its own VM on lab, from the installer, and destroys it. It ignores `ERF_TARGET`.

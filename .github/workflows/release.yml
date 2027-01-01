@@ -183,7 +183,7 @@ jobs:
             if [ "$SKIP_BOXES" = true ]; then echo "Not tried on test boxes before it was published."; exit; fi
             echo "Tried on test boxes before it was published ([log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)):"
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
-              --jq '.jobs[] | select(.name | test("^boxes / .+/")) | "- \(.name[8:]): \(.conclusion)"' | sort | grep .
+              --jq '.jobs[] | select(.name | test("^boxes / (?!list$)")) | "- \(.name[8:]): \(.conclusion)"' | sort | grep .
           } | tee notes.md >> "$GITHUB_STEP_SUMMARY"
         env:
           SKIP_BOXES: ${{ inputs.skip_boxes }}

@@ -102,14 +102,6 @@ cut_power_on_cue() {
   return 1
 }
 
-# Skoop is no app of the catalog but one of lab's own, in the private fleet repo. For checks/01 to install with the rest.
-fleet_skoop=${ERF_FLEET:-$HOME/projects/github/elsmr/erf-fleet}/boxes/lab/apps/skoop
-give_skoop() {
-  [ -d "$fleet_skoop" ] || { echo "no $fleet_skoop" >&2; return 1; }
-  COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "${fleet_skoop%/*}" skoop |
-    on_box bash -c 'mkdir -p /etc/nixos/apps && tar --no-same-owner -xf - -C /etc/nixos/apps'
-}
-
 # source_tar: this worktree as it is, without what git ignores. With ERF_FILE, a release's erf.tar.gz: that, and from the
 # worktree only what a release leaves out and the checks need.
 source_tar() (
