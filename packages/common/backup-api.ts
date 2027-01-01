@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { uptime } from "node:os";
 import { join } from "node:path";
+import { plugged, readDrives, uuidsIn } from "./drives.ts";
 import { answerOver, CODE_SOCKET, exec, isStopped, jsonFiles, readJson, RESTORE_SOCKET } from "./lib.ts";
 import {
   accessIn,
@@ -564,36 +565,14 @@ function spool(request: SetupRequest): Answer {
   return { status: 202, body: {} };
 }
 
-type Block = {
-  uuid: string | null;
-  label: string | null;
-  model: string | null;
-  size: number;
-  tran: string | null;
-  fstype: string | null;
-  parttype: string | null;
-  children?: Block[];
-};
-const FILESYSTEMS = ["btrfs", "exfat", "ext4", "ntfs", "vfat", "xfs"];
-/** Of a small partition that only starts computers; Macs put one on each drive. */
-const EFI = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef"];
-
-/** `GET /api/backups/disks`: plugged in, and formatted already. */
-export const listDisks = async () => (await disks()).filter(({ isUsb }) => isUsb).map(({ disk, label, model, size }) => ({ disk, label, model, size }));
-
-export async function disks(): Promise<(BackupDisk & { isUsb: boolean })[]> {
-  // Without NAME it doesn't say which partitions are on which disk.
-  const { stdout } = await exec("lsblk", ["-bJ", "-o", "NAME,UUID,LABEL,MODEL,SIZE,TRAN,FSTYPE,PARTTYPE"]);
-  const { blockdevices } = JSON.parse(stdout) as { blockdevices: Block[] };
-  return blockdevices.flatMap((disk) =>
-    [disk, ...(disk.children ?? [])]
-      .filter(({ uuid, fstype, parttype }) => uuid && fstype && FILESYSTEMS.includes(fstype) && !EFI.includes(parttype ?? ""))
-      .map(({ uuid, label, size }) => ({
-        disk: uuid!,
-        label,
-        model: disk.model?.trim() || null,
-        size,
-        isUsb: disk.tran === "usb",
-      })),
-  );
+/** `GET /api/backups/disks`: plugged in, formatted already, and not for files. */
+export async function listDisks(): Promise<BackupDisk[]> {
+  const mine = uuidsIn(readDrives());
+  return (await disks()).filter(({ isUsb, disk }) => isUsb && !mine.includes(disk)).map(({ disk, label, model, size }) => ({ disk, label, model, size }));
 }
+
+const FILESYSTEMS = ["btrfs", "exfat", "ext4", "ntfs", "vfat", "xfs"];
+export const disks = async () =>
+  (await plugged())
+    .filter(({ uuid, format, isEfi }) => uuid && format && FILESYSTEMS.includes(format) && !isEfi)
+    .map(({ uuid, label, model, size, isUsb }) => ({ disk: uuid!, label, model, size, isUsb }));

@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { asksOf, filesFor, idOf, mountedFrom } from "../packages/cli/push.ts";
 
-const schema = JSON.parse(fs.readFileSync(join(import.meta.dirname, "../apps/manifest-2.schema.json"), "utf8"));
+const schema = JSON.parse(fs.readFileSync(join(import.meta.dirname, "../apps/manifest-3.schema.json"), "utf8"));
 const failed: string[] = [];
 const expect = (what: string, found: unknown, wanted: unknown) => {
   if (JSON.stringify(found) !== JSON.stringify(wanted)) failed.push(`${what}: ${JSON.stringify(found)}, not ${JSON.stringify(wanted)}`);

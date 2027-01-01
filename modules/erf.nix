@@ -225,7 +225,7 @@ in
           inputs
           ;
         folders = lib.mapAttrs (_: folder: folder.name) app.folders;
-        hints = lib.mapAttrs (_: folder: { inherit (folder) kind share writes; }) app.folders;
+        hints = lib.mapAttrs (_: folder: { inherit (folder) kind share writes many; }) app.folders;
         access = app.sharedFolders;
         ${if app.page != null then "port" else null} = app.page.port;
         ${if app.page != null then "path" else null} = app.page.path;
@@ -333,6 +333,8 @@ in
             pkgs.coreutils
             pkgs.findutils
             pkgs.gnused
+            pkgs.jq
+            pkgs.util-linux
           ]
         }
         groups=$(btrfs qgroup show --raw ${cfg.dataDir})
@@ -344,10 +346,19 @@ in
           done
         } > /run/erf/disk.csv.tmp
         mv /run/erf/disk.csv.tmp /run/erf/disk.csv
+        # A drive can be pulled out meanwhile.
+        for id in $(ls /run/erf-drives/here); do
+          room=$(findmnt -bnro AVAIL,OPTIONS "/mnt/drives/$id") || continue
+          case $room in *" ro,"*) echo "$id ''${room% *} ro" ;; *) echo "$id ''${room% *} rw" ;; esac
+        done > /run/erf/drives.tmp
+        mv /run/erf/drives.tmp /run/erf/drives
         # "<id>/<folder in it>", ending in a zero byte: apps choose these names, and how many there are.
-        for folder in ${cfg.dataDir}/folders/*; do
-          find "$folder" -mindepth 1 -maxdepth 1 -type d -printf "''${folder##*/}/%f\0" | head -z -n 100
-        done > /run/erf/inside.tmp
+        inside() { find "$1" -mindepth 1 -maxdepth 1 -type d ! -name lost+found -printf "$2/%f\0" 2>/dev/null | head -z -n 100 || true; }
+        {
+          for folder in ${cfg.dataDir}/folders/*; do inside "$folder" "''${folder##*/}"; done
+          jq -r '.drives + .folders | to_entries[] | "\(.key) \(if (.value | type) == \"object\" then .key else .value end)"' /etc/erf/drives.json |
+            while read -r id on; do [ ! -e "/run/erf-drives/here/''${on%%/*}" ] || inside "/mnt/drives/$on" "$id"; done
+        } > /run/erf/inside.tmp
         mv /run/erf/inside.tmp /run/erf/inside
       '';
     };

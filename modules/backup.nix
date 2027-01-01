@@ -34,7 +34,8 @@ let
     // app.folders;
   # What is in state.json, perhaps written by hand, must not keep the whole box from changes: see sharedProblems in
   # packages/box/compose.ts for what else is not a folder.
-  sharedFolders = lib.filterAttrs (id: _: builtins.match "[a-z0-9]{4,32}" id != null) (
+  # Nothing here may touch what is on someone's drive, so those are left out.
+  sharedFolders = lib.filterAttrs (id: folder: builtins.match "[a-z0-9]{4,32}" id != null && !(folder ? drive)) (
     let
       inherit (cfg.state) folders;
     in
@@ -111,6 +112,8 @@ let
     ];
     # Whoever works with the apps' data has it to themselves; the box's own settings don't wait for that.
     text = ''
+      # Nobody ejects a drive meanwhile: see erf-run in apply.nix.
+      exec 7>>/run/erf-places.lock; flock -s 7
       # bun runs what a bunfig.toml in the current folder tells it to, and an app can write one in its own.
       cd /
       export RESTIC_CACHE_DIR=/var/cache/erf-backup RESTIC_HOST=${hostName} SSH_ASKPASS=${askpass}

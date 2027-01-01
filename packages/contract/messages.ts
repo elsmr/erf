@@ -114,6 +114,9 @@ export function sentencesOf(line: HistoryLine, box: string): string[] {
     case "folder-add":
     case "folder-remove":
       return [t(`history.${line.what}`, { who, folder: line.folder })];
+    case "drive-add":
+    case "drive-remove":
+      return [t(`history.${line.what}`, { who, drive: line.drive })];
     case "restart":
     case "restore":
     case "put-back":

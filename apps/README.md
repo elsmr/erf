@@ -17,7 +17,7 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
      don't have it. `kind = "secret"` only works in `environment`.
    - A health check for each part that people need, if its image has none.
    - The maker's update check and usage reports off, if there is a setting.
-2. **`app.toml`**, the manifest: the fields are in `manifest-2.schema.json`, which most editors show as you type.
+2. **`app.toml`**, the manifest: the fields are in `manifest-3.schema.json`, which most editors show as you type.
    - `version`: the maker's, then our own number from 1, as in `4.0.1-1`.
    - `uid`: 30000 + the port, or any other from 31000 to 49999 that no app has. It never changes, also when the port does.
    - `[ports.<name>]` for every port of `compose.yml`. The one with `type = "web"`, which `web` has by itself, is the page

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { COMMANDS } from "@erf/box/erf.ts";
 
 const NOT_FOR_A_COMMAND: Record<string, string[]> = {
+  "not yet, see ERF-232": ["GET drives", "POST drives/add", "POST drives/:id/remove", "POST drives/:id/eject", "POST drives/:id/back"],
   "a passkey belongs to a browser, and root has none": [
     "GET passkeys",
     "POST passkeys/start",

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { check, checkAll, BOX_PORTS, withUids, wishIn } from "@erf/common/app-file.ts";
 
 const root = join(import.meta.dirname, "..");
-const schemaFile = join(root, "apps/manifest-2.schema.json");
+const schemaFile = join(root, "apps/manifest-3.schema.json");
 const schema = JSON.parse(fs.readFileSync(schemaFile, "utf8"));
 const failed: string[] = [];
 const expect = (what: string, found: unknown, wanted: unknown) => {
@@ -71,6 +71,8 @@ right("a virtual machine", file(V2, MACHINE));
 right("another port inside it", file(V2, `ports.web.inside = [80, 3100]\n${MACHINE}`));
 right("containers that say so", file(V2, 'runtime = "compose"'));
 for (const line of ['needs.https.reason = "Your browser keeps the passwords shut without it."', 'needs.https = {}\nneeds.memory = "2G"']) right(line, file(V2, line));
+right("any number of shared folders in one", file("manifestVersion = 3", 'folders."more/films" = { kind = "media", many = true }'));
+last('folders.a = { kind = "media", many = true }', "folders.a.many: it needs manifestVersion = 3");
 first('needs.https.reason = "x"', "line 1: needs.https: it needs manifestVersion = 2");
 last(MACHINE, "runtime: it needs manifestVersion = 2");
 
@@ -195,7 +197,7 @@ for (const [line, says] of [
   ...['icon = "../../x"', 'source = "/etc"', 'dataDir = "/data/apps/norish"', "isOwn = false", "enable = true", 'constructor = "x"'].map((line) => [line, `${line.split(" ")[0]}: there is no such field`]),
 ] as [string, string][]) first(line, says);
 
-wrong(file("manifestVersion = 3", 'color = "red"'), "it needs a newer version");
+wrong(file("manifestVersion = 4", 'color = "red"'), "it needs a newer version");
 wrong(without("manifestVersion"), "it has no `manifestVersion`");
 wrong(without("ports"), "it has no `ports`");
 wrong(`${without("ports")}\nports.other.port = 3100`, "ports: it has no `web`");
