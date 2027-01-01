@@ -2,10 +2,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { WrongUse } from "@erf/box/commands/command.ts";
-import { asJson, complete, find, helpOf, overview, parse } from "@erf/box/commands/help.ts";
 import { commandsFor } from "@erf/box/commands/status.ts";
 import { COMMANDS } from "@erf/box/erf.ts";
+import { asJson, complete, find, helpOf, overview, parse, WrongUse } from "@erf/common/commands.ts";
 import { type Notice, NOTICE_NEEDS } from "@erf/contract/request.ts";
 
 const ERF = join(import.meta.dirname, "../packages/box/erf.ts");

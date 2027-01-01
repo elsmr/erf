@@ -1,6 +1,43 @@
-// What `erf` knows by itself from a list of commands: how each is used, the nearest one after a typo, and what Tab can add.
+// What `erf` is on a box and on someone's own computer: a list of commands. From that it knows by itself how each is used, the
+// nearest one after a typo, and what Tab can add.
 import { parseArgs } from "node:util";
-import { type Command, WrongUse } from "./command.ts";
+
+/** `flags`: the options without a value that were given. `say`: what happens meanwhile; not on stdout with --json. */
+export type Call = { flags: Record<string, true | undefined>; values: Record<string, string | undefined>; say: (line: string) => void };
+/** `json`: what --json prints, on one line. For what shows something the API's own answer, so that the types of the contract hold. */
+export type Result = {
+  text: string;
+  json: unknown;
+  /** Made only of signs of our own, with colours, so it goes to the terminal as it is. Never with a name or a word from elsewhere in it. */
+  isDrawn?: true;
+};
+export type Command = {
+  /** What comes after `erf`: a subject, which shows how things are, or a subject and a verb. Never three words. */
+  name: string;
+  /** As people see them: "<must be there>", "[may be there]". With only words and a | between them, it is one of those. */
+  args?: string[];
+  /** What each does: "yes" is there or not, "since <day>" has a value. All commands have --json and --help. */
+  options?: Record<string, string>;
+  does: string;
+  /** Only in its --help. */
+  more?: string;
+  examples: string[];
+  /** What it asks for when it is used, for who has no terminal. */
+  asks?: string;
+  /** It can't be undone. */
+  isFinal?: true;
+  /** It doesn't go through the dashboard's socket, which only root can open. */
+  needsRoot?: true;
+  /** Only for our own programs. */
+  isHidden?: true;
+  /** What it does of the dashboard's API, as in ROUTES: checks/31-routes.ts. */
+  routes: string[];
+  /** Gets what `args` says, counted and checked; what is in [] can be undefined. More than one result for what keeps coming: each is printed at once. */
+  run: (call: Call, ...args: string[]) => Promise<Result> | AsyncIterable<Result>;
+};
+
+/** Ends with 2 instead of 1, and shows how the command is used. */
+export class WrongUse extends Error {}
 
 const EVERYWHERE = { json: "the result as JSON, and nothing else on stdout", help: "how this is used, with an example" };
 const EXIT_CODES = { 0: "done", 1: "failed", 2: "wrong use, or it needs an answer and there is no terminal" };
@@ -58,12 +95,12 @@ export function helpOf(commands: Command[], command: Command) {
 }
 
 /** After showing how things are. */
-export function nextSteps(commands: Command[], command: Command) {
+function nextSteps(commands: Command[], command: Command) {
   const steps = stepsAfter(commands, command);
   return steps.length > 0 ? `\nWhat you can do:\n${listed(steps)}` : undefined;
 }
 
-export const shortUsage = (command: Command) => `Usage: ${usageOf(command)}\nMore: erf ${command.name} --help`;
+const shortUsage = (command: Command) => `Usage: ${usageOf(command)}\nMore: erf ${command.name} --help`;
 
 export const asJson = (commands: Command[]) => ({
   runAs: "root",
@@ -81,6 +118,11 @@ export const asJson = (commands: Command[]) => ({
     isFinal: command.isFinal ?? false,
     routes: command.routes,
   })),
+});
+
+export const helpFor = (commands: Command[], command: Command): Result => ({
+  text: helpOf(commands, command),
+  json: asJson(commands.filter(({ name }) => `${name} `.startsWith(`${command.name} `))),
 });
 
 // --- what someone typed ---
@@ -153,6 +195,32 @@ export function parse({ name, args = [], options }: Command, argv: string[]) {
       }
     },
   };
+}
+
+/** Names, reasons and log lines are from apps and people: nothing in them may steer the terminal. */
+export const plain = (text: string) => text.replace(/[^\P{Cc}\n\t]/gu, "");
+
+/** Beside the result. Bun makes console.error red on a terminal, which is for what went wrong. */
+export const tell = (line: string) => void process.stderr.write(`${line}\n`);
+
+async function run(commands: Command[], command: Command, argv: string[]) {
+  const { args, flags, values, check } = parse(command, argv);
+  const print = ({ text, json, isDrawn }: Result) => console.log(flags.json ? JSON.stringify(json ?? null) : isDrawn ? text : plain(text));
+  if (flags.help) return print(helpFor(commands, command));
+  check();
+  if (command.needsRoot && process.getuid!() !== 0) throw new Error(`Only root can do this: sudo erf ${command.name}`);
+  const results = command.run({ flags, values, say: (line) => (flags.json ? tell : console.log)(plain(line)) }, ...args);
+  for await (const result of Symbol.asyncIterator in results ? results : [results]) print(result);
+  const next = flags.json ? undefined : nextSteps(commands, command);
+  if (next) tell(next);
+}
+
+/** Does what someone typed, and prints what comes of it. */
+export async function execute(commands: Command[], argv: string[]) {
+  const command = find(commands, argv);
+  await run(commands, command, argv).catch((error: Error) => {
+    throw error instanceof WrongUse ? new WrongUse(`${error.message}\n\n${shortUsage(command)}`) : error;
+  });
 }
 
 // --- Tab ---
