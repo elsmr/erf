@@ -1166,7 +1166,7 @@ async function listDrives(): Promise<Drive[]> {
       state: isThere ? (!Object.hasOwn(drives, id) ? "plugged" : isHere(id) ? "here" : cantMount(id) ? "failed" : "starting") : found ? "ejected" : "away",
       ...(room[id] && { free: room[id].free, ...(room[id].isReadOnly && { isReadOnly: true as const }) }),
       ...(isHere(id) && inside.length > 0 && { inside }),
-      folders: folders.flatMap(({ id: folder, name, on }) => (on?.drive === id ? [{ id: folder, name, path: on.path }] : [])),
+      folders: folders.flatMap(({ id: folder, name, on, gone }) => (on?.drive === id && !gone ? [{ id: folder, name, path: on.path }] : [])),
       busy: state !== "applying" ? null : patch?.drive ? "add" : "remove",
       failure: state === "failed" || state === "reverted" ? reason : null,
     };
