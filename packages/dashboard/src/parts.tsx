@@ -224,6 +224,7 @@ function StateMark({ state, isBusy }: { state: ReturnType<typeof stateOf>; isBus
   if (state === "app.notAnswering") return <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden />
   if (state === "app.partFails") return <TriangleAlert className="size-4 shrink-0 text-warning" aria-hidden />
   if (state === "app.waitsFor") return <Hourglass className="size-4 shrink-0 text-warning" aria-hidden />
+  if (state === "app.waitsForDrive") return <Hourglass className="size-4 shrink-0 text-muted-foreground" aria-hidden />
   if (state === "app.notInstalled") return null
   return <span className={cn("size-2.5 shrink-0 rounded-full", state === "app.running" ? "bg-success" : "border-[1.5px] border-current")} aria-hidden />
 }

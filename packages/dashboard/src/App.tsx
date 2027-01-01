@@ -17,6 +17,7 @@ import { Backups } from "./Backups.tsx"
 import { BackupSetup } from "./BackupSetup.tsx"
 import { Connected } from "./Connected.tsx"
 import { Devices } from "./Devices.tsx"
+import { DrivePage, Drives } from "./Drives.tsx"
 import { AddFolder, FolderPage, Folders, GiveFolder } from "./Folders.tsx"
 import { History } from "./History.tsx"
 import { Home } from "./Home.tsx"
@@ -280,10 +281,13 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
       case "updates":
         return box.updates && <Updates updates={box.updates} box={box} boxName={boxName} send={send} />
       case "folders":
-        if (third === "add") return <AddFolder box={box} boxName={boxName} />
+        if (third === "add") return <AddFolder key={fourth} box={box} boxName={boxName} drive={fourth} />
         if (third && fourth === "give") return <GiveFolder key={third} id={third} box={box} boxName={boxName} send={send} />
         if (third) return <FolderPage key={third} id={third} box={box} boxName={boxName} send={send} />
         return <Folders box={box} send={send} />
+      case "drives":
+        if (third) return <DrivePage key={third} wanted={third} box={box} boxName={boxName} send={send} />
+        return <Drives box={box} boxName={boxName} />
       case "space":
         return <Space box={box} boxName={boxName} act={act} />
       case "look": {

@@ -18,8 +18,8 @@ export const isHere = (app: AppInfo) => app.enabled || app.busy?.action === "ins
 export const isReady = (app: AppInfo) => hasPage(app) && app.enabled && app.running && (app.healthy !== false || app.failing !== undefined) && !app.busy && !lacksHttps(app)
 
 /** `later`: not until the box is done with what it does now. */
-export function canDo(action: "start" | "stop" | "restart", { busy, enabled, running, waitsFor }: AppInfo, box: BoxInfo) {
-  const isPossible = enabled && (action === "start" ? !running && !waitsFor : running)
+export function canDo(action: "start" | "stop" | "restart", { busy, enabled, running, waitsFor, waitsForDrives }: AppInfo, box: BoxInfo) {
+  const isPossible = enabled && (action === "start" ? !running && !waitsFor && !waitsForDrives : running)
   if (!isPossible || !may(box, action === "restart" ? "apps.restart" : "apps.run")) return undefined
   // A change that waits for something else must not keep anyone from stopping the app.
   return !busy || (action === "stop" && busy.queued && busy.action === "restart") ? "now" : "later"
