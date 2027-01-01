@@ -504,7 +504,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
   const lastNetwork = new Map(all.filter(({ patch }) => isSetting(patch ?? {}) && isAboutNetwork(patch ?? {})).map((status) => [status.app, status]));
   const changed = (id: string) => {
     const change = all.findLast(({ app, patch, version }) => version !== undefined || (app === id && !isSetting(patch ?? {})));
-    return (change && fs.statSync(join(STATUS, `${change.id}.json`), { throwIfNoEntry: false })?.mtimeMs) ?? 0;
+    // Without the part of a millisecond, which the time of a question doesn't have: one right after the change would count as before it.
+    return Math.floor((change && fs.statSync(join(STATUS, `${change.id}.json`), { throwIfNoEntry: false })?.mtimeMs) ?? 0);
   };
 
   const using = (id: string, app: App) => {

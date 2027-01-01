@@ -99,9 +99,14 @@ modes.a = "slow";
 applied("a");
 assert(!(await story("a", 5)).said.includes(false), "erf-apply just found that it works");
 assert.deepEqual([(await ask()).a, (await ask()).b], [true, false], "a change to one says nothing about another");
-modes.a = "broken";
-applied("a");
-assert.equal((await ask()).a, false, "down at once");
+// The list only comes before 300 ms when all apps have answered.
+Object.assign(modes, { a: "broken", b: "works" });
+// Many times, as the question can come in the same millisecond as the change.
+for (let i = 0; i < 50; i++) {
+  applied("a");
+  const { a } = await ask();
+  if (times.at(-1)! < 300) assert.equal(a, false, "down at once");
+}
 isQuick("changes");
 console.log("ok");
 process.exit();
