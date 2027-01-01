@@ -66,6 +66,8 @@ export function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title
         const app = appName(box, notice.app);
         return { title: t("notice.update-app.undone", { app }), text: `${reason} ${t("updates.back", { box: app })} ${oldDataText(app, notice.dataFrom, notice.time, boxName)}` };
       }
+      // It works, so the box refused the change before it began.
+      if (notice.action === "folders" && !notice.reverted && box.apps[notice.app]?.healthy) return { title: t("notice.folders.refused", { app: appName(box, notice.app) }), text: reason };
       return {
         title: t(notice.action === "update" ? "notice.update-app" : `notice.${notice.action}`, { app: appName(box, notice.app) }),
         text: notice.action === "folders" && !notice.reverted ? `${reason} ${t("notice.folders.next")}` : notice.reverted ? `${reason} ${t(notice.action === "network" ? "notice.reverted.network" : "notice.reverted", { app: appName(box, notice.app) })}` : reason,
