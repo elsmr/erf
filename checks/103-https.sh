@@ -186,6 +186,11 @@ confirms; does address/tunnel "{\"key\":\"key-that-can-only-tunnel\"}"; until_tr
 [ -z "$(names)" ] || [ "$(names)" = "[]" ] || fail "something is open: $(names)"
 did "makes a tunnel, and forgets the key"
 
+# Whoever only has her cookie, such as an app: not by the page for that, nor by installing once more what is there.
+public="{\"ingress\":{\"from\":\"public\"}}"
+proof=; for asked in "network $public" "install {\"network\":$public}"; do
+  [ "$(ann apps/echo/${asked%% *} "${asked#* }")" = 403 ] && [ "$(jq -r .code /tmp/body)" = password-needed ] || fail "without the password: $asked: $(cat /tmp/body)"
+done
 lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'; until_true [ -e /run/erf/tunnel-up ]
 jq -e "map(select(.type == \"CNAME\"))[0] | .proxied and (.content | endswith(\".cfargotunnel.com\"))" /tmp/https/records.json > /dev/null || fail "the record: $(cat /tmp/https/records.json)"
 until_true eval 'stranger http://x/cgi-bin/env | grep -qx "PUBLIC=https://$open"' || fail "the app does not know where it is open: $(stranger http://x/cgi-bin/env)"

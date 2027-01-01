@@ -73,13 +73,13 @@ jobs:
           # GitHub runs 20 at a time, so those that take longest go first. Of the tests, each at most a quarter of an hour, that is
           # backwards by name. Only by hand: 33-conformance, for another version of Better Auth. local-box is a part of 16 and 33.
           long=(13-install 14-wifi 150-delete-data 209-sign-in 10-api 34-metrics 103-https 188-inputs 37-own-compose 16-sign-in 19-remote 183-give 35-own-apps)
-          short=(107-history 183-shared 11-network 212-wireguard "215-door sonarr" 33-oauth 37-as-published 208-ssh-keys 08d-app-glue 35-own-apps-eval)
+          short=(107-history 148-reach 183-shared 11-network 212-wireguard "215-door sonarr" 33-oauth 37-as-published 208-ssh-keys 08d-app-glue 35-own-apps-eval)
           mapfile -t tests < <(ls -d packages/checks/*/*.test.ts | sed -E 's|^packages/checks/(.*)\.test\.ts$|\1|' | sort -r)
           case $CHECK in
             stories) checks=("${stories[@]}") ;;
             apps | backups | drives | realms | updates) mapfile -t checks < <(printf '%s\n' "${tests[@]}" | grep "^$CHECK/") ;;
             release) checks=("${long[@]}" "${tests[@]}" "${short[@]}") ;;
-            all) checks=("${long[@]}" "${tests[@]}" "${short[@]}" 148-reach "${catalog[@]}") ;;
+            all) checks=("${long[@]}" "${tests[@]}" "${short[@]}" "${catalog[@]}") ;;
             182-catalog) checks=("${catalog[@]}") ;;
             *) checks=("$CHECK") ;;
           esac

@@ -134,7 +134,7 @@ moments of a power cut:
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
 more than texts; all of `packages/checks` and the scripts that are still in shell before a release, side by side, on its own
 file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); `182` for each app in `apps/` but Norish on Sundays; and by
-hand whatever you ask for. `all` is these, `148` and `182`: hours of work, so not without a reason. A new script goes into one of the
+hand whatever you ask for. `all` is these and `182`: hours of work, so not without a reason. A new script goes into one of the
 lists there, or the pull request is red: one that nothing runs is broken before anyone knows. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
 the older:

@@ -976,9 +976,24 @@ function isOpening(id: string, { ingress }: { ingress?: { from?: unknown; whole?
   return ingress?.from === "public" && (now.from !== "public" || (ingress.whole !== undefined && !now.whole));
 }
 
-function changeNetwork(id: string, chosen: unknown, by: By, more: Omit<AppRequest, "app"> = {}): Response {
+/** Who asks for a change. */
+type Asker = Pick<Call, "caller" | "request">;
+
+/** With the password: an app gets to see the cookie, and could open itself to everyone with it. */
+async function checkOpening(id: string, patch: NetworkChange, { caller, request }: Asker) {
+  if (!isOpening(id, patch)) return;
+  if (!mayDo(caller, "apps.public")) throw new Refused(403, "Only an Admin can open an app to everyone");
+  refuseUnconfirmed(caller, request);
+  const { problem, about } = await askAddress({ action: "open", app: id, by: byOf(caller) });
+  if (problem) throw new Refused(409, problem === "name-in-use" ? `${about} is in use already at Cloudflare. Remove its record there` : "Cloudflare doesn’t answer, or no longer knows the key. Look under Address");
+}
+
+/** All that changes who can open an app comes here, also an install. */
+async function changeNetwork(id: string, chosen: unknown, by: By, asker: Asker, more: Omit<AppRequest, "app"> = {}): Promise<Response> {
   if (!isKnown(id)) return json({ error: "unknown app" }, 404);
-  const wanted = { ...more, ...networkPatch(id, chosen) };
+  const patch = networkPatch(id, chosen);
+  await checkOpening(id, patch, asker);
+  const wanted = { ...more, ...patch };
   if (Object.keys(wanted).length === 0) return json({ error: "say what to change" }, 400);
   if (jsonFiles(REQUESTS).length >= MAX_QUEUED) return json({ error: "too many changes are waiting" }, 503);
   queue(id, wanted, by);
@@ -1036,7 +1051,8 @@ function changeVariables(id: string, { variables: asked, confirmed }: Record<str
   return queued(id, { variables }, by);
 }
 
-async function change(id: string, action: Action | "restart", by: By, body: Record<string, unknown> = {}, confirm?: () => void): Promise<Response> {
+async function change(id: string, action: Action | "restart", by: By, asker: Asker, body: Record<string, unknown> = {}): Promise<Response> {
+  const confirm = () => refuseUnconfirmed(asker.caller, asker.request);
   const { apps, address } = readBox();
   if (!Object.hasOwn(apps, id)) return json({ error: "unknown app" }, 404);
   const app = apps[id]!;
@@ -1056,10 +1072,10 @@ async function change(id: string, action: Action | "restart", by: By, body: Reco
   if (action === "install" && app.needsHttps && !address) return json({ error: NO_ADDRESS }, 409);
   if (action === "install" && isDeletingData(id, apps)) return json({ error: DELETING }, 409);
   const deleteData = action === "remove" && body.deleteData === true && { deleteData: true as const };
-  if (deleteData) confirm?.();
+  if (deleteData) confirm();
   const inputs = action === "install" ? await checkInputs(id, app, body.inputs ?? {}, true, confirm) : {};
   const folders = action === "install" && body.folders !== undefined && { folders: checkFolders(id, body.folders, true, confirm) };
-  return changeNetwork(id, body.network, by, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }), ...folders, ...deleteData });
+  return changeNetwork(id, body.network, by, asker, { ...ACTIONS[action], ...(Object.keys(inputs).length > 0 && { inputs }), ...folders, ...deleteData });
 }
 
 const DELETING = "its data is being deleted; try again after that";
@@ -1531,36 +1547,24 @@ const ROUTES: Record<string, Route> = {
   },
   "GET apps/:id/traffic": { needs: "apps.logs", isWork: true, run: (call) => (isKnown(call.id) ? trafficOf(call.id, call) : json({ error: "unknown app" }, 404)) },
   "GET traffic": { needs: "apps.logs", isWork: true, run: (call) => trafficOf(null, call) },
-  "POST apps/:id/restart": { needs: "apps.restart", run: ({ id, caller }) => change(id, "restart", byOf(caller)) },
+  "POST apps/:id/restart": { needs: "apps.restart", run: (call) => change(call.id, "restart", byOf(call.caller), call) },
   "POST apps/:id/start": {
     needs: "apps.run",
-    run: ({ id, caller }) => {
-      const why = whyWaiting(id, mayDo(caller, "folders.manage"));
-      return why ? json({ error: `the app ${why}` }, 409) : change(id, "start", byOf(caller));
+    run: (call) => {
+      const why = whyWaiting(call.id, mayDo(call.caller, "folders.manage"));
+      return why ? json({ error: `the app ${why}` }, 409) : change(call.id, "start", byOf(call.caller), call);
     },
   },
-  "POST apps/:id/stop": { needs: "apps.run", run: ({ id, caller }) => change(id, "stop", byOf(caller)) },
+  "POST apps/:id/stop": { needs: "apps.run", run: (call) => change(call.id, "stop", byOf(call.caller), call) },
   // The password: not for a first install. After removing the app, this can replace what was entered before.
   "POST apps/:id/install": {
     needs: "apps.install",
     run: ({ id, body, caller, request }) =>
       (isAboutNetwork(body.network ?? {}) && !mayDo(caller, "apps.network")) || (body.folders !== undefined && !mayDo(caller, "folders.manage"))
         ? json({ error: "You can’t do that here. Ask an Admin" }, 403)
-        : change(id, "install", installerOf(caller), body, () => refuseUnconfirmed(caller, request)),
+        : change(id, "install", installerOf(caller), { caller, request }, body),
   },
-  // The password: an app gets to see the cookie, and could open itself to everyone with it.
-  "POST apps/:id/network": {
-    needs: "apps.network",
-    run: async ({ id, body, caller, request }) => {
-      if (isKnown(id) && isOpening(id, body)) {
-        if (!mayDo(caller, "apps.public")) throw new Refused(403, "Only an Admin can open an app to everyone");
-        refuseUnconfirmed(caller, request);
-        const { problem, about } = await askAddress({ action: "open", app: id, by: byOf(caller) });
-        if (problem) return json({ error: problem === "name-in-use" ? `${about} is in use already at Cloudflare. Remove its record there` : "Cloudflare doesn’t answer, or no longer knows the key. Look under Address" }, 409);
-      }
-      return changeNetwork(id, body, byOf(caller));
-    },
-  },
+  "POST apps/:id/network": { needs: "apps.network", run: ({ id, body, caller, request }) => changeNetwork(id, body, byOf(caller), { caller, request }) },
   // Whoever has the cookie could sign in to the app with a password of their own from then on, or have it send its keys elsewhere.
   "POST apps/:id/inputs": { needs: "apps.install", asksPassword: true, run: ({ id, body, caller }) => changeInputs(id, body, byOf(caller)) },
   // As inputs. And an app whose sign-in someone turns off with it is open to everyone at home.
@@ -1574,7 +1578,7 @@ const ROUTES: Record<string, Route> = {
   // Whoever has the cookie could sign in to the app with it.
   "POST apps/:id/open": { needs: "status.read", run: ({ id, body, caller }) => openDoor(caller, doorOf(id), body.to) },
   "POST apps/:id/account": { needs: "apps.install", asksPassword: true, run: ({ id, caller }) => showAccount(id, caller) },
-  "POST apps/:id/remove": { needs: "apps.remove", run: ({ id, body, caller, request }) => change(id, "remove", byOf(caller), { deleteData: body.deleteData }, () => refuseUnconfirmed(caller, request)) },
+  "POST apps/:id/remove": { needs: "apps.remove", run: ({ id, body, caller, request }) => change(id, "remove", byOf(caller), { caller, request }, { deleteData: body.deleteData }) },
   "POST apps/:id/delete-data": { needs: "apps.remove", asksPassword: true, run: ({ id, caller }) => deleteData(id, byOf(caller)) },
   "GET folders": { needs: "folders.manage", run: listFolders },
   "POST folders/add": { needs: "folders.manage", run: ({ body, caller }) => addFolder(body, byOf(caller)) },

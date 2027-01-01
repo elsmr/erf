@@ -53,7 +53,7 @@ join() { curl -f "${browser[@]}" -o /dev/null -c /tmp/check-148-$1 -d "{\"code\"
 join admin $(erf claim-code | grep -oE "[0-9A-Z]{4,5}-[0-9A-Z]{4,5}") ',"name":"Check"'
 join member $(curl -sf --unix-socket /run/erf-dashboard/admin.sock -H "Content-Type: application/json" -d '{"name":"Member"}' localhost/api/people/add | jq -r .code) ""
 # post <person> <app>/<action> <JSON>: prints the status code
-post() { curl "${browser[@]}" -o /tmp/check-148-body -w "%{http_code}" -b /tmp/check-148-$1 -d "$3" localhost/api/apps/$2; }
+post() { curl "${browser[@]}" -H "X-Erf-Proof: ${proof-}" -o /tmp/check-148-body -w "%{http_code}" -b /tmp/check-148-$1 -d "$3" localhost/api/apps/$2; }
 seen() { curl -s -b /tmp/check-148-admin localhost/api/apps/$1 | jq -c "$2"; }
 app() { curl -s -b /tmp/check-148-admin localhost/api/apps | jq -c ".apps.$1 | $2"; }
 is() { [ "$(seen $1 "$2")" = true ] || fail "$1 is not $2: $(seen $1 .network)"; }
@@ -113,8 +113,12 @@ ok "a device at home is not a way to the internet, or to the box"
 head=$(git rev-parse HEAD)
 refuses() { code=$(post $1 checkreach/$2 "$3"); [ $code = $4 ] || fail "$1, $2 $3 returned $code instead of $4"; }
 refuses member network '{"egress":{"apps":[]}}' 403
-refuses admin network '{"ingress":{"from":"public"}}' 400
-refuses admin install '{"network":{"ingress":{"from":"public"}}}' 400
+# To everyone: with the password, and not without a tunnel.
+for code in 403 409; do
+  refuses admin network '{"ingress":{"from":"public"}}' $code
+  refuses admin install '{"network":{"ingress":{"from":"public"}}}' $code
+  proof=$(curl "${browser[@]}" -b /tmp/check-148-admin -d '{"password":"correct horse battery"}' localhost/api/password/confirm | jq -r .proof)
+done
 refuses admin network '{"enabled":false}' 400
 refuses admin network '{"egress":{"internet":{"mode":"listed","names":["example.com/#/1.1.1.1"]}}}' 400
 # Past the dashboard, as someone who broke into it could.
