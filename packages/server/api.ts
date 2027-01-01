@@ -33,7 +33,7 @@ import { answerOver, APP_UPDATES, askOver, exec, failingIn, FOUND, INFLIGHT, INS
 import { isFromBox, Refused, textOf } from "@erf/common/codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
-import { capacityOf, healthOfBox, kindsIn, numbersOf, type Reading, readSlice, startMetrics } from "./metrics.ts";
+import { capacityOf, healthOfBox, kindsIn, numbersOf, type Reading, readSlice, runs, startMetrics } from "./metrics.ts";
 import { startNetworkLog } from "./network-log.ts";
 import {
   addPasskey,
@@ -839,20 +839,30 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
 
 // --- changes ---
 
-/** Done once systemd knows. An app that has to come up shows as busy until it answers, or takes too long. */
+/** Empty when systemd doesn't say. */
+const unitState = (unit: string) => exec("systemctl", ["show", "-P", "ActiveState", unit]).then(({ stdout }) => stdout.trim(), () => "");
+
+/** Done once systemd knows. Until it is off, or up and answers, the app shows as busy, unless that takes too long. */
 async function work(id: string, app: App, action: "restart" | "start" | "stop", by: By) {
   const mine = { action };
   const isMine = () => working.get(id) === mine;
   const end = () => void (isMine() && working.delete(id));
+  const until = (isDone: () => Promise<boolean>, seconds: number) => wait(async () => (!isMine() || (await isDone()) ? null : "not yet"), seconds);
+  const service = app.target.replace(/target$/, "service");
   working.set(id, mine);
   try {
-    await (action === "restart" ? exec("systemctl", ["--no-ask-password", "try-restart", app.target]) : askOver(RUN_SOCKET, `${action} ${id} ${JSON.stringify(by)}`));
+    if (action === "restart") {
+      // Before that there is nothing to restart for systemd, so it would do nothing.
+      await until(async () => (await unitState(app.target)) === "active", 60);
+      if (isMine()) await exec("systemctl", ["--no-ask-password", "try-restart", app.target]);
+    } else await askOver(RUN_SOCKET, `${action} ${id} ${JSON.stringify(by)}`);
   } catch (error) {
     end();
     throw error;
   }
-  if (action === "stop") return end();
-  void wait(async () => (!isMine() || (await ask(id, app)) ? null : "down"), 60).finally(end);
+  if (action === "stop") return void until(async () => !runs(app.slice), 120).finally(end);
+  // One that still stops from before can answer as well; its service begins once that is over.
+  void until(async () => ["activating", "active"].includes(await unitState(service)) && (await ask(id, app)), 60).finally(end);
 }
 
 function queue(app: string, patch: Omit<AppRequest, "app">, by: By) {

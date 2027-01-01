@@ -67,6 +67,9 @@ export const pathOfSlice = (slice: string) => {
   return join("/sys/fs/cgroup", ...parts.map((_, i) => `${parts.slice(0, i + 1).join("-")}.slice`));
 };
 
+/** Whether anything in a slice does: systemd calls an app stopped while its containers still take their time. */
+export const runs = (slice: string) => /^populated 1$/m.test(readText(join(pathOfSlice(slice), "cgroup.events")) ?? "");
+
 /** Of everything in a slice; nulls when nothing runs in it. */
 export function readSlice(slice: string): Reading {
   const read = (file: string) => readText(join(pathOfSlice(slice), file));

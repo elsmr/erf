@@ -28,6 +28,7 @@ eventually() {
   for _ in $(seq 45); do [ "$(app $1 "$2")" = true ] && return; sleep 2; done
   fail "$1 never got to $2: $(app $1 .)"
 }
+runs() { grep -qs "populated 1" $(slice jackett)/cgroup.events; }
 '
 box() { on_box bash -c "$lib$(cat)"; }
 reset() {
@@ -87,7 +88,14 @@ echo "ok: details; $(detail /tmp/check-10 jackett '[.folders[] | "\(.path) \(.si
 act jackett stop
 [ "$(app jackett '.enabled and (.running | not) and .healthy == null and .memory == null and .disk > 20000000')" = true ] || fail "after stop: $(app jackett .)"
 code=$(post jackett/restart); [ $code = 409 ] || fail "restarting a stopped app returned $code"
+# Right after each other: each waits for the one before. Jackett takes longest to stop when it has only just started.
 act jackett start
+act jackett stop
+! runs || fail "the dashboard calls jackett stopped while it runs"
+act jackett start
+before=$(systemctl show -p InvocationID --value erf-app-jackett)
+act jackett restart
+[ "$(systemctl show -p InvocationID --value erf-app-jackett)" != "$before" ] || fail "a restart right after the start did nothing"
 eventually jackett .healthy
 # Apps must not get at the dashboard: on a network of their own, here jackett, or on the box's, here as Norish's user.
 own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
@@ -172,7 +180,6 @@ silent 5998
 
 now() { date +%s%N | cut -c1-13; }
 downloading() { [ "$(app checkslow '.busy.action == "install" and (.busy.queued | not)')" = true ] && nft list set inet erf downloading | grep -q elements; }
-runs() { grep -qs "populated 1" $(slice jackett)/cgroup.events; }
 # within <seconds> <what> <command>: since `start`
 within() {
   until "${@:3}"; do [ $(($(now) - start)) -lt $(($1 * 1000)) ] || fail "$2 took more than $1 s"; sleep 0.1; done
