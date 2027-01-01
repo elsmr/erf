@@ -13,7 +13,6 @@
   config,
   lib,
   pkgs,
-  programs,
   ...
 }:
 let
@@ -29,7 +28,6 @@ let
       lib.makeBinPath [
         pkgs.acl
         pkgs.btrfs-progs
-        pkgs.bun
         pkgs.coreutils
         pkgs.diffutils
         pkgs.findutils
@@ -91,11 +89,17 @@ let
       exit 1
     }
 
-    # On a drive: one that is not there can be made, and is then whose the folder around it is.
-    reach() {
-      [ -d "$1" ] && return
-      [ $mode = rw ] && mkdir "$1" && chown --reference="''${1%/*}" "$1" && chmod --reference="''${1%/*}" "$1" ||
-        { echo "$app: there is no folder ''${1#$view/} on the drive" >&2; exit 1; }
+    # For a drive, as `idmap` in packages/box/compose.ts for the box's own: the app's main user is there who the drive is of
+    # ($1), and the other way round. Everyone else has their own id.
+    owners() {
+      local starts=() start next there here
+      for start in $(printf '%s\n' 0 1 $main $((main + 1)) $1 $(($1 + 1)) | sort -nu); do [ $start -ge 65535 ] || starts+=($start); done
+      for start in "''${!starts[@]}"; do
+        next=''${starts[start + 1]:-65535} start=''${starts[start]}
+        there=$start; [ $start != $main ] || there=$1; [ $start != $1 ] || there=$main
+        here=$((subids + start - 1)); [ $start != 0 ] || here=$uid
+        printf 'b:%s:%s:%s ' $there $here $((next - start))
+      done
     }
 
     give() {
@@ -115,18 +119,22 @@ let
     mkdir -p $view
     let_go() { ! mountpoint -q $view || umount --lazy $view; }
     let_go; trap let_go EXIT
+    rm -f /run/erf-drives/without/$app
     while IFS=$'\t' read -r use name mode limit idmap on main uid subids; do
       if [ -n "$on" ]; then
-        # Only to download something for the app: without the folder none of its containers that use it starts, see `runtime`.
-        [ -e /run/erf-drives/here/''${on%%/*} ] || { echo "$app: a drive is not there" >&2; continue; }
         folder=/mnt/drives/''${on%%/*}
+        # Only to download something for the app: without the folder none of its containers that use it starts, see `runtime`.
+        if [ ! -e /run/erf-drives/here/''${on%%/*} ] || ! mountpoint -q $folder; then
+          echo "$app: a drive is not there" >&2; touch /run/erf-drives/without/$app; continue
+        fi
         IFS=/ read -r -a parts <<< "$on"
-        # The app gets to be whoever has the drive on the computer that it came from.
-        idmap=$(cd /; bun --no-install ${programs.compose} --idmap $(stat -c %u $folder) $main $uid $subids)
+        idmap=$(owners $(stat -c %u $folder)) idmap=''${idmap% }
         mount --bind -o nosymfollow,nosuid,nodev $folder $view
         mount --make-private $view
         path=$view
-        for part in "''${parts[@]:1}"; do path+=/$part; reach "$path"; done
+        for part in "''${parts[@]:1}"; do path+=/$part; done
+        # Renamed on another computer. In an empty one the app could forget all that it knew was in there.
+        [ -d "$path" ] || { echo "$app: there is no folder ''${on#*/} on the drive" >&2; exit 1; }
         give
         continue
       fi

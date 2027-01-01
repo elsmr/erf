@@ -85,7 +85,7 @@ own() { nix eval --json "path:$work/box#nixosConfigurations.box.config.erf.apps.
 box $'color = "red"\nlimits.memory = "50%"\nfolders.films.kind = "media"'; off "own can't run: apps/own/app.toml, line 1: color: there is no such field" "a field that isn't there"
 is "$(own)" '[true,50001,3100,"Own","media","25%"]' "keeps what its data hangs on, and nothing else"
 is "$(value erf.apps.own.compose.text)" "\"own can't run: apps/own/app.toml, line 1: color: there is no such field\"" "nothing of it runs, and it says why"
-box $'manifestVersion = 3\ncolor = "red"'; off "own needs a newer version of erf" "a newer manifest"
+box $'manifestVersion = 4\ncolor = "red"'; off "own needs a newer version of erf" "a newer manifest"
 more 'description = "Own'; off "line 7: " "a file that is no TOML"; is "$(own)" '[true,50001,50001,"own",null,"25%"]' "but its data still has a user"
 # Nix would read that file as settings, and run it if it were Nix.
 echo '{ environment.etc.hostile.text = "ran"; }' > "$work/hostile.nix"
@@ -201,9 +201,13 @@ is "$(nix eval --json "path:$work/box#nixosConfigurations.box.config.erf.apps.ow
 for folders in '{"media":"k3f9"}' '{"media":{"use":{},"can":"read"}}' '{"media":null}' null '[]' '"k3f9"'; do
   box '' "{\"own\":{\"enabled\":true,\"folders\":$folders}}"; expect ok "a mistake in its shared folders does not stop the box: $folders"
 done
-for folders in '[]' null '{"k3f9":"Films"}' '{"k3f9":{"limit":{}}}'; do
+for folders in '[]' null '{"k3f9":"Films"}' '{"k3f9":{"limit":{}}}' '{"k3f9":{"limit":null}}' '{"k3f9":{"drive":5}}' '{"k3f9":{"drive":"ab12","path":["x"]}}'; do
   box; echo "{\"version\":1,\"folders\":$folders,\"apps\":{\"own\":{\"enabled\":true,\"folders\":{\"media\":{\"use\":\"k3f9\",\"can\":\"read\"}}}}}" > "$work/box/state.json"
   expect ok "nor one in the shared folders themselves: $folders"
+done
+for drives in '[]' null '{"ab12":"x"}' '{"ab12":{"uuid":5}}' '{"ab12":{"uuid":"x; reboot"}}' '{"../x":{"uuid":"ABCD-1234"}}' '{"ab12":{"uuid":"ABCD-1234","name":{}}}'; do
+  box; echo "{\"version\":1,\"drives\":$drives,\"folders\":{\"k3f9\":{\"limit\":\"none\",\"drive\":\"ab12\"}},\"apps\":{\"own\":{\"enabled\":true,\"folders\":{\"media\":{\"use\":\"k3f9\",\"can\":\"read\"}}}}}" > "$work/box/state.json"
+  expect ok "nor one in the drives: $drives"
 done
 
 box $'links.website = "https://example.org"\nlinks.source = "https://example.org/x?y=1"'

@@ -4,7 +4,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import type { Access, BoxInfo, Drive, SharedFolder } from "@erf/contract/request.ts";
 import { onBox, restart, until } from "../box.ts";
 import { claims } from "../person.ts";
-import { type Format, makesDrive, onComputer, plugsIn, pullsOut, removesDrive } from "../usb.ts";
+import { type Format, makesDrive, onComputer, plugsIn, plugsInUntil, pullsOut, removesDrive } from "../usb.ts";
 
 setDefaultTimeout(600_000);
 type App = "camera" | "frame" | "player" | "shelf";
@@ -180,6 +180,17 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     for (const name of ["camera", "frame", "shelf"] as App[]) await until(`${name} waits for it from the start`, async () => (await app(name)).waitsForDrives);
     await works("player");
     await nothingLeft(id);
+    expect((await ann.ask("apps/frame/folders", { data: { use: films, can: "read" } })).body.error).toBe('first plug in the drive "Arjan extra"');
+
+    await plugsInUntil(format, `[ -e /run/erf-drives/here/${id} ]`);
+    await until("they wait again, whatever was starting", async () => (await app("camera")).waitsForDrives && nothingLeft(id).then(() => true));
+
+    await onComputer(format, "mv Films Renamed");
+    await plugsIn(format);
+    await until("it says what is missing", async () => (await app("camera")).failure?.reason.startsWith('there is no folder "Films" on the drive any more'));
+    expect(await onBox(`ls /mnt/drives/${id} | grep -c Films || true; d camera ps -q 2> /dev/null || true`), "nothing took its place").toBe("0");
+    await pullsOut();
+    await onComputer(format, "mv Renamed Films");
     await plugsIn(format);
     for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
 
