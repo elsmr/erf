@@ -436,6 +436,31 @@ export async function askForCode(request: CodeRequest, by: By): Promise<CodeAnsw
   }
 }
 
+/** To print. */
+export function sheetText(hostname: string, { code, places }: RecoverySheet) {
+  return `Recovery sheet for ${hostname}, ${new Date().toISOString().slice(0, 10)}
+
+Recovery code:   ${code}
+
+The backups of ${hostname} can only be opened with this code. If the box breaks and this code is lost, everything on it
+is gone: nobody can make a new one. Keep this paper somewhere safe outside the house, or with someone you trust. Whoever
+has it can read the backups. If the code is replaced later, only the newer sheet works.
+
+The code is not enough: you also have to sign in where the backups are, or have the disk they are on. Write down here
+where that password, key or disk is kept:
+
+  ____________________________________________________________
+
+If the box is broken or gone:
+1. Get a new machine, and ask whoever helps you with the box to set it up as ${hostname}.
+2. Give them this recovery code.
+3. Apps come back first, then what was in them, one by one.
+
+For whoever helps: the backups are restic repositories, and the code with its dashes is the password. Signing in to the
+place itself is separate from it.
+${places.map((place) => `  ${place}`).join("\n")}`;
+}
+
 /** `POST /api/backups/apps/<id>/<on|off>` with `{ folder, understood? }`. */
 export function chooseBackup(
   id: string,

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Access, AppDetail, BackupInfo, SharedFolder } from "@erf/contract/request.ts";
+import { choose } from "./backup.ts";
 import { type Call, call, changeApp, type Command, confirm, untilDone } from "./command.ts";
 
 const NOT_DONE = "The box did not do it: journalctl -u erf-apply says why.";
@@ -47,18 +48,6 @@ async function give(call: Call, app: string, folder: string, shared: string, can
   return changeAccess(call, app, folder, { use: [(await findFolder(name)).id, ...inside].join("/"), can: can as Access["can"] });
 }
 
-async function backup({ say }: Call, asked: string, wanted: string) {
-  const { id, name } = await findFolder(asked);
-  if (wanted === "off") say(`What is in ${name} will only be on this box from then on.`);
-  await call(`backups/folders/${id}/${wanted}`, { understood: true });
-  const find = async () => (await call<BackupInfo>("backups")).folders[id]!;
-  await untilDone(async () => {
-    const { busy, on } = await find();
-    return busy ? undefined : on === (wanted === "on") ? null : NOT_DONE;
-  });
-  return { text: "Done.", json: await find() };
-}
-
 async function remove(given: Call, asked: string) {
   const { id, name, uses } = await findFolder(asked);
   // With apps that use it, the box refuses and says which.
@@ -104,10 +93,13 @@ export const FOLDER: Command[] = [
   {
     name: "folder backup",
     args: ["<shared folder>", "on|off"],
+    options: { yes: "don't ask" },
     does: "whether it goes into the backups",
+    more: "The same as erf backup on and erf backup off.",
     examples: ["erf folder backup Films on"],
     routes: ["POST backups/folders/:id/on", "POST backups/folders/:id/off"],
-    run: backup,
+    asks: "a yes before it stops, unless it can be made again; or --yes",
+    run: (call, folder: string, wanted: string) => choose(call, wanted as "on" | "off", `folder:${folder}`),
   },
   {
     name: "folder remove",

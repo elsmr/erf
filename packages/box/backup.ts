@@ -39,6 +39,7 @@ import {
   SETUP_REQUESTS,
   type SetupRequest,
   SHEET_SHOWN,
+  sheetText,
   STARTS_AFTER,
   STATE,
   usersOf,
@@ -479,31 +480,7 @@ async function answer(request: string | undefined, said: string | undefined) {
   fs.writeSync(0, JSON.stringify(result));
 }
 
-function sheet() {
-  const hostname = process.env.RESTIC_HOST;
-  const { code, places } = recoverySheet();
-  return `Recovery sheet for ${hostname}, ${new Date().toISOString().slice(0, 10)}
-
-Recovery code:   ${code}
-
-The backups of ${hostname} can only be opened with this code. If the box breaks and this code is lost, everything on it
-is gone: nobody can make a new one. Keep this paper somewhere safe outside the house, or with someone you trust. Whoever
-has it can read the backups. If the code is replaced later, only the newer sheet works.
-
-The code is not enough: you also have to sign in where the backups are, or have the disk they are on. Write down here
-where that password, key or disk is kept:
-
-  ____________________________________________________________
-
-If the box is broken or gone:
-1. Get a new machine, and ask whoever helps you with the box to set it up as ${hostname}.
-2. Give them this recovery code.
-3. Apps come back first, then what was in them, one by one.
-
-For whoever helps: the backups are restic repositories, and the code with its dashes is the password. Signing in to the
-place itself is separate from it.
-${places.map((place) => `  ${place}`).join("\n")}`;
-}
+const sheet = () => sheetText(process.env.RESTIC_HOST!, recoverySheet());
 
 // --- backup places ---
 
@@ -1637,7 +1614,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     console.log(own.length > 0 ? `waiting for their data: ${own.join(", ")}` : "no app is waiting for its data");
     for (const id of awaitedFolders) {
       const { name: title } = foldersIn(foldersIn(state.folders)[id]);
-      const how = inBackups.has(id) ? "" : `. It is not in the backups in ${name}; if no other place has it, to go on with an empty one: erf-backup start-empty ${keyOf(id)}`;
+      const how = inBackups.has(id) ? "" : `. It is not in the backups in ${name}; if no other place has it, to go on with an empty one: erf backup start-empty ${keyOf(id)}`;
       console.log(`waiting for its files, and the apps that use it with it: ${keyOf(id)} "${title ?? id}"${how}`);
     }
   } finally {
@@ -1736,7 +1713,9 @@ async function printStatus() {
   if ([config, ...Object.values(apps), ...Object.values(folders), ...Object.values(places)].some(({ warning }) => warning)) process.exitCode = 1;
 }
 
-const USAGE = `erf-backup config | data | check                          what the timers do
+const USAGE = `For people there is erf backup. This is for timers, services and erf on another computer:
+
+erf-backup config | data | check                          what the timers do
 erf-backup list <app>                                     backups of an app
 erf-backup restore <app> [place] [backup]                 restore an app's data
 erf-backup list | restore folder:<name or id> ...         the same for a shared folder; the apps that use it stop for it

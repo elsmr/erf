@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { isTrace } from "@erf/contract/backups.ts"
 import type { AppDetail, AppInfo, BoxInfo, SharedFolder } from "@erf/contract/request.ts"
 import { get } from "./api.ts"
 import { may } from "./people.ts"
@@ -16,8 +17,6 @@ export type Whole = { parts: Part[]; free?: number; total: number }
 export type Level = { name: string; whole: Whole; link: string; shared?: Part[]; page?: string }
 type What = "disk" | "memory"
 
-/** Some kilobytes, such as of the folders themselves. */
-export const isTrace = (size: number) => size < 100_000
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
 const sizeOf = (app: AppInfo, what: What) => app[what] ?? 0
 

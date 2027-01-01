@@ -1,5 +1,6 @@
 // `erf` on the box, for root: over SSH, and in the shell on the box's own screen. Goes through the dashboard's
 // socket, so the same rules and log apply.
+import { BACKUP } from "./commands/backup.ts";
 import { type Command, type Result, WrongUse } from "./commands/command.ts";
 import { CONNECTIONS } from "./commands/connections.ts";
 import { DEVICES } from "./commands/devices.ts";
@@ -49,6 +50,7 @@ export const COMMANDS: Command[] = [
   ...CONNECTIONS,
   ...INPUTS,
   ...FOLDER,
+  ...BACKUP,
   ...WIFI,
   ...UPDATE,
   ...HELP,

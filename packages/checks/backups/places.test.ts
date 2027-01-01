@@ -162,6 +162,19 @@ test("Ann removes the place: the box forgets how to sign in, and the backups sta
   expect(await onBox(`ls ${signInOf("extra")} 2> /dev/null || true; ls ${VAULT}/extra/box/config`)).toBe(`${VAULT}/extra/box/config`);
 });
 
+test("the same at the command line", async () => {
+  const add = (password: string) => onBox(`erf backup add-place vault@127.0.0.1/extra/box --json <<< ${password}`);
+  await expect(add("wrong")).rejects.toThrow("The sign-in doesn’t work");
+  expect(JSON.parse(await add("letmein"))).toMatchObject({ name: "offsite-2", kind: "ssh", warning: null });
+  await isBackedUp(ann);
+  await settled();
+  expect(await onBox("erf backup places")).toContain("vault@127.0.0.1:22/extra/box");
+  await expect(onBox("erf backup remove-place offsite-2")).rejects.toThrow("The backups that are there stay. To go on, add --yes");
+  await onBox("erf backup remove-place offsite-2 --yes");
+  expect((await ann.seesBackups()).places["offsite-2"]).toBeUndefined();
+  await settled();
+});
+
 test("Ann removes a place of host.nix, and only a disk on USB can take its place", async () => {
   expect((await removes("usb")).places.usb).toBeUndefined();
   const ownDisk = await onBox("blkid -o value -s UUID $(findmnt -no SOURCE /data)");

@@ -1,8 +1,9 @@
 // The data of apps comes back from a backup, as it was and with the passwords that belong with it, at the command line; and
 // what a killed backup leaves behind. Needs a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
+import type { AppBackup } from "@erf/contract/backups.ts";
 import { onBox } from "../box.ts";
-import { answers, backsUp, beginWithBackups, COUNTER, FINE, JACKETT, rows, SECRETS, sql, tokenOfCounter, troubles, VAULT } from "./begin.ts";
+import { answers, backsUp, beginWithBackups, CODE, COUNTER, FINE, JACKETT, rows, SECRETS, sql, tokenOfCounter, troubles, VAULT } from "./begin.ts";
 
 setDefaultTimeout(300_000);
 const ann = await beginWithBackups();
@@ -17,7 +18,8 @@ test("an app gets its data back, and what it had is kept", async () => {
   const copies = "/data/.backup/before-update/update-1";
   await onBox(`echo x > ${JACKETT}/new; mkdir -p ${copies}; echo '{"commit":"","copies":[]}' > ${copies}.json
     for app in jackett counter; do btrfs subvolume snapshot -r /data/apps/$app ${copies}/$app > /dev/null; done`);
-  await onBox("erf-backup restore jackett");
+  await expect(onBox("erf backup restore jackett")).rejects.toThrow("add --yes");
+  await onBox("erf backup restore jackett --yes");
   await answers("jackett");
   expect(await onBox(`ls ${copies}`), "undoing the update would put its data next to other passwords").toBe("counter");
   await onBox(`rm ${copies}.json; btrfs subvolume delete ${copies}/counter > /dev/null; rmdir ${copies}`);
@@ -25,6 +27,37 @@ test("an app gets its data back, and what it had is kept", async () => {
   expect(await owner()).toBe(before);
   await onBox(`[ ! -e ${JACKETT}/new ] || fail "it has what is not in the backup"
     [ -e ${REPLACED}/config/new ] || fail "what it had is gone"`);
+});
+
+test("what it had before the restore comes back too, and that can be undone again", async () => {
+  await onBox("erf backup put-back jackett");
+  await answers("jackett");
+  expect(await rows()).toBe("1,2");
+  await onBox("erf backup put-back jackett");
+  await answers("jackett");
+  expect(await rows()).toBe("1");
+});
+
+test("an older backup, by its time and place", async () => {
+  const { backups } = JSON.parse(await onBox("erf backup list jackett --json")) as AppBackup;
+  const time = await onBox(`date -d @${backups.findLast(({ place }) => place === "s3")!.time} "+%Y-%m-%d %H:%M"`);
+  expect(await onBox("erf backup list jackett")).toContain(time);
+  await onBox(`erf backup restore jackett "${time}" --from s3 --yes`);
+  await answers("jackett");
+  expect(await rows()).toBe("1");
+  await expect(onBox("erf backup restore jackett 2020-01-31 --yes")).rejects.toThrow("no such backup");
+});
+
+test("an app that is switched off is not backed up any more, until it is switched on", async () => {
+  await onBox("erf backup off counter --yes");
+  expect(await troubleOf("counter")).toBe("off");
+  await onBox("erf backup on counter");
+  expect(await troubleOf("counter")).toBeNull();
+});
+
+test("the recovery code is only shown to who asks for it", async () => {
+  await onBox(`code=$(cat ${CODE}); erf backup code | grep -qF "$code" || fail "it is not on the sheet"
+    ! { erf backup; erf backup --json; erf backup places; erf backup list jackett; } 2>&1 | grep -F "$code" || fail "it is shown to who did not ask"`);
 });
 
 test("data that an app can't work with is put back", async () => {

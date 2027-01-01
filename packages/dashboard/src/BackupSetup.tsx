@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { get, post } from "@/lib/api"
-import { troubleOf, useBackups } from "@/lib/backups"
+import { newName, troubleOf, useBackups } from "@/lib/backups"
 import { go, links } from "@/lib/route"
 import { diskName, formatBytes, type PlainKey, t } from "@/lib/text"
 import type { BackupDisk, BackupInfo, BackupPlace } from "@erf/contract/request.ts"
@@ -12,13 +12,6 @@ const KINDS = ["ssh", "s3", "disk"] as const
 type Kind = (typeof KINDS)[number]
 type Values = Partial<Record<FieldName | "disk", string>>
 type FieldName = "host" | "user" | "password" | "privateKey" | "port" | "path" | "endpoint" | "bucket" | "keyId" | "secretKey"
-
-const NAMES: Record<Kind, string> = { ssh: "offsite", s3: "s3", disk: "usb" }
-/** Free among those there are: saving under a name that is taken changes that one. */
-const newName = (kind: Kind, taken: string[]) => {
-  const names = [NAMES[kind], ...taken.map((_, i) => `${NAMES[kind]}-${i + 2}`)]
-  return names.find((name) => !taken.includes(name)) ?? NAMES[kind]
-}
 
 const valuesOf = (place: BackupPlace | null): Values => {
   if (place?.kind === "ssh") return { host: place.host, user: place.user, port: String(place.port), path: place.path }
