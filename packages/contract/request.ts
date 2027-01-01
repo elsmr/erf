@@ -58,11 +58,11 @@ export type Variable = string | { secret: true };
 export type VariableValues = Record<string, { value: string; secret?: boolean } | null>;
 /**
  * One in AppDetail. `value`: what someone chose, missing when it is as the app has it. `own`: what the app has itself, missing when it
- * has none. `from`: what it has comes from the box (its address, signing in), is a password that the box made, or is what
- * someone entered for the app. Of the first two, people have to confirm a change: see warningFor.
+ * has none. `from`: what it has comes from the box (its address, signing in), is a password that the box made, is what
+ * someone entered for the app, or the time zone of the home. Of the first two, people have to confirm a change: see warningFor.
  */
 export type AppVariable = { part: string; name: string; value?: Variable; own?: OwnVariable };
-export type OwnVariable = string | { from: "box" | "made" | "inputs" };
+export type OwnVariable = string | { from: "box" | "made" | "inputs" | "time-zone" };
 /** One in AppDetail. `value`: what someone entered, never there for a secret. */
 export type AppInput = InputSpec & { id: string; isSet: boolean; value?: string };
 /** As in erf.backup.places.<name>, without its sign-in. `removed`: not to be used though host.nix has it. */
@@ -1625,7 +1625,7 @@ export const secretsIn = (variables: VariableValues = {}): InputValues =>
   Object.fromEntries(Object.entries(variables).map(([key, one]) => [secretLineOf(key), one && one.secret !== false ? one.value : null]));
 /** What people have to know first: that they replace what the box fills in, or go back to a password that the app may have saved nothing with. */
 export const warningFor = (own: OwnVariable | undefined, wanted: VariableValues[string]): "box" | "made" | "back" | null => {
-  if (typeof own !== "object" || own.from === "inputs") return null;
+  if (typeof own !== "object" || own.from === "inputs" || own.from === "time-zone") return null;
   return wanted ? own.from : own.from === "made" ? "back" : null;
 };
 /** With what someone changed. Nothing in state.json for what is as the app has it. */

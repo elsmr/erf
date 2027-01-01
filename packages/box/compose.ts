@@ -305,6 +305,7 @@ function ownOf(service: Service, { made = [], later = [] }: Policy) {
     const names = [...value.matchAll(/\$\$|\$\{?([A-Za-z_]\w*)/g)].flatMap(([, name]) => name ?? []);
     if (names.some((name) => made.includes(name))) return "made";
     if (names.some((name) => /^(APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*)$/.test(name))) return "box";
+    if (names.includes("ERF_TIME_ZONE")) return "time-zone";
     return names.some((name) => later.includes(name)) ? "inputs" : null;
   };
   return Object.fromEntries(

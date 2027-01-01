@@ -145,16 +145,16 @@ test("also when erf-apply is cut off halfway", async () => {
 
 test("with erf, from a pipe", async () => {
   const says = (command: string) => onBox(`${command} 2>&1 || true`);
-  expect(await says("echo x | erf apps variables taker set LEVEL")).toContain("so say for which: --part <part>. Its parts are:\n  web  ");
-  expect(await says("echo x | erf apps variables taker set LEVEL --part worker")).toContain("has no part worker");
-  expect(await says("echo x | erf apps variables taker set PASS --part web")).toContain("To go on, add --yes");
-  expect(await says("echo debug | erf apps variables taker set LEVEL --part web --visible")).toContain("LEVEL=debug\n      taker came with: info");
+  expect(await says("echo x | erf apps variables taker --set LEVEL")).toContain("so say for which: --part <part>. Its parts are:\n  web  ");
+  expect(await says("echo x | erf apps variables taker --set LEVEL --part worker")).toContain("has no part worker");
+  expect(await says("echo x | erf apps variables taker --set PASS --part web")).toContain("To go on, add --yes");
+  expect(await says("echo debug | erf apps variables taker --set LEVEL --part web --visible")).toContain("LEVEL=debug\n      taker came with: info");
   expect(await inApp("LEVEL")).toBe("debug");
-  const said = await says("printf 'KEY=fourth %s\\nMORE=%s\\n' $(cat /tmp/check/marker) $(cat /tmp/check/marker) | erf apps variables taker set --part web");
+  const said = await says("printf 'KEY=fourth %s\\nMORE=%s\\n' $(cat /tmp/check/marker) $(cat /tmp/check/marker) | erf apps variables taker --set-all --part web");
   expect(said).toContain("KEY=(secret)");
   expect(said).not.toContain(MARKER);
   expect([await inApp("KEY"), await inApp("MORE")]).toEqual([`fourth ${MARKER}`, MARKER]);
-  await says("erf apps variables taker reset MORE --part web");
+  await says("erf apps variables taker --clear MORE --part web");
   expect(await inApp("MORE")).toBe("(none)");
   expect(JSON.parse(await onBox("erf apps variables taker --json"))).toEqual((await detail()).variables!);
 });
@@ -171,10 +171,10 @@ test("with erf on her own computer", async () => {
       const child = Bun.spawn(command, { cwd: fleet, env: { ...process.env, ERF_FLEET: fleet }, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" });
       return (await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])).join("");
     };
-    expect(await erf(["taker", "set", "AWAY", "--part", "web", "--visible"], "a $b 'c'\n")).toContain("AWAY=a $b 'c'");
+    expect(await erf(["taker", "--set", "AWAY", "--part", "web", "--visible"], "a $b 'c'\n")).toContain("AWAY=a $b 'c'");
     expect(await inApp("AWAY")).toBe("a $b 'c'");
-    expect(await erf(["taker", "set", "AWAY", "--part", "web", "--visible"], "")).toContain("Nothing came in");
-    await erf(["taker", "reset", "AWAY", "--part", "web"], "");
+    expect(await erf(["taker", "--set", "AWAY", "--part", "web", "--visible"], "")).toContain("Nothing came in");
+    await erf(["taker", "--clear", "AWAY", "--part", "web"], "");
     expect(await inApp("AWAY")).toBe("(none)");
   } finally {
     fs.rmSync(fleet, { recursive: true });
