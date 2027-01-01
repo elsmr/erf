@@ -6,4 +6,4 @@ The erf box's landing page: the installed apps with their controls, the ones tha
 
 `pnpm dev:login`, from the main folder, runs it against the real server, on this Mac only: two people to sign in as, and stand-ins for apps that sign them in with the box. See `dev/login.ts`.
 
-`src/theme.css` holds the look: colours, fonts, sizes and corners, in light and dark. What was chosen under Name and look comes on top as `/theme.css`, made by `packages/contract/look.ts`. `src/strings.ts` holds the words, `src/lib/motion.ts` the two springs with which things move. For a few words on hover there is `Tooltip`, never a `title` attribute, which `pnpm lint` refuses. It isn't there by touch, so nothing may be only in it.
+`src/theme.css` holds the look: colours, fonts, sizes and corners, in light and dark. What was chosen under Name and look comes on top as `/theme.css`, made by `packages/contract/look.ts`. `packages/contract/strings.ts` holds the words, `src/lib/motion.ts` the two springs with which things move. For a few words on hover there is `Tooltip`, never a `title` attribute, which `pnpm lint` refuses. It isn't there by touch, so nothing may be only in it.

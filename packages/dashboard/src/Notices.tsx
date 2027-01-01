@@ -6,81 +6,10 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { MessagesIcon } from "@/lib/icons"
 import { settle, snappy } from "@/lib/motion"
 import { links } from "@/lib/route"
-import { formatTime, formatWhen, oldDataText, sentence, t } from "@/lib/text"
+import { formatTime, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
+import { appName, MOST_STEPS, wordsFor } from "@erf/contract/messages.ts"
 import type { BoxInfo, Notice } from "@erf/contract/request.ts"
-
-/** Buttons of one message. With more apps than this it only names them: their tiles have a sign. */
-const MOST_STEPS = 3
-
-const nameOf = (box: BoxInfo, app: string) => box.apps[app]?.name ?? app
-
-function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title: string; text: string } {
-  const names = { box: boxName }
-  switch (notice.kind) {
-    case "undo-stuck":
-      return { title: t("notice.stuck", names), text: t("notice.stuck.text", names) }
-    case "box-full":
-      return { title: t("notice.full", names), text: t("notice.full.text") }
-    case "backup-none":
-      return { title: t("notice.backupNone", names), text: t("notice.backupNone.text") }
-    case "backup-code-unseen":
-      return { title: t("sheet.missing"), text: t("sheet.missing.text", names) }
-    case "backup-late":
-      return notice.since === null
-        ? { title: t("notice.backupNever"), text: t("notice.backupNever.text", names) }
-        : { title: t("notice.backupLate", { when: formatWhen(notice.since) }), text: t("notice.backupLate.text", names) }
-    case "address-taken":
-      return {
-        title: t("notice.address", { box: boxName, address: `http://${notice.address}` }),
-        text: t("notice.address.text", { name: box.hostName }),
-      }
-    case "address-ends":
-      return { title: t("notice.https", names), text: t("notice.https.text") }
-    case "tunnel-down":
-      return { title: t("notice.tunnel"), text: t("notice.tunnel.text") }
-    case "guessing":
-      return { title: t("notice.guessing", { app: nameOf(box, notice.app) }), text: t("notice.guessing.text", { app: nameOf(box, notice.app) }) }
-    case "remote-ends":
-      return { title: t("notice.remote"), text: t("notice.remote.text", names) }
-    case "ssh-key":
-      return { title: t("notice.sshKey", { person: notice.person, key: notice.key }), text: t("notice.sshKey.text", names) }
-    case "remote-moved":
-      return { title: t("notice.moved"), text: t("notice.moved.text", names) }
-    case "home-dns":
-      return notice.problem === "moved"
-        ? { title: t("notice.homeDns.moved", { box: boxName, ip: notice.ip }), text: t("notice.homeDns.moved.text", { ip: notice.ip }) }
-        : notice.problem === "away"
-          ? { title: t("notice.homeDns.away", { app: nameOf(box, notice.app) }), text: t("notice.homeDns.away.text", names) }
-          : { title: t("notice.homeDns.circle"), text: t(`homeDns.${notice.problem}`, names) }
-    case "update-available":
-      return { title: t("notice.update", names), text: t("notice.update.text", { version: notice.version }) }
-    case "app-updates": {
-      const apps = notice.apps.map((app) => nameOf(box, app))
-      return { title: t("notice.apps", { count: apps.length, app: apps[0]! }), text: `${apps.length > MOST_STEPS ? `${apps.join(", ")}. ` : ""}${t("notice.apps.text")}` }
-    }
-    case "updating":
-      return { title: t("notice.updating", names), text: t("notice.updating.text", names) }
-    case "update-failed":
-      return notice.reverted
-        ? { title: t("notice.updateUndone", names), text: `${t("updates.back", names)} ${t(notice.hasOldData ? "updates.back.some" : "updates.back.same")}` }
-        : { title: t("notice.updateFailed", names), text: t("updates.nothing", names) }
-    case "app-down":
-      if (notice.failing) return { title: t("notice.part", { app: nameOf(box, notice.app) }), text: [notice.failing.length > 0 && t("notice.part.which", { parts: notice.failing.join(", ") }), t("notice.down.text", names)].filter(Boolean).join(" ") }
-      return { title: t("notice.down", { app: nameOf(box, notice.app) }), text: t("notice.down.text", names) }
-    case "change-failed": {
-      const reason = notice.code ? t(`reason.${notice.code}`) : sentence(notice.reason)
-      if (notice.dataFrom !== undefined) {
-        const app = nameOf(box, notice.app)
-        return { title: t("notice.update-app.undone", { app }), text: `${reason} ${t("updates.back", { box: app })} ${oldDataText(app, notice.dataFrom, notice.time, boxName)}` }
-      }
-      return {
-        title: t(notice.action === "update" ? "notice.update-app" : `notice.${notice.action}`, { app: nameOf(box, notice.app) }),
-        text: notice.action === "folders" && !notice.reverted ? `${reason} ${t("notice.folders.next")}` : notice.reverted ? `${reason} ${t(notice.action === "network" ? "notice.reverted.network" : "notice.reverted", { app: nameOf(box, notice.app) })}` : reason,
-      }
-    }
-  }
-}
 
 type Step = { link: string; label: string }
 
@@ -88,10 +17,10 @@ type Step = { link: string; label: string }
 function stepFor(notice: Notice, box: BoxInfo): Step | Step[] | null {
   switch (notice.kind) {
     case "app-updates":
-      return notice.apps.length > MOST_STEPS ? null : notice.apps.map((app) => ({ link: links.app(app), label: t("notice.look", { app: nameOf(box, app) }) }))
+      return notice.apps.length > MOST_STEPS ? null : notice.apps.map((app) => ({ link: links.app(app), label: t("notice.look", { app: appName(box, app) }) }))
     case "app-down":
     case "change-failed":
-      return { link: links.app(notice.app), label: t("notice.look", { app: nameOf(box, notice.app) }) }
+      return { link: links.app(notice.app), label: t("notice.look", { app: appName(box, notice.app) }) }
     case "guessing":
       return { link: links.appNetwork(notice.app, "exposure"), label: t("notice.guessing.look") }
     case "box-full":

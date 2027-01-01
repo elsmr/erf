@@ -1,5 +1,5 @@
 import { type ErrorBody, type Proof, PROOF_HEADER } from "@erf/contract/request.ts"
-import { en } from "@/strings"
+import { en } from "@erf/contract/strings.ts"
 import { type PlainKey, sentence, t } from "./text.ts"
 
 type Extra = Pick<ErrorBody, "code" | "seconds">

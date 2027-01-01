@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import type { BackupDisk, BackupInfo, BackupPlace, BackupWarning, RestoreInfo } from "@erf/contract/request.ts"
+import type { BackupInfo, BackupWarning, RestoreInfo } from "@erf/contract/request.ts"
 import { ApiError, get } from "./api.ts"
 import { isTrace } from "./share.ts"
 import { type PlainKey, t } from "./text.ts"
@@ -58,12 +58,3 @@ export const problemsOf = ({ places, config, apps, folders }: BackupInfo) =>
     warning && !isChoice(warning) ? [warning] : [],
   )
 
-export const diskName = ({ label, model }: Partial<BackupDisk>) =>
-  [label, model].filter(Boolean).join(", ") || t("place.usb")
-
-/** What people know it by. `name` is what the box calls it. */
-export const placeName = (place: BackupPlace | null, name: string) => {
-  if (!place) return name
-  if (place.kind === "ssh") return place.host
-  return place.kind === "s3" ? place.bucket : diskName(place)
-}
