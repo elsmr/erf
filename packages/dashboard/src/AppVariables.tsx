@@ -45,15 +45,25 @@ function VariableForm({ variable, parts, names, isRunning, onClose, save }: Form
       <h3 className="font-heading text-lg font-medium [overflow-wrap:anywhere]">{variable ? t("variables.change", { name: variable.name }) : t("variables.add")}</h3>
       <div className="max-w-md space-y-4">
         {!variable && (
-          <label className="block space-y-1.5">
-            <span className="block text-sm font-medium">{t("variables.name")}</span>
-            <Input autoFocus className="font-mono" value={name} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={name !== "" && !isName} onChange={(e) => setName(e.target.value.trim())} />
-            {name !== "" && !isName && <span className="block text-sm text-destructive">{t("variables.name.wrong")}</span>}
-          </label>
+          <div className="space-y-1.5">
+            <label htmlFor="variable-name" className="block text-sm font-medium">
+              {t("variables.name")}
+            </label>
+            <Input id="variable-name" aria-describedby="variable-name-wrong" autoFocus className="font-mono" value={name} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={name !== "" && !isName} onChange={(e) => setName(e.target.value.trim())} />
+            {name !== "" && !isName && (
+              <p id="variable-name-wrong" className="text-sm text-destructive">
+                {t("variables.name.wrong")}
+              </p>
+            )}
+          </div>
         )}
-        <label className="block space-y-1.5">
-          <span className="block text-sm font-medium">{t("variables.value")}</span>
+        <div className="space-y-1.5">
+          <label htmlFor="variable-value" className="block text-sm font-medium">
+            {t("variables.value")}
+          </label>
           <Input
+            id="variable-value"
+            aria-describedby="variable-own"
             autoFocus={variable !== undefined}
             className="font-mono"
             type={isSecret ? "password" : "text"}
@@ -64,8 +74,12 @@ function VariableForm({ variable, parts, names, isRunning, onClose, save }: Form
             spellCheck={false}
             onChange={(e) => setValue(e.target.value)}
           />
-          {own && <span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground">{own}</span>}
-        </label>
+          {own && (
+            <p id="variable-own" className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
+              {own}
+            </p>
+          )}
+        </div>
         <div className="flex items-center gap-2">
           <label className="flex cursor-pointer items-center gap-3 text-sm">
             <Switch checked={isSecret} onChange={(e) => setIsSecret(e.target.checked)} />
