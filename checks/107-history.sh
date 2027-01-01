@@ -16,7 +16,8 @@ settled() { [ ! -e /var/lib/erf/inflight.json ] && [ ! -e /var/lib/erf/update ] 
 as() { curl -s -m 60 -o /tmp/body -w "%{http_code}" -b /root/check-$1 -c /root/check-$1 -H "Origin: http://localhost" -H "X-Erf: 1" -H "X-Erf-Proof: ${proof-}" -H "Content-Type: application/json" ${3:+-d "$3"} "localhost/api/$2"; }
 does() { local code; code=$(as "$@"); [[ $code = 20[02] ]] || fail "$1: $2 returned $code: $(cat /tmp/body)"; }
 confirms() { does ann password/confirm "{\"password\":\"correct horse battery\"}"; proof=$(jq -r .proof /tmp/body); }
-idle() { until_true settled; until_true [ "$(as ann apps >/dev/null; jq ".apps.checkpast.busy" /tmp/body)" = null ]; }
+is_idle() { as ann apps > /dev/null; [ "$(jq ".apps.checkpast.busy" /tmp/body)" = null ]; }
+idle() { until_true settled; until_true is_idle; }
 # reads <person> <jq condition on .lines>
 reads() { [ "$(as $1 history)" = 200 ] && [ "$(jq -r ".lines | $2" /tmp/body)" = true ]; }
 sees() { for _ in $(seq 60); do ! reads "$@" || return 0; sleep 0.5; done; fail "$1 does not read $2: $(jq -c ".lines[:6]" /tmp/body)"; }
@@ -158,6 +159,7 @@ sees ann 'any(.app == "Almost") and all(.app != "Over" and .app != "Long")'
 # Two things in one millisecond, and more of those around the end of a page.
 now=$(($(date +%s) - 1)); for n in $(seq 120); do printf '\n{"time":%s,"what":"restart","app":"Once%s","by":null}' $now $n >> $file; done
 sees ann '[.[].app] | index("Once120") + 1 == index("Once119") and index("Once2") + 1 == index("Once1")'
+sed -i '/"app":"Once/d' $file
 until_true [ -e /run/systemd/timesync/synchronized ]
 # While it starts, a restart is nothing new.
 idle; does tom apps/checkpast/restart '{}'; sees ann '.[0].by.name == "Tom"'
