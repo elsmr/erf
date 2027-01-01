@@ -164,9 +164,10 @@ test("with erf on her own computer", async () => {
   try {
     const key = /ssh-ed25519 \S+/.exec(await Bun.$`ssh-keyscan -t ed25519 -p ${port} 127.0.0.1`.quiet().text())![0];
     fs.mkdirSync(join(fleet, "boxes/erf"), { recursive: true });
+    fs.writeFileSync(join(fleet, "boxes/erf/host.nix"), "{ }\n");
     fs.writeFileSync(join(fleet, "known_hosts"), `erf.local ${key}\n`);
     const erf = async (args: string[], input: string) => {
-      const command = [process.execPath, join(import.meta.dirname, "../../cli/erf.ts"), "erf", "apps", "variables", ...args, "--target", `127.0.0.1:${port}`];
+      const command = [process.execPath, join(import.meta.dirname, "../../cli/erf.ts"), "erf", "--target", `127.0.0.1:${port}`, "apps", "variables", ...args];
       const child = Bun.spawn(command, { cwd: fleet, env: { ...process.env, ERF_FLEET: fleet }, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" });
       return (await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])).join("");
     };
