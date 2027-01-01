@@ -159,7 +159,8 @@ sees ann 'any(.app == "Almost") and all(.app != "Over" and .app != "Long")'
 now=$(($(date +%s) - 1)); for n in $(seq 120); do printf '\n{"time":%s,"what":"restart","app":"Once%s","by":null}' $now $n >> $file; done
 sees ann '[.[].app] | index("Once120") + 1 == index("Once119") and index("Once2") + 1 == index("Once1")'
 until_true [ -e /run/systemd/timesync/synchronized ]
-does tom apps/checkpast/restart '{}'; sees ann '.[0].by.name == "Tom"'
+# While it starts, a restart is nothing new.
+idle; does tom apps/checkpast/restart '{}'; sees ann '.[0].by.name == "Tom"'
 ! grep -r Long $H || fail "what is far too old is still on the disk"
 ok "half a line does not take others along, and a line that is a year old goes"
 
