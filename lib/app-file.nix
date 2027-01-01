@@ -544,7 +544,7 @@ let
                 many = mkOption {
                   type = types.bool;
                   default = false;
-                  description = "People can give it any number of shared folders, each under a name of its own inside this one, as `films/Holidays`, and not one in its place. Since manifestVersion 3.";
+                  description = "People can put any number of shared folders in it, each under a name that the app doesn't have there, as `media/Holidays`, beside its own files. Or one in its place, as with any folder. Since manifestVersion 3.";
                 };
                 inherit reason;
               };

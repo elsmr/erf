@@ -258,12 +258,15 @@ let
         --map-users=1:${toString app.subidBase}:65535 --map-groups=1:${toString app.subidBase}:65535 \
         ${pkgs.runtimeShell} -euc '
           PATH=${pkgs.coreutils}/bin
-          ${
-            # Where a shared folder was that the app no longer has. Empty, it would look as if all that was in it is gone.
-            lib.concatMapStrings (path: ''
-              rmdir "${app.dataDir}/${path}"/* 2>/dev/null || true
-            '') (lib.attrNames (lib.filterAttrs (_: folder: folder.many) app.folders))
-          }
+          # Where the box put a shared folder that the app no longer has. Empty, it would look as if all that was in it is gone.
+          # Only what the box made: the app has empty folders of its own.
+          made=${app.dataDir}/.erf-given
+          given=$(cut -f 2 ${app.compose}/folders 2>/dev/null || true)
+          while IFS= read -r name; do
+            while read -r _ path; do [ "$path" != "${app.dataDir}/$name" ] || continue 2; done < ${app.compose}/directories
+            rmdir "${app.dataDir}/$name" 2>/dev/null || true
+          done < <(cat $made 2>/dev/null || true)
+          if [ -n "$given" ]; then echo "$given" > $made.tmp; sync $made.tmp; mv $made.tmp $made; else rm -f $made; fi
           while read -r owner path; do
             mkdir -p "$path"
             [ "$owner" = - ] || chown "$owner" "$path"
