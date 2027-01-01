@@ -36,8 +36,11 @@ export const pullsOut = () => onBox("rmmod dummy_hcd g_mass_storage; udevadm set
 /** Runs that in the drive while nothing else has it, as if on the computer that it came from: $at is where its files are. */
 export const onComputer = (name: string, text: string) =>
   onBox(`${LIB}at=/run/check-usb; mkdir -p $at
-    load loop; part=$(losetup -Pf --show ${DIR}/${name}.img); udevadm settle
-    trap 'cd /; ! mountpoint -q /run/check-usb || umount /run/check-usb; losetup -d $part; udevadm settle' EXIT
+    load loop; udevadm settle
+    # Or the box takes it for the drive that is back.
+    udevadm control --stop-exec-queue
+    trap 'cd /; ! mountpoint -q /run/check-usb || umount /run/check-usb; losetup -d $part; udevadm control --start-exec-queue; udevadm settle' EXIT
+    part=$(losetup -Pf --show ${DIR}/${name}.img); until [ -e \${part}p2 ]; do sleep 0.1; done
     case $(blkid -p -s TYPE -o value \${part}p2) in
       ext4) mount \${part}p2 $at ;;
       ntfs) mount -i -t ntfs3 -o uid=1000,gid=1000,umask=000 \${part}p2 $at ;;
