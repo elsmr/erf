@@ -103,7 +103,7 @@ box; ln -sf /etc/hostname "$work/box/apps/own/app.toml"; off "there is no app.to
 beside() { cp -R "$work/box/apps/own" "$work/box/apps/$1"; }
 fine() { is "$(value erf.apps.own.mistake)$(value erf.broken | jq -c 'keys')" "null$1" "and only that one"; }
 box; beside my-app; off "apps/my-app: the name of this folder can only have a-z and 0-9" "no folder with a dash" my-app; fine '["my-app"]'
-is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps."my-app" | [.enabled, .refused, .uid]')" "[false,\"my-app can't run: apps/my-app: the name of this folder can only have a-z and 0-9, and not be realms\",null]" "the page has it, with why"
+is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps."my-app" | [.enabled, .refused, .uid]')" "[false,\"my-app can't run: apps/my-app: the name of this folder can only have a-z and 0-9, at most 27 of them, and not be realms\",null]" "the page has it, with why"
 box '' '{}'; beside 'a b;$(id)'; beside realms; expect ok "nor other odd names"
 box; mkdir "$work/box/apps/gone"; echo '{}' > "$work/box/apps/gone/images.json"; off "apps/gone: there is no app.toml in this folder" "no folder without app.toml" gone; fine '["gone"]'
 box; beside other; rm "$work/box/apps/other/compose.yml"; off "apps/other: there is no compose.yml in this folder" "nor without compose.yml" other
