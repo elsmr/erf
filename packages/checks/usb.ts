@@ -7,9 +7,11 @@ load() { modprobe -d /run/booted-system/kernel-modules "$@"; }
 disk() { lsblk -rno PATH,TRAN | awk '$2 == "usb" { print $1 }'; }
 has_disk() { [ -n "$(disk)" ]; }
 # At the speed of USB 3 this stand-in resets itself while it is read.
+# plug <name> [with a CD and an empty card reader beside it]
 plug() {
+  [ -z "\${2:-}" ] || head -c 2M /dev/zero > ${DIR}/cd.iso
   load dummy_hcd is_super_speed=0 is_high_speed=1
-  load g_mass_storage file=${DIR}/$1.img removable=1 iManufacturer=Check iProduct="$1" iSerialNumber=5758553141
+  load g_mass_storage file=${DIR}/$1.img\${2:+,${DIR}/cd.iso luns=3 cdrom=0,1,0 ro=0,1,0} removable=1\${2:+,1,1} iManufacturer=Check iProduct="$1" iSerialNumber=5758553141
   until_true has_disk
   udevadm settle
 }
@@ -29,6 +31,10 @@ export async function makesDrive(name: string, format: Format, size = "3G"): Pro
     blkid -p -s UUID -o value \${disk}2`);
 }
 export const plugsIn = (name: string) => onBox(`${LIB}plug ${name}`);
+export const plugsInWithCd = (name: string) => onBox(`${LIB}plug ${name} cd; until_true eval 'lsblk -rno TYPE,TRAN | grep -q "rom usb"'`);
+/** So that it can't be repaired; what it was before is kept for `mends`. While it is out. */
+export const breaks = (name: string) => onBox(`cd ${DIR}; cp --sparse=always ${name}.img ${name}.whole; dd if=/dev/urandom of=${name}.img bs=4096 seek=$((201 * 256 + 1)) count=48000 conv=notrunc status=none`);
+export const mends = (name: string) => onBox(`mv ${DIR}/${name}.whole ${DIR}/${name}.img`);
 /** In and out again at once when that is so, for the shell. */
 export const plugsInUntil = (name: string, when: string) => onBox(`${LIB}plug ${name}; until ${when}; do sleep 0.01; done; rmmod dummy_hcd g_mass_storage; udevadm settle`);
 /** Without a word to the box. */
