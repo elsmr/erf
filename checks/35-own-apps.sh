@@ -115,7 +115,7 @@ own checkown $'uid = "50001"\nname = "Own"' 3000; git commit -qam "box: a wrong 
 [ "$(id -u erf-checkown)" = 55000 ] || fail "its data has no user any more"
 ! curl -sf -o /dev/null localhost:3000/hostname && [ "$(cat /data/apps/checkown/files/x)" = kept ] || fail "runs without a uid, or its data is gone"
 own checkown $'uid = 50001\nname = "Own"' 3000; platform "right again"; settled; back "after a wrong uid"
-own checkown $'manifestVersion = 3\nuid = 50001\nname = "Own"' 3000; sed -i "/^manifestVersion = 1/d" apps/checkown/app.toml; git add -A; git commit -qm "box: a newer manifest"
+own checkown $'manifestVersion = 4\nuid = 50001\nname = "Own"' 3000; sed -i "/^manifestVersion = 1/d" apps/checkown/app.toml; git add -A; git commit -qm "box: a newer manifest"
 [ "$(change jackett '"running": false')$(change jackett '"running": true')" = appliedapplied ] || fail "another app does not stop and start"
 settled; [ "$(refusal)" = "checkown needs a newer version of $(hostname)" ] || fail "reason: $(refusal)"
 [ "$(app checkrival .healthy)$(app jackett .healthy)" = truetrue ] || fail "another app is down as well"

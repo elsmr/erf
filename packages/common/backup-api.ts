@@ -247,6 +247,7 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
   const conf = readConf();
   const [config, data, check] = [readReport("config", conf), readReport("data", conf), readReport("check", conf)];
   const waiting = waitingApps(conf);
+  const { folders: onDrives } = readDrives();
   const hasPlace = Object.keys(conf.places).length > 0;
   const lastJobs = [config, data].filter((report) => report !== null).toSorted((a, b) => b.time - a.time);
 
@@ -281,7 +282,7 @@ export async function backupInfo(isBusy: (id: string) => boolean, isManager = tr
       const folders = Object.fromEntries(
         Object.entries(app.folders).map(([path, folder]) => [path, { ...folder, size: data?.sizes[id]?.[path] ?? null }]),
       );
-      const shared = knowsFolders ? usesOf(app).map((use) => ({ ...use, name: app.folders[use.folder]?.name ?? null })) : [];
+      const shared = knowsFolders ? usesOf(app).map((use) => ({ ...use, name: app.folders[use.folder]?.name ?? null, ...(Object.hasOwn(onDrives, use.id) && { isOnDrive: true as const }) })) : [];
       return [id, { ...info, ...restoreOf(id), folders, shared, waiting: isWaiting, busy: isBusy(id) }] as const;
     });
   const folders = Object.entries(knowsFolders ? conf.folders : {}).map(([id, folder]) => {

@@ -25,6 +25,7 @@ import {
   answers,
   APP_UPDATES,
   APPS_FOUND,
+  drivesAwaited,
   exec,
   Failed,
   HOME_BRIDGE,
@@ -50,7 +51,7 @@ import {
   works,
 } from "@erf/common/lib.ts";
 import { isClockSet, KEEP_REPLACED_DAYS, readConf, waitingList, whyWaiting } from "@erf/common/backup-api.ts";
-import { cantMount, folderOfDrive, isHere, mountOfDrive, plugged, readDrives, troubleOf, troubleText } from "@erf/common/drives.ts";
+import { cantMount, folderOfDrive, isHere, mountOfDrive, plugged, readDrives, runsWithout, troubleOf, troubleText } from "@erf/common/drives.ts";
 import { drop, forgetRestores, isBeingRestored, leaveLimit, move, type Move, WORK } from "./backup.ts";
 import { accessChanged, claimedBy, reachChanged, record, recordNoted, withBy } from "@erf/common/changes.ts";
 import { accountIn, askedBy, enter, enteredIn, forgetAsked, keepAsked, nameAccount, takeBack } from "./inputs.ts";
@@ -271,7 +272,7 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
     if (line) record({ ...line, failure: { reason, reverted: false } });
     return null;
   };
-  const cant = (await machineProblem(request)) ?? (await driveProblem(request, state)) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state) ?? portsProblem(request) ?? homeDnsProblem(request, state);
+  const cant = (await machineProblem(request)) ?? (await driveProblem(request, state)) ?? placeProblem(request, state) ?? dataProblem(request, state, earlier) ?? folderProblem(request, state) ?? publicProblem(request, state) ?? httpsProblem(request, state) ?? portsProblem(request) ?? homeDnsProblem(request, state);
   if (cant) return refuse(cant);
   if (request.folders && isBeingRestored(app)) return refuse(RESTORING_APP);
   if (Object.hasOwn(CONF.apps, app) && (request.inputs || enabled)) {
@@ -296,7 +297,7 @@ async function readRequest(path: string, id: string, state: State, earlier: Clai
 
 type Running = { name: string; enabled: boolean; ports?: Record<string, { type: string | null; name: string | null }>; needsHttps?: object; sharesLinks?: boolean; canOpenWhole?: boolean; network: AppNetwork; standard: AppNetwork; /** What its folders are called. */ folders: Record<string, string | null>; hints?: Record<string, { many?: boolean }>; access?: unknown };
 /** As the running system has it. */
-const boxNow = () => readJson<{ dataDir: string; apps: Record<string, Running> }>("/etc/erf/apps.json");
+const boxNow = () => readJson<{ dataDir: string; sharedFolders?: unknown; apps: Record<string, Running> }>("/etc/erf/apps.json");
 const appsNow = () => boxNow().apps;
 /** What an app can do in shared folders now, whatever state.json says. */
 const accessNow = (app: string) => foldersIn(appsNow()[app]?.access);
@@ -386,6 +387,9 @@ async function driveProblem({ app, drive }: AppRequest, state: State): Promise<s
   return troubleText(troubleOf(found, all, [...places, ...presets]), found.format);
 }
 
+const placeProblem = ({ place }: AppRequest, { drives = {} }: State) =>
+  place && "disk" in place && Object.values(drives).some(({ uuid }) => uuid === place.disk) ? "apps have files on that drive" : null;
+
 /** Of one that was just added. A repair can take half an hour, and then other changes don't wait for how that ends. */
 async function driveFailure(app: string) {
   const id = app.slice(DRIVE.length);
@@ -423,7 +427,7 @@ function folderProblem({ app, enabled, running, folders, sharedFolder }: AppRequ
   if (!(enabled ?? state.apps[app]?.enabled)) return "the app is not installed";
   const hints = appsNow()[app]?.hints ?? {};
   const many = Object.keys(hints).filter((path) => hints[path]!.many);
-  return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared, many) ?? inTheWay(app, folders, state, many) ?? missingOnDrive(folders, state);
+  return accessProblem(folders, accessOf(state.apps[app]), ownFolders(specOf(app)), shared, many) ?? inTheWay(app, folders, state, many) ?? driveAway(folders, accessOf(state.apps[app]), state);
 }
 
 /** The app would no longer see its own. What it was given there before is an empty folder, until it starts without that. */
@@ -443,14 +447,49 @@ function readGiven(dataDir: string): string[] {
   return fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(file, "utf8").split("\n") : [];
 }
 
-/** An app that can only read has nobody to make the folder. */
-function missingOnDrive(folders: Record<string, Access | null>, state: State): string | null {
-  const missing = Object.values(folders).find((access) => {
+/** Those that the app didn't have, as far as they are on a drive. */
+function newOnDrives(folders: Record<string, unknown>, before: Record<string, unknown>, state: State) {
+  const had = Object.values(before).flatMap((value) => accessIn(value)?.use ?? []);
+  return Object.values(folders).flatMap((value) => {
+    const access = accessIn(value);
     const { drive, path } = state.folders?.[access ? idIn(access) : ""] ?? {};
-    const inside = access?.use.split("/").slice(1) ?? [];
-    return access?.can === "read" && drive && isHere(drive) && !fs.existsSync(join(folderOfDrive(drive), path ?? "", ...inside));
+    return access && drive && !had.includes(access.use) ? [{ access, drive, parts: [...(path?.split("/") ?? []), ...access.use.split("/").slice(1)] }] : [];
   });
-  return missing ? `there is no folder "${nameIn(missing, foldersIn(state.folders))}" on that drive` : null;
+}
+/** Nobody can see then whether the folder is there. */
+function driveAway(folders: Record<string, Access | null>, before: Record<string, unknown>, state: State) {
+  const away = newOnDrives(folders, before, state).find(({ drive }) => !isHere(drive));
+  return away ? `first plug in the drive "${state.drives?.[away.drive]?.name ?? away.drive}"` : null;
+}
+/** Only when the app gets it: one that is gone later was renamed, or is on another drive. Nothing else on the drive changes. */
+function makeOnDrives({ before, wanted }: Change, state: State): Failed | null {
+  for (const { access, drive, parts } of newOnDrives(accessOf(wanted), accessOf(before), state)) {
+    try {
+      // The drive is mounted without following links.
+      parts.reduce((around, part) => {
+        const path = join(around, part);
+        if (fs.lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) return path;
+        if (access.can === "read") throw new Error("it is not there");
+        fs.mkdirSync(path);
+        const { uid, gid, mode } = fs.statSync(around);
+        fs.chownSync(path, uid, gid);
+        fs.chmodSync(path, mode & 0o777);
+        return path;
+      }, folderOfDrive(drive));
+    } catch (error) {
+      return new Failed(`there is no folder "${nameIn(access, foldersIn(state.folders))}" on that drive${access.can === "change" ? ", and it can't be made" : ""}`, String(error));
+    }
+  }
+  return null;
+}
+/** Of the system that runs: a folder that someone renamed on another computer, for instance. Null when all is well. */
+function lostFolder(app: string): string | null {
+  const { folders } = readDrives();
+  const lost = Object.values(accessNow(app)).flatMap((value) => accessIn(value) ?? []).find((access) => {
+    const on = folders[idIn(access)]?.split("/");
+    return on && isHere(on[0]!) && !fs.existsSync(join(folderOfDrive(on[0]!), ...on.slice(1), ...access.use.split("/").slice(1)));
+  });
+  return lost ? `there is no folder "${nameIn(lost, foldersIn(boxNow().sharedFolders))}" on the drive any more. Put it back, or let the app use another one` : null;
 }
 
 /** Nothing when nothing changes, and for a backup place: backup.ts asks for that, and knows more about it. */
@@ -877,9 +916,10 @@ function giveUids() {
 
 /** Resolves to why it did not work. */
 async function getImages(app: string, spec: App) {
-  const failure = await download(spec);
+  const failure = await download(spec).catch(asFailed);
   if (!failure) await tryWriteDown(app, spec);
-  return failure;
+  // The box stops its Docker when a drive goes, which is no reason to undo something: see downloadMissing for later.
+  return drivesAwaited(app).length > 0 ? null : failure;
 }
 
 /** Without what goes back to how the catalog has it: state.json does not have that. */
@@ -901,8 +941,14 @@ function entryAfter(before: Entry, { running: _, inputs: __, deleteData, ...patc
 
 const shouldRun = (app: string, entry: Entry) => (entry?.enabled ?? false) && !isStopped(app);
 
+/** Once the drive is there, its Docker has to start again to get the folder. */
+async function startAnew(app: string) {
+  if (runsWithout(app) && !isStopped(app)) await halt(specOf(app)).catch((error: unknown) => console.log(`${app}: ${asFailed(error).message}`));
+}
+
 /** Makes start and stop take effect now instead of after the build; units of a new app don't exist yet. */
 async function setRuntime(app: string, entry: Entry) {
+  await startAnew(app);
   if (!shouldRun(app, entry)) await run("systemctl", "stop", specOf(app).target);
   // Not `else`: someone can have started it in the meantime. One that was stopped in the meantime, systemd doesn't start.
   if (shouldRun(app, entry)) await run("systemctl", "start", "--no-block", specOf(app).target);
@@ -999,6 +1045,7 @@ async function appFailure(id: string, app: App, entry: Entry, since: number): Pr
     const problem = await wait(async () => (unitState(target) === "active" ? "active" : null), APP_TIMEOUT);
     return problem ? failure("the app didn't stop") : null;
   }
+  await startAnew(id);
   // Until its service is done, which has a time limit of its own.
   if (!hasFailed(app, since)) await run("systemctl", "start", target, serviceOf(app));
   const isHopeless = async () => hasFailed(app, since) || (await restarts(app)) >= HOPELESS_RESTARTS;
@@ -1116,9 +1163,11 @@ async function apply(changes: Change[], job: Job): Promise<Map<string, Failed>> 
   }
   for (const { app, wanted, settingOnly } of changes) if (!settingOnly && !shouldRun(app, wanted)) await setRuntime(app, wanted);
 
-  const missing = await failuresOf(changes, async ({ app, wanted, settingOnly, taken }) =>
-    shouldRun(app, wanted) && !settingOnly && taken.length === 0 ? getImages(app, specOf(app)) : null,
-  );
+  const after = changes.reduce((state, { app, wanted }) => withEntry(state, app, wanted), stateAt("HEAD"));
+  const missing = await failuresOf(changes, async (change) => {
+    const { app, wanted, settingOnly, taken } = change;
+    return makeOnDrives(change, after) ?? (shouldRun(app, wanted) && !settingOnly && taken.length === 0 ? getImages(app, specOf(app)) : null);
+  });
   const ready = changes.filter(({ app }) => !missing.has(app));
   // Only an interrupted attempt has anything to undo here.
   await undo(changes, missing);
@@ -1584,7 +1633,7 @@ async function afterRestart({ attempt }: Job, system: string, healthy: string[])
 }
 
 /** Shows with the app. Returns whether there was something to tell. */
-const tellRefusal = (app: string, spec: App) => tellReason(app, refusal(spec)?.message, ACTIONS.start);
+const tellRefusal = (app: string, spec: App) => tellReason(app, refusal(spec)?.message ?? lostFolder(app) ?? undefined, ACTIONS.start);
 
 function tellReason(app: string, reason: string | undefined, patch: AppPatch) {
   const id = `refused-${app}`;
@@ -1880,7 +1929,7 @@ async function downloadMissing() {
     if ((await missingImages(spec).catch(() => [])).length === 0) {
       await tryWriteDown(app, spec);
       // Its drive can have come back during something that it had to wait for: see driveIsHere.
-      if (unitState(spec.target) !== "active") await setRuntime(app, apps[app]);
+      if (readDrives().apps[app] && unitState(spec.target) === "inactive") await setRuntime(app, apps[app]);
       continue;
     }
     // Not `applying`, which would lock the app's controls for good if the power went out now.
@@ -1966,7 +2015,7 @@ async function startOrStop(action: string, asked: string) {
   const isChanging = isBeingChanged(app);
   if (!isChanging) dropTaken();
   const isCutOff = !isChanging && fs.existsSync(join(TAKEN, app));
-  const reason = waits ? `the app ${waits}` : patch.running ? (refusal(specOf(app))?.message ?? (isCutOff ? "the box could not finish taking a shared folder away from it; take it away once more" : undefined)) : undefined;
+  const reason = waits ? `the app ${waits}` : patch.running ? (refusal(specOf(app))?.message ?? lostFolder(app) ?? (isCutOff ? "the box could not finish taking a shared folder away from it; take it away once more" : undefined)) : undefined;
   if (!isChanging) {
     if (!waits) await setRuntime(app, { enabled: true });
     try {
@@ -1986,10 +2035,8 @@ async function startOrStop(action: string, asked: string) {
 /** Starts what waited for it; see modules/drives.nix. Of what is being changed now, erf-apply does that when it is done. */
 async function driveIsHere(id: string) {
   const { apps } = readDrives();
-  const ready = Object.keys(apps).filter((app) => apps[app]!.includes(id) && !isStopped(app) && !isBeingChanged(app));
-  // Its Docker can run without the folder, for a download.
-  await Promise.all(ready.map((app) => halt(specOf(app)).catch((error: unknown) => console.log(`${app}: ${error}`))));
-  for (const app of ready) await setRuntime(app, { enabled: true });
+  const back = Object.keys(apps).filter((app) => apps[app]!.includes(id) && !isStopped(app) && !isBeingChanged(app));
+  await Promise.all(back.map(async (app) => void (tellRefusal(app, specOf(app)) || (await setRuntime(app, { enabled: true })))));
   // Their images can be gone, or from before an update.
   await run("systemctl", "start", "--no-block", "erf-apply.service");
 }

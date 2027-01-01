@@ -29,6 +29,8 @@ export async function makesDrive(name: string, format: Format, size = "3G"): Pro
     blkid -p -s UUID -o value \${disk}2`);
 }
 export const plugsIn = (name: string) => onBox(`${LIB}plug ${name}`);
+/** In and out again at once when that is so, for the shell. */
+export const plugsInUntil = (name: string, when: string) => onBox(`${LIB}plug ${name}; until ${when}; do sleep 0.01; done; rmmod dummy_hcd g_mass_storage; udevadm settle`);
 /** Without a word to the box. */
 export const pullsOut = () => onBox("rmmod dummy_hcd g_mass_storage; udevadm settle");
 /** Runs that in the drive while nothing else has it, as if on the computer that it came from: $at is where its files are. */

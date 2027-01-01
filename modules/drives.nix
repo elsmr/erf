@@ -6,6 +6,7 @@
 #   erf-drive-<id>.service    when it is there: starts the apps that waited for it. When it goes: stops them, before it is unmounted
 #   /run/erf-drives/here/<id>        apps can use it
 #   /run/erf-drives/failed/<id>      it is there, and can't be mounted
+#   /run/erf-drives/without/<app>    its Docker runs, and was started without the drive
 #   /run/erf-drives/waiting/<app>    the drives that this app waits for: until then it counts as stopped, see isStopped in
 #                                    packages/common/lib.ts
 {
@@ -27,8 +28,17 @@ let
     && lib.isString (drive.uuid or null)
     && builtins.match "[A-Za-z0-9-]{4,40}" drive.uuid != null
   ) (attrsOrNone (cfg.state.drives or { }));
+  # As `isPath` in compose.ts: root looks in there.
+  isPath =
+    path:
+    lib.isString path
+    && !lib.any (part: lib.elem part [ "" "." ".." ]) (lib.splitString "/" path);
   folders = lib.filterAttrs (
-    _: folder: lib.isAttrs folder && lib.isString (folder.drive or null) && drives ? ${folder.drive}
+    _: folder:
+    lib.isAttrs folder
+    && lib.isString (folder.drive or null)
+    && drives ? ${folder.drive}
+    && ((folder.path or null) == null || isPath folder.path)
   ) (attrsOrNone (cfg.state.folders or { }));
   drivesOf =
     app:
@@ -58,7 +68,7 @@ let
     ];
     text = ''
       run=/run/erf-drives id=''${2:-}
-      mkdir -p $run/{here,failed,waiting}
+      mkdir -p $run/{here,failed,waiting,without}
 
       # Two drives can come or go at once.
       mark() (
@@ -100,11 +110,11 @@ let
             grep -lx "$id" "$run"/waiting/* || true
             gawk -F '\t' -v id="$id" 'split($6, on, "/") && on[1] == id { print FILENAME }' /run/erf-folders/* || true
           } 2>/dev/null | sed 's|.*/||' | sort -u)
-          for app in $apps; do
-            uid=$(id -u "erf-$app") || continue
-            systemctl stop "erf-app-$app.target" "user@$uid.service" || true
-            ${cfg.folderTools.place} clear "$app" || true
-          done ;;
+          units=()
+          for app in $apps; do uid=$(id -u "erf-$app") && units+=("erf-app-$app.target" "user@$uid.service"); done
+          # All at once: one that doesn't stop takes a while.
+          [ ''${#units[@]} = 0 ] || systemctl stop "''${units[@]}" || true
+          for app in $apps; do ${cfg.folderTools.place} clear "$app" || true; done ;;
         failed) touch "$run/failed/$id"; systemctl reset-failed "mnt-drives-$id.mount" ;;
       esac
     '';
@@ -265,9 +275,11 @@ in
           RemainAfterExit = true;
           ExecStart = [
             "${lib.getExe script} here ${id}"
-            "${lib.getExe pkgs.bun} --no-install ${programs.box}/apply.ts /etc/erf/apply.json drive-here ${id}"
+            # What it can't do, erf-apply does later.
+            "-${lib.getExe pkgs.bun} --no-install ${programs.box}/apply.ts /etc/erf/apply.json drive-here ${id}"
           ];
-          ExecStop = "${lib.getExe script} gone ${id}";
+          # Also when the drive goes before that is done, which ExecStop is not for.
+          ExecStopPost = "${lib.getExe script} gone ${id}";
           TimeoutStartSec = "5min";
           TimeoutStopSec = "5min";
         };

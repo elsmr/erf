@@ -1484,7 +1484,7 @@ export type BackupInfo = {
        * What is in a shared folder instead, so not in these backups: `id` is that of one in `folders` below, and `inside`
        * when it is only a folder in there. What of `folders` is backed up under this name is what the app had before.
        */
-      shared: { folder: string; name: string | null; id: string; inside: string | null }[];
+      shared: { folder: string; name: string | null; id: string; inside: string | null; /** So in no backup, nor in `folders`. */ isOnDrive?: true }[];
     }
   >;
   /**
