@@ -734,7 +734,7 @@ export const en = {
   "notice.remote": "Sign in to Tailscale again",
   "notice.remote.text": "Without it, {box} only works at home.",
   "notice.unsaved": "A change to how {box} is set up isn’t saved",
-  "notice.unsaved.text": "Someone changed this in /etc/nixos: {files}. {box} is set up without it at the next update or change to an app, or sooner by itself. To keep it, type there, as root: git commit -am \"why\". To set it aside: git stash.",
+  "notice.unsaved.text": "Someone changed this in /etc/nixos: {files}. {box} is set up without it at the next update or change to an app, or sooner by itself. To keep it, type there, as root: git commit -am \"why\". Or git stash, which sets it aside.",
   "notice.stuck": "{box} can’t undo a change yet",
   "notice.stuck.text": "Other changes wait until it works. Switching {box} off and on again can help. If this message stays, ask the person who set it up.",
   "notice.update": "There is an update for {box}",
