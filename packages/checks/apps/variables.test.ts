@@ -302,12 +302,12 @@ test("the settings of a backup bring back a secret one that she took away since"
   await onBox("serves_place");
   await ann.does("backups");
   const since = Number(await onBox("stat -c %Y /var/lib/erf/secrets/apps/taker.env"));
-  await until("the settings are in a backup", async () => {
+  const { id } = await until("the settings are in a backup", async () => {
     const { running, config } = await ann.seesBackups();
-    return !running && config.backups[0]!.time >= since;
+    return !running && config.backups[0]!.time >= since && config.backups[0]!;
   }, 300);
   expect(await sets({ "web/PASS": null }, { confirmed: true })).toBeNull();
   expect(await line()).toBe("0");
-  await onBox('erf-backup restore-config away "" < /var/lib/erf/secrets/recovery-code');
+  await onBox(`erf-backup restore-config away ${id} < /var/lib/erf/secrets/recovery-code`);
   expect(await line()).toBe("1");
 });
