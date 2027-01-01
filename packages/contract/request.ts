@@ -59,7 +59,7 @@ export type VariableValues = Record<string, { value: string; secret?: boolean } 
 /**
  * One in AppDetail. `value`: what someone chose, missing when it is as the app has it. `own`: what the app has itself, missing when it
  * has none. `from`: what it has comes from the box (its address, signing in), is a password that the box made, or is what
- * someone entered for the app. Of the first two, people have to confirm a change: see isOfBox.
+ * someone entered for the app. Of the first two, people have to confirm a change: see warningFor.
  */
 export type AppVariable = { part: string; name: string; value?: Variable; own?: OwnVariable };
 export type OwnVariable = string | { from: "box" | "made" | "inputs" };
@@ -1594,7 +1594,7 @@ export const withoutValues = ({ app: _, inputs, variables, ...patch }: AppReques
 });
 
 // It becomes a line in a file that systemd reads.
-const ONE_LINE = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,2000}$/u;
+const ONE_LINE = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Noncharacter_Code_Point}]{1,2000}$/u;
 const INPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 const isInputs = (value: unknown): value is InputValues =>
   typeof value === "object" &&
@@ -1623,8 +1623,12 @@ export const secretLineOf = (key: string) => `ERF_VAR_${[...key].map((letter) =>
 /** What goes in that file, and what leaves it: also of one that is no longer secret. */
 export const secretsIn = (variables: VariableValues = {}): InputValues =>
   Object.fromEntries(Object.entries(variables).map(([key, one]) => [secretLineOf(key), one && one.secret !== false ? one.value : null]));
-export const isOfBox = (own: OwnVariable | undefined) => typeof own === "object" && own.from !== "inputs";
-/** As chosen, once that is done. Nothing in state.json for what is as the app has it. */
+/** What people have to know first: that they replace what the box fills in, or go back to a password that the app may have saved nothing with. */
+export const warningFor = (own: OwnVariable | undefined, wanted: VariableValues[string]): "box" | "made" | "back" | null => {
+  if (typeof own !== "object" || own.from === "inputs") return null;
+  return wanted ? own.from : own.from === "made" ? "back" : null;
+};
+/** With what someone changed. Nothing in state.json for what is as the app has it. */
 export const variablesAfter = (before: AppPatch["variables"], chosen: AppPatch["variables"]): Record<string, Variable> =>
   Object.fromEntries(Object.entries({ ...before, ...chosen }).filter((entry): entry is [string, Variable] => entry[1] !== null));
 

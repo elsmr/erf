@@ -89,6 +89,13 @@ test("control: a restore swaps data and passwords, keeps what is not in the back
   expect(fs.statSync(box.at("var/lib/erf/secrets/apps/app.env")).mode & 0o777).toBe(0o600);
 });
 
+test("the variables that people chose stay as they are now", () => {
+  const box = makeBox();
+  box.put("var/lib/erf/secrets/apps/app.env", 'TOKEN=old\nERF_VAR_1="now"\n', 0o600); box.put("backup/secrets.env", 'ERF_VAR_1="then"\nERF_VAR_2="gone"\nTOKEN=new\n');
+  expect(box.run(["restore", "app"]).status).toBe(0);
+  expect(box.read("var/lib/erf/secrets/apps/app.env")).toBe('TOKEN=new\nERF_VAR_1="now"');
+});
+
 test("control: an app that does not work with the backup gets everything back", () => {
   const box = makeBox({ port: 1 }); expect(box.run(["restore", "app"]).status).toBe(1); expect(box.state()).toBe(OLD);
 });

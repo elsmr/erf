@@ -21,13 +21,20 @@ let
 
   attrsOrNone = value: if lib.isAttrs value then value else { };
 
-  # What people chose for its environment. Null when it is more than one argument can have: that would stop the whole build.
+  # What people chose for its environment. By hand it can be anything, and then only this app may be refused: compose.ts does that
+  # for a null. So nothing that Nix would call while it writes it as JSON, and no more than one argument of a program can have.
   variablesOf =
     id:
     let
       chosen = cfg.state.apps.${id}.variables or { };
+      read = lib.mapAttrs (
+        _: value: if lib.isString value || value == { secret = true; } then value else null
+      ) chosen;
     in
-    if lib.stringLength (builtins.toJSON chosen) > 65536 then null else chosen;
+    if !lib.isAttrs chosen || chosen ? __toString || lib.stringLength (builtins.toJSON read) > 65536 then
+      null
+    else
+      read;
 
   # compose.yml checked and resolved, once, at build time; see packages/box/compose.ts. For an app that is refused only `refused`,
   # with the reason: that must not keep the box and its other apps from changes and updates.
@@ -48,7 +55,7 @@ let
             { port, protocol, type, ... }:
             map (one: "${toString port}/${one}") (if type == "dns" then [ "tcp" "udp" ] else [ protocol ])
           ) (lib.attrValues app.ports);
-          ${if variablesOf id != { } then "variables" else null} = variablesOf id;
+          ${if app.variables != { } then "variables" else null} = app.variables;
           made = lib.attrNames app.secrets;
           entered = lib.attrNames (lib.filterAttrs (_: input: input.kind == "secret") app.inputs);
           later =
@@ -204,11 +211,11 @@ let
 
   # What people entered is in the same file; see packages/box/inputs.ts.
   hasSecrets =
-    id: app:
+    app:
     app.secrets != { }
     || app.inputs != { }
     || app.signsIn
-    || lib.any lib.isAttrs (lib.attrValues (attrsOrNone (variablesOf id)));
+    || lib.any lib.isAttrs (lib.attrValues (attrsOrNone app.variables));
 
   # Someone stopped it: see STOPPED_APPS in packages/common/lib.ts.
   stopped = id: "/var/lib/erf/stopped/${id}";
@@ -415,6 +422,13 @@ in
               readOnly = true;
               default = if config.runtime == "vm" then config.machine else resolve name config;
             };
+            variables = mkOption {
+              internal = true;
+              type = types.raw;
+              readOnly = true;
+              default = variablesOf name;
+              description = "As in state.json, null when that can't be right.";
+            };
             prepare = mkOption {
               internal = true;
               type = types.package;
@@ -619,7 +633,7 @@ in
             ExecStart = makeSecrets id app;
           };
         }
-      ) (lib.filterAttrs hasSecrets installed)
+      ) (lib.filterAttrs (_: hasSecrets) installed)
       // lib.mapAttrs' (
         id: app:
         lib.nameValuePair "erf-app-${id}" {
@@ -628,7 +642,7 @@ in
           requires = [
             "user@${toString app.uid}.service"
           ]
-          ++ lib.optional (hasSecrets id app) "erf-secrets-${id}.service";
+          ++ lib.optional (hasSecrets app) "erf-secrets-${id}.service";
           after = [
             "user@${toString app.uid}.service"
             "erf-secrets-${id}.service"
@@ -679,7 +693,7 @@ in
             # Its port opens once it runs with a sign-in of its own: that takes a while after the box's no longer stands in front.
             ExecStartPost = lib.mkIf (canHaveDoor app && !app.hasDoor) "+${openPort "add" app}";
             ExecStopPost = lib.mkIf (canHaveDoor app) "+${openPort "del" app}";
-            EnvironmentFile = lib.optional (hasSecrets id app) app.secretsFile;
+            EnvironmentFile = lib.optional (hasSecrets app) app.secretsFile;
             ExecStart = up id app;
             TimeoutStartSec = app.startTimeout + 180;
             # An app's words could say how urgent they are.

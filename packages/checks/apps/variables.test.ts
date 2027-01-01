@@ -145,10 +145,10 @@ test("with erf, from a pipe", async () => {
   expect(await says("echo x | erf apps variables taker set LEVEL")).toContain("so say for which: --part <part>. Its parts are:\n  web  ");
   expect(await says("echo x | erf apps variables taker set LEVEL --part worker")).toContain("has no part worker");
   expect(await says("echo x | erf apps variables taker set PASS --part web")).toContain("To go on, add --yes");
-  expect(await says("echo debug | erf apps variables taker set LEVEL --part web --visible")).toContain("LEVEL=debug\n      taker has: info");
+  expect(await says("echo debug | erf apps variables taker set LEVEL --part web --visible")).toContain("LEVEL=debug\n      taker came with: info");
   expect(await inApp("LEVEL")).toBe("debug");
   const said = await says("printf 'KEY=fourth %s\\nMORE=%s\\n' $(cat /tmp/check/marker) $(cat /tmp/check/marker) | erf apps variables taker set --part web");
-  expect(said).toContain("KEY=secret");
+  expect(said).toContain("KEY=(secret)");
   expect(said).not.toContain(MARKER);
   expect([await inApp("KEY"), await inApp("MORE")]).toEqual([`fourth ${MARKER}`, MARKER]);
   await says("erf apps variables taker reset MORE --part web");
@@ -165,7 +165,7 @@ test("in a browser", async () => {
   await button(page, "Sign in").click();
   await button(page, "Menu of Ann").waitFor();
   await page.goto("http://erf.local/#/apps/taker/settings/variables");
-  await page.getByText("taker has: info").waitFor();
+  await page.getByText("taker came with: info").waitFor();
   await button(page, "Add a variable").click();
   await field(page, "Name").fill("SEEN");
   await field(page, "Value").fill("yes");
@@ -193,7 +193,10 @@ test("by hand in state.json; nonsense there stops only that app", async () => {
   const { apps } = await ann.seesBox();
   expect([apps.taker!.running, apps.nosy!.running]).toEqual([false, true]);
   expect(await onBox("cat /etc/erf/compose/taker/refused")).toContain('its variable web/HAND in state.json has to be one line of text');
-  await byHand('.apps.taker.variables["web/HAND"] = {secret: true}');
+  await byHand('.apps.taker.variables["web/HAND"] = {"__toString": "x"}');
+  await byHand('.apps.nosy.variables = {"__toString": "x"}');
+  expect((await ann.seesBox()).apps.nosy!.running, "what Nix would call").toBe(false);
+  await byHand('del(.apps.nosy.variables) | .apps.taker.variables["web/HAND"] = {secret: true}');
   expect(await until("it says what is missing", async () => (await onBox("journalctl -u erf-app-taker --since=-2min -o cat")).includes("its variable web/HAND is secret, and has no value on this box"), 60)).toBe(true);
   await byHand('del(.apps.taker.variables["web/HAND"])');
   await onBox("systemctl start erf-app-taker.target");
@@ -263,4 +266,18 @@ test("a key that she brings along is there from the first start", async () => {
   await ann.installs("taker");
   await isUp();
   expect(await inApp("PASS")).toBe(`brought ${MARKER}`);
+});
+
+test("the settings of a backup bring back a secret one that she took away since", async () => {
+  const line = () => onBox("grep -cF -f /tmp/check/marker /var/lib/erf/secrets/apps/taker.env || true");
+  const since = Date.now() / 1000;
+  await ann.does("backups");
+  await until("the settings are in a backup", async () => {
+    const { running, config } = await ann.seesBackups();
+    return !running && config.backups[0]!.time >= since - 60;
+  }, 300);
+  expect(await sets({ "web/PASS": null }, { confirmed: true })).toBeNull();
+  expect(await line()).toBe("0");
+  await onBox('erf-backup restore-config away "" < /var/lib/erf/secrets/recovery-code');
+  expect(await line()).toBe("1");
 });

@@ -65,7 +65,7 @@ let
   # They are also in the environment of what starts the app, for some of which that would mean something.
   secretNames = {
     pattern = "[A-Za-z_][A-Za-z0-9_]*";
-    except = "(LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*";
+    except = "(LD|BASH|GLIBC|DOCKER|COMPOSE|ERF)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*";
   };
   # Nor one of the variables of erf-up in modules/realms.nix.
   inputNames = secretNames // {

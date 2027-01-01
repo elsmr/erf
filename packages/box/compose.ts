@@ -35,7 +35,7 @@ type Policy = {
   mounts?: Record<string, string>;
   /** Only when it uses a shared folder. */
   shared?: SharedFolders;
-  /** From state.json, so perhaps written by hand: see Variable in packages/contract/request.ts. Null: too long. */
+  /** From state.json, so perhaps written by hand: see Variable in packages/contract/request.ts. Null: see variablesOf in realms.nix. */
   variables?: unknown;
 };
 type SharedFolders = {
@@ -278,11 +278,11 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const VARIABLE = /^([a-zA-Z0-9][a-zA-Z0-9._-]{0,99})\/([A-Za-z_][A-Za-z0-9_.-]{0,199})$/;
 const secretLineOf = (key: string) => `ERF_VAR_${[...key].map((letter) => letter.charCodeAt(0).toString(16)).join("")}`;
 const isSecret = (value: unknown) => isObject(value) && Object.keys(value).length === 1 && value.secret === true;
-const isLine = (value: unknown) => typeof value === "string" && /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{0,2000}$/u.test(value);
+const isLine = (value: unknown) => typeof value === "string" && /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Noncharacter_Code_Point}]{0,2000}$/u.test(value);
 
 /** Never with a value in it. */
 function variableProblems({ variables = {} }: Policy): string[] {
-  if (variables === null) return ["its variables in state.json are too long"];
+  if (variables === null) return ["its variables in state.json are too long, or not a list with names"];
   if (!isObject(variables)) return ["its variables in state.json are not a list with names"];
   return Object.entries(variables).flatMap(([key, value]) => [
     ...(VARIABLE.test(key) ? [] : [`${named(key)} in its variables in state.json has to be a part and a name, such as web/LOG_LEVEL`]),
@@ -299,7 +299,7 @@ const chosenFor = (part: string, { variables }: Policy): Record<string, string> 
     }),
   );
 
-/** What a part has itself, for who wants to change it: a value, or where that comes from. */
+/** Of what the box fills in or made only that, so that nobody replaces it without knowing. */
 function ownOf(service: Service, { made = [], later = [] }: Policy) {
   const fromOf = (value: string) => {
     const names = [...value.matchAll(/\$\$|\$\{?([A-Za-z_]\w*)/g)].flatMap(([, name]) => name ?? []);
@@ -308,13 +308,13 @@ function ownOf(service: Service, { made = [], later = [] }: Policy) {
     return names.some((name) => later.includes(name)) ? "inputs" : null;
   };
   return Object.fromEntries(
-    Object.entries(environmentOf(service)).flatMap(([name, written]) => {
+    Object.entries(environmentOf(service)).flatMap(([name, written]): [string, string | { from: string }][] => {
       // `PORT: 80` is still a number here.
       const value = written === null ? null : String(written);
-      // Without a value it is the one that the app's service has under this name, if it does.
-      if (value === null && !later.includes(name)) return [];
+      // Without one it is what the app's service has under this name, if it does.
       const from = fromOf(value ?? `$${name}`);
-      return [[name, from ? { from } : value!.replaceAll("$$", "$")]];
+      if (from) return [[name, { from }]];
+      return value === null ? [] : [[name, value.replaceAll("$$", "$")]];
     }),
   );
 }
@@ -458,9 +458,9 @@ if (input === "--without-empty") {
   fs.writeSync(1, text.replace(key, ""));
   process.exit(0);
 }
-const given: Policy = JSON.parse(policyJson);
-const secretLines = Object.entries(isObject(given.variables) ? given.variables : {}).filter(([, value]) => isSecret(value)).map(([key]) => [secretLineOf(key), key] as const);
-const policy: Policy = { ...given, entered: [...given.entered, ...secretLines.map(([line]) => line)] };
+const asked: Policy = JSON.parse(policyJson);
+const secretLines = Object.entries(isObject(asked.variables) ? asked.variables : {}).filter(([, value]) => isSecret(value)).map(([key]) => [secretLineOf(key), key] as const);
+const policy: Policy = { ...asked, entered: [...asked.entered, ...secretLines.map(([line]) => line)] };
 const published: Compose = JSON.parse(fs.readFileSync(input, "utf8"));
 const isLeftOut = (key?: string) => key !== undefined && (policy.leaveOut ?? []).includes(key);
 const [changed, leftOut, unknown] = [new Set<string>(), new Map<string, string>(), new Set<string>()];
@@ -584,7 +584,7 @@ const volumes = Object.fromEntries(
 );
 // What modules/folders.nix mounts before the app starts.
 const { shared } = policy;
-const folders = Object.entries(shared?.uses ?? {}).map(([name, { use, can }]) => {
+const given = Object.entries(shared?.uses ?? {}).map(([name, { use, can }]) => {
   const own = `${policy.dataDir}/${name}`;
   const users = mounts.filter(({ folder }) => isIn(own, folder)).map(({ user }) => ownerOf(user).split(":")[0]!);
   const asked = Number(users.find((user) => user !== "-") ?? shared!.user);
@@ -614,14 +614,13 @@ const running = Object.fromEntries(
     return [name, { ...resolved(service, policy), ...(Object.keys(chosen).length > 0 && { environment: { ...environmentOf(service), ...chosen } }) }];
   }),
 );
-/** Those that another part waits for until they are done. */
 const startsOnly = services.flatMap(([, { depends_on }]) => (isObject(depends_on) ? Object.entries(depends_on).flatMap(([part, how]) => (isObject(how) && how.condition === "service_completed_successfully" ? [part] : [])) : []));
 const kept = Object.fromEntries(Object.entries(compose).filter(([key]) => !isLeftOut(key)));
 write("compose.json", JSON.stringify({ ...kept, services: running, ...(compose.volumes && { volumes }) }, null, 2));
 if (devices.length > 0) write("devices.json", JSON.stringify({ services: Object.fromEntries(devices) }));
 // "<uid>:<gid> <path>", ids as in the container, "-" to leave it to the image.
 write("directories", [...new Set([...directories, ...places])].map((line) => `${line}\n`).join(""));
-if (folders.length > 0) write("folders", folders.map((line) => `${line}\n`).join(""));
+if (given.length > 0) write("folders", given.map((line) => `${line}\n`).join(""));
 write("images.json", JSON.stringify(images));
 write("parts.json", JSON.stringify(Object.fromEntries(services.map(([name, service]) => [name, { ...(startsOnly.includes(name) && { startsOnly: true }), own: ownOf(service, policy) }]))));
 // "<name in the app's secrets> <part>/<name>"

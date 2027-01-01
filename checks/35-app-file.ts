@@ -176,6 +176,7 @@ for (const [line, says] of [
   ['inputs.A = { kind = "choice", name = "A" }', "has no options"],
   [`${PASSWORD}inputs.P = { kind = "text", name = "A" }`, "line 2: inputs.P: it has the name of a secret"],
   ['inputs.PATH = { kind = "text", name = "A" }', "inputs.PATH: this can't be a name here"],
+  ['secrets.ERF_VAR_6162 = "${password:20}"', "secrets.ERF_VAR_6162: this can't be a name here"],
   ['settings.PUBLIC_URL = "x"', "settings.PUBLIC_URL: this can't be a name here"],
   ['settings.SIGN_IN_ID = "x"', "this can't be a name here"],
   ["secrets.ACCOUNT_NAME = '${hex:16}'", "this can't be a name here"],

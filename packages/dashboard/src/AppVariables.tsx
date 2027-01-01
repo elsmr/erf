@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { t } from "@/lib/text"
-import { type AppDetail, type AppInfo, type AppVariable, isOfBox, readVariable, type VariableValues } from "@erf/contract/request.ts"
+import { type AppDetail, type AppInfo, type AppVariable, readVariable, type VariableValues, warningFor } from "@erf/contract/request.ts"
 import { Confirm } from "./Confirm.tsx"
 import type { Send } from "./Devices.tsx"
 import { Choice, Help, Rows, Section } from "./parts.tsx"
@@ -158,7 +158,7 @@ export function VariablesSection({ id, app, parts, variables, boxName, send, loa
   /** What the box fills in itself is asked about first. */
   const ask = (key: string, wanted: VariableValues[string]) => {
     const variable = variables.find((one) => keyOf(one) === key)
-    if (variable && isOfBox(variable.own)) setAsking({ variable, wanted })
+    if (variable && warningFor(variable.own, wanted)) setAsking({ variable, wanted })
     else void change(key, wanted)
   }
   const rowOf = (variable: AppVariable) => {
@@ -172,7 +172,7 @@ export function VariablesSection({ id, app, parts, variables, boxName, send, loa
     }
     return <VariableRow key={key} variable={variable} parts={parts} names={names} onChange={() => setOpen(key)} onRemove={variable.value === undefined ? undefined : () => ask(key, null)} />
   }
-  const own = asking?.variable.own
+  const warning = asking && warningFor(asking.variable.own, asking.wanted)
   return (
     <Section title={t("variables.title")} help={t("variables.help", { app: app.name })}>
       {yours.length > 0 ? <Rows>{yours.map(rowOf)}</Rows> : <p className="text-muted-foreground">{t("variables.none", { app: app.name })}</p>}
@@ -193,13 +193,13 @@ export function VariablesSection({ id, app, parts, variables, boxName, send, loa
           </div>
         </details>
       )}
-      {asking && (
+      {asking && warning && (
         <Confirm
           isOpen
           onClose={() => setAsking(undefined)}
-          title={t("variables.sure", { name: asking.variable.name })}
-          text={t(typeof own === "object" && own.from === "made" ? "variables.sure.made" : "variables.sure.box", names)}
-          yes={t("variables.sure.yes")}
+          title={t(warning === "back" ? "variables.sureBack" : "variables.sure", { name: asking.variable.name, box: boxName })}
+          text={t(`variables.sure.${warning}`, names)}
+          yes={t(warning === "back" ? "variables.sureBack.yes" : "variables.sure.yes")}
           onYes={() => void change(keyOf(asking.variable), asking.wanted, true)}
         />
       )}

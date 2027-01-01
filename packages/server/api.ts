@@ -130,7 +130,7 @@ import {
   isAway,
   isUse,
   isObject,
-  isOfBox,
+  warningFor,
   type OwnVariable,
   readVariable,
   type Variable,
@@ -1014,7 +1014,7 @@ function changeVariables(id: string, { variables: asked, confirmed }: Record<str
   if (Object.keys(variables).length === 0) return json({ error: "say what to change" }, 400);
   const problem = variablesProblem(partsOf(app).map(({ name }) => name), variables, variablesNow(id, app, apps));
   if (problem) return json({ error: problem }, 400);
-  const ofBox = variablesOf(id, app, apps).filter(({ part, name, own }) => Object.hasOwn(variables, `${part}/${name}`) && isOfBox(own));
+  const ofBox = variablesOf(id, app, apps).filter(({ part, name, own }) => warningFor(own, variables[`${part}/${name}`] ?? null) && Object.hasOwn(variables, `${part}/${name}`));
   if (ofBox.length > 0 && confirmed !== true) {
     return json({ error: `the box fills in ${ofBox.map(({ name }) => name).join(", ")} itself. With something else the app may not work, or not be able to read what it saved before. Send confirmed: true to go on`, code: "of-box" }, 409);
   }

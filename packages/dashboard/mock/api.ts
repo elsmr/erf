@@ -25,7 +25,7 @@ import {
   type By,
   type AppVariable,
   inputProblem,
-  isOfBox,
+  warningFor,
   type OwnVariable,
   readVariable,
   type Variable,
@@ -1539,7 +1539,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       const { variables, confirmed } = body as { variables: VariableValues; confirmed?: boolean }
       const problem = variablesProblem(detail(id, state).parts.map((part) => part.name), variables, variablesNow(id, state))
       if (problem) return json({ error: problem }, 400)
-      if (!confirmed && Object.keys(variables).some((key) => isOfBox(standardVariables(id)[key]))) return json({ error: "the box fills that in itself", code: "of-box" }, 409)
+      if (!confirmed && Object.entries(variables).some(([key, wanted]) => warningFor(standardVariables(id)[key], wanted))) return json({ error: "the box fills that in itself", code: "of-box" }, 409)
       // Type "wrong" to see it being undone.
       const isWrong = Object.values(variables).some((one) => one?.value === "wrong")
       const failure = { action, code: "app-crashes", reason: "the app keeps crashing", reverted: true, time: now() } as const

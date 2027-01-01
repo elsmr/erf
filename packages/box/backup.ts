@@ -66,10 +66,12 @@ import {
   foldersAsNow,
   foldersIn,
   idIn,
+  isObject,
   PLACE,
   placeOf,
   type PlaceSetting,
   type RecoverySheet,
+  secretLineOf,
   SHARED_FOLDER,
   type SharedFolderSetting,
   withoutPublic,
@@ -1286,6 +1288,20 @@ function withVariablesOf({ secretsFile }: App, secrets: string) {
   return [...secrets.split("\n").filter((line) => line && !isVariable(line)), ...now].map((line) => `${line}\n`).join("");
 }
 
+/** The secret variables that a restored state.json has and this box no longer does. */
+function addVariables(then: string, apps: Record<string, { variables?: unknown }>) {
+  for (const [id, { variables }] of Object.entries(apps)) {
+    const [from, to] = [then, SECRETS].map((secrets) => join(secrets, "apps", `${id}.env`)) as [string, string];
+    if (!fs.existsSync(from) || !fs.existsSync(to)) continue;
+    const lines = (path: string) => fs.readFileSync(path, "utf8").split("\n").filter(Boolean);
+    const now = lines(to);
+    const nameOf = (line: string) => line.slice(0, line.indexOf("="));
+    const wanted = Object.entries(isObject(variables) ? variables : {}).flatMap(([key, one]) => (isObject(one) ? [secretLineOf(key)] : []));
+    const missing = lines(from).filter((line) => wanted.includes(nameOf(line)) && !now.some((one) => nameOf(one) === nameOf(line)));
+    if (missing.length > 0) writeSecret(to, [...now, ...missing].map((line) => `${line}\n`).join(""));
+  }
+}
+
 /** `covered`: as in `lacking`; without it, `next` has everything. */
 async function placeApp(id: string, app: App, next: string, secrets: string | null, covered?: Map<string, boolean>) {
   const isWaiting = waitingApps(readConf()).includes(id);
@@ -1546,7 +1562,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
     if (lost.length > 0) write(join(DEPLOY, APPS_LOCK), lines);
     const stateFile = join(DEPLOY, "state.json");
     type State = {
-      apps: Record<string, { enabled?: boolean; running?: boolean; folders?: unknown }>;
+      apps: Record<string, { enabled?: boolean; running?: boolean; folders?: unknown; variables?: unknown }>;
       folders?: Record<string, unknown>;
       drives?: Record<string, unknown>;
       backup?: { places?: Record<string, PlaceSetting> };
@@ -1612,6 +1628,7 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
       writeSecret(RESTORED_CODE, `${code}\n`);
     }
     await exec("cp", ["-a", "--update=none", `${join(dir, SECRETS)}/.`, SECRETS]);
+    addVariables(join(dir, SECRETS), state.apps);
     // Only once the rest works, and not on the box that they are of: it would let in whoever was removed since.
     fs.rmSync(dirname(RESTORED_PEOPLE), { recursive: true, force: true });
     const copy = join(dir, PEOPLE_COPY);
