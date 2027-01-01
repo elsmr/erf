@@ -49,6 +49,7 @@ function stepFor(notice: Notice, box: BoxInfo): Step | Step[] | null {
       return { link: links.updates, label: t("notice.updateFailed.look") }
     case "updating":
     case "undo-stuck":
+    case "unsaved":
       return null
   }
 }

@@ -52,6 +52,8 @@ export function commandsFor(notice: Notice): string[] {
     case "update-failed":
     case "undo-stuck":
       return [HISTORY_OF_CHANGES];
+    case "unsaved":
+      return ["git -C /etc/nixos diff HEAD"];
     case "updating":
       return ["journalctl -fu erf-apply"];
     case "address-taken":

@@ -342,6 +342,15 @@ function isFull() {
 type Inflight = { undoing?: { isStuck: boolean }; update?: Going; stopped?: string[] };
 /** To another version. With `app` or `lines` it is about apps. */
 type Going = { version: string; app?: string; lines?: object };
+const unsaved = { files: [] as string[] };
+/** As `erf deploy` looks at it. A new file that git doesn't know, Nix doesn't see either. */
+async function unsavedNotices(): Promise<Notice[]> {
+  // Meanwhile erf-apply writes there itself, each time just before a commit.
+  if (!fs.existsSync(INFLIGHT)) {
+    unsaved.files = await exec("git", ["-C", "/etc/nixos", "diff", "--name-only", "-z", "HEAD"]).then(({ stdout }) => stdout.split("\0").filter(Boolean), () => []);
+  }
+  return unsaved.files.length > 0 ? [{ kind: "unsaved", id: "unsaved", level: "warn", since: null, canDismiss: true, files: unsaved.files }] : [];
+}
 const isStuck = () => readIfThere<Inflight>(INFLIGHT)?.undoing?.isStuck ?? false;
 
 // --- updates ---
@@ -614,7 +623,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     timeZone: { name: timeZoneIn("/"), isFixed: isTimeZoneFixed() },
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
-    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices(), ...(await homeDnsNotices(homeDns)), ...strangerNotices()]), isSure),
+    notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices(), ...(await homeDnsNotices(homeDns)), ...strangerNotices(), ...(await unsavedNotices())]), isSure),
     lastBackup: backups.lastBackup,
     ...(caller !== "root" && { me: meOf(caller), appOrder: appOrderOf(caller) }),
     ...(provider()?.tools && { canConnect: true }),

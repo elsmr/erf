@@ -61,6 +61,7 @@ CMD ["python", "/hello.py"]
 ## More
 
 - [Setting up a box, step by step](docs/setup.md)
+- [Changes that last](docs/changes.md)
 - [When something is wrong with a box](docs/debugging.md)
 - [Your boxes in git, own apps and backups](templates/fleet/README.md)
 - [Adding an app to the catalog](apps/README.md)

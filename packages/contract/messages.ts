@@ -14,6 +14,8 @@ export function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title
       return { title: t("notice.stuck", names), text: t("notice.stuck.text", names) };
     case "box-full":
       return { title: t("notice.full", names), text: t("notice.full.text") };
+    case "unsaved":
+      return { title: t("notice.unsaved", names), text: t("notice.unsaved.text", { ...names, files: `${notice.files.slice(0, MOST_STEPS).join(", ")}${notice.files.length > MOST_STEPS ? ", …" : ""}` }) };
     case "backup-none":
       return { title: t("notice.backupNone", names), text: t("notice.backupNone.text") };
     case "backup-code-unseen":

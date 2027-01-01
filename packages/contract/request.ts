@@ -491,6 +491,8 @@ export type Notice = {
 } & (
   | { kind: "undo-stuck" }
   | { kind: "box-full" }
+  /** Someone changed these in the box's repo and didn't commit them, so what the box builds next is without that. */
+  | { kind: "unsaved"; files: string[] }
   /** There is no backup place, and at least one app that has something to lose. */
   | { kind: "backup-none" }
   /** There are backups, and nobody was shown the recovery code that opens them. */
@@ -544,6 +546,7 @@ export const NOTICE_NEEDS: Record<Notice["kind"], Permission> = {
   "ssh-key": "people.manage",
   "remote-moved": "network.manage",
   "undo-stuck": "settings.manage",
+  unsaved: "settings.manage",
   "update-available": "settings.manage",
   "update-failed": "settings.manage",
   updating: "status.read",

@@ -3,7 +3,6 @@
 - [It can't be reached](#it-cant-be-reached)
 - [A shell](#a-shell)
 - [Logs](#logs)
-- [Changes that last](#changes-that-last)
 - [A USB disk that doesn't work](#a-usb-disk-that-doesnt-work)
 - [It doesn't start](#it-doesnt-start)
 
@@ -43,7 +42,8 @@ console has the same. There is no password: whoever can put a keyboard in the bo
 ssh -i ~/.ssh/erf_admin -o UserKnownHostsFile=known_hosts -o HostKeyAlias=home.local admin@<name or address>
 ```
 
-`HostKeyAlias` has the box's name in the fleet. Get root with `sudo -i`.
+`HostKeyAlias` has the box's name in the fleet. Get root with `sudo -i`. What you change there doesn't always stay:
+[changes that last](changes.md).
 
 **In an app:** `erf apps shell immich --box home`, or one command: `erf apps shell immich --box home -- ls /data`. That also works for an app that keeps
 crashing. For a virtual machine, such as Home Assistant, it is the console.
@@ -66,34 +66,6 @@ journalctl --namespace=erf-apps CONTAINER_NAME=<container>         # what an app
 
 `-b -1` instead of `-b` is the start before this one. For the network: `ip -br address`, `ip route`, `ping 1.1.1.1`.
 
-## Changes that last
-
-A box is built from the git repo in its `/etc/nixos`. What NixOS makes from it, such as most of `/etc`,
-it makes again at the next change, without what you changed there.
-
-**From your computer,** whenever you can reach the box: change `boxes/home/host.nix`, then
-
-```sh
-erf boxes deploy home                         # --target <address> if its name doesn't work
-```
-
-If the box doesn't work with it, or can't be reached any more, it goes back by itself within 10 minutes.
-
-**On the box,** when you can't. Nothing undoes this for you, so try it first:
-
-```sh
-cd /etc/nixos
-nano host.nix
-nixos-rebuild test --flake .#box        # until the next restart
-git commit -am "why"
-nixos-rebuild switch --flake .#box      # for good
-```
-
-Commit it: the next change in the dashboard is built from the last commit, and would take yours away. `erf boxes deploy` also
-refuses while there is something uncommitted. Afterwards, `erf boxes pull home` brings it to your fleet.
-
-`state.json` is the dashboard's. Change apps there.
-
 ## A USB disk that doesn't work
 
 `journalctl -k -b | grep -iE 'usb|uas|sd[a-z]'`, just after you plugged it in:
@@ -113,7 +85,7 @@ echo 0bc2:2312:k > /sys/module/usbcore/parameters/quirks
 echo 0bc2:2312:u > /sys/module/usb_storage/parameters/quirks
 ```
 
-If it helps, [make it last](#changes-that-last) in `host.nix`, and restart the box. More disks go in the same setting, with commas:
+If it helps, [make it last](changes.md) in `host.nix`, and restart the box. More disks go in the same setting, with commas:
 
 ```nix
 boot.kernelParams = [ "usbcore.quirks=0bc2:2312:k,0bc2:ab24:k" ];

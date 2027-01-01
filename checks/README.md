@@ -58,6 +58,8 @@ each, so before a release, and by hand after a change to `erf-apply` or to how a
 - `parts`: one part of an app stops working while its page answers.
 - `no-page`: an app without a page, also in a backup.
 - `shell`: `erf apps shell` in a part with a shell, one without and one that crashes, and when the connection breaks off.
+- `by-hand`: what someone changes in `/etc/nixos` with a shell: every command of `docs/changes.md` for on the box, when it lasts, and what the
+  box says about it.
 - `variables`: what people give an app in its environment, that a secret one is nowhere else, and that they stay. In a browser too, so on GitHub.
 - `push`: your own code with `erf apps push`: new, changed, one that spoils its data and crashes, and a restart. It needs Docker and the
   VM on the same machine, so on GitHub.

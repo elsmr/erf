@@ -271,6 +271,7 @@ in
       startLimitIntervalSec = 0;
       # Or a switch starts it again only when all apps are done.
       stopIfChanged = false;
+      path = [ pkgs.gitMinimal ];
       serviceConfig = {
         User = "erf";
         Group = "erf";
@@ -482,6 +483,18 @@ in
       # so it could neither boot nor be rebuilt. fsync-store-paths does not cover local builds.
       sync-before-registering = true;
     };
-    environment.systemPackages = [ pkgs.gitMinimal ];
+    programs.git = {
+      enable = true;
+      package = lib.mkDefault pkgs.gitMinimal;
+      config = {
+        # Without a name, git refuses what someone wants to keep in the box's repo.
+        user = {
+          name = lib.mkDefault "root";
+          email = lib.mkDefault "root@localhost";
+        };
+        # Root's, and the dashboard and an admin without sudo look at it too.
+        safe.directory = "/etc/nixos";
+      };
+    };
   };
 }
