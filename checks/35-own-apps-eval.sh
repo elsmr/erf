@@ -209,6 +209,10 @@ for drives in '[]' null '{"ab12":"x"}' '{"ab12":{"uuid":5}}' '{"ab12":{"uuid":"x
   box; echo "{\"version\":1,\"drives\":$drives,\"folders\":{\"k3f9\":{\"limit\":\"none\",\"drive\":\"ab12\"}},\"apps\":{\"own\":{\"enabled\":true,\"folders\":{\"media\":{\"use\":\"k3f9\",\"can\":\"read\"}}}}}" > "$work/box/state.json"
   expect ok "nor one in the drives: $drives"
 done
+for path in '"../../root"' '"Films\nk9f3 ab12/..\nz"' '""'; do
+  box; echo "{\"version\":1,\"drives\":{\"ab12\":{\"uuid\":\"ABCD-1234\"}},\"folders\":{\"good\":{\"drive\":\"ab12\",\"path\":\"Été & co\"},\"k3f9\":{\"drive\":\"ab12\",\"path\":$path}},\"apps\":{}}" > "$work/box/state.json"
+  is "$(value 'environment.etc."erf/drives.json".text' | jq -c 'fromjson.folders')" '{"good":"ab12/Été & co"}' "root does not look in $path on a drive"
+done
 
 box $'links.website = "https://example.org"\nlinks.source = "https://example.org/x?y=1"'
 is "$(value 'environment.etc."erf/apps.json".text' | jq -c 'fromjson.apps.own.links')" '{"website":"https://example.org"}' "links, of which the page gets the two for people"
