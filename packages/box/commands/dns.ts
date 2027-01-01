@@ -1,6 +1,6 @@
 import { type HomeDnsInfo, PUBLIC_DNS } from "@erf/contract/request.ts";
 import { sentence, t } from "@erf/contract/text.ts";
-import { type Call, call, type Command, confirm, untilDone } from "./command.ts";
+import { type Call, call, type Command, confirm, isSame, untilDone } from "./command.ts";
 import { boxName } from "./people.ts";
 
 const WHERE = (["fritz", "unifi", "asus", "tplink", "other", "cant"] as const).map((router) => `  ${t(`homeDns.where.${router}`)}`).join("\n");
@@ -32,7 +32,7 @@ async function describe({ isOn, ip, devices, app, apps, isAway, problem, busy, f
     ...others.map(({ id, name }) => `To let ${name} answer: erf dns app ${id}`),
     ...(ip
       ? [
-          `${t("homeDns.router")}:`,
+          "What has to be in your router, where only you can set it:",
           `  ${t("homeDns.server")}: ${ip}`,
           `    ${t("homeDns.fixed", { box })}`,
           `  ${t("homeDns.second")}: ${second}`,
@@ -74,7 +74,7 @@ async function pick(given: Call, asked: string) {
   const info = await infoSettled();
   if (!info.isOn) throw new Error("Names at home are off. First: erf dns on");
   if (asked === "none") return info.app === null ? show() : change(given, "app", { app: null }, t("homeDns.busy.change"), ({ app }) => app === null);
-  const found = info.apps.find(({ id }) => id === asked) ?? info.apps.find(({ name }) => name.toLowerCase() === asked.toLowerCase());
+  const found = info.apps.find(({ id }) => id === asked) ?? info.apps.find(({ name }) => isSame(name, asked));
   if (!found) {
     const able = info.apps.map(({ id }) => id).join(", ");
     throw new Error(`${asked} can't answer for the home. ${able ? `What can: ${able}` : "No app on this box can; AdGuard Home is one that does"}`);
@@ -85,10 +85,10 @@ async function pick(given: Call, asked: string) {
 }
 
 export const DNS: Command[] = [
-  { name: "dns", does: "names at home: whether the box tells devices where your apps are, who answers, and what to set in your router", examples: ["erf dns"], routes: ["GET home-dns"], run: show },
+  { name: "dns", does: "show whether the box tells devices at home where your apps are, who answers them, and what to set in your router", examples: ["erf dns"], routes: ["GET home-dns"], run: show },
   {
     name: "dns on",
-    does: "devices at home find your apps, also when the internet is down; takes one change in your router",
+    does: "let devices at home find your apps, also when the internet is down; takes one change in your router",
     more: `For all other names, the box asks who your router says. What to set in your router: erf dns\n\n${t("homeDns.where")}\n${WHERE}`,
     examples: ["erf dns on"],
     routes: ["POST home-dns/on"],
@@ -97,7 +97,7 @@ export const DNS: Command[] = [
   {
     name: "dns off",
     options: { yes: "don't ask" },
-    does: "the box stops answering; first take it out of your router",
+    does: "stop answering the devices at home; first take the box out of your router",
     examples: ["erf dns off"],
     asks: "yes, without --yes",
     routes: ["POST home-dns/off"],
@@ -107,7 +107,7 @@ export const DNS: Command[] = [
     name: "dns app",
     args: ["<app>|none"],
     options: { yes: "don't ask" },
-    does: "let an app answer instead, for example to block ads; none: the box again",
+    does: "let an app answer the devices at home, for example to block ads; with none, the box does again",
     more: "The app then sees every website that a device at home looks up, and can send that device elsewhere. If it stops, the box answers until it is back.",
     examples: ["erf dns app adguard", "erf dns app none"],
     asks: "yes for an app, without --yes",

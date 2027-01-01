@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { ADMIN_SOCKET } from "@erf/common/lib.ts";
-import type { LiveEvents, LogLine, LogPage } from "@erf/contract/request.ts";
+import { isOpenTo, type LiveEvents, type LogLine, type LogPage } from "@erf/contract/request.ts";
 import { t } from "@erf/contract/text.ts";
-import { findApp, TIME_ZONE } from "./app.ts";
+import { isBad } from "@erf/contract/apps.ts";
+import { detailOf, findApp, type Found, TIME_ZONE } from "./app.ts";
 import { type Call, call, type Command, type Result, WrongUse } from "./command.ts";
 
 /** Of 200 lines. */
@@ -13,12 +14,15 @@ const FEWER = "For fewer: --search, or a later --since. All of every app: journa
 const dayOf = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("sv");
 const lineText = ({ time, part, text }: LogLine) => `${new Date(time * 1000).toLocaleString("sv")}  ${part}  ${text}`;
 
-/** In Unix seconds, of a day, a time of today, or both. */
-function timeOf(when: string) {
+const SECONDS = { m: 60, h: 3600, d: 86_400 };
+/** In Unix seconds, of how long ago, a day, a time of today, or both of those. */
+export function timeOf(when: string) {
+  const [, count, unit] = /^(\d{1,6}) ?(m|min|minutes?|h|hours?|d|days?)(?: ago)?$/.exec(when) ?? [];
+  if (count) return Date.now() / 1000 - Number(count) * SECONDS[unit![0] as keyof typeof SECONDS];
   const [, day, time] = /^(\d{4}-\d\d-\d\d)?[ T]?(\d\d:\d\d(?::\d\d)?)?$/.exec(when) ?? [];
   const seconds = new Date(`${day ?? dayOf(Date.now() / 1000)}T${time ?? "00:00"}`).getTime() / 1000;
   // JavaScript takes 31 February for 3 March.
-  if ((!day && !time) || Number.isNaN(seconds) || (day && dayOf(seconds) !== day)) throw new WrongUse(`Not a day such as 2027-01-31, a time such as 18:30, or "2027-01-31 18:30": ${when}`);
+  if ((!day && !time) || Number.isNaN(seconds) || (day && dayOf(seconds) !== day)) throw new WrongUse(`Not a day such as 2027-01-31, a time such as 18:30, "2027-01-31 18:30", or how long ago, such as 5m, 2h or 3d: ${when}`);
   return seconds;
 }
 
@@ -42,15 +46,25 @@ function filterOf({ values }: Call) {
   return { only: { search, part }, since: since === undefined ? undefined : timeOf(since) };
 }
 
+/** Of an app that doesn't work, what it could not reach: its own log only says that a website doesn't answer. */
+async function blockedFor(found: Found) {
+  // The log itself matters more, when something on the box doesn't work.
+  const network = isBad(found.app) ? (await detailOf(found).catch(() => undefined))?.network : undefined;
+  const blocked = network?.blocked.filter((place) => place.last > Date.now() / 1000 - 86_400 && isOpenTo(network.now.egress, place) === false) ?? [];
+  return blocked.length === 0 ? [] : [`The box keeps ${found.app.name} from ${blocked.slice(0, 3).map(({ name }) => name).join(", ")}. If it can't do without, allow that: erf apps network ${found.id}`];
+}
+
 async function show(given: Call, asked: string): Promise<Result> {
-  const { id } = await findApp(asked);
+  const found = await findApp(asked);
+  const { id } = found;
   const { only, since } = filterOf(given);
   const page = await read(id, only, since);
   const { lines, hasOlder, isCut } = page;
   const isAll = !only.search && !only.part && since === undefined;
-  if (lines.length === 0) return { text: t(isCut ? "log.cut" : isAll ? "log.empty" : "log.nothingFound"), json: page };
+  const about = given.flags.json ? [] : await blockedFor(found);
+  if (lines.length === 0) return { text: [t(isCut ? "log.cut" : isAll ? "log.empty" : "log.nothingFound"), ...about].join("\n"), json: page };
   const older = since === undefined ? `Older ones: erf apps log ${id} --since ${dayOf(lines[0]!.time)}` : FEWER;
-  const notes = [...(hasOlder ? [`These are the newest ${lines.length} lines. ${older}`] : []), ...(isCut ? ["The log is too long to look through all of it."] : []), TIME_ZONE];
+  const notes = [...(hasOlder ? [`These are the newest ${lines.length} lines. ${older}`] : []), ...(isCut ? ["The log is too long to look through all of it."] : []), ...about, TIME_ZONE];
   return { text: [...lines.map(lineText), "", ...notes].join("\n"), json: page };
 }
 
@@ -109,10 +123,10 @@ export const LOG: Command[] = [
     options: {
       follow: "go on with what it writes from now, until Ctrl+C; with --json each line is one object",
       "search <text>": "only lines with that in it",
-      "since <when>": 'from a day, a time today, or "2027-01-31 18:30"',
+      "since <when>": 'how long ago, such as 5m, 2h or 3d; or from a day, a time today, or "2027-01-31 18:30"',
       "part <name>": "only one part of the app: erf apps show --json has their names",
     },
-    does: "what an app writes, the newest 200 lines; with --since all from then on",
+    does: "show what an app writes, the newest 200 lines; with --since all from then on",
     more: "There can be passwords and keys in it.",
     examples: ["erf apps log immich", "erf apps log immich --search error --since 2027-01-31", "erf apps log immich --follow"],
     routes: ["GET apps/:id/log", "GET live"],

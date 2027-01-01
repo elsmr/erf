@@ -37,7 +37,7 @@ export const UPDATE: Command[] = [
   {
     name: "update",
     args: ["[version]"],
-    does: "the newer versions of erf, and what changes in them; with a version, installs that one",
+    does: "show the newer versions of erf, and what changes in them; with a version, install that one",
     more: "It is undone if the box or an app doesn't work with it.",
     examples: ["erf update", "erf update 0.5.0"],
     needsRoot: true,

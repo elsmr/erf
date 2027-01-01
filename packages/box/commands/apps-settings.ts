@@ -3,7 +3,7 @@ import type { AppDevices, Device, TileChange } from "@erf/contract/request.ts";
 import { TILE_SHAPES, TILE_SIDE } from "@erf/contract/request.ts";
 import { t } from "@erf/contract/text.ts";
 import { asJson, findApp, type Found } from "./app.ts";
-import { type Call, call, type Command, confirm, untilDone, WrongUse } from "./command.ts";
+import { type Call, call, type Command, confirm, isSame, untilDone, WrongUse } from "./command.ts";
 
 // --- what is plugged in ---
 
@@ -33,7 +33,7 @@ function describe({ id, app, boxName }: Found, { given, free }: AppDevices) {
 
 /** By its name, or what tells two of them apart. */
 function findDevice<D extends Plugged>(devices: D[], asked: string, where: string): D {
-  const found = devices.filter(({ name, says, id, serial, port }) => [name, says, id, serial, port].some((one) => one?.toLowerCase() === asked.toLowerCase()));
+  const found = devices.filter(({ name, says, id, serial, port }) => [name, says, id, serial, port].some((one) => one && isSame(one, asked)));
   if (found.length > 1) throw new Error(`There are ${found.length} like that. Say which by its port or serial number:\n${found.map((device) => lineOf(device)).join("\n")}`);
   if (!found[0]) throw new Error(`There is no ${asked} ${where}`);
   return found[0];
@@ -71,7 +71,7 @@ export const DEVICES: Command[] = [
     name: "apps devices",
     args: ["<app>", "[give|take|rename]", "[device]", "[name]"],
     options: { yes: "don't ask" },
-    does: "what is plugged into the box for an app, such as a Zigbee stick; gives one, or takes it away",
+    does: "show what is plugged into the box for an app, such as a Zigbee stick; give it one, or take it away",
     more: "Only for an app that is a virtual machine. Without give, take or rename it shows what there is.",
     examples: [
       "erf apps devices homeassistant",
@@ -115,7 +115,7 @@ export const TILE: Command[] = [
   {
     name: "apps tile",
     args: ["<app>", "[picture|color|reset]", "[fits|fills|lines or a colour]"],
-    does: "the picture and colour of an app on everyone's Home",
+    does: "show the picture and colour of an app on everyone's Home, or change them",
     more: `A picture is a PNG of ${TILE_SIDE} by ${TILE_SIDE} pixels, and comes from a file or a pipe. fits: with room around it, as when you don't say; fills: the
 whole tile, for a photo; lines: one black drawing on nothing. reset: back to its own.`,
     examples: ["erf apps tile immich", "erf apps tile immich color 0b5cad", "erf apps tile immich picture fills < photo.png", "erf apps tile immich reset"],

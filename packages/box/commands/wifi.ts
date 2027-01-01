@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WIFI_ROOT_SOCKET } from "@erf/common/lib.ts";
 import type { ErrorCode, WifiInfo } from "@erf/contract/request.ts";
-import { ask, type Call, type Command, confirm } from "./command.ts";
+import { ask, asTyped, type Call, type Command, confirm } from "./command.ts";
 
 async function askWifi<T>(path: string, body?: unknown) {
   const init = { unix: WIFI_ROOT_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
@@ -76,8 +76,17 @@ async function untilOn(name: string) {
   return "but is not on it yet: is it in reach? It keeps trying; erf wifi shows how it is";
 }
 
-async function add({ say }: Call, name: string) {
-  const wasOnIt = (await wifiInfo())?.connected === name;
+/** As the network writes it: a phone's own often has a ’ in it. Not in other capitals: that is another network. */
+export const nameIn = (info: WifiInfo | null, asked: string) => {
+  const names = info?.networks.map(({ name }) => name) ?? [];
+  const same = names.filter((name) => asTyped(name) === asTyped(asked));
+  return names.includes(asked) || same.length !== 1 ? asked : same[0]!;
+};
+
+async function add({ say }: Call, asked: string) {
+  const info = await wifiInfo();
+  const name = nameIn(info, asked);
+  const wasOnIt = info?.connected === name;
   const password = await ask(`Password of ${name} (not shown while you type; just Enter if it has none): `, true);
   // Here as well: the box closes its own network before it looks at this.
   if (password && !/^[\x20-\x7e]{8,63}$/.test(password)) throw new Error("a Wi-Fi password has 8 to 63 letters, digits and signs");
@@ -87,8 +96,9 @@ async function add({ say }: Call, name: string) {
   return { text, json: await networkNow(name) };
 }
 
-async function forget(call: Call, name: string) {
+async function forget(call: Call, asked: string) {
   const info = await wifiInfo();
+  const name = nameIn(info, asked);
   if (info && !info.networks.some((network) => network.name === name && network.known)) throw new Error("the box does not know that network. The ones it knows: erf wifi");
   const isOnlyWay = info?.connected === name && !info.cable;
   if (isOnlyWay) await confirm(call, `${hostname()} is only connected through ${name}; without it nobody can reach it over the network`, name);
@@ -101,7 +111,7 @@ const QUOTES = "A name with a space in it goes between quotes.";
 export const WIFI: Command[] = [
   {
     name: "wifi",
-    does: "the networks it knows, which one it is on, and whether it has a cable",
+    does: "show the Wi-Fi networks that the box knows, which one it is on, and whether it has a cable",
     examples: ["erf wifi"],
     needsRoot: true,
     routes: ["GET wifi"],
@@ -110,7 +120,7 @@ export const WIFI: Command[] = [
   {
     name: "wifi add",
     args: ["<name>"],
-    does: "asks for the password and connects; also a new password. Also from a pipe",
+    does: "connect the box to a Wi-Fi network, or give it the new password of one; asks for the password, also from a pipe",
     more: QUOTES,
     examples: ['erf wifi add "Our home"', 'erf wifi add "Our home" < password.txt'],
     asks: "the password; also from a pipe",
@@ -122,7 +132,7 @@ export const WIFI: Command[] = [
     name: "wifi forget",
     args: ["<name>"],
     options: { yes: "don't ask" },
-    does: "asks first if the box has no other connection",
+    does: "forget a Wi-Fi network, after asking if the box has no other connection",
     more: QUOTES,
     examples: ['erf wifi forget "Our home"'],
     asks: "its name if the box has no other connection, without --yes",

@@ -63,6 +63,9 @@ const readOptions = (options: Record<string, string> = {}) =>
 const usageOf = ({ name, args = [], options, behind }: Command) =>
   ["erf", name, ...args, ...readOptions(options).map(({ usage }) => `[${usage}]`), ...(behind ? [`[-- ${behind}]`] : [])].join(" ");
 
+/** Of how it is used, without what may be left out. */
+export const startOf = (usage: string) => usage.split(" [")[0]!;
+
 /** In two columns; what is too long for the first goes on behind it. */
 export function columns(rows: [string, string][]) {
   const width = Math.max(...rows.map(([left]) => left.length).filter((length) => length <= 46));
@@ -79,7 +82,7 @@ const isInOverview = (command: Command, _: number, all: Command[]) => command.na
 /** `others`: what comes after them. */
 export const overview = (commands: Command[], { title = "What this box can do:", others = "", exitCodes = EXIT_CODES as Record<number, string> } = {}) => `${title}
 
-${columns(shown(commands).filter(isInOverview).map(({ name, does }) => [`erf ${name}`, does]))}
+${columns(shown(commands).filter(isInOverview).map((command) => [startOf(usageOf(command)), command.does]))}
 ${others}
 More about one: erf <subject> --help
 Everything at once, for scripts and agents: erf help --json
@@ -200,6 +203,7 @@ export function parse({ name, args = [], options, behind }: Command, all: string
       if (missing) throw new WrongUse(`What is missing: ${missing}`);
       if (rest?.length === 0) throw new WrongUse(`What is missing: ${behind}, after --`);
       // Not which: it could be a password.
+      if (args.length === 0 && given.length > 0) throw new WrongUse(`Nothing goes behind erf ${name}: ${given.length} too many`);
       if (given.length > args.length) throw new WrongUse(`That is ${given.length - args.length} too many. A name with a space in it goes between quotes`);
       for (const [i, arg] of args.entries()) {
         const { oneOf } = readArg(arg);

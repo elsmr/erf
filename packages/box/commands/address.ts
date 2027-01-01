@@ -208,12 +208,12 @@ async function addTunnel(given: Call) {
 }
 
 export const ADDRESS: Command[] = [
-  { name: "address", does: "your own domain with HTTPS, for the box and each app, and whether it works", examples: ["erf address"], routes: ["GET address"], run: show },
+  { name: "address", does: "show your own domain with HTTPS, for the box and each app, and whether it works", examples: ["erf address"], routes: ["GET address"], run: show },
   {
     name: "address on",
     args: ["<domain>"],
     options: { yes: "don't ask" },
-    does: "set up your domain, or give the one there is a new key; takes some minutes",
+    does: "set up your own domain, or give the one there is a new key; takes some minutes",
     more: `${KEY}\n\nFrom a script, with the key in a file: erf address on lab.example.com < key.txt`,
     examples: ["erf address on lab.example.com", "erf address on lab.example.com < key.txt"],
     asks: "the key, also from a pipe; and yes if it can change other domains as well, without --yes",
@@ -223,7 +223,7 @@ export const ADDRESS: Command[] = [
   {
     name: "address again",
     options: { "go-on": "also when the box can't find the name, as when your router blocks it" },
-    does: "try again after a problem",
+    does: "try again to set up your own domain, after a problem",
     examples: ["erf address again", "erf address again --go-on"],
     routes: ["POST address/again"],
     run: again,
@@ -231,7 +231,7 @@ export const ADDRESS: Command[] = [
   {
     name: "address off",
     options: { yes: "don't ask" },
-    does: "remove the address, or stop setting it up; the box stays at its address at home",
+    does: "remove your own domain, or stop setting it up; the box stays at its address at home",
     examples: ["erf address off"],
     asks: "yes when the address is on, without --yes",
     routes: ["POST address/off"],
@@ -239,7 +239,7 @@ export const ADDRESS: Command[] = [
   },
   {
     name: "address tunnel",
-    does: "let you open links of an app to everyone, through a tunnel of Cloudflare; by itself it opens nothing",
+    does: "make a tunnel of Cloudflare, so that you can open links of an app to everyone; by itself it opens nothing",
     more: TUNNEL_KEY,
     examples: ["erf address tunnel", "erf address tunnel < key.txt"],
     asks: "the key, also from a pipe",

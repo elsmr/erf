@@ -25,7 +25,7 @@ const HELP: Command[] = [
   {
     name: "help",
     args: ["[subject]", "[verb]"],
-    does: "all commands, or how one is used",
+    does: "show all commands, or how one is used",
     examples: ["erf help", "erf help people add", "erf help --json"],
     routes: [],
     run: async (_, ...words) => {

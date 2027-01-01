@@ -26,7 +26,7 @@ export const INPUTS: Command[] = [
   {
     name: "inputs",
     args: ["<app>", "[NAME]"],
-    does: "what an app asks for, and what is set; with a NAME, sets that one and restarts the app",
+    does: "show what an app asks for, such as a password, and what is set; with a NAME, set that one and restart the app",
     more: "Empty takes away what is set. From a script, with the value in a file: erf inputs photos API_KEY < key.txt",
     examples: ["erf inputs photos", "erf inputs photos API_KEY"],
     asks: "the value, with a NAME; also from a pipe",

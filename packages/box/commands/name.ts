@@ -14,7 +14,7 @@ export const NAME: Command[] = [
     name: "name",
     args: ["[name]"],
     options: { reset: "back to its host name" },
-    does: "what the box is called on screen, or call it something else; its address stays",
+    does: "show what the box is called on screen, or call it something else; its address stays",
     more: "A name with a space in it goes between quotes.",
     examples: ["erf name", 'erf name "Living room"', "erf name --reset"],
     routes: ["POST look"],

@@ -30,7 +30,7 @@ async function signOut(_: Call, asked: string) {
 const SAME_NAME = "With more devices of that name, use the code that erf devices shows behind it.";
 
 export const DEVICES: Command[] = [
-  { name: "devices", does: "the phones and computers that people are signed in on", examples: ["erf devices"], routes: ["GET devices"], run: list },
+  { name: "devices", does: "show the phones and computers that people are signed in on", examples: ["erf devices"], routes: ["GET devices"], run: list },
   {
     name: "devices rename",
     args: ["<device>", "<new name>"],

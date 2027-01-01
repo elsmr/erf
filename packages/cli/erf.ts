@@ -11,7 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { BOX_PORTS, type Checked, checkAll, ownApps, PUSHED, readSmall, uidsIn, wishIn, withUids } from "@erf/common/app-file.ts";
-import { asJson, type Command, columns, didYouMean, EXIT_CODES, execute, find, helpFor, overview, type Result, subjectOf, tell, wordsIn, WrongUse } from "@erf/common/commands.ts";
+import { asJson, type Command, columns, didYouMean, EXIT_CODES, execute, find, helpFor, overview, type Result, startOf, subjectOf, tell, wordsIn, WrongUse } from "@erf/common/commands.ts";
 import { Refused } from "@erf/common/release.ts";
 import type { ApplyStatus } from "@erf/contract/request.ts";
 import { asksOf, filesFor, idOf, mountedFrom } from "./push.ts";
@@ -1258,7 +1258,7 @@ const targetOf = async (box: string, asked: string | undefined) => {
 
 /** What a box with this version of erf can do. Asked as on a box, as this package may not have that one. */
 const ofABox = () => (JSON.parse(must(process.execPath, ["--no-install", join(ERF, "packages/box/erf.ts"), "help", "--json"], { cwd: "/" })) as ReturnType<typeof asJson>).commands;
-const subjectsOfABox = () => ofABox().filter(({ name }) => name.split(" ").length === 2).map(({ name, does }) => ({ name: name.slice(4), does }));
+const subjectsOfABox = () => ofABox().filter(({ name }) => name.split(" ").length === 2).map(({ name, usage, does }) => ({ name: name.slice(4), start: startOf(usage).slice(4), does }));
 
 /** What the script below ends with when that erf doesn't know the command. Its own are lower. */
 const UNKNOWN = 99;
@@ -1330,7 +1330,7 @@ export const COMMANDS: Command[] = [
     name: "check",
     args: ["<box>"],
     options: TARGET,
-    does: "can it be reached, and are its apps up; and the code for the first visit, while nobody is on it",
+    does: "check whether a box can be reached and its apps are up; shows the code for the first visit while nobody is on it",
     examples: ["erf check home", "erf check home --target 192.168.1.20"],
     routes: [],
     run: async ({ values }, box: string) => {
@@ -1410,6 +1410,8 @@ Wi-Fi comes from ${SECRETS}/wifi-<network>, if that is there.`,
     isFinal: true,
     routes: [],
     run: async ({ values }, box: string) => {
+      // First, as someone may mean an app, and would go on with the address of a box that is in use.
+      if (!boxes().includes(box)) stop(`there is no box called ${box}. ${yourBoxes()}\nTo install an app on a box: erf ${boxes()[0] ?? "<box>"} apps install <app>`);
       if (!values.target) throw new WrongUse("Which machine? --target erf-installer.local, or its address");
       const target = await targetOf(box, values.target);
       await claimName(homeOf(box), true);
@@ -1451,7 +1453,7 @@ if that is there.`,
   {
     name: "help",
     args: ["[command]", "[verb]"],
-    does: "all commands, or how one is used",
+    does: "show all commands, or how one is used",
     examples: ["erf help", "erf help deploy", "erf help --json"],
     routes: [],
     run: async (_, ...words) => (words.length > 0 ? helpFor(COMMANDS, findHere(words)) : help()),
@@ -1479,7 +1481,7 @@ function help(): Result {
   const others = `
 What a box does itself, with its name first. Where it says erf wifi, type erf ${example} wifi here:
 
-${columns([["erf <box>", "all of this, as that box has it"], ...subjectsOfABox().map(({ name, does }) => [`erf <box> ${name}`, does] as [string, string])])}
+${columns([["erf <box>", "all of this, as that box has it"], ...subjectsOfABox().map(({ start, does }) => [`erf <box> ${start}`, does] as [string, string])])}
 `;
   const here = asJson(COMMANDS);
   const named = (text: string, box: string) => text.replace(/^erf /, `erf ${box} `);

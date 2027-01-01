@@ -2,8 +2,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { timeOf } from "@erf/box/commands/apps-log.ts";
 import { type Container, mainOf } from "@erf/box/commands/apps-shell.ts";
+import { isSame } from "@erf/box/commands/command.ts";
+import { findOne } from "@erf/box/commands/people.ts";
 import { commandsFor } from "@erf/box/commands/status.ts";
+import { nameIn } from "@erf/box/commands/wifi.ts";
 import { COMMANDS } from "@erf/box/erf.ts";
 import { COMMANDS as ON_A_COMPUTER } from "@erf/cli/erf.ts";
 import { asJson, complete, find, helpOf, overview, parse, WrongUse } from "@erf/common/commands.ts";
@@ -45,6 +49,8 @@ for (const { name, args, examples, isFinal, options = {} } of COMMANDS) {
   if (isFinal) assert(helpOf(COMMANDS, find(COMMANDS, name.split(" "))).includes("can't be undone"), name);
 }
 for (const command of shown) assert(helpOf(COMMANDS, command).includes(`erf ${command.name}`) && asJson(COMMANDS).commands.some(({ name }) => name === `erf ${command.name}`), command.name);
+assert(overview(COMMANDS).includes("erf inputs <app>"), "what it can't do without");
+for (const { name, does } of [...shown, ...ON_A_COMPUTER]) assert(/^(?:[a-z]+|ERASE) /.test(does) && !/^(?:a|an|the|their|from|for|how|what|who|whether|by|of|with) /.test(does), `${name} begins with what it does: ${does}`);
 assert(!overview(COMMANDS).includes("deployed") && !overview(COMMANDS).includes("people add"), "only the subjects");
 
 // On someone's own computer. What goes to a box from there: 13-box-first.sh.
@@ -68,11 +74,20 @@ assert.equal(wrong(["people", "add", ""]), "What is missing: <name>");
 assert.equal(wrong(["people", "add", "Ann", "boss"]), "Not one of admin, member: boss");
 assert.equal(wrong(["folder", "give", "jellyfin", "media", "Films", "maybe"]), "Not one of read, change: maybe");
 assert.equal(wrong(["name", "Living", "room"]), "That is 1 too many. A name with a space in it goes between quotes");
+assert.equal(wrong(["status", "photos"]), "Nothing goes behind erf status: 1 too many");
 assert.equal(wrong(["wifi", "add", "Home", "--password=hunter2"]), "There is no --password here.", "it may be a secret");
 assert.equal(wrong(["--nope"]), "There is no erf --nope.");
 assert.equal(wrong(["people", "add", "--", "-x"]), undefined, "a name that begins with a dash");
 assert.equal(wrong(["inputs", "photos", "KEY"]), undefined, "a subject that takes words of its own");
 assert.equal(wrong(["--json", "wifi", "--yes", "forget", "Home"]), undefined, "options can be anywhere");
+
+// Names as people type them: a phone makes another ' than a keyboard.
+assert(isSame("Mum’s phone", "mum's phone") && isSame("Zoe\u0308", "Zoë") && !isSame("Mum", "Mums"));
+const phones = ["Mum’s phone", "Mum's phone"].map((name, i) => ({ id: `${i}2345678-long`, name }));
+assert.equal(findOne(phones.slice(0, 1), "Mum's phone", ({ name }) => name, "none").id, "02345678-long");
+assert.throws(() => findOne(phones, "Mum's phone", ({ name }) => name, "none"), /There are 2/, "never just one of two");
+const wifi = (...names: string[]) => ({ cable: true, connected: null, networks: names.map((name) => ({ name, known: false, secured: true, refused: false, signal: 3 })) });
+assert.deepEqual([nameIn(wifi("Ann’s iPhone"), "Ann's iPhone"), nameIn(wifi("home"), "Home"), nameIn(wifi("Ann’s", "Ann‘s"), "Ann's")], ["Ann’s iPhone", "Home", "Ann's"]);
 
 // What `erf status` says to do about each message.
 const advice = Object.keys(NOTICE_NEEDS).flatMap((kind) => commandsFor({ kind, app: "photos", apps: ["photos"], action: "start" } as unknown as Notice));
@@ -84,6 +99,10 @@ assert.deepEqual(parse(LOG, ["apps", "log", "photos", "--since", "2027-01-01", "
 assert.deepEqual(parse(LOG, ["apps", "log", "photos", "--since", "2027-01-01", "--json"]).flags, { json: true });
 for (const argv of [["--since", "x", "apps", "log", "photos"], ["apps", "log", "--since", "x", "photos"]]) assert.equal(wrong(argv), undefined, "its value is not a word");
 assert.match(wrong(["apps", "log", "photos", "--since"])!, /since/);
+
+const ago = (when: string) => Math.round(Date.now() / 1000 - timeOf(when));
+assert.deepEqual(["5m", "10 minutes ago", "1 hour ago", "2h", "3 days"].map(ago), [300, 600, 3600, 7200, 259_200]);
+for (const when of ["5 months ago", "5", "2h ours", "soon", "2027-02-31"]) assert.throws(() => timeOf(when), WrongUse, when);
 
 // What is behind -- is for the app.
 const SHELL = find(COMMANDS, ["apps", "shell"]);

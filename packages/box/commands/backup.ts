@@ -17,7 +17,7 @@ import {
 } from "@erf/contract/request.ts";
 import { boxNameOf, diskName, formatBytes, formatDate, formatWhen, isOlderThan, sentence, t } from "@erf/contract/text.ts";
 import { exec } from "@erf/common/lib.ts";
-import { ask, type Call, call, type Command, confirm, untilDone, WrongUse } from "./command.ts";
+import { ask, type Call, call, type Command, confirm, isSame, untilDone, WrongUse } from "./command.ts";
 
 const look = () => call<BackupInfo>("backups");
 const nameOfBox = async () => boxNameOf(await call<Session>("session"));
@@ -57,7 +57,7 @@ async function find(info: BackupInfo, asked: string, withDeleted = false): Promi
     ...Object.entries((withDeleted && info.deleted) || {}).map(([id, { name }]) => ({ kind: "folder" as const, id, name, isDeleted: true as const })),
   ];
   const [, kind, name = ""] = /^(?:(app|folder):)?(.*)$/.exec(asked)!;
-  const found = all.filter((one) => (!kind || one.kind === kind) && [one.id, one.name, one.title].some((its) => its?.toLowerCase() === name.toLowerCase()));
+  const found = all.filter((one) => (!kind || one.kind === kind) && [one.id, one.name, one.title].some((its) => its && isSame(its, name)));
   if (!found[0]) throw new Error(`There is no app or shared folder called ${name}. What there is: erf backup`);
   if (found.length === 1) return found[0];
   const ways = found.map((one) => {
@@ -80,7 +80,7 @@ function findPlace({ places }: BackupInfo, asked: string) {
     ...(place?.kind === "ssh" ? [place.host, `${place.user}@${place.host}`] : place?.kind === "s3" ? [place.bucket] : [place?.label, place?.model]),
   ];
   const exact = Object.hasOwn(places, asked) ? [asked] : [];
-  const found = Object.entries(places).flatMap(([name, { place }]) => (namesOf(name, place).some((one) => one?.toLowerCase() === asked.toLowerCase()) ? [name] : []));
+  const found = Object.entries(places).flatMap(([name, { place }]) => (namesOf(name, place).some((one) => one && isSame(one, asked)) ? [name] : []));
   const [name, ...others] = exact.length > 0 ? exact : found;
   if (others.length > 0) throw new Error(`There are ${found.length} places like that. Say which: ${found.join(" or ")}`);
   return name;
@@ -227,9 +227,9 @@ async function list(_: Call, asked: string) {
 
 // --- restoring ---
 
-/** The newest that fits. `wanted`: a day, a time, or the id that is in the JSON. */
+/** The newest that fits. `wanted`: a day, a time of today, both, or the id that is in the JSON. */
 const pick = (backups: Backup[], wanted?: string, from?: string) =>
-  backups.find(({ place, id, time }) => (from === undefined || place === from) && (wanted === undefined || [id, at(time), at(time).slice(0, 10)].includes(wanted)));
+  backups.find(({ place, id, time }) => (from === undefined || place === from) && (wanted === undefined || [id, at(time), at(time).slice(0, 10)].includes(wanted) || at(time) === `${at(Date.now() / 1000).slice(0, 10)} ${wanted}`));
 
 /** Of the apps that start again with it: why not, and which of them wait for something else. */
 async function startsOf(apps: string[], since: number) {
@@ -320,7 +320,7 @@ async function choose(given: Call, wanted: "on" | "off", asked: string, folder?:
   const own = kind === "folder" ? [{ ...info.folders[id]!, path: "." }] : ownFolders(info.apps[id]!);
   // Also what the app makes again by itself, when someone asks for it by name.
   const all = kind === "folder" ? own : Object.entries(info.apps[id]!.folders).map(([path, one]) => ({ ...one, path, name: folderName(path, one) }));
-  const asOf = all.filter(({ path, name }) => [path, name].some((its) => its.toLowerCase() === folder?.toLowerCase()));
+  const asOf = all.filter(({ path, name }) => [path, name].some((its) => folder !== undefined && isSame(its, folder)));
   if (folder !== undefined && asOf.length === 0) throw new Error(`${name} has no folder ${folder}. What it has: ${own.map(({ name }) => quoted(name)).join(", ")}`);
   const shared = kind === "app" && info.apps[id]!.shared.find((one) => asOf.some(({ path }) => path === one.folder));
   if (shared) {
@@ -368,7 +368,7 @@ const disksNow = () => call<BackupDisk[]>("backups/disks");
 /** Plugged in, and not a place yet. */
 const freeDisks = async ({ places }: BackupInfo) =>
   (await disksNow()).filter(({ disk }) => !Object.values(places).some(({ place }) => place?.kind === "disk" && place.disk === disk));
-const isCalled = (one: BackupDisk, asked: string) => ["usb", one.label, one.model, one.disk, diskName(one)].some((its) => its?.toLowerCase() === asked.toLowerCase());
+const isCalled = (one: BackupDisk, asked: string) => ["usb", one.label, one.model, one.disk, diskName(one)].some((its) => its && isSame(its, asked));
 const diskLines = (disks: BackupDisk[]) => table(disks.map((one) => [diskName(one), formatBytes(one.size), one.disk]));
 
 async function places() {
@@ -403,7 +403,7 @@ async function readPlace(info: BackupInfo, where: string) {
   return { kind: "disk", disk: (await findDisk(info, where)).disk };
 }
 
-const isSame = (a: BackupPlace | null, b: BackupPlace | null) => (a?.kind === "disk" && b?.kind === "disk" ? a.disk === b.disk : a !== null && isDeepStrictEqual(a, b));
+const isSamePlace = (a: BackupPlace | null, b: BackupPlace | null) => (a?.kind === "disk" && b?.kind === "disk" ? a.disk === b.disk : a !== null && isDeepStrictEqual(a, b));
 
 async function askSignIn(kind: "ssh" | "s3", where: string, isKnown: boolean) {
   const what = kind === "ssh" ? `Password for ${where}` : `Key ID and secret key for ${where}, with a : between them`;
@@ -431,7 +431,7 @@ async function addPlace({ flags, say }: Call, where: string) {
   const named = isOther ? undefined : found;
   const place = named === undefined ? await readPlace(info, where) : undefined;
   const wanted = place && placeOf(settingOf(place, hostname()));
-  const known = named ?? Object.keys(info.places).find((name) => wanted && isSame(info.places[name]!.place, wanted));
+  const known = named ?? Object.keys(info.places).find((name) => wanted && isSamePlace(info.places[name]!.place, wanted));
   const current = known === undefined ? undefined : info.places[known]!;
   const kind = current?.kind ?? wanted!.kind;
   const name = known ?? newName(kind, Object.keys(info.places));
@@ -473,12 +473,12 @@ const BOTH = "A folder is a shared one here. If an app and a shared folder have 
 const YES = { yes: "don't ask" };
 
 export const BACKUP: Command[] = [
-  { name: "backup", does: "whether everything is backed up, when last, and where to", examples: ["erf backup"], routes: ["GET backups"], run: status },
+  { name: "backup", does: "show whether everything is backed up, when last, and where to", examples: ["erf backup"], routes: ["GET backups"], run: status },
   { name: "backup now", does: "make a backup now, and wait until it is done", examples: ["erf backup now"], routes: ["POST backups"], run: now },
   {
     name: "backup list",
     args: [WHAT],
-    does: "the backups there are of one, and what is in them",
+    does: "show the backups of an app or shared folder, and what is in them",
     more: BOTH,
     examples: ["erf backup list photos", 'erf backup list "Our films"'],
     routes: ["GET backups"],
@@ -488,17 +488,17 @@ export const BACKUP: Command[] = [
     name: "backup restore",
     args: [WHAT, "[day or time]"],
     options: { "from <place>": "only one that is in that backup place", ...YES },
-    does: "bring back what was in it, by default from the newest backup; what is there now is kept for a week",
-    more: `The times are in erf backup list; with only a day, it is the last one of that day. A shared folder that was deleted comes back too. ${BOTH}`,
+    does: "bring an app or shared folder back to a backup, by default the newest; what is there now is kept for a week",
+    more: `The times are in erf backup list; with only a day, it is the last one of that day, and with only a time, the one of today. A shared folder that was deleted comes back too. ${BOTH}`,
     examples: ["erf backup restore photos", "erf backup restore photos 2027-01-31", 'erf backup restore photos "2027-01-31 03:12" --from offsite --yes'],
-    asks: "a yes, without --yes",
+    asks: "yes, without --yes",
     routes: ["POST backups/apps/:id/restore", "POST backups/folders/:id/restore"],
     run: restore,
   },
   {
     name: "backup put-back",
     args: [WHAT],
-    does: "undo the last restore: it gets what it had before that, which is kept for a week",
+    does: "undo the last restore of an app or shared folder, within a week",
     more: BOTH,
     examples: ["erf backup put-back photos"],
     routes: ["POST backups/apps/:id/put-back", "POST backups/folders/:id/put-back"],
@@ -510,14 +510,14 @@ export const BACKUP: Command[] = [
     options: YES,
     does: "go on without the files that a shared folder waits for; its backups stay",
     examples: ['erf backup start-empty "Our films"'],
-    asks: "a yes, without --yes",
+    asks: "yes, without --yes",
     routes: ["POST backups/folders/:id/start-empty"],
     run: startEmpty,
   },
   {
     name: "backup on",
     args: [WHAT, "[folder of the app]"],
-    does: "back it up every night; of an app, everything but films and the like, or only the folder you name",
+    does: "back up an app or shared folder every night; of an app, everything but films and the like, or only the folder you name",
     more: `erf backup list shows the folders of an app. ${BOTH}`,
     examples: ["erf backup on photos", "erf backup on jellyfin Films"],
     routes: ["POST backups/apps/:id/on", "POST backups/folders/:id/on"],
@@ -527,16 +527,16 @@ export const BACKUP: Command[] = [
     name: "backup off",
     args: [WHAT, "[folder of the app]"],
     options: YES,
-    does: "stop backing it up, or only one folder of an app; the backups there are stay",
+    does: "stop backing up an app or shared folder, or only one folder of an app; the backups there are stay",
     more: `erf backup list shows the folders of an app. ${BOTH}`,
     examples: ["erf backup off photos", "erf backup off photos Thumbnails --yes"],
-    asks: "a yes if it can't be made again, without --yes",
+    asks: "yes if it can't be made again, without --yes",
     routes: ["POST backups/apps/:id/off", "POST backups/folders/:id/off"],
     run: (call, asked: string, folder?: string) => choose(call, "off", asked, folder),
   },
   {
     name: "backup places",
-    does: "where the backups are, and the USB disks that could be a place",
+    does: "show where the backups are, and the USB disks that could be a place",
     examples: ["erf backup places"],
     routes: ["GET backups", "GET backups/disks"],
     run: places,
@@ -545,7 +545,7 @@ export const BACKUP: Command[] = [
     name: "backup add-place",
     args: ["<where>"],
     options: { "trust-new-server": "the server was replaced, so it may identify itself differently" },
-    does: "back up to another server, S3 storage or a USB disk; also a new password for a place",
+    does: "back up to another server, S3 storage or a USB disk, or give a place its new password",
     more: PLACES,
     examples: [
       "erf backup add-place u123456-sub1@u123456.your-storagebox.de",
@@ -563,7 +563,7 @@ export const BACKUP: Command[] = [
     options: YES,
     does: "stop backing up to a place; the backups that are there stay",
     examples: ["erf backup remove-place offsite"],
-    asks: "a yes, without --yes",
+    asks: "yes, without --yes",
     routes: ["POST backups/places/:id/remove"],
     run: removePlace,
   },

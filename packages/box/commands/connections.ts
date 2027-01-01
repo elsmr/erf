@@ -24,7 +24,7 @@ async function disconnect(_: Call, asked: string) {
 export const CONNECTIONS: Command[] = [
   {
     name: "connections",
-    does: "apps from elsewhere, such as Claude Code, that people let in with their name on this box",
+    does: "show the apps from elsewhere, such as Claude Code, that people let in with their name on this box",
     more: `${t("connect.notChecked")} ${t("connect.notChecked.text")}`,
     examples: ["erf connections"],
     routes: ["GET connections"],
@@ -33,7 +33,7 @@ export const CONNECTIONS: Command[] = [
   {
     name: "connections disconnect",
     args: ["<app>"],
-    does: "an app loses its access at once, until someone connects it again",
+    does: "take away the access of an app from elsewhere at once, until someone connects it again",
     more: "With more apps of that name, use the code that erf connections shows behind it.",
     examples: ['erf connections disconnect "Claude Code"'],
     routes: ["POST connections/:id/remove"],

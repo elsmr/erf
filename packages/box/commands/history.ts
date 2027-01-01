@@ -38,7 +38,7 @@ export const HISTORY: Command[] = [
   {
     name: "history",
     options: { all: `all of the last year, not only the newest ${MOST}` },
-    does: "who changed what on the box, the newest first, and whether it worked",
+    does: "show who changed what on the box, the newest first, and whether it worked",
     examples: ["erf history", "erf history --all --json"],
     routes: ["GET history"],
     run: history,

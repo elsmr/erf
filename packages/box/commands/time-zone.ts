@@ -15,7 +15,7 @@ export const TIME_ZONES: Command[] = [
   {
     name: "time-zone",
     args: ["[zone]"],
-    does: "the time zone of the box, for nightly backups and the times here; or change it",
+    does: "show the time zone of the box, for nightly backups and the times here, or change it",
     more: "All there are: timedatectl list-timezones",
     examples: ["erf time-zone", "erf time-zone Europe/Vienna"],
     routes: ["POST time-zone"],

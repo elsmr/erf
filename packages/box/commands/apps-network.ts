@@ -127,7 +127,7 @@ async function network(given: Call, asked: string, typed?: string, what?: string
   const port = Object.hasOwn(info.ports ?? {}, typed) && !Object.hasOwn(PARTS, typed) ? typed : undefined;
   const part = port ? "exposure" : Object.hasOwn(PARTS, typed) ? PARTS[typed]! : undefined;
   if (!part) throw new WrongUse(`Not one of ${[...Object.keys(PARTS), ...Object.keys(info.ports ?? {})].join(", ")}: ${typed}`);
-  if (!what) throw new WrongUse("What is missing: <what>");
+  if (!what) throw new WrongUse(`What is missing: <what>${part === "exposure" ? `, one of ${Object.keys(OPEN_TO).join(", ")}, ${STANDARD}` : ""}`);
   if (given.flags.also && part === "exposure") throw new WrongUse("--also goes with internet, home or apps");
   const now = withChange(info, {});
   const value = part === "exposure" ? await openedAs(found, info, port, what) : await reached(found, now, part, what, given.flags.also === true);
@@ -155,7 +155,7 @@ export const NETWORK: Command[] = [
     name: "apps network",
     args: ["<app>", "[open|internet|home|apps|<port>]", "[what]"],
     options: { also: "beside what it can reach already, instead of only that", yes: "don't ask" },
-    does: "who can open an app and what it can reach; with a part and what, changes that one",
+    does: "show who can open an app, what it can reach and what was blocked; with a part and what, change that one",
     more: `open: who can open it. apps (only your other apps), home (only at home), my-devices (also away from home), link (anyone with
   the link) or everyone. A port that can differ goes by its own name.
 internet: nothing, everything, or only these sites. example.com also covers www.example.com.

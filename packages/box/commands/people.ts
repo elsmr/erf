@@ -1,6 +1,6 @@
 import { type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, type RemoteInfo, ROLES, type Session, type SshKey } from "@erf/contract/request.ts";
 import { boxNameOf, formatDate, formatDay, t } from "@erf/contract/text.ts";
-import { ask, type Call, call, type Command, confirm, WrongUse } from "./command.ts";
+import { ask, type Call, call, type Command, confirm, isSame, WrongUse } from "./command.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
 
@@ -19,7 +19,6 @@ function describe({ name, role, expiresAt, isSupport, hasPassword, invite }: Per
 }
 
 type Named = { id: string; name: string };
-const isSame = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
 
 /** With the start of its id when there are more of that name. */
 export const labelOf = (all: Named[], { id, name }: Named) => (all.filter((other) => isSame(other.name, name)).length > 1 ? `${name} (${id.slice(0, 8)})` : name);
@@ -34,11 +33,7 @@ export function findOne<T extends Named>(all: T[], asked: string, describe: (one
   return found[0];
 }
 
-export async function findPerson(name: string) {
-  const found = (await call<PersonInfo[]>("people")).find((person) => person.name.toLowerCase() === name.toLowerCase());
-  if (!found) throw new Error(`There is nobody called ${name}`);
-  return found;
-}
+export const findPerson = async (name: string) => findOne(await call<PersonInfo[]>("people"), name, describe, `There is nobody called ${name}. Who there is: erf people`);
 
 export const describeDevice = ({ used, added }: DeviceInfo) => t("devices.other", { used: formatDay(used), added: formatDay(added) });
 
@@ -170,20 +165,20 @@ async function atConsole() {
 }
 
 export const PEOPLE: Command[] = [
-  { name: "people", does: "who can use the box, and the devices they are signed in on", more: "To sign out a device: erf devices sign-out", examples: ["erf people"], routes: ["GET people"], run: list },
+  { name: "people", does: "show who can use the box, and the devices they are signed in on", more: "To sign out a device: erf devices sign-out", examples: ["erf people"], routes: ["GET people"], run: list },
   {
     name: "people add",
     args: ["<name>", `[${ROLE_NAMES}]`],
-    does: "add someone, with an invite link to choose a password; a member if you don't say",
+    does: "add someone, as a member if you don't say, and show the link with which they choose a password",
     examples: ["erf people add Ann", "erf people add Ann admin"],
     routes: ["POST people/add"],
     run: add,
   },
-  { name: "people reset", args: ["<name>"], does: "a new invite link, for a forgotten password", examples: ["erf people reset Ann"], routes: ["POST people/:id/invite"], run: reset },
+  { name: "people reset", args: ["<name>"], does: "make a new invite link for someone who forgot their password", examples: ["erf people reset Ann"], routes: ["POST people/:id/invite"], run: reset },
   {
     name: "people withdraw",
     args: ["<name>"],
-    does: "their invite link stops working",
+    does: "make someone's invite link stop working",
     examples: ["erf people withdraw Ann"],
     routes: ["POST people/:id/invite/withdraw"],
     run: (_, name: string) => change(name, "invite/withdraw"),
@@ -191,7 +186,7 @@ export const PEOPLE: Command[] = [
   {
     name: "people rename",
     args: ["<name>", "<new name>"],
-    does: "what they sign in with; they stay signed in",
+    does: "change the name that someone signs in with; they stay signed in",
     examples: ['erf people rename Ann "Ann Peeters"'],
     routes: ["POST people/:id/change"],
     run: (_, name: string, wanted: string) => change(name, "change", { name: wanted }),
@@ -200,10 +195,10 @@ export const PEOPLE: Command[] = [
     name: "people role",
     args: ["<name>", `<${ROLE_NAMES}>`],
     options: { yes: "don't ask" },
-    does: "what they may do; this signs them out everywhere",
+    does: "change what someone may do, and sign them out everywhere",
     more: "Only an Admin can have SSH keys: a member loses them.",
     examples: ["erf people role Ann admin"],
-    asks: "a yes if the last Admin or the last SSH key goes, without --yes",
+    asks: "yes if the last Admin or the last SSH key goes, without --yes",
     routes: ["POST people/:id/change"],
     run: changeRole,
   },
@@ -219,8 +214,8 @@ export const PEOPLE: Command[] = [
     name: "people last-day",
     args: ["<name>", "<yyyy-mm-dd>|none"],
     options: { yes: "don't ask" },
-    does: "from the day after, they can't sign in and are signed out",
-    asks: "a yes if that day is over and the last Admin or the last SSH key goes, without --yes",
+    does: "choose the last day on which someone can sign in; after it they are signed out",
+    asks: "yes if that day is over and the last Admin or the last SSH key goes, without --yes",
     examples: ["erf people last-day Ann 2027-01-31", "erf people last-day Ann none"],
     routes: ["POST people/:id/change"],
     run: changeLastDay,
@@ -240,7 +235,7 @@ export const PEOPLE: Command[] = [
     name: "claim-code",
     args: ["[hours]"],
     options: { console: "ask who can't sign in first, as on the box's own screen" },
-    does: "a code that makes a new Admin, by default within an hour",
+    does: "show a code that makes a new Admin, by default within an hour",
     more: "While nobody is on the box, it is the one for the first visit.",
     examples: ["erf claim-code", "erf claim-code 24"],
     asks: "a name, only with --console",

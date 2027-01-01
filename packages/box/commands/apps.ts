@@ -243,7 +243,7 @@ export const APPS: Command[] = [
   {
     name: "apps",
     options: { all: "also those that can be installed" },
-    does: "the apps and how they are, what is wrong first",
+    does: "show the apps and how they are, what is wrong first",
     more: "An app goes by its name, or by what is behind that in brackets.",
     examples: ["erf apps", "erf apps --all"],
     routes: ["GET apps"],
@@ -252,7 +252,7 @@ export const APPS: Command[] = [
   {
     name: "apps show",
     args: ["<app>"],
-    does: "all about one app: its address, its version, who can open it and what it can reach",
+    does: "show all about one app: its address, its version, who can open it and what it can reach",
     more: "Also of one that is not installed.",
     examples: ["erf apps show immich"],
     routes: ["GET apps/:id"],
@@ -273,7 +273,7 @@ export const APPS: Command[] = [
     name: "apps remove",
     args: ["<app>"],
     options: YES,
-    does: "remove an app; its data stays",
+    does: "remove an app, and keep its data",
     examples: ["erf apps remove immich"],
     asks: "yes, without --yes",
     routes: ["POST apps/:id/remove"],
@@ -311,7 +311,7 @@ export const APPS: Command[] = [
   {
     name: "apps account",
     args: ["<app>"],
-    does: "the name and password of the first account, which the box made in the app",
+    does: "show the name and password of the first account, which the box made in the app",
     more: "This shows the password.",
     examples: ["erf apps account immich"],
     routes: ["POST apps/:id/account"],

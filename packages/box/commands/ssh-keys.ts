@@ -44,7 +44,7 @@ async function remove(given: Call, asked: string) {
 }
 
 export const SSH_KEYS: Command[] = [
-  { name: "ssh-keys", does: "the SSH keys that let someone in on the command line, and whose they are", examples: ["erf ssh-keys"], routes: ["GET ssh-keys"], run: list },
+  { name: "ssh-keys", does: "show the SSH keys that let someone in on the command line, and whose they are", examples: ["erf ssh-keys"], routes: ["GET ssh-keys"], run: list },
   {
     name: "ssh-keys add",
     args: ["<person>", "[public key]"],

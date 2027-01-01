@@ -28,7 +28,7 @@ async function ofAll(given: Call) {
   const { lines, older } = await pagesOf("traffic", { ...(flags.blocked && { refused: "1" }), ...(values.search && { search: values.search }) }, flags.all ? Infinity : MOST);
   const rows = lines.map((line) => [formatWhen(line.last), apps[line.app]?.name ?? line.app, placeName(line), times(line), blocked(line)]);
   const more = older === null ? [] : [`These are the newest ${lines.length}; ${WITH_ALL}.`];
-  return { text: [rows.length > 0 ? columns(rows) : nothing(given), ...more, `Of one app: erf traffic <app>. ${TIME_ZONE}`].join("\n\n"), json: { lines, older } };
+  return { text: [rows.length > 0 ? columns(rows) : nothing(given), ...more, `Of one app: erf traffic <app>. To change what it can reach: erf apps network <app>. ${TIME_ZONE}`].join("\n\n"), json: { lines, older } };
 }
 
 /** All lines of an app, the newest first. */
@@ -91,7 +91,7 @@ export const TRAFFIC: Command[] = [
     name: "traffic",
     args: ["[app]", "[place]"],
     options: { blocked: "only what was blocked", "search <text>": "only places with this in their name", all: "all of the last 30 days, not only the newest" },
-    does: "what apps connect to, and what was blocked; with an app, all its places; with one of those, each time",
+    does: "show what apps connect to, and what the box blocked; with an app, all its places; with a place, each time",
     more: "To change what an app can reach: erf apps network <app>",
     examples: ["erf traffic", "erf traffic immich --blocked", "erf traffic immich github.com", "erf traffic --search github"],
     routes: ["GET traffic", "GET apps/:id/traffic", "GET apps/:id/connections"],

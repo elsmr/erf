@@ -125,7 +125,7 @@ function statusOf(box: BoxInfo) {
     ["Version", platform?.version],
     ...healthOf(box),
   ]);
-  const text = [isFine ? `${nameOfBox(box)} is fine.` : `${nameOfBox(box)} needs attention.`, ...notices.map((notice) => show(notice, timeOf(notice))), `${about}\n\n${TIME_ZONE}`].join("\n\n");
+  const text = [isFine ? `${nameOfBox(box)} is fine.` : `${nameOfBox(box)} needs attention.`, ...notices.map((notice) => show(notice, timeOf(notice))), `${about}\n\nWhich app uses what, such as when the box is slow or full: erf usage\n${TIME_ZONE}`].join("\n\n");
   const apps = Object.fromEntries(Object.entries(box.apps).filter(([, { enabled, busy }]) => enabled || busy));
   return { text, json: { isFine, hasDashboard: true, ...box, systemDisk: systemDisk(), apps, notices } };
 }
@@ -182,7 +182,7 @@ async function hide(_: Call, asked: string) {
 export const STATUS: Command[] = [
   {
     name: "status",
-    does: "whether the box and its apps are fine; if not, what is wrong and which command helps",
+    does: "show whether the box and its apps are fine; if not, what is wrong and which command helps",
     more: "Where to begin when something is wrong; it also works when the dashboard doesn’t. It ends with 0 as long as it could look: with --json, isFine says whether all is well.",
     examples: ["erf status", "erf status --json"],
     needsRoot: true,
@@ -191,7 +191,7 @@ export const STATUS: Command[] = [
   },
   {
     name: "messages",
-    does: "the messages of the dashboard: what needs someone, and what is good to know",
+    does: "show the messages of the dashboard: what needs someone, and what is good to know",
     examples: ["erf messages"],
     routes: ["GET apps"],
     run: list,

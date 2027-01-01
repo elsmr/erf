@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { BoxInfo, PersonInfo, RemoteDeviceAdded, RemoteInfo } from "@erf/contract/request.ts";
+import type { AppInfo, BoxInfo, PersonInfo, RemoteDeviceAdded, RemoteInfo } from "@erf/contract/request.ts";
 import { formatDate, formatWhen, t } from "@erf/contract/text.ts";
 import { type Call, call, type Command, confirm } from "./command.ts";
 import { boxName, findOne, findPerson, labelOf } from "./people.ts";
@@ -19,10 +19,21 @@ async function tunnelNow() {
   return remote;
 }
 
+/** Where the page of an app is for them. `isLed`: its own address with HTTPS works there. */
+function pageAway({ exposure, url, port, path = "", hasDoor, needsHttps }: AppInfo, address: string, isLed: boolean) {
+  // It can be another port that is open, as for Git over SSH.
+  if (port === undefined || exposure === "lan" || exposure === "apps") return undefined;
+  if (url && isLed) return `${url}${path}`;
+  return hasDoor || needsHttps ? undefined : `http://${address}:${port}${path}`;
+}
+
 /** What is open to them. */
-async function opens(who: string) {
+async function opens(who: string, address: string, isLed: boolean) {
   const { apps } = await call<BoxInfo>("apps");
-  const away = Object.values(apps).flatMap(({ name, enabled, isAway }) => (enabled && isAway ? [name] : []));
+  const away = Object.values(apps)
+    .filter(({ enabled, isAway }) => enabled && isAway)
+    .map((app) => [app.name, pageAway(app, address, isLed)])
+    .map(([name, page]) => (page ? `${name} (${page})` : name));
   return `${who} can get to the dashboard, SSH and ${away.length > 0 ? `these apps: ${away.join(", ")}. ${t("remote.apps.devices")}` : "no apps."}`;
 }
 
@@ -45,7 +56,7 @@ async function describeTunnel({ address, own, port, lan, host, outside, isShared
       const connected = seen === null ? t("remote.devices.never", { person: whose }) : t("remote.devices.seen", { person: whose, when: formatWhen(seen) });
       return `  ${labelOf(devices, device)}  (${connected})${isOld ? `  ! ${t("remote.devices.old")}` : ""}`;
     }),
-    await opens(devices.length > 0 ? "These devices" : "Devices that you add"),
+    await opens(devices.length > 0 ? "These devices" : "Devices that you add", address, own !== undefined),
   ].join("\n");
 }
 
@@ -74,7 +85,7 @@ async function describe(remote: RemoteInfo) {
           `${t("remote.route", { address: `https://${own.address}`, box: hostname() })} ${t("remote.route.open")}: https://console.tailscale.com/admin/machines`,
         ]
       : []),
-    await opens("Everyone in this Tailscale"),
+    await opens("Everyone in this Tailscale", address, own?.isLed === true),
   ].join("\n");
 }
 
@@ -145,11 +156,11 @@ async function removeDevice(_: Call, asked: string) {
 }
 
 export const REMOTE: Command[] = [
-  { name: "remote", does: "how you use the box away from home: Tailscale or WireGuard, its devices, and what is open to them", examples: ["erf remote"], routes: ["GET remote"], run: show },
+  { name: "remote", does: "show how you use the box away from home: Tailscale or WireGuard, its devices, and the apps that are open to them", examples: ["erf remote"], routes: ["GET remote"], run: show },
   {
     name: "remote on",
     args: ["tailscale|wireguard"],
-    does: "use the box away from home; for Tailscale you get a link to sign in with",
+    does: "turn on Tailscale or WireGuard, to use the box away from home; for Tailscale you get a link to sign in with",
     more: `Tailscale needs a free account. Everyone in that Tailscale can then get to the dashboard, SSH and the apps that are open away from home. It ends with a link for a browser; once someone signed in there, erf remote says "On", and with --json "state":"on" and "link":null.
 WireGuard needs no account, but a port opened in your router, and each device has to be added. Only those get in, to the same.
 Only one of the two can be on: erf remote off comes first.`,
@@ -160,7 +171,7 @@ Only one of the two can be on: erf remote off comes first.`,
   {
     name: "remote off",
     options: { yes: "don't ask" },
-    does: "the box then only works at home; WireGuard's devices are removed",
+    does: "stop using the box away from home; WireGuard's devices are removed",
     examples: ["erf remote off"],
     asks: "yes when it is on, without --yes",
     routes: ["POST remote/off"],
@@ -169,7 +180,7 @@ Only one of the two can be on: erf remote off comes first.`,
   {
     name: "remote home-address",
     args: ["<address>"],
-    does: "for WireGuard: where devices find your home on the internet, an address or a name for it",
+    does: "say where devices find your home on the internet, for WireGuard: an address or a name for it",
     more: "Devices that were added before keep the old one: remove them and add them again.",
     examples: ["erf remote home-address 203.0.113.7", "erf remote home-address home.example.com"],
     routes: ["POST remote/address"],
@@ -178,7 +189,7 @@ Only one of the two can be on: erf remote off comes first.`,
   {
     name: "remote add",
     args: ["<device>", "<person>", "qr|file"],
-    does: "for WireGuard: let someone's device in, with a QR code to scan or a file",
+    does: "let someone's device in, for WireGuard, with a QR code to scan or a file",
     more: `The person is one of erf people. What it prints is a secret, and shown only once: who has it gets to the dashboard, SSH and the apps that are open away from home.
 Into a file, for a computer: erf remote add laptop Ann file > laptop.conf
 Delete that file once WireGuard on the computer has it.`,
@@ -189,7 +200,7 @@ Delete that file once WireGuard on the computer has it.`,
   {
     name: "remote remove",
     args: ["<device>"],
-    does: "for WireGuard: a device can't get in any more, from that moment",
+    does: "keep a device out from now on, for WireGuard",
     examples: ["erf remote remove phone"],
     routes: ["POST remote/devices/:id/remove"],
     run: removeDevice,

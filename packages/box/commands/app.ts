@@ -3,7 +3,7 @@ import { hasPage } from "@erf/contract/apps.ts";
 import { differingIn, type Part, REACH, reachOf, reasonsFor, withChange } from "@erf/contract/network.ts";
 import type { AppDetail, AppInfo, BoxInfo } from "@erf/contract/request.ts";
 import { boxNameOf, t } from "@erf/contract/text.ts";
-import { type Call, call, changeApp } from "./command.ts";
+import { type Call, call, changeApp, isSame } from "./command.ts";
 
 export type Found = { id: string; app: AppInfo; box: BoxInfo; boxName: string };
 
@@ -15,7 +15,7 @@ export const readBox = async () => {
 /** By its name or its id, however that is written; an id goes first. */
 export async function findApp(asked: string): Promise<Found> {
   const all = await readBox();
-  const isAsked = (text: string) => text.toLowerCase() === asked.toLowerCase();
+  const isAsked = (text: string) => isSame(text, asked);
   const apps = Object.entries(all.box.apps);
   const byId = apps.filter(([id]) => isAsked(id));
   const found = byId.length > 0 ? byId : apps.filter(([, { name }]) => isAsked(name));

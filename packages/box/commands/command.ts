@@ -34,12 +34,17 @@ export async function ask(question: string, isSecret = false) {
   return answer;
 }
 
+/** A phone writes “Mum’s” where a keyboard has "Mum's", and nobody sees the difference. */
+export const asTyped = (name: string) => name.normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+export const isSame = (one: string, other: string) => asTyped(one).toLowerCase() === asTyped(other).toLowerCase();
+
 /** The command needs the option `yes`. `answer`: what to type, for what can't be undone the name of what goes. */
-export async function confirm({ flags }: Call, why: string, answer = "yes") {
-  if (flags.yes) return;
+export async function confirm({ flags, say }: Call, why: string, answer = "yes") {
   const text = why.replace(/\.?$/, ".");
+  // Who didn't ask first hears it now.
+  if (flags.yes) return answer === "yes" ? undefined : say(text);
   if (!process.stdin.isTTY) throw new WrongUse(`${text} To go on, add --yes`);
-  if ((await ask(`${text} Type ${answer} to go on: `)).trim() !== answer) throw new Error("Nothing was changed.");
+  if (!isSame((await ask(`${text} Type ${answer} to go on: `)).trim(), answer)) throw new Error("Nothing was changed.");
 }
 
 /** As the dashboard's message about it. */

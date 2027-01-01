@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Access, AppDetail, BackupInfo, SharedFolder } from "@erf/contract/request.ts";
-import { type Call, call, changeApp, type Command, confirm, untilDone } from "./command.ts";
+import { type Call, call, changeApp, type Command, confirm, isSame, untilDone } from "./command.ts";
 
 const NOT_DONE = "The box did not do it: journalctl -u erf-apply says why.";
 
@@ -8,7 +8,7 @@ const listFolders = () => call<SharedFolder[]>("folders");
 
 /** By its name, or its id when there are two of that name. */
 async function findFolder(asked: string) {
-  const found = (await listFolders()).filter(({ id, name }) => id === asked || name.toLowerCase() === asked.toLowerCase());
+  const found = (await listFolders()).filter(({ id, name }) => id === asked || isSame(name, asked));
   if (found.length > 1) throw new Error(`There are ${found.length} called ${asked}. Say which: ${found.map(({ id }) => id).join(" or ")}`);
   if (!found[0]) throw new Error(`There is no shared folder called ${asked}`);
   return found[0];
@@ -64,11 +64,11 @@ async function remove(given: Call, asked: string) {
 }
 
 export const FOLDER: Command[] = [
-  { name: "folder", does: "the shared folders, and which app can do what in them", examples: ["erf folder"], routes: ["GET folders"], run: list },
+  { name: "folder", does: "show the shared folders, and which app can do what in them", examples: ["erf folder"], routes: ["GET folders"], run: list },
   {
     name: "folder add",
     args: ["<name>", "[limit]"],
-    does: "a new one, with a limit such as 500G or 50%",
+    does: "make a shared folder, with a limit such as 500G or 50%",
     examples: ["erf folder add Films", "erf folder add Films 500G"],
     routes: ["POST folders/add"],
     run: add,
@@ -76,7 +76,7 @@ export const FOLDER: Command[] = [
   {
     name: "folder give",
     args: ["<app>", "<its folder>", "<shared folder>[/<folder inside>]", "read|change"],
-    does: "let an app use one, in the place of a folder of its own",
+    does: "let an app use a shared folder, in the place of a folder of its own",
     examples: ["erf folder give jellyfin media Films read", "erf folder give immich photos Photos/Kids change"],
     routes: ["POST apps/:id/folders"],
     run: give,
@@ -84,7 +84,7 @@ export const FOLDER: Command[] = [
   {
     name: "folder take",
     args: ["<app>", "<its folder>"],
-    does: "the app stops first; if it doesn't work without, it stays stopped",
+    does: "take a shared folder away from an app; the app stops first, and stays stopped if it doesn't work without",
     examples: ["erf folder take jellyfin media"],
     routes: ["POST apps/:id/folders"],
     run: (call, app: string, folder: string) => changeAccess(call, app, folder, null),
@@ -93,7 +93,7 @@ export const FOLDER: Command[] = [
     name: "folder remove",
     args: ["<shared folder>"],
     options: { yes: "don't ask" },
-    does: "with all files in it, after asking",
+    does: "delete a shared folder with all files in it, after asking",
     examples: ["erf folder remove Films"],
     asks: "its name, without --yes",
     isFinal: true,

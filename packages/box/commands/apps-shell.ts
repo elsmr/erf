@@ -210,7 +210,7 @@ export const SHELL: Command[] = [
     args: ["<app>", "[part]"],
     options: { root: "as root of its container, not as who the app runs as" },
     behind: "<command>",
-    does: "a shell in an app, or one command in it; for a virtual machine its console",
+    does: "open a shell in an app, or run one command in it; for a virtual machine, open its console",
     more: "Also for an app that has no shell or keeps crashing. Without a part, the one with its page. A command's output and exit code are its own, so there is no --json.",
     examples: ["erf apps shell immich", "erf apps shell immich database", "erf apps shell immich -- ls -l /data"],
     asks: "which part, when that isn't clear",

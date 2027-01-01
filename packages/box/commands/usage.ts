@@ -78,7 +78,7 @@ export const USAGE: Command[] = [
     name: "usage",
     args: ["[app]"],
     options: { [`range <${RANGES.join("|")}>`]: "how far back; a day without it" },
-    does: "how busy and how full the box is, and what each app uses",
+    does: "show how busy and how full the box is, and what each app uses",
     examples: ["erf usage", "erf usage immich --range week"],
     routes: ["GET apps", "GET folders", "GET metrics", "GET apps/:id/metrics"],
     run: usage,
