@@ -140,6 +140,8 @@ export type Change =
   | { what: "wireguard-add" | "wireguard-remove"; device: string }
   | { what: "address-on" | "address-off"; address: string }
   | { what: "home-dns-on" | "home-dns-off" }
+  /** `isFirst`: the box had none, and took that of their browser. */
+  | { what: "time-zone"; timeZone: string; isFirst?: true }
   /** Who answers since: null for the box. */
   | { what: "home-dns-app"; app: string | null }
   | { what: "sign-in" | "claim"; device: string }
@@ -293,6 +295,11 @@ export type BoxInfo = {
   network?: { address: string; ips: string[] };
   /** Bytes. `disk` is where the apps keep their data. */
   look?: Look;
+  /**
+   * `name`: as "Europe/Vienna", null until someone said one, which is UTC. `isFixed`: by host.nix. `POST /api/time-zone`
+   * `{ timeZone }` changes it; with `isFirst` only when there is none.
+   */
+  timeZone?: { name: string | null; isFixed: boolean };
   /** Unix seconds, of the app that waits longest for one; null if not everything that should be is backed up. */
   lastBackup?: number | null;
   capacity?: { disk: number; diskFree: number; memory: number; memoryFree?: number };

@@ -25,6 +25,7 @@ export const links = {
   address: "#/settings/network/address",
   https: "#/settings/address",
   look: "#/settings/look",
+  timeZone: "#/settings/time-zone",
   backups: "#/settings/backups",
   backupSetup: "#/settings/backups/add",
   /** To change where it is, or its sign-in. */

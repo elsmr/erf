@@ -67,6 +67,9 @@ install -d -m 700 var/lib/erf/secrets
 rm -f etc/ssh/ssh_host_*
 install -m 600 /run/erf-install/host-key etc/ssh/ssh_host_ed25519_key
 install -m 644 /run/erf-install/host-key.pub etc/ssh/ssh_host_ed25519_key.pub
+# Unless host.nix says it.
+zone=$(cat /run/erf-install/time-zone)
+[ -L etc/localtime ] || [ ! -f "/etc/zoneinfo/$zone" ] || ln -s "/etc/zoneinfo/$zone" etc/localtime
 cp -r /run/erf-install/tokens/. var/lib/erf/secrets/
 chmod -R u=rwX,go= var/lib/erf/secrets
 install -m 600 /run/erf-install/setup-code var/lib/erf/setup-code

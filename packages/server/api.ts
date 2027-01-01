@@ -29,7 +29,7 @@ import {
 import { PUSHED } from "@erf/common/app-file.ts";
 import { historyOf, note } from "@erf/common/changes.ts";
 import { logOf } from "./journal.ts";
-import { answerOver, APP_UPDATES, askOver, exec, failingIn, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, UPDATE, wait, WIFI_SOCKET, works, write } from "@erf/common/lib.ts";
+import { answerOver, APP_UPDATES, askOver, exec, failingIn, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, timeZoneIn, UPDATE, wait, WIFI_SOCKET, works, write } from "@erf/common/lib.ts";
 import { isFromBox, Refused, textOf } from "@erf/common/codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
@@ -203,7 +203,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   reasons?: Reasons;
 };
 /** `dataDir`: missing in checks on a Mac. */
-type Box = { version: number; hostName: string; names: string[]; /** With HTTPS. */ address?: string | null; dataDir?: string; homeDns?: { ip: string | null; app: string | null } | null; sharedFolders?: unknown; apps: Record<string, App> };
+type Box = { version: number; hostName: string; names: string[]; /** With HTTPS. */ address?: string | null; dataDir?: string; homeDns?: { ip: string | null; app: string | null } | null; /** Of host.nix. */ timeZone?: string | null; sharedFolders?: unknown; apps: Record<string, App> };
 
 const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
 /** Another one restarts this server. */
@@ -368,6 +368,24 @@ const askInstall = ({ version }: Record<string, unknown>, by: By) =>
   typeof version === "string" && RELEASED.test(version)
     ? askRoot(INSTALL_ASKED, `${version} ${JSON.stringify(by)}`)
     : json({ error: "say which version you saw" }, 400);
+
+// --- time zone ---
+
+const isTimeZoneFixed = () => typeof readBox().timeZone === "string";
+
+async function changeTimeZone({ timeZone, isFirst }: Record<string, unknown>, caller: Caller) {
+  if (isTimeZoneFixed()) return json({ error: "host.nix says which time zone it is; change it there" }, 409);
+  const now = timeZoneIn("/");
+  // Who helps from elsewhere is not at home.
+  if (isFirst && (now !== null || listPeople(caller).some(({ isMe, isSupport }) => isMe && isSupport))) return json({});
+  const all = (await exec("timedatectl", ["list-timezones"])).stdout.trim().split("\n");
+  const wanted = all.find((one) => one.toLowerCase() === textOf(timeZone).toLowerCase());
+  if (!wanted) return json({ error: "there is no such time zone; they are called after a city, such as Europe/Vienna" }, 400);
+  if (wanted === now) return json({});
+  await exec("timedatectl", ["--no-ask-password", "set-timezone", wanted]);
+  note(byOf(caller), { what: "time-zone", timeZone: wanted, ...(isFirst ? { isFirst: true } : {}) });
+  return json({});
+}
 
 /** What is done without erf-apply. */
 const working = new Map<string, { action: "restart" | "start" | "stop" }>();
@@ -565,6 +583,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     version,
     hostName,
     look: { name: boxName() },
+    timeZone: { name: timeZoneIn("/"), isFixed: isTimeZoneFixed() },
     capacity: capacityOf(dataDir),
     health: healthOfBox(),
     notices: noticesNow(noticesOf(seen, [...backups.notices, ...remoteNotices(), ...sshNotices(), ...addressNotices(), ...(await homeDnsNotices(homeDns)), ...strangerNotices()]), isSure),
@@ -1408,6 +1427,7 @@ const ROUTES: Record<string, Route> = {
   "POST backup-code/show": { needs: "backups.code", asksPassword: "now", run: (call) => showCode(call, false) },
   "POST backup-code/replace": { needs: "backups.code", asksPassword: "now", run: (call) => showCode(call, true) },
   "POST look": { needs: "settings.manage", run: ({ body }) => renameBox(body.name) },
+  "POST time-zone": { needs: "settings.manage", run: ({ body, caller }) => changeTimeZone(body, caller) },
   "POST notices/:id/dismiss": { needs: "settings.manage", run: ({ id }) => putAway(id) },
   "POST updates/look": { needs: "settings.manage", run: () => askRoot(LOOK_ASKED) },
   "POST updates/install": { needs: "settings.manage", run: ({ body, caller }) => askInstall(body, byOf(caller)) },

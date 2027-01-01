@@ -15,6 +15,7 @@ import { PEOPLE } from "./commands/people.ts";
 import { REMOTE } from "./commands/remote.ts";
 import { SSH_KEYS } from "./commands/ssh-keys.ts";
 import { STATUS } from "./commands/status.ts";
+import { TIME_ZONES } from "./commands/time-zone.ts";
 import { TRAFFIC } from "./commands/traffic.ts";
 import { UPDATE } from "./commands/update.ts";
 import { USAGE } from "./commands/usage.ts";
@@ -50,6 +51,7 @@ export const COMMANDS: Command[] = [
   ...TRAFFIC,
   ...USAGE,
   ...NAME,
+  ...TIME_ZONES,
   ...APPS,
   ...PEOPLE,
   ...DEVICES,

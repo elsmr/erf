@@ -986,6 +986,12 @@ export const en = {
   "https.router.openwrt": "OpenWrt: Network, DNS, Filter, Domain whitelist",
   "https.router.google": "Google Wifi: set other DNS servers, such as 9.9.9.9",
 
+  "timeZone.title": "Time zone",
+  "timeZone.text": "For nightly backups, and times at the command line. An app that uses it gets it when it next starts.",
+  "timeZone.fixed": "It is set in host.nix, and can only be changed there.",
+  "timeZone.save": "Save",
+  "cant.timeZone": "Couldn’t change the time zone.",
+
   "homeDns.title": "Names at home",
   "homeDns.off": "{box} tells the devices at home where your apps are, also when the internet is down. It takes one change in your router.",
   "homeDns.help": "Devices ask a DNS server where a name leads. Your router tells them which one, so you change that there. For all other names, {box} asks who your router says.",
@@ -1129,6 +1135,8 @@ export const en = {
   "history.home-dns-off": "{who} turned off names at home",
   "history.home-dns-app": "{who} let {app} answer for names at home",
   "history.home-dns-box": "{who} let {box} answer for names at home again",
+  "history.time-zone": "{who} set the time zone to {zone}",
+  "history.time-zone.first": "{box} took the time zone of {who}’s browser: {zone}",
   "history.address-on": "{who} gave {box} the address {address}",
   "history.address-off": "{who} removed the address {address}",
   "history.remote-off": "{who} turned off remote access",

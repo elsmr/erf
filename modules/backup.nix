@@ -441,7 +441,8 @@ in
       erf-backup = {
         wantedBy = [ "timers.target" ];
         timerConfig = {
-          OnCalendar = "02:00";
+          # Not 02:00 or 03:00: where summer time begins then, that hour is not there, and systemd would skip the night.
+          OnCalendar = "04:00";
           RandomizedDelaySec = "1h";
           Persistent = true;
         };

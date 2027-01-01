@@ -141,6 +141,8 @@ export function sentencesOf(line: HistoryLine, box: string): string[] {
       return [t(`history.${line.what}`, { who, box, address: line.address })];
     case "home-dns-app":
       return [line.app === null ? t("history.home-dns-box", { who, box }) : t("history.home-dns-app", { who, app: line.app })];
+    case "time-zone":
+      return [t(line.isFirst ? "history.time-zone.first" : "history.time-zone", { who, box, zone: line.timeZone })];
     case "remote-on":
       return [t("history.remote-on", { who, box, account: line.account })];
     case "help-off":

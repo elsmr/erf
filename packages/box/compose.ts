@@ -31,7 +31,6 @@ type Policy = {
   door?: true;
   leaveOut?: string[];
   mounts?: Record<string, string>;
-  timeZone?: string | null;
   /** Only when it uses a shared folder. */
   shared?: SharedFolders;
 };
@@ -187,7 +186,7 @@ function mountOf(volume: Volume, { dataDir, mounts = {} }: Policy): Volume {
 
 /** The same service in the way that the rest of this file knows, and what is different then. */
 function rewritten({ logging, develop, deploy, env_file, ...service }: Service, policy: Policy, tell: (text: string) => void): Service {
-  const { settings = {}, later = [], timeZone } = policy;
+  const { settings = {}, later = [] } = policy;
   const isGone = (name: string) => (policy.leaveOut ?? []).includes(name);
   const { limits = {}, reservations = {} } = (deploy as Deploy | null)?.resources ?? {};
   const given = Object.fromEntries(
@@ -201,7 +200,7 @@ function rewritten({ logging, develop, deploy, env_file, ...service }: Service, 
 
   const isClock = ({ type, source = "" }: Volume) => type === "bind" && CLOCK.includes(source);
   const volumes = service.volumes?.map((volume) => mountOf(volume, policy));
-  if (volumes?.some(isClock)) tell(`it gets the time zone as TZ (${timeZone ?? "UTC"}), not the box's own files`);
+  if (volumes?.some(isClock)) tell("it gets the time zone as TZ, not the box's own files");
   for (const [index, volume] of (volumes ?? []).entries()) {
     const { source: before = "" } = service.volumes![index]!;
     const { type, source = "", target } = volume;
@@ -221,7 +220,8 @@ function rewritten({ logging, develop, deploy, env_file, ...service }: Service, 
   const own = (name: string) => settings[name]!.replaceAll("$", "$$$$");
   const environment = {
     ...(files.length > 0 && !isThere && { ...Object.fromEntries(Object.keys(settings).map((name) => [name, own(name)])), ...Object.fromEntries(later.map((name) => [name, `\${${name}}`])) }),
-    ...(volumes?.some(isClock) && timeZone && { TZ: timeZone }),
+    // Filled in at each start: erf-up in modules/realms.nix.
+    ...(volumes?.some(isClock) && { TZ: "${ERF_TIME_ZONE}" }),
     ...environmentOf(service),
   };
   const wanted = Object.entries(environment).filter(([, value]) => (policy.signIn || !isForSignIn(value)) && (policy.door || !isForDoor(value)));

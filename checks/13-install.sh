@@ -152,7 +152,7 @@ ok "nothing happens without confirmation"
 done) &
 mkdir "$work/wifi"; echo "wifi password 13" > "$work/wifi/wifi-Home 13"; [ -z "$with_skoop" ] || cp "$token" "$work/wifi/skoop"; chmod 600 "$work/wifi/"*
 # This computer goes away once it runs: with Ctrl-C, from a terminal. Then it comes back, and finds it still going.
-ERF_SECRETS=$work/wifi python3 - "$repo/packages/cli/erf.ts" "127.0.0.1:$port" > "$work/install.log" 2>&1 <<'PY' || { touch "$work/done"; tail -n 20 "$work/install.log"; fail "Ctrl-C does not end the watching"; }
+TZ=Europe/Stockholm ERF_SECRETS=$work/wifi python3 - "$repo/packages/cli/erf.ts" "127.0.0.1:$port" > "$work/install.log" 2>&1 <<'PY' || { touch "$work/done"; tail -n 20 "$work/install.log"; fail "Ctrl-C does not end the watching"; }
 import os, pty, sys, time
 pid, terminal = pty.fork()
 if pid == 0:
@@ -211,6 +211,7 @@ healthy 20
 [ "$(root stat -c %a /etc/wpa_supplicant)$(root stat -c %a /var/lib/erf/first-wifi.json)" = 700600 ] || fail "everyone on the box can read the Wi-Fi password"
 ! grep -rq "wifi password" "$ERF_FLEET" || fail "the Wi-Fi password ended up in the fleet repo"
 [ "$(root hostname)" = home-13 ] || fail "wrong machine"
+[ "$(root readlink /etc/localtime)" = /etc/zoneinfo/Europe/Stockholm ] || fail "the box does not have the time zone of this computer: $(root date)"
 root findmnt -no FSTYPE /data | grep -qx btrfs || fail "/data is not set up"
 [ "$(root stat -c %U:%a /var/lib/erf/secrets /etc/ssh/ssh_host_ed25519_key ${with_skoop:+/var/lib/erf/secrets/skoop} | paste -sd' ' -)" = "root:700 root:600${with_skoop:+ root:600}" ] || fail "secrets are readable"
 [ -z "$with_skoop" ] || root cat /var/lib/erf/secrets/skoop | cmp -s - "$token" || fail "the token did not arrive"

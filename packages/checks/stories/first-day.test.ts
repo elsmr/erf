@@ -1,5 +1,6 @@
 // Someone's first day with a box, in a browser: the first visit, sign in, install an app and use it, stop and start it, restart
-// the box; it is all still there. Needs a box that checks/01 has been on, and leaves it with an owner and an app.
+// the box; it is all still there. The box has the time of her home. Needs a box that checks/01 has been on, and leaves it with an
+// owner and two apps.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import type { Page } from "playwright-core";
 import { boxPort, onBox, restart, until } from "../box.ts";
@@ -12,16 +13,20 @@ const NEWS = "http://erf.local:8080";
 const BOX = "Ann's box 🏡";
 
 // dev/lab-vm.sh forwards these to the dashboard and to FreshRSS.
+// A night since the last backup that is over in the new time zone would be made up for at once.
+await onBox(`touch /var/lib/systemd/timers/stamp-erf-backup.timer; systemctl restart erf-backup.timer
+  rm -f /etc/localtime; write_app /etc/nixos/apps/clock 9990 $(image busybox) "exec httpd -f -p 9990"
+  sed -i 's|"./data:/data"|&, "/etc/localtime:/etc/localtime:ro"|' /etc/nixos/apps/clock/compose.yml; switch`);
 const browser = await openBrowser({ 80: await boxPort(1), 8080: await boxPort(4) });
 const done = { steps: 0 };
 const step = (what: string, happens: () => Promise<void>) => test(`Ann ${what}`, () => happens().then(() => void done.steps++));
 afterAll(async () => {
-  if (done.steps < 8 && process.env.TRACES) await keepTrace(browser, process.env.TRACES);
+  if (done.steps < 10 && process.env.TRACES) await keepTrace(browser, process.env.TRACES);
   await browser.close();
 });
 
 async function open() {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ timezoneId: "Europe/Stockholm" });
   await context.tracing.start({ screenshots: true, snapshots: true });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
@@ -33,6 +38,13 @@ const answers = (page: Page, url: string) => page.goto(url, { timeout: 5000 }).t
 const seesDetails = async (page: Page) => {
   await button(page, "Menu of FreshRSS").click();
   await page.getByRole("menuitem", { name: "Details" }).click();
+};
+const clock = {
+  box: () => onBox("date +%Z"),
+  app: () => onBox("in_app clock printenv TZ"),
+  appStarted: () => onBox("d clock inspect -f '{{.State.StartedAt}}' clock-web-1"),
+  nightly: () => onBox("systemctl show -P NextElapseUSecRealtime erf-backup.timer"),
+  status: () => onBox("erf status | tail -n 1"),
 };
 const seesNews = (page: Page) => page.getByRole("link", { name: "Subscription management" }).first().waitFor();
 /** On a computer that was never there, so that only the account can let her in. */
@@ -53,6 +65,15 @@ step("is the first one there", async () => {
   await field(ann, "Password").fill(PASSWORD);
   await button(ann, "Start").click();
   await inside(ann);
+});
+
+step("has a box with the time of her home", async () => {
+  await until("the box took it from her browser", async () => (await clock.box()) === "CET" || (await clock.box()) === "CEST");
+  expect(await clock.nightly()).toMatch(/ 0[45]:\d\d:\d\d CES?T$/);
+  expect(await clock.status()).toBe("Times are in Europe/Stockholm.");
+  expect(await onBox("erf history")).toContain("took the time zone of Ann’s browser: Europe/Stockholm");
+  await onBox("erf apps install clock --yes");
+  expect(await clock.app()).toBe("Europe/Stockholm");
 });
 
 step("signs out, and in again", async () => {
@@ -104,6 +125,17 @@ step("calls the box something else", async () => {
   await ann.getByRole("status").getByText("Saved").waitFor();
 });
 
+step("moves to another time zone, and no app restarts for it", async () => {
+  const started = await clock.appStarted();
+  await ann.goto(`${HOME}/#/settings/time-zone`);
+  await field(ann, "Time zone").selectOption("Asia/Tokyo");
+  await button(ann, "Save").click();
+  await ann.getByRole("status").getByText("Saved").waitFor();
+  expect(await clock.box()).toBe("JST");
+  expect(await clock.nightly()).toMatch(/ 0[45]:\d\d:\d\d JST$/);
+  expect([await clock.appStarted(), await clock.app()]).toEqual([started, "Europe/Stockholm"]);
+});
+
 step("restarts the box, and all is still there", async () => {
   await restart();
   await until("the dashboard answers", () => answers(ann, HOME));
@@ -116,4 +148,7 @@ step("restarts the box, and all is still there", async () => {
   await seesDetails(ann);
   await ann.getByRole("link", { name: "Open FreshRSS" }).waitFor();
   await readsNews();
+  expect([await clock.box(), await clock.status()]).toEqual(["JST", "Times are in Asia/Tokyo."]);
+  // Docker starts the container of before first.
+  await until("the other app has it too", async () => (await clock.app()) === "Asia/Tokyo");
 });

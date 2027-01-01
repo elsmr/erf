@@ -54,7 +54,6 @@ let
           ${if app.signsIn then "signIn" else null} =
             "${lib.last (lib.splitString "/" cfg.oauth.address)}=${signInDoor.address}";
           inherit (app) settings leaveOut mounts;
-          inherit (config.time) timeZone;
           ${if app.sharedFolders != { } then "shared" else null} = {
             uses = app.sharedFolders;
             # Only those: a change to another folder is nothing to restart this app for.
@@ -335,6 +334,9 @@ let
       for volume in $($docker volume ls --quiet --filter 'name=^${id}_'); do
         [ "$($docker volume inspect --format '{{.Options}}' "$volume")" != 'map[]' ] || $docker volume rm "$volume"
       done
+      # Of now, so an app gets another one when it next starts, and doesn't restart for it: see packages/box/compose.ts.
+      zone=$(readlink /etc/localtime) || zone=/zoneinfo/UTC
+      export ERF_TIME_ZONE=''${zone#*/zoneinfo/}
       files=(-f ${app.compose}/compose.json)
       ${lib.optionalString (app.devices != { }) ''
         # A box without the device still runs the app.

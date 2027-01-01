@@ -9,6 +9,7 @@ export {
   Camera as CameraIcon,
   CircleArrowUp as UpdatesIcon,
   CircleUser as AccountIcon,
+  Clock as TimeZoneIcon,
   Cpu as ProcessorIcon,
   DoorOpen as WhoIcon,
   Folder as FolderIcon,

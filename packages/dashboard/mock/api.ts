@@ -128,6 +128,7 @@ const box: BoxInfo = {
   hostName: "maple",
   network: { address: "maple.local", ips: ["192.168.1.24"] },
   look: { name: null, color: null },
+  timeZone: { name: "Europe/Brussels", isFixed: false },
   platform: { version: "0.4.1", updated: ago(72) },
   capacity: { disk: 930 * GB, diskFree: 613 * GB, memory: 16 * GB, memoryFree: 11 * GB },
   health: { bootedAt: ago(24 * 12), temperature: 48 },
@@ -359,7 +360,7 @@ const attention: Scenario = {
     },
   },
 }
-const { platform: _platform, health: _health, network: _network, look: _look, capacity: _capacity, updates: _updates, ...oldBox } = attention.box
+const { platform: _platform, health: _health, network: _network, look: _look, timeZone: _timeZone, capacity: _capacity, updates: _updates, ...oldBox } = attention.box
 const oldApp = ({ category: _category, needs: _needs, isOwn: _isOwn, canDeleteData: _canDeleteData, busy, ...rest }: AppInfo): AppInfo => ({
   ...rest,
   busy: busy && { action: busy.action, queued: busy.queued },
@@ -526,6 +527,7 @@ const SCENARIOS: Record<string, Scenario> = {
     box: { ...box, notices: [{ kind: "remote-moved", id: "remote-moved", level: "warn", since: null, canDismiss: false }] },
   },
   wireguardshared: { ...fine, remote: { ...TUNNEL, isShared: true, devices: [] } },
+  timezonefixed: { ...fine, box: { ...box, timeZone: { name: "Europe/Brussels", isFixed: true } } },
   colour: { ...fine, box: { ...box, look: { name: "Casa Janssens", color: "#f2b705" } } },
   onwifi: {
     ...fine,
@@ -811,6 +813,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
     passkeys: "devices.own",
     history: "devices.own",
     look: "settings.manage",
+    "time-zone": "settings.manage",
     network: "network.manage",
     notices: "settings.manage",
     people: "people.manage",
@@ -1293,6 +1296,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       }, 8000)
     }
   }
+  if (resource === "time-zone") save({ box: { ...state.box, timeZone: { name: (body as { timeZone: string }).timeZone, isFixed: false } } })
   if (resource === "look") save({ box: { ...state.box, look: { ...state.box.look!, ...(body as Partial<Look>) } } })
   if (resource === "notices" && id) save({ dismissed: [...state.dismissed, id] })
   if (resource === "connections" && action === "remove") save({ connections: state.connections.filter((one) => one.id !== id) })

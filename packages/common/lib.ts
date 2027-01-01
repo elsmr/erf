@@ -93,6 +93,15 @@ export function write(path: string, value: unknown) {
   syncDir(dirname(path));
 }
 
+/** As timedatectl and NixOS link it. Null when nobody said one, which is UTC. */
+export function timeZoneIn(root: string) {
+  try {
+    return fs.readlinkSync(join(root, "etc/localtime")).split("/zoneinfo/")[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export const isStopped = (app: string) => fs.existsSync(join(STOPPED_APPS, app));
 export function setStopped(app: string, stopped: boolean) {
   if (stopped) fs.writeFileSync(join(STOPPED_APPS, app), "");

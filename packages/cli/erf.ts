@@ -480,6 +480,9 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
     stdio: ["inherit", OUT, "inherit"],
   });
   onInstaller(`echo ${inputs.erf.path} > /run/erf-install/platform; cat > /run/erf-install/install.sh`, fs.readFileSync(join(ERF, "packages/cli/install.sh")));
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  // A computer on UTC is often a server, which says nothing about the home: then the box gets it from a browser there.
+  onInstaller("cat > /run/erf-install/time-zone", Buffer.from(timeZone === "UTC" ? "" : timeZone));
   // Its keys first: known here before the install starts, they cannot get lost when this computer goes away.
   onInstaller(`cd /run/erf-install && bash install.sh keys ${box}`);
   collectKeys(box, home, onInstaller, false);
@@ -1072,7 +1075,7 @@ const erase = (kept: string[]) => `cd /var/lib/erf; system=$(realpath new-system
   find /data -mindepth 1 -type d -inum 256 -prune -exec btrfs -q subvolume delete --recursive {} +
   find /data -mindepth 1 -delete
   find /var/lib/erf -mindepth 1 ${[HANDOVER, "/var/lib/erf/secrets", ...kept].map((path) => `! -path ${quote(path)}`).join(" ")} -delete
-  rm -rf /var/lib/systemd/coredump /var/lib/erf-help
+  rm -rf /var/lib/systemd/coredump /var/lib/erf-help /etc/localtime
   find /root /home/admin /tmp /var/tmp /var/cache -mindepth 1 -delete
   sync; echo erased > ${HANDOVER}; sync; systemctl reboot`;
 

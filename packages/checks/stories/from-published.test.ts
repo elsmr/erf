@@ -56,7 +56,7 @@ async function startsWith(version: string, url = `file://${MADE}/${version}.tar.
     nixos-rebuild boot --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "${version} can't be built"; }
     nix-env -p /nix/var/nix/profiles/system --delete-generations old; /nix/var/nix/profiles/system/bin/switch-to-configuration boot
     for dir in /data/apps/* /data/realms/* /data/folders/* /data/.backup/*/* /data/.backup/*/*/*; do [ ! -e $dir ] || btrfs subvolume delete -R $dir > /dev/null || true; done
-    rm -rf /data/{*,.backup} /var/lib/erf /var/cache/erf /var/cache/private/erf*`);
+    rm -rf /etc/localtime /data/{*,.backup} /var/lib/erf /var/cache/erf /var/cache/private/erf*`);
   await restart();
 }
 
@@ -88,6 +88,7 @@ async function whatStays() {
     jq -c "[.APIKey, .CacheTtl]" jackett/config/Jackett/ServerConfig.json | sha256sum`);
   return { people, files };
 }
+const timeZone = async () => (await ann.seesBox()).timeZone!.name;
 const before = {} as { all: Awaited<ReturnType<typeof whatStays>>; me: BoxInfo["me"] };
 /** Photos and Jackett run, and Norish was stopped. */
 const isHealthy = async () => {
@@ -207,6 +208,10 @@ test(`Ann gets ${NEW}, with all of it`, async () => {
     return installing === null && available === null && last?.version === NEW && last.failure === null;
   });
   await hasAll();
+  expect(await timeZone()).toBeNull();
+  // As her browser does, and then that of someone elsewhere.
+  for (const timeZone of ["Europe/Stockholm", "Asia/Tokyo"]) await ann.does("time-zone", { timeZone, isFirst: true });
+  expect(await timeZone()).toBe("Europe/Stockholm");
   await ann.does("apps/norish/start");
   expect((await ann.app("norish")).failure).toBeNull();
   await until("norish is healthy", async () => (await ann.seesBox()).apps.norish!.healthy);
@@ -247,6 +252,7 @@ test("Ann gets another version, and keeps the address", async () => {
   await gets(NEXT);
   expect(await runs()).toBe(NEXT);
   await hasAll();
+  expect(await timeZone()).toBe("Europe/Stockholm");
   expect(await address()).toMatchObject({ state: "on" });
   expect(await opensAddress()).toBe("200");
   await backsUp();
@@ -269,6 +275,7 @@ test("Ann has all of it on an empty box, with the address", async () => {
   await ann.does("sign-in", { name: "Ann", password: OTHER_PASSWORD, device: "laptop" });
   const { me } = await ann.seesBox();
   expect(me).toEqual(before.me);
+  expect(await timeZone()).toBe("Europe/Stockholm");
   expect(await onBox("cat /var/lib/erf/ssh/admin"), "her SSH key").toMatch(new RegExp(` ${me!.id} .*laptop$`, "m"));
   await until("the address is back", async () => {
     const now = await address();

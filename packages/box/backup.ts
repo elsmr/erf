@@ -50,7 +50,7 @@ import {
 } from "@erf/common/backup-api.ts";
 import { uidsIn } from "@erf/common/app-file.ts";
 import { addHistory, claimedBy, HISTORY, record, withBy } from "@erf/common/changes.ts";
-import { exec, INFLIGHT, isStopped, jsonFiles, PATIENCE, readIfThere, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, wait, works, write } from "@erf/common/lib.ts";
+import { exec, INFLIGHT, isStopped, jsonFiles, PATIENCE, readIfThere, readJson, readSpooled, REQUESTS, setStopped, STATUS, STOPPED_APPS, syncDir, timeZoneIn, wait, works, write } from "@erf/common/lib.ts";
 import {
   accessIn,
   ACTIONS,
@@ -88,7 +88,7 @@ const PEOPLE = "/var/lib/erf/people/people.sqlite";
 const PEOPLE_COPY = "/var/lib/erf/people-backup/people.sqlite";
 /** Restored, but not in use yet, like RESTORED_CODE. Their SSH keys are beside it. */
 const RESTORED_PEOPLE = "/var/lib/erf/people-restored/people.sqlite";
-const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY, SSH, STOPPED_APPS, HISTORY];
+const CONFIG = [REPO, SECRETS, WAITING, PEOPLE_COPY, SSH, STOPPED_APPS, HISTORY, "/etc/localtime"];
 const KNOWN = `${STATE}/known.json`;
 const KNOWN_HOSTS = `${STATE}/known_hosts`;
 const DEPLOY = "/var/lib/erf/deploy";
@@ -1590,6 +1590,9 @@ async function restoreConfig(from: string | undefined, wanted: string | undefine
       addHistory(join(dir, HISTORY));
       if (fs.existsSync(savedStops)) await exec("cp", ["-a", `${savedStops}/.`, STOPPED_APPS]);
       for (const entry of waiting) setStopped(entry.replace(STARTS_AFTER, ""), true);
+      const timeZone = timeZoneIn(dir);
+      // Not where host.nix says it.
+      if (timeZone) await exec("timedatectl", ["set-timezone", timeZone]).catch((error: unknown) => console.log(`the time zone stays as it is: ${messageOf(error)}`));
       fs.rmSync(join(dir, CODE), { force: true });
       writeSecret(RESTORED_CODE, `${code}\n`);
     }

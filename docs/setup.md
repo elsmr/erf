@@ -44,7 +44,9 @@ This **erases the computer**. It asks first, and shows the disk and the key: com
 will be on Wi-Fi, add `--wifi <network>`.
 
 It takes 10 to 20 minutes and goes on without your computer. The machine then turns itself off: take the stick out, and
-turn it on. `erf install` also prints a sticker with the password of the box's own Wi-Fi, for when it is on no network.
+turn it on. The box gets the time zone of your computer; for a home elsewhere, change it in the dashboard, or set
+`time.timeZone` in `host.nix`. `erf install` also prints a sticker with the password of the box's own Wi-Fi, for when it is
+on no network.
 
 To get back in later you need your key `~/.ssh/erf_admin` and the fleet repo, with `known_hosts` in it: back up the key, and
 push the repo. Passwords for backups are in `~/.config/erf/secrets`.

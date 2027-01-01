@@ -36,7 +36,7 @@ export const asJson = ({ id, app }: Found) => ({ id, ...app });
 export const addressOf = ({ port, path = "", url }: AppInfo, { hostName }: BoxInfo) => `${url ?? `http://${hostName}.local:${port}`}${path}`;
 export const pageOf = (app: AppInfo, box: BoxInfo) => (app.enabled && hasPage(app) ? addressOf(app, box) : undefined);
 
-/** A box is often on UTC, and its people are not. */
+/** It can be UTC, or that of who set up the box for someone else. */
 export const TIME_ZONE = `Times are in ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`;
 
 /** A change to an app that is done, and the app since. */

@@ -324,6 +324,8 @@ in
       if (action.id == "org.freedesktop.systemd1.manage-units" && subject.isInGroup("erf")
         && /^erf-app-[a-z0-9]+\.target$/.test(action.lookup("unit")) && action.lookup("verb") == "try-restart")
         return polkit.Result.YES;
+      // Where host.nix says it, systemd refuses.
+      if (action.id == "org.freedesktop.timedate1.set-timezone" && subject.user == "erf") return polkit.Result.YES;
     });
   '';
 }

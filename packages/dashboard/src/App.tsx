@@ -33,6 +33,7 @@ import { Remote } from "./Remote.tsx"
 import { About, ModePage, SettingsFrame } from "./Settings.tsx"
 import { AccountPage, AppRefused, type AppRequest, AskPassword, BackToApp, FirstAdminPage, InvitePage, SignInPage } from "./SignIn.tsx"
 import { Space } from "./Space.tsx"
+import { TimeZone } from "./TimeZone.tsx"
 import { Updates } from "./Updates.tsx"
 import { Usage } from "./Usage.tsx"
 import { UsageGraph } from "./UsageGraph.tsx"
@@ -174,6 +175,13 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
     lastColor.current = color
   }, [color])
 
+  const hasNoTimeZone = box?.timeZone?.name === null && may(box, "settings.manage")
+  useEffect(() => {
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions()
+    // What a browser also says that hides where it is.
+    if (hasNoTimeZone && timeZone !== "UTC") post("time-zone", { timeZone, isFirst: true }).catch(() => {})
+  }, [hasNoTimeZone])
+
   const lastRoute = useRef(route)
   // Before the browser looks where things are on the new page.
   useLayoutEffect(() => {
@@ -290,6 +298,8 @@ function Dashboard({ session, onSignedOut }: { session: SignedIn; onSignedOut: (
         const save = (change: Partial<Look>) => send("look", change, t("cant.look"))
         return box.look && <LookPage look={box.look} hostName={session.hostName} save={save} />
       }
+      case "time-zone":
+        return box.timeZone && <TimeZone timeZone={box.timeZone} save={(timeZone) => send("time-zone", { timeZone }, t("cant.timeZone"))} />
       default:
         return <About box={box} />
     }

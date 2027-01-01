@@ -15,6 +15,7 @@ const lock = () => onBox("sha256sum < /etc/nixos/flake.lock");
 const places = async () => troubles(await ann.seesBackups()).places;
 
 await ann.does("look", { name: "Ann's box" });
+await ann.does("time-zone", { timeZone: "Europe/Stockholm" });
 // With an app that the catalog drops afterwards.
 await putCounter("dropped", 9989);
 await onBox(`cd /etc/nixos; jq '.apps.dropped = { enabled: true, running: false }' state.json > /tmp/state.json; cp /tmp/state.json state.json; switch`);
@@ -36,7 +37,7 @@ test("a new box makes no new recovery code next to the backups that are there", 
   await settled();
   await onBox(`rm -r /var/lib/erf-src/apps/dropped; cp ${CODE} ${SHEET}
     systemctl stop 'erf-app-*.target' 'user@[345]????.service' erf-dashboard
-    rm -rf /etc/nixos/.git /var/lib/erf/{people,stopped} /var/lib/erf/backup/* ${CODE} /data/apps/* /data/.backup /var/cache/erf-backup
+    rm -rf /etc/localtime /etc/nixos/.git /var/lib/erf/{people,stopped} /var/lib/erf/backup/* ${CODE} /data/apps/* /data/.backup /var/cache/erf-backup
     # As if the app had already run here.
     echo TOKEN=other > ${SECRETS}/apps/counter.env
     echo '{ "version": 1, "apps": {} }' > /etc/nixos/state.json
@@ -67,6 +68,7 @@ test("with the code it gets its settings back, but not its old version of erf", 
   expect(JSON.parse(await onBox("jq .apps.dropped /etc/nixos/state.json"))).toEqual({ enabled: false, running: false });
   await onBox("nixos-rebuild switch --flake /etc/nixos#box");
   expect(await countOf("offsite", "config", SHEET), "the empty box is not in the backups").toBe(seen.backups);
+  expect(await onBox("readlink /etc/localtime")).toBe("/etc/zoneinfo/Europe/Stockholm");
   await onBox(`git -C /etc/nixos merge-base --is-ancestor ${head} HEAD || fail "the history is gone"`);
 });
 
@@ -105,4 +107,12 @@ test("each app gets its data back, with its password", async () => {
 test("Ann removes an app that came back", async () => {
   await ann.does("apps/counter/remove");
   expect(await ann.app("counter")).toMatchObject({ enabled: false, failure: null });
+});
+
+test("what host.nix says about the time zone wins, and nobody can change it then", async () => {
+  await onBox(`sed -i '$ s|^|time.timeZone = "Asia/Tokyo"; |' /etc/nixos/host-base.nix; switch`);
+  expect(await onBox("date +%Z")).toBe("JST");
+  expect((await ann.seesBox()).timeZone).toEqual({ name: "Asia/Tokyo", isFixed: true });
+  expect((await ann.ask("time-zone", { timeZone: "Europe/Stockholm" })).status).toBe(409);
+  expect(await onBox("erf time-zone Europe/Stockholm 2>&1 || date +%Z")).toMatch(/host\.nix.*\nJST$/s);
 });

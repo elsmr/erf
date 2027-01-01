@@ -199,6 +199,8 @@ in
         inherit (signInDoor) port;
       };
       inherit (cfg) address dataDir;
+      # Of host.nix. Else it is what /etc/localtime leads to.
+      inherit (config.time) timeZone;
       homeDns = if cfg.homeDns then { ip = cfg.state.homeDns.ip or null; app = cfg.homeDnsApp; } else null;
       sharedFolders = cfg.state.folders or { };
       # Lowercase, as browsers send them.
