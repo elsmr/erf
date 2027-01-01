@@ -1,0 +1,188 @@
+// Ann has a drive with files, from her laptop, that apps use. It gets pulled out while one writes, and is ejected; nothing that
+// was on it changes. Needs a box that checks/01 has been on. 20 minutes.
+import { expect, setDefaultTimeout, test } from "bun:test";
+import type { Access, BoxInfo, Drive, SharedFolder } from "@erf/contract/request.ts";
+import { onBox, restart, until } from "../box.ts";
+import { claims } from "../person.ts";
+import { type Format, makesDrive, onComputer, plugsIn, pullsOut, removesDrive } from "../usb.ts";
+
+setDefaultTimeout(600_000);
+type App = "camera" | "frame" | "player" | "shelf";
+
+// The camera and the shelf run as another user than the frame, and as most apps with films do.
+await onBox(`port=9981
+  for app in camera frame player shelf; do write_app /etc/nixos/apps/$app $port $(image busybox) "exec httpd -f -p $port -h /etc"; port=$((port + 1)); done
+  cd /etc/nixos/apps; sed -i 's/restart:/user: "1000:1000"\\n    restart:/' camera/compose.yml; sed -i 's/restart:/user: "33:33"\\n    restart:/' shelf/compose.yml
+  sed -i 's/manifestVersion = 1/manifestVersion = 3/' shelf/app.toml; printf '[folders."data/more"]\\nkind = "media"\\nmany = true\\n' >> shelf/app.toml
+  switch`);
+const ann = await claims("Ann");
+for (const name of ["camera", "frame", "player", "shelf"]) await ann.installs(name);
+
+const drives = () => ann.sees("drives") as Promise<Drive[]>;
+const folders = () => ann.sees("folders") as Promise<SharedFolder[]>;
+const app = async (name: App) => ((await ann.seesBox()) as BoxInfo).apps[name]!;
+const inApp = (name: App, script: string) => onBox(`in_app ${name} sh -c '${script}'`);
+const fails = (work: Promise<unknown>) => work.then(() => false, () => true);
+const done = () => onBox("settled");
+const works = (name: App) => until(`${name} works`, async () => {
+  const { healthy, running, failure, waitsForDrives } = await app(name);
+  expect(failure, name).toBeNull();
+  return running && healthy && !waitsForDrives;
+});
+const driveOf = async (id: string) => (await drives()).find((one) => one.id === id);
+
+async function adds(uuid: string, name: string) {
+  const { id } = await ann.does("drives/add", { uuid, name });
+  await done();
+  const drive = await until(`${name} is there`, async () => {
+    const found = await driveOf(id);
+    expect(found?.failure).toBeNull();
+    return found?.state === "here" && found.free !== undefined && found;
+  });
+  return { id: id as string, drive };
+}
+async function shares(name: string, drive: string, path?: string) {
+  const { id } = await ann.does("folders/add", { name, kind: "media", drive, path });
+  return id as string;
+}
+async function gives(name: App, folder: string, access: Access | null) {
+  if (access) await ann.confirms();
+  await ann.does(`apps/${name}/folders`, { [folder]: access });
+}
+/** Of what was on it from the start: what is in it, whose it is, and when it changed. */
+const OLD = `{ find . -path './System Volume*' -prune -o -path './lost+found' -prune -o ! -path . ! -path ./Films ! -path './New*' ! -path './Films/new*' -printf '%p %U:%G %m %s %T@\\n' | sort; find Films/Kids Films/heat notes.txt -type f | sort | xargs -d '\\n' sha256sum; }`;
+const onTheBox = (id: string) => onBox(`cd /mnt/drives/${id}; ${OLD}`);
+const nothingLeft = (id: string) =>
+  onBox(`! grep -E '/mnt/drives/${id}|/data/given/(camera|frame|shelf)/' /proc/*/mountinfo 2> /dev/null || fail "it is still mounted"
+    [ -z "$(ls -A /mnt/drives/${id} 2> /dev/null)" ] || fail "something was written where the drive was"`);
+/** For as long as the drive is there. */
+const writesOn = () => onBox(`d camera exec -d camera-web-1 sh -c 'n=0; while :; do n=$((n + 1)); head -c 20000000 /dev/zero > /data/new$((n % 5)) || exit; done'; sleep 3`);
+
+for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
+  test(`a drive with ${format}, from before erf to after it`, async () => {
+    const uuid = await makesDrive(format, format, "1G");
+    await pullsOut();
+    await onComputer(format, `[ ${format} != ext4 ] || chown 1000:1000 .
+      mkdir -p Films/Kids; echo up > Films/Kids/up; echo heat > Films/heat; echo mine > notes.txt; echo closed > Films/Kids/closed
+      head -c 5000000 /dev/urandom > "Films/Kids/Amélie été.mkv"
+      [ ${format} = exfat ] || { chown -R 1000:1000 Films notes.txt; chown 1001:1001 Films/Kids/closed; chmod 600 Films/Kids/closed; }`);
+    const before = await onComputer(format, OLD);
+    await plugsIn(format);
+
+    await until("both parts of it are in the list", async () => {
+      const troubles = (await drives()).filter((one) => one.model?.startsWith("File")).map(({ trouble = "fine" }) => trouble);
+      return troubles.toSorted().join() === "fine,starts-computers";
+    });
+    const { id, drive } = await adds(uuid, "Arjan extra");
+    expect(drive).toMatchObject({ name: "Arjan extra", uuid, format, folders: [], state: "here", inside: ["Films"] });
+    expect(drive.isReadOnly).toBeUndefined();
+    expect((await ann.ask("drives/add", { uuid, name: "Again" })).status, "twice").toBe(409);
+    await ann.confirms();
+    expect((await ann.ask("backups/places/usb/save", { place: { kind: "disk", disk: uuid } })).status).toBe(202);
+    await until("the box doesn't take it for backups too", async () => (await ann.seesBackups()).setup?.state === "failed");
+    expect(await ann.sees("backups/disks")).toEqual([]);
+
+    const films = await shares("Films", id, "Films");
+    const recordings = await shares("Recordings", id, "New/Recordings");
+    await done();
+    expect((await folders()).map(({ name, failure, on }) => ({ name, failure, on }))).toEqual([
+      { name: "Films", failure: null, on: { drive: id, name: "Arjan extra", path: "Films", isHere: true } },
+      { name: "Recordings", failure: null, on: { drive: id, name: "Arjan extra", path: "New/Recordings", isHere: true } },
+    ]);
+    for (const path of [undefined, "Films/Kids", "films", "Films"]) expect((await ann.ask("folders/add", { name: "x", drive: id, path })).status, path).toBe(409);
+    expect((await ann.ask("folders/add", { name: "x", drive: id, path: "../x" })).status).toBe(400);
+    expect((await ann.ask(`drives/${id}/remove`, {})).body.error).toContain("Films, Recordings");
+
+    await ann.confirms();
+    expect((await ann.ask("apps/shelf/folders", { "data/more": { use: films, can: "read" } })).status, "it only takes them by name").toBe(400);
+    await gives("camera", "data", { use: films, can: "change" });
+    await gives("frame", "data", { use: `${films}/Kids`, can: "read" });
+    await gives("shelf", "data/more/Arjan extra", { use: recordings, can: "change" });
+    await gives("shelf", "data/more/Old films", { use: films, can: "read" });
+    await done();
+    for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
+    expect(await inApp("frame", "cat /data/up")).toBe("up");
+    expect(await inApp("shelf", 'cat "/data/more/Old films/heat"; ls /data/more')).toBe("heat\nArjan extra\nOld films");
+    expect(await onTheBox(id)).toBe(before);
+
+    await inApp("camera", "echo x > /data/newest; mkdir /data/newer; echo y > /data/newer/y; stat -c %u /data/newest /data/heat");
+    await inApp("shelf", 'umask 077; echo mine > "/data/more/Arjan extra/mine"');
+    expect(await inApp("shelf", 'cat "/data/more/Old films/newest" "/data/more/Old films/newer/y"')).toBe("x\ny");
+    expect(await inApp("camera", "stat -c %u /data/newest /data/heat"), "both are its own").toBe("1000\n1000");
+    expect(await fails(inApp("frame", "echo x > /data/x")), "it can only read").toBe(true);
+    // The frame is root in its containers, which is nobody special on the drive.
+    const closed = { camera: !(await fails(inApp("camera", "cat /data/Kids/closed"))), shelf: !(await fails(inApp("shelf", 'cat "/data/more/Old films/Kids/closed"'))), frame: !(await fails(inApp("frame", "cat /data/closed"))) };
+    console.log(`${format}: who reads a file with mode 600 of someone else: ${JSON.stringify(closed)}`);
+
+    // What Linux still has in memory is lost with a drive that is pulled out.
+    await onBox("sync");
+    const startOfPlayer = await onBox("d player inspect -f '{{.State.StartedAt}}' player-web-1");
+    await writesOn();
+    await pullsOut();
+    for (const name of ["camera", "frame", "shelf"] as App[]) {
+      await until(`${name} waits for it`, async () => (await app(name)).waitsForDrives);
+      expect(await app(name)).toMatchObject({ enabled: true, running: false, failure: null, waitsForDrives: [{ id, name: "Arjan extra" }] });
+    }
+    await until("nothing has it any more", async () => (await nothingLeft(id), true), 60);
+    expect(await driveOf(id)).toMatchObject({ state: "away" });
+    expect((await ann.sees("backups")).running).toBe(false);
+    await ann.confirms();
+    await ann.does("folders/add", { name: "Meanwhile" });
+    await ann.does("apps/frame/stop");
+    await done();
+    const meanwhile = (await folders()).find(({ name }) => name === "Meanwhile")!;
+    expect(meanwhile, "another change to the box").toMatchObject({ busy: null, failure: null });
+    await ann.does(`folders/${meanwhile.id}/remove`, { understood: true });
+    await done();
+    expect(await onBox("d player inspect -f '{{.State.StartedAt}}' player-web-1"), "the other app goes on").toBe(startOfPlayer);
+    await nothingLeft(id);
+    expect(await onBox("systemctl --failed --no-legend")).toBe("");
+
+    await plugsIn(format);
+    for (const name of ["camera", "shelf"] as App[]) await works(name);
+    expect(await app("frame"), "someone stopped it").toMatchObject({ running: false, failure: null });
+    await ann.does("apps/frame/start");
+    await works("frame");
+    expect(await onTheBox(id), "after it was pulled out").toBe(before);
+
+    await writesOn();
+    const answer = await ann.ask(`drives/${uuid}/eject`, {});
+    expect(answer).toMatchObject({ status: 200, body: {} });
+    expect(await onBox("lsblk -rno TRAN | grep -c usb || true"), "Linux let it go").toBe("0");
+    expect(await onBox("dmesg | tail -n 20 | grep -c 'Stopping disk' || true"), "it stopped turning").toBe("1");
+    expect(await driveOf(id)).toMatchObject({ state: "ejected" });
+    expect(await app("camera")).toMatchObject({ running: false, failure: null, waitsForDrives: [{ id, name: "Arjan extra" }] });
+    await nothingLeft(id);
+    const back = await onBox("date +%s");
+    await ann.does(`drives/${uuid}/back`);
+    for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
+    expect(await onBox(`journalctl -q -u 'mnt-drives-*' --since=@${back} -o cat`), "it was put away properly, so there is nothing to repair").not.toMatch(/recover|repair|dirty|fix/i);
+
+    await restart();
+    for (const name of ["camera", "frame", "shelf"] as App[]) await until(`${name} waits for it from the start`, async () => (await app(name)).waitsForDrives);
+    await works("player");
+    await nothingLeft(id);
+    await plugsIn(format);
+    for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
+
+    await gives("camera", "data", null);
+    await gives("frame", "data", null);
+    await gives("shelf", "data/more/Arjan extra", null);
+    await gives("shelf", "data/more/Old films", null);
+    await done();
+    for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
+    expect(await inApp("shelf", "ls /data/more"), "no empty folder that looks as if the films are gone").toBe("");
+    for (const folder of [films, recordings]) await ann.does(`folders/${folder}/remove`);
+    await ann.does(`drives/${id}/remove`).catch(() => undefined);
+    await done();
+    if (await driveOf(id)) await ann.does(`drives/${id}/remove`);
+    await done();
+    expect(await folders()).toEqual([]);
+    expect((await drives()).map(({ id }) => id)).not.toContain(id);
+    await onBox(`! mountpoint -q /mnt/drives/${id}; [ -z "$(ls /data/folders)" ]`);
+    await pullsOut();
+    expect(await onComputer(format, OLD), "all as it was").toBe(before);
+    expect(await onComputer(format, "cat New/Recordings/mine Films/newer/y")).toBe("mine\ny");
+    await removesDrive(format);
+  });
+}
