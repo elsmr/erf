@@ -8,6 +8,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { openingLines } from "@/lib/app"
 import { t } from "@/lib/text"
 import type { AppInfo, AppNetworkInfo, Openness } from "@erf/contract/request.ts"
 
@@ -36,13 +37,7 @@ export function OpenToAll({ asked, app, boxName, info, canPrivate, onClose, choo
         <AlertDialogTitle>{t(isWhole ? "toAll.whole" : "toAll.title", names)}</AlertDialogTitle>
         <AlertDialogDescription>{t("toAll.text")}</AlertDialogDescription>
         <ul className="list-disc space-y-1.5 pl-5 text-muted-foreground">
-          {!isWhole && <li>{t("toAll.find")}</li>}
-          {isWhole && <li>{t("toAll.passwords")}</li>}
-          {isWhole && info.isUnclaimed && <li>{t("toAll.first", names)}</li>}
-          {isWhole && app.signIn && <li>{t("toAll.box", names)}</li>}
-          {isWhole && info.hasVideo && <li>{t("toAll.video")}</li>}
-          <li>{t("toAll.hole", names)}</li>
-          {info.now.egress.lan.mode !== "none" && <li>{t("toAll.lan", names)}</li>}
+          {asked && openingLines(asked, app, info, boxName).map((line) => <li key={line}>{line}</li>)}
         </ul>
         <label className="flex cursor-pointer gap-3 pt-1">
           <input

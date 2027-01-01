@@ -1,19 +1,15 @@
+import { hasPage, lacksHttps } from "@erf/contract/apps.ts"
 import type { AppInfo, AppPort, BoxInfo, Permission } from "@erf/contract/request.ts"
 import { Play, RotateCw, Square } from "lucide-react"
 import { may } from "./people"
-import { formatBytes, t } from "./text"
 
-/** One that people can open, not only other apps. */
-export const hasPage = ({ port, exposure }: AppInfo) => port !== undefined && exposure !== "apps"
+export * from "@erf/contract/apps.ts"
 
 /** On whatever name or address this page was opened with, unless it only opens at its own. Only for one with a page. */
 export const appUrl = ({ port, path, url, hasDoor, needsHttps }: AppInfo) =>
   `${(location.protocol === "https:" || hasDoor || needsHttps) && url ? url : `http://${location.hostname}:${port}`}${path}`
 
 export const addressOf = ({ type, port }: AppPort) => `${type === "api" ? "http://" : ""}${location.hostname}:${port}`
-
-/** It can't work here before the box has an address. */
-export const lacksHttps = ({ needsHttps, url }: AppInfo) => needsHttps !== undefined && url === undefined
 
 /** On the box, or about to be: that is where people look for it. */
 export const isHere = (app: AppInfo) => app.enabled || app.busy?.action === "install"
@@ -50,15 +46,3 @@ export const remedyFor = (app: AppInfo, box: BoxInfo) =>
 export const SETTINGS_NEED = ["apps.network", "folders.manage", "backups.manage", "settings.manage", "apps.remove"] as const satisfies readonly Permission[]
 
 export const hasSettings = (app: AppInfo, box: BoxInfo) => app.enabled && SETTINGS_NEED.some((permission) => may(box, permission))
-
-/** "2 GB memory, 5 GB storage" */
-export const sizesOf = ({ memory, disk }: NonNullable<AppInfo["needs"]>) =>
-  [memory !== undefined && t("needs.memory", { size: formatBytes(memory) }), disk !== undefined && t("needs.disk", { size: formatBytes(disk) })]
-    .filter(Boolean)
-    .join(", ")
-
-/** Empty for an app that doesn't say. */
-export const needsOf = ({ needs = {} }: AppInfo) => {
-  const what = sizesOf(needs)
-  return what && t("needs.about", { what })
-}

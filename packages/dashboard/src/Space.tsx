@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { goneText } from "@/lib/app"
 import { useBackups } from "@/lib/backups"
 import { useFolders } from "@/lib/folders"
 import { DiskIcon, MemoryIcon } from "@/lib/icons"
@@ -7,16 +8,13 @@ import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { levelsOfBox, useZoom } from "@/lib/share"
 import { formatBytes, t } from "@/lib/text"
-import type { AppInfo, BackupInfo, BoxInfo } from "@erf/contract/request.ts"
+import type { AppInfo, BoxInfo } from "@erf/contract/request.ts"
 import type { Act } from "./AppPage.tsx"
 import { Confirm } from "./Confirm.tsx"
 import { AppIcon, AppState, Back, Rows, Section, Title } from "./parts.tsx"
 import { Share } from "./Share.tsx"
 
 type Entry = [id: string, app: AppInfo]
-
-export const goneText = ([id, app]: Entry, boxName: string, backups?: BackupInfo | null) =>
-  [t("deleteData.text", { box: boxName, size: formatBytes(app.disk ?? 0) }), backups?.apps[id]?.backups.length && t("deleteData.backups")].filter(Boolean).join(" ")
 
 /** What a removed app left behind. Open while there is an `entry`. */
 export function DeleteData({ entry, boxName, act, onClose }: { entry?: Entry; boxName: string; act: Act; onClose: () => void }) {

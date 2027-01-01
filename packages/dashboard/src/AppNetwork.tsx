@@ -6,11 +6,12 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { get } from "@/lib/api"
 import { AppsIcon, HomeIcon, InternetIcon, WhoIcon } from "@/lib/icons"
-import { appName, changeOf, cleanName, differingIn, hintsFor, isGiven, isIp, offIn, type Part, type Parts, REACH, reachOf, standardOf, reasonLine, reasonsFor, withChange } from "@/lib/network"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
 import { formatWhen, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
+import { appName } from "@erf/contract/messages.ts"
+import { changeOf, cleanName, differingIn, hintsFor, isGiven, isIp, offIn, type Part, type Parts, REACH, reachOf, standardOf, reasonLine, reasonsFor, withChange } from "@erf/contract/network.ts"
 import {
   type AppInfo,
   type AppNetworkInfo,
@@ -125,7 +126,7 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
   const reach = REACH.map((part) => ({ part, ...reachOf(part, now, box) }))
   const nameOf = (hint: NetworkHint) => {
     if (hint.to !== "app") return hint.name
-    return box.apps[hint.app]?.enabled ? appName(hint.app, box) : t("reach.notInstalled", { app: appName(hint.app, box) })
+    return box.apps[hint.app]?.enabled ? appName(box, hint.app) : t("reach.notInstalled", { app: appName(box, hint.app) })
   }
   const listOf = (hints: NetworkHint[]) => hints.map(nameOf).join(", ")
   const card = ({ part, level, names }: (typeof reach)[number]) => {

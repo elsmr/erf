@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react"
 import { ChevronLeft, CircleQuestionMark, Hourglass, LoaderCircle, TriangleAlert } from "lucide-react"
 import { DropdownMenu, Popover } from "radix-ui"
 import { type ComponentProps, useId, useState, ViewTransition } from "react"
+import { stateOf } from "@/lib/app"
 import { AppsIcon } from "@/lib/icons"
 import { links } from "@/lib/route"
 import { t } from "@/lib/text"
@@ -216,14 +217,6 @@ export function AppIcon({ app: { icon: src, tile }, isOff, className }: { app: P
       </Squircle>
     </span>
   )
-}
-
-export const stateOf = ({ busy, enabled, running, healthy, failing, waitsFor }: AppInfo) => {
-  if (busy) return busy.queued ? "app.waiting" : busy.isUndoing ? "doing.undo" : (`doing.${busy.action}` as const)
-  if (!enabled) return "app.notInstalled"
-  if (!running) return waitsFor ? "app.waitsFor" : "app.stopped"
-  if (failing) return "app.partFails"
-  return healthy === false ? "app.notAnswering" : "app.running"
 }
 
 function StateMark({ state, isBusy }: { state: ReturnType<typeof stateOf>; isBusy: boolean }) {

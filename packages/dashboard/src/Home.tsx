@@ -5,7 +5,7 @@ import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNo
 import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
-import { actionsFor, appUrl, hasSettings, isHere, isReady, remedyFor } from "@/lib/app"
+import { actionsFor, appUrl, hasSettings, isBad, isHere, isReady, remedyFor, stateOf } from "@/lib/app"
 import { AboutIcon, AppsIcon, DiskIcon, MemoryIcon, ProcessorIcon, SettingsIcon } from "@/lib/icons"
 import { useLive } from "@/lib/live"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
@@ -16,7 +16,7 @@ import { formatBytes, formatShare, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import type { AppInfo, BoxInfo } from "@erf/contract/request.ts"
 import type { Act } from "./AppPage.tsx"
-import { AppIcon, MenuContent, MenuItem, MenuLine, Offline, Squircle, stateOf, Title, Waiting } from "./parts.tsx"
+import { AppIcon, MenuContent, MenuItem, MenuLine, Offline, Squircle, Title, Waiting } from "./parts.tsx"
 
 type Entry = [id: string, app: AppInfo]
 
@@ -176,8 +176,6 @@ function AppTile({ id, app, box, act, help, isMoving, className, style }: AppTil
     </li>
   )
 }
-
-const isBad = (app: AppInfo) => ["app.notAnswering", "app.partFails", "app.waitsFor"].includes(stateOf(app))
 
 /** Six by two, four by three, or on a phone three by four: an app is on the same page everywhere. */
 const PER_PAGE = 12

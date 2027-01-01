@@ -2,7 +2,7 @@ import { LoaderCircle, SquareArrowOutUpRight } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { post } from "@/lib/api"
-import { appName, reasonLine } from "@/lib/network"
+import { asksOf } from "@/lib/app"
 import { may } from "@/lib/people"
 import { links } from "@/lib/route"
 import { formatDate, formatTime, formatWhen, makersVersion, oldDataText, sentence, t } from "@/lib/text"
@@ -129,43 +129,8 @@ export function Updates({ updates, box, boxName, send }: { updates: Info; box: B
   )
 }
 
-/** In the words of installing an app. */
-function wordsOf(asked: Exclude<Asked, { what: "strangers" | "no-sign-in" }>, box: BoxInfo, boxName: string): [about: string, what: string] {
-  switch (asked.what) {
-    case "internet":
-      return [t("part.internet"), asked.name ?? t("internet.open")]
-    case "lan":
-      return [t("part.lan"), asked.id === null ? t("lan.all") : asked.name === null || asked.name === asked.id ? asked.id : `${asked.name} (${asked.id})`]
-    case "app":
-      return [t("part.apps"), appName(asked.app, box)]
-    case "port":
-      return [t("given.portName"), [asked.name, `${asked.port} ${asked.protocol.toUpperCase()}`].filter(Boolean).join(", ")]
-    case "device":
-      return [t("tech.device"), asked.device]
-    case "box-network":
-      return [t("tech.network"), t("tech.network.text", { box: boxName })]
-    case "folder":
-      return [t("folders.title"), `${asked.folder} (${t(`folder.can.${asked.can}`)})`]
-  }
-}
-
-/** Together, as an app can have a dozen of them. */
-const pathsOf = (asks: Asked[], what: "strangers" | "no-sign-in") => [...new Set(asks.flatMap((asked) => (asked.what === what && asked.path !== null ? [asked.path] : [])))].join(", ")
-
 function Asks({ asks, app, box, boxName }: { asks: Asked[]; app: AppInfo; box: BoxInfo; boxName: string }) {
-  const [paths, pastSignIn] = [pathsOf(asks, "strangers"), pathsOf(asks, "no-sign-in")]
-  const isSignInGone = asks.some((asked) => asked.what === "no-sign-in" && asked.path === null)
-  const lines = [
-    // First, as it matters most. On a box without an address that sign-in was never there.
-    ...(app.hasDoor && isSignInGone ? [{ title: t("update.asks.noSignIn", { box: boxName }), text: t("update.asks.noSignIn.text") }] : []),
-    ...(app.hasDoor && !isSignInGone && pastSignIn ? [{ title: t("update.asks.noSignIn.paths", { box: boxName, paths: pastSignIn }), text: t("update.asks.noSignIn.paths.text") }] : []),
-    ...asks.flatMap((asked) => {
-      if (asked.what === "strangers" || asked.what === "no-sign-in") return []
-      const [about, what] = wordsOf(asked, box, boxName)
-      return [{ title: t("reach.reasonApp", { app: about, reason: what }), text: [reasonLine(asked.reason), asked.what === "folder" && t("update.asks.folder")].filter(Boolean).join(" ") }]
-    }),
-    ...(paths ? [{ title: t("reach.reasonApp", { app: t("part.exposure"), reason: t("update.asks.strangers", { paths }) }), text: t("update.asks.strangers.when", { app: app.name }) }] : []),
-  ]
+  const lines = asksOf(asks, app, box, boxName)
   // All that it asks for can be something that this box doesn't have.
   if (lines.length === 0) return null
   return (
