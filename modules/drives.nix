@@ -32,6 +32,7 @@ let
   isPath =
     path:
     lib.isString path
+    && builtins.match "[^[:cntrl:]]*" path != null
     && !lib.any (part: lib.elem part [ "" "." ".." ]) (lib.splitString "/" path);
   folders = lib.filterAttrs (
     _: folder:
@@ -219,8 +220,8 @@ in
         # another computer too. See `place` in folders.nix for how each app sees them as its own.
         options = "nosuid,nodev,noexec,nosymfollow,uid=1000,gid=1000,umask=000";
         mountConfig = {
-          # A repair reads all of it.
-          TimeoutSec = "30min";
+          # A repair reads all of it, and must not be cut off halfway.
+          TimeoutSec = "infinity";
           # It can be gone already, with something that still looks at it.
           LazyUnmount = true;
         };
