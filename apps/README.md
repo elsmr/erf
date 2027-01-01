@@ -35,9 +35,9 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
      with the id of another one hides that one.
    - Hints for who lets other apps use a folder: `share = "useful"` (films) or `"risky"` (a database), and `writes = false`
      when the app only reads it. People decide.
-   - `many = true`, with `manifestVersion = 3`, for a folder in which each folder is one thing, as a library of films: people can
-     put any number of shared folders in it, also from a drive, each under a name. `compose.yml` mounts the folder itself, or one
-     around it.
+   - `many = true`, with `manifestVersion = 3`, for a folder with libraries in it: people can put any number of shared folders
+     beside them, also from a drive, each under a name. `compose.yml` mounts the folder itself, or one around it. Only for an app
+     that takes a folder that is missing for one that is away, and not for one that is empty.
    - `user` when the app changes who it runs as after the start, as images with `PUID` do: that number.
    - `[signIn]` when the app takes OpenID Connect and accepts a provider on http. compose.yml turns it on
      with `${SIGN_IN_ID:+true}`: what is in `environment` with a `SIGN_IN_` variable is left out where it is off. An app that

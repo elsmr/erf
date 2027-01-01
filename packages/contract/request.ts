@@ -718,7 +718,7 @@ export type AppSharing = {
     now: Access | null;
     share: "useful" | "risky" | null;
     writes: boolean;
-    /** It takes any number, each under a name that someone makes up: `<path>/<name>`. Not one in its own place. */
+    /** It takes any number beside its own files, each under a name that someone makes up: `<path>/<name>`. Or one in its place. */
     many?: true;
   }[];
 };
@@ -802,6 +802,8 @@ export function takenAway(had: Record<string, unknown>, has: Record<string, unkn
   });
 }
 
+/** For a file system that doesn't know capitals, or a person. */
+export const isSameName = (one: string, other: string) => one.normalize("NFC").toLowerCase() === other.normalize("NFC").toLowerCase();
 /** The names in the folders that take any number. */
 export const isOneOfMany = (name: string, many: string[]) => many.some((folder) => name.startsWith(`${folder}/`) && !name.slice(folder.length + 1).includes("/"));
 
@@ -811,7 +813,10 @@ export function accessProblem(chosen: Record<string, Access | null>, now: Record
   for (const [name, access] of Object.entries(chosen)) {
     if (!access) continue;
     if (own && !own.some((folder) => isIn(name, folder))) return `the app has no folder "${name}"`;
-    if (many.some((folder) => isIn(name, folder) || isIn(folder, name)) && !isOneOfMany(name, many)) return `"${name}" takes shared folders by name: one folder in "${many.find((folder) => isIn(name, folder) || isIn(folder, name))}" for each`;
+    const list = many.find((folder) => isIn(name, folder));
+    if (list !== undefined && name !== list && !isOneOfMany(name, many)) return `a shared folder can only be right inside "${list}"`;
+    if (names.some((one) => one !== name && isSameName(one, name))) return `there is a "${names.find((one) => one !== name && isSameName(one, name))}" already`;
+    if (list !== undefined && names.some((one) => (one === list) !== (name === list) && isIn(one, list))) return `"${list}" can be one shared folder as a whole, or have some in it by name, but not both`;
     if (!Object.hasOwn(shared, idIn(access))) return "that shared folder is not there";
     const other = names.find((one) => one !== name && (isIn(one, name) || isIn(name, one)));
     if (other) return `"${other}" already uses a shared folder, and one of the two is inside the other`;
