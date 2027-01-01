@@ -1,6 +1,6 @@
-#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
-manifestVersion = 2
-version = "0.7.0-1"
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-3.schema.json
+manifestVersion = 3
+version = "0.7.0-2"
 name = "Skoop"
 description = "Movies and shows: finds them, keeps up with new episodes, and plays them on every screen at home"
 # Its user on the box; never changes.
@@ -42,6 +42,8 @@ share = "risky"
 kind = "media"
 name = "Movies and shows"
 share = "useful"
+# Which of them have movies and which shows, people choose in Skoop: Settings > Library.
+many = true
 
 [egress.internet]
 mode = "open"
