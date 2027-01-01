@@ -93,7 +93,7 @@ type Asked = {
 type One = Pick<Asked, "schema" | "ports"> & { file: string; id: string };
 
 /** The newest version of the manifest that this erf can read. */
-export const NEWEST = 2;
+export const NEWEST = 3;
 /** Nix looks at the same texts again, and its patterns crash on very long ones. */
 const MAX_TEXT = 2000;
 const ODD = /[\p{C}\u2028\u2029]/gu;
@@ -362,7 +362,8 @@ export function check(schema: Schema, id: string, text: string | null, own = BOX
     ...rule(!isIn1 || !isTable(app.ingress) || app.ingress.from !== "apps", ["ingress", "from"], "it needs manifestVersion = 2"),
     ...rule(!isIn1 || !isTable(app.ports) || Object.hasOwn(ports, "web"), ["ports"], "it has no `web`"),
   ];
-  const found = [...since2, ...wrongIn(schema, content, [])];
+  const since3 = Object.keys(isTable(app.folders) ? app.folders : {}).flatMap((name) => rule(manifestVersion === 3 || !isIn(app, ["folders", name, "many"]), ["folders", name, "many"], "it needs manifestVersion = 3"));
+  const found = [...since2, ...since3, ...wrongIn(schema, content, [])];
   const [first] = found.length > 0 ? found : brokenRules(app as Right, id, own);
   if (!first) return { app };
   const { path, text: what } = first;

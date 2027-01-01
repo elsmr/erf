@@ -5,6 +5,8 @@
 // Usage: compose.ts <resolved.json> <policy as JSON> <output directory>. Runs while the system is built (realms.nix), so
 // without internet.
 //        compose.ts --without-empty <compose.yml>   prints it without keys that have nothing below them
+//        compose.ts --idmap <owner> <main> <uid> <subidBase>   for modules/folders.nix: of a folder on a drive that is of
+//        `owner`, as only the box itself can see
 
 import * as fs from "node:fs";
 import { join, normalize } from "node:path";
@@ -37,8 +39,8 @@ type Policy = {
 type SharedFolders = {
   /** From state.json, so perhaps written by hand. Folder in the app's data -> the shared one, or one inside it, that takes its place. */
   uses: Record<string, { use?: unknown; can?: unknown }>;
-  /** Their limits. */
-  folders: Record<string, string>;
+  /** Their limits, or where they are on a drive. */
+  folders: Record<string, string | { drive: string; path: string | null; isKnown: boolean }>;
   /** Where the box mounts them for this app. */
   givenDir: string;
   uid: number;
@@ -288,6 +290,10 @@ function withShared(volume: Volume, policy: Policy): Volume[] {
   return names.some((name) => `${policy.dataDir}/${name}` === folder) ? given : [volume, ...given];
 }
 
+const isPath = (value: unknown): value is string => typeof value === "string" && !/[\x00-\x1f\x7f]/.test(value) && !value.split("/").some((part) => ["", ".", ".."].includes(part));
+const isFolder = (folder: SharedFolders["folders"][string] = "") =>
+  typeof folder === "string" ? /^\d+[KMGT%]$/.test(folder) : folder.isKnown && /^[a-z0-9]{4,32}$/.test(folder.drive) && (folder.path === null || isPath(folder.path));
+
 /** What state.json says about shared folders that can't be, in words for the box's people. */
 function sharedProblems(mounts: (Volume & { folder: string })[], { dataDir, shared }: Policy): string[] {
   if (!shared) return [];
@@ -296,13 +302,12 @@ function sharedProblems(mounts: (Volume & { folder: string })[], { dataDir, shar
   return names.flatMap((name) => {
     const { use, can }: { use?: unknown; can?: unknown } = Object(shared.uses[name]);
     const own = mounts.filter(({ folder }) => isIn(`${dataDir}/${name}`, folder));
-    const isPath = typeof use === "string" && !/[\x00-\x1f\x7f]/.test(use) && !use.split("/").some((part) => ["", ".", ".."].includes(part));
     return [
       (own.length === 0 || !/^[A-Za-z0-9._ -]+(\/[A-Za-z0-9._ -]+)*$/.test(name) || normalize(name) !== name) && `it has no folder "${name}" that can be a shared one`,
       own.some(({ volume }) => volume?.subpath) && `it uses only a part of its volume for "${name}", which can't be a shared folder`,
       names.some((other) => other !== name && isIn(name, other)) && `"${name}" is inside another folder that is a shared one`,
       // As FOLDER_ID in request.ts: a backup of it is known by this id.
-      !(isPath && /^[a-z0-9]{4,32}(\/|$)/.test(use) && /^\d+[KMGT%]$/.test(shared.folders[use.split("/")[0]!] ?? "")) && `the shared folder for "${name}" is not there`,
+      !(isPath(use) && /^[a-z0-9]{4,32}(\/|$)/.test(use) && isFolder(shared.folders[use.split("/")[0]!])) && `the shared folder for "${name}" is not there`,
       can !== "read" && can !== "change" && `it doesn't say whether it can read or change "${name}"`,
     ].filter((problem) => typeof problem === "string");
   });
@@ -316,12 +321,14 @@ const MAIN_ON_DISK = 1000;
 const BOX_ON_DISK = DISK_IDS + 65535;
 
 /** For X-mount.idmap: "b:<on disk>:<on the box>:<how many>", for the ids that the app has in its containers. */
-function idmap(main: number, { uid, subidBase }: SharedFolders) {
+const idmap = (main: number, app: Ids) => [...ranges(main, app, MAIN_ON_DISK, DISK_IDS), `b:${BOX_ON_DISK}:${BOX_ON_DISK}:1`].join(" ");
+type Ids = Pick<SharedFolders, "uid" | "subidBase">;
+/** `owner`: who its main user is on the disk, and the other way round. Everyone else has their own id there, above `base`. */
+function ranges(main: number, { uid, subidBase }: Ids, owner: number, base: number) {
   const onBox = (id: number) => (id === 0 ? uid : subidBase + id - 1);
-  const onDisk = (id: number) => DISK_IDS + (id === main ? MAIN_ON_DISK : id === MAIN_ON_DISK ? main : id);
-  const starts = [...new Set([0, main, MAIN_ON_DISK].flatMap((id) => [id, id + 1]))].filter((id) => id < 65535).sort((a, b) => a - b);
-  const ranges = starts.map((id, index) => `b:${onDisk(id)}:${onBox(id)}:${(starts[index + 1] ?? 65535) - id}`);
-  return [...ranges, `b:${BOX_ON_DISK}:${BOX_ON_DISK}:1`].join(" ");
+  const onDisk = (id: number) => base + (id === main ? owner : id === owner ? main : id);
+  const starts = [...new Set([0, main, owner].flatMap((id) => [id, id + 1]))].filter((id) => id < 65535).sort((a, b) => a - b);
+  return starts.map((id, index) => `b:${onDisk(id)}:${onBox(id)}:${(starts[index + 1] ?? 65535) - id}`);
 }
 
 /** What an app asks for and doesn't get, in words for the box's people. `key`: how `leaveOut` names it. */
@@ -396,6 +403,11 @@ const resolved = ({ devices: _, ...service }: Service, policy: Policy): Service 
 });
 
 const [input, policyJson, out] = process.argv.slice(2) as [string, string, string];
+if (input === "--idmap") {
+  const [owner, main, uid, subidBase] = process.argv.slice(3).map(Number) as [number, number, number, number];
+  fs.writeSync(1, ranges(main, { uid, subidBase }, owner, 0).join(" "));
+  process.exit(0);
+}
 if (input === "--without-empty") {
   // Common in examples, with only comments below it. Compose refuses it.
   const text = fs.readFileSync(policyJson, "utf8");
@@ -524,8 +536,13 @@ const { shared } = policy;
 const given = Object.entries(shared?.uses ?? {}).map(([name, { use, can }]) => {
   const own = `${policy.dataDir}/${name}`;
   const users = mounts.filter(({ folder }) => isIn(own, folder)).map(({ user }) => ownerOf(user).split(":")[0]!);
-  const main = Number(users.find((user) => user !== "-") ?? shared!.user);
-  return [use, name, can === "read" ? "ro" : "rw", shared!.folders[String(use).split("/")[0]!], idmap(main < 65535 ? main : 0, shared!)].join("\t");
+  const asked = Number(users.find((user) => user !== "-") ?? shared!.user);
+  const main = asked < 65535 ? asked : 0;
+  const [id, ...inside] = String(use).split("/");
+  const folder = shared!.folders[id!]!;
+  const mode = can === "read" ? "ro" : "rw";
+  if (typeof folder === "string") return [use, name, mode, folder, idmap(main, shared!)].join("\t");
+  return [use, name, mode, "-", "-", [folder.drive, ...(folder.path === null ? [] : [folder.path]), ...inside].join("/"), main, shared!.uid, shared!.subidBase].join("\t");
 });
 // Where a shared folder goes inside one of the app's own. Not in a volume, which Docker only fills while it is empty.
 const places = mounts.flatMap(({ type, user, folder }) =>

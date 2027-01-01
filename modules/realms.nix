@@ -57,7 +57,17 @@ let
           ${if app.sharedFolders != { } then "shared" else null} = {
             uses = app.sharedFolders;
             # Only those: a change to another folder is nothing to restart this app for.
-            folders = lib.mapAttrs (_: folder: folder.limit or "90%") (
+            folders = lib.mapAttrs (
+              _: folder:
+              if folder ? drive then
+                {
+                  inherit (folder) drive;
+                  path = folder.path or null;
+                  isKnown = lib.isString folder.drive && cfg.drives ? ${folder.drive};
+                }
+              else
+                folder.limit or "90%"
+            ) (
               lib.filterAttrs (
                 folder: _:
                 lib.any (one: lib.isString (one.use or null) && lib.hasPrefix "${folder}/" "${one.use}/") (
@@ -247,6 +257,12 @@ let
         --map-users=1:${toString app.subidBase}:65535 --map-groups=1:${toString app.subidBase}:65535 \
         ${pkgs.runtimeShell} -euc '
           PATH=${pkgs.coreutils}/bin
+          ${
+            # Where a shared folder was that the app no longer has. Empty, it would look as if all that was in it is gone.
+            lib.concatMapStrings (path: ''
+              rmdir "${app.dataDir}/${path}"/* 2>/dev/null || true
+            '') (lib.attrNames (lib.filterAttrs (_: folder: folder.many) app.folders))
+          }
           while read -r owner path; do
             mkdir -p "$path"
             [ "$owner" = - ] || chown "$owner" "$path"
@@ -536,11 +552,12 @@ in
           ];
           unitConfig = {
             RequiresMountsFor = cfg.dataDir;
-            # Its Docker starts containers by itself. The second is startEngine in packages/box/realm.ts, which may.
+            # Its Docker starts containers by itself. The first is startEngine in packages/box/realm.ts, which may; the other
+            # that neither is there, which takes one pattern, as one of all conditions with a | is enough. As `mayStart` in apps.nix.
             ConditionPathExists = [
-              "|!${stopped id}"
               "|/run/erf/engine-${toString app.uid}"
             ];
+            ConditionPathExistsGlob = "|!/{${lib.removePrefix "/" (stopped id)},run/erf-drives/waiting/${id}}";
           };
           restartTriggers = [ config.systemd.user.units."erf-engine.service".unit ];
           serviceConfig = {
@@ -720,7 +737,10 @@ in
       lib.nameValuePair "erf-app-${id}" {
         wantedBy = [ "multi-user.target" ];
         # Not only what it wants: that would look like an app that runs.
-        unitConfig.ConditionPathExists = "!${stopped id}";
+        unitConfig.ConditionPathExists = [
+          "!${stopped id}"
+          "!/run/erf-drives/waiting/${id}"
+        ];
       }
     ) installed;
   };
