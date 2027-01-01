@@ -83,9 +83,12 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     expect(await ann.sees("backups/disks")).toEqual([]);
 
     const films = await shares("Films", id, "Films");
+    const tooMuch = await shares("All of it", id);
     const recordings = await shares("Recordings", id, "New/Recordings");
     await done();
-    const mine = (await folders()).map(({ name, failure, on }) => ({ name, failure, on }));
+    expect((await folders()).find((one) => one.id === tooMuch), "Films was first").toMatchObject({ gone: "not-made" });
+    expect((await driveOf(id))!.folders.map(({ name }) => name).toSorted()).toEqual(["Films", "Recordings"]);
+    const mine = (await folders()).filter(({ gone }) => !gone).map(({ name, failure, on }) => ({ name, failure, on }));
     expect(mine.toSorted((a, b) => (a.name < b.name ? -1 : 1))).toEqual([
       { name: "Films", failure: null, on: { drive: id, name: "Arjan extra", path: "Films", isHere: true } },
       { name: "Recordings", failure: null, on: { drive: id, name: "Arjan extra", path: "New/Recordings", isHere: true } },
@@ -224,12 +227,13 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
       await works("shelf");
       expect(await inApp("shelf", "cat /media/Movies/own")).toBe("own");
     }
-    for (const folder of [films, recordings]) await ann.does(`folders/${folder}/remove`);
+    expect(await onBox("erf folder remove Recordings"), "nothing is lost, so it doesn't ask").toContain("still on the drive Arjan extra");
+    await ann.does(`folders/${films}/remove`);
     await ann.does(`drives/${id}/remove`).catch(() => undefined);
     await done();
     if (await driveOf(id)) await ann.does(`drives/${id}/remove`);
     await done();
-    expect(await folders()).toEqual([]);
+    expect((await folders()).filter(({ gone }) => !gone)).toEqual([]);
     expect((await drives()).map(({ id }) => id)).not.toContain(id);
     await onBox(`! mountpoint -q /mnt/drives/${id}; [ -z "$(ls /data/folders)" ]`);
     if (format !== "ntfs") await pullsOut();
