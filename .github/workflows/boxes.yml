@@ -161,8 +161,8 @@ jobs:
           if [ -e "$test" ]; then run=(bun test --bail "./$test"); else run=("checks/$script.sh" $app); fi
           {
             [ "$CHECK" = 13-install ] || checks/01-skeleton.sh
-            # Only a release has a number.
-            [ -z "${ERF_FILE:-}" ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
+            # Only a release has a number. That one has no box yet.
+            [ -z "${ERF_FILE:-}" ] || [ "$CHECK" = 13-install ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
             [ "$CHECK" = 01-skeleton ] || "${run[@]}"
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
       - name: What went wrong

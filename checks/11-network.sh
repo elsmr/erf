@@ -134,7 +134,7 @@ for _ in $(seq 30); do
   found=$(ip netns exec erf-cable $bun /tmp/check-11.js || true)
   [ -z "$found" ] || break; sleep 1
 done
-[[ $found == 169.254.* ]] || fail "$name.local does not resolve over a direct cable: $(ip -br addr show dev erfcable)"
+[[ $found == 169.254.* ]] || fail "$name.local does not resolve over a direct cable: $(ip -br addr show dev erfcable; journalctl -u dhcpcd -n 15 --no-pager -o cat)"
 ip netns exec erf-cable curl -sf -m 5 -o /dev/null --resolve $name.local:80:$found http://$name.local/ || fail "the dashboard does not answer on $found"
 # The other end has nothing else, like a box whose router gives it no address. Away from home counts for nothing here.
 ip -n erf-cable link add erf-remote type dummy; ip -n erf-cable addr add 10.213.77.1/24 dev erf-remote; ip -n erf-cable link set erf-remote up
