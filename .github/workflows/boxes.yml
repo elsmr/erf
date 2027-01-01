@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       check:
-        description: A test in packages/checks, such as backups/restore, or a script in checks/ without .sh, with or without its parts or an app; or stories, apps, backups, realms, updates, release, or all
+        description: A test in packages/checks, such as backups/restore, or a script in checks/ without .sh, with or without its parts or an app; or stories, apps, backups, drives, realms, updates, release, or all
         type: string
         default: all
   # By release.yml: on the file that boxes are going to download, instead of the code.
@@ -72,7 +72,7 @@ jobs:
           mapfile -t tests < <(ls -d packages/checks/*/*.test.ts | sed -E 's|^packages/checks/(.*)\.test\.ts$|\1|' | sort -r)
           case $CHECK in
             stories) checks=("${stories[@]}") ;;
-            apps | backups | realms | updates) mapfile -t checks < <(printf '%s\n' "${tests[@]}" | grep "^$CHECK/") ;;
+            apps | backups | drives | realms | updates) mapfile -t checks < <(printf '%s\n' "${tests[@]}" | grep "^$CHECK/") ;;
             release) checks=("${tests[@]}") ;;
             all) checks=("${tests[@]}" 10-api 107-history 13-install 14-wifi 16-sign-in 19-remote 208-ssh-keys 34-metrics 35-own-apps 148-reach 183-give 183-shared 188-inputs 212-wireguard "${catalog[@]}") ;;
             182-catalog) checks=("${catalog[@]}") ;;

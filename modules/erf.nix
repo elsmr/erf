@@ -106,6 +106,7 @@ in
     ./apps.nix
     ./apply.nix
     ./backup.nix
+    ./drives.nix
     ./egress.nix
     ./folders.nix
     ./home-dns.nix

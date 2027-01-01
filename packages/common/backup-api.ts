@@ -546,19 +546,23 @@ type Block = {
   size: number;
   tran: string | null;
   fstype: string | null;
+  parttype: string | null;
   children?: Block[];
 };
 const FILESYSTEMS = ["btrfs", "exfat", "ext4", "ntfs", "vfat", "xfs"];
+/** Of a small partition that only starts computers; Macs put one on each drive. */
+const EFI = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef"];
 
 /** `GET /api/backups/disks`: plugged in, and formatted already. */
 export const listDisks = async () => (await disks()).filter(({ isUsb }) => isUsb).map(({ disk, label, model, size }) => ({ disk, label, model, size }));
 
 export async function disks(): Promise<(BackupDisk & { isUsb: boolean })[]> {
-  const { stdout } = await exec("lsblk", ["-bJ", "-o", "UUID,LABEL,MODEL,SIZE,TRAN,FSTYPE"]);
+  // Without NAME it doesn't say which partitions are on which disk.
+  const { stdout } = await exec("lsblk", ["-bJ", "-o", "NAME,UUID,LABEL,MODEL,SIZE,TRAN,FSTYPE,PARTTYPE"]);
   const { blockdevices } = JSON.parse(stdout) as { blockdevices: Block[] };
   return blockdevices.flatMap((disk) =>
     [disk, ...(disk.children ?? [])]
-      .filter(({ uuid, fstype }) => uuid && fstype && FILESYSTEMS.includes(fstype))
+      .filter(({ uuid, fstype, parttype }) => uuid && fstype && FILESYSTEMS.includes(fstype) && !EFI.includes(parttype ?? ""))
       .map(({ uuid, label, size }) => ({
         disk: uuid!,
         label,
