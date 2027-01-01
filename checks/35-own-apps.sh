@@ -25,12 +25,12 @@ box() { on_box bash -c "$lib$(cat)"; }
 
 cleanup() {
   box <<'EOF'
-settled; rm -rf apps/{checkown,checkrival,jackett,aaa,my-app,nottoml,slash}; jq '.apps |= del(.checkown, .checkrival) | del(.uids)' state.json > /tmp/state.json; cp /tmp/state.json state.json
+settled; rm -rf apps/{checkown,checkrival,jackett,uptimekuma,aaa,my-app,nottoml,slash}; jq '.apps |= del(.checkown, .checkrival, .uptimekuma) | del(.uids)' state.json > /tmp/state.json; cp /tmp/state.json state.json
 git add -A; git diff --cached --quiet || git commit -qm "box: drop own apps"
 rm -f /var/lib/erf/secrets/apps/checkown.env
 EOF
   "$repo/checks/01-skeleton.sh" | tail -n 1
-  box <<<'for dir in /data/{apps,realms}/{checkown,checkrival}; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done'
+  box <<<'for dir in /data/{apps,realms}/{checkown,checkrival,uptimekuma}; do [ ! -e $dir ] || btrfs subvolume delete -R $dir >/dev/null; done'
 }
 cleanup
 trap cleanup EXIT
@@ -129,6 +129,13 @@ nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || true
 [ ! -e /etc/hostile ] && [[ $(refusal) = *'egress: it has to be a table, not "/tmp/hostile.nix"' ]] && [ "$(app jackett .healthy)" = true ] || fail "a file of settings: $(refusal)"
 own checkown $'name = "Own"' 3000; platform "right again"; settled; back "after a hostile file"
 ok "a mistake in its file turns off only that app, which keeps its data"
+
+# With the id of an app in the catalog, which has a user on the box by then, and a uid of its own.
+there=$(id -u erf-uptimekuma); own uptimekuma $'uid = 50119\nname = "Mine"' 3002; platform "an uptimekuma of its own"
+[ "$(change uptimekuma '"enabled": true')" = applied ] && curl -sf -o /dev/null localhost:3002/hostname || fail "does not install with another uid than the catalog's: $(app uptimekuma .)"
+[ "$(app uptimekuma .name)$(stat -c %u /data/apps/uptimekuma)$(jq .uids.uptimekuma state.json)" = "\"Mine\"$there$there" ] || fail "its user, files and settings differ: $there, $(stat -c %u /data/apps/uptimekuma), $(jq -c .uids state.json)"
+[ "$(change uptimekuma '"enabled": false')" = applied ] || fail "does not go"
+ok "one with the id of an app in the catalog has its user"
 
 # As an old version that the box keeps, or one that someone changed.
 cp -r /var/lib/erf-src/apps/jackett apps/; sed -i '0,/^name = .*/s//name = "Kept"/' apps/jackett/app.toml
