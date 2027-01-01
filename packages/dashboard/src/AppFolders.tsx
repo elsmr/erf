@@ -2,7 +2,7 @@ import { ChevronRight, Plus } from "lucide-react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { accessOf, accessText, calledIn, callAs, canBeCalled, type Chosen, type Draft, draftOf, insideFor, isLess, isUsable, isWaiting, labelOf, listOf, nameOf, type OwnFolder, placeOf, takeText, waitText } from "@/lib/folders"
+import { accessOf, accessText, calledIn, callAs, calledProblem, type Chosen, type Draft, draftOf, insideFor, isLess, isUsable, isWaiting, labelOf, listOf, nameOf, type OwnFolder, placeOf, takeText, waitText } from "@/lib/folders"
 import { FolderIcon, RemoveIcon } from "@/lib/icons"
 import { go, links } from "@/lib/route"
 import { formatBytes, t } from "@/lib/text"
@@ -116,7 +116,7 @@ export function SaveAccess({ id, box, boxName, folder, next, was = folder.path, 
       <Button type="submit" disabled={isSame || isSending} onClick={() => (isTaking ? setIsAsking(true) : save())}>
         {t("network.save")}
       </Button>
-      {!isSame && !isTaking && <p className="min-w-0 flex-1 text-xs text-muted-foreground">{t(app.running ? "folder.restarts" : "folder.later", names)}</p>}
+      {!isSame && !isTaking && <p className="min-w-0 flex-1 text-xs text-muted-foreground">{t(app.running ? "folder.restarts" : app.waitsForDrives ? "folder.later.drive" : "folder.later", names)}</p>}
       <Confirm
         isOpen={isAsking}
         onClose={() => setIsAsking(false)}
@@ -153,7 +153,7 @@ export function HowFields({ app, folder, draft, set, folders, drives, boxName, i
   if (!shared) return null
   const names = { app: app.name, folder: shared.name, own: labelOf(folder), box: boxName }
   const isWrong = accessOf(draft) === undefined
-  const format = drives?.find(({ id }) => id === shared.on?.drive)?.format
+  const drive = drives?.find(({ id }) => id === shared.on?.drive)
   return (
     <>
       <Section title={t("folder.what", names)}>
@@ -188,18 +188,19 @@ export function HowFields({ app, folder, draft, set, folders, drives, boxName, i
         )}
         <InsideButtons inside={shared.inside} chosen={draft.inside} choose={(inside) => set({ ...draft, inside })} />
       </div>
-      {(format === "ntfs" || format === "ext4") && <p>{t("folder.onDrive.private")}</p>}
+      {drive?.isReadOnly && draft.can === "change" && <p>{t("folder.onDrive.readOnly", { ...names, drive: drive.name! })}</p>}
+      {(drive?.format === "ntfs" || drive?.format === "ext4") && <p>{t("folder.onDrive.private")}</p>}
       {folder.share === "risky" && <p className="text-destructive">{t("folder.risky", names)}</p>}
       {folder.now === null && !isBeside && app.enabled && <p>{t("folder.aside", names)}</p>}
     </>
   )
 }
 
-type CalledProps = { app: AppInfo; list: OwnFolder; name: string; set: (name: string) => void }
+type CalledProps = { app: AppInfo; list: OwnFolder; name: string; /** As `calledProblem` says. */ problem?: ReturnType<typeof calledProblem>; set: (name: string) => void }
 
 /** For one in a folder that takes any number. */
-export function CalledField({ app, list, name, set }: CalledProps) {
-  const isWrong = name !== "" && !canBeCalled(name)
+export function CalledField({ app, list, name, problem, set }: CalledProps) {
+  const isWrong = name !== "" && problem !== undefined
   const names = { app: app.name, list: labelOf(list) }
   return (
     <div className="space-y-1.5">
@@ -208,7 +209,7 @@ export function CalledField({ app, list, name, set }: CalledProps) {
       </label>
       <Input id="called" className="max-w-64" autoComplete="off" spellCheck={false} maxLength={60} value={name} aria-invalid={isWrong} aria-describedby="called-text" onChange={(e) => set(e.target.value)} />
       <p id="called-text" className={isWrong ? "text-sm text-destructive" : "text-xs text-muted-foreground"} role={isWrong ? "alert" : undefined}>
-        {t(isWrong ? "folder.more.wrong" : "folder.more.text", names)}
+        {t(isWrong ? problem : "folder.more.text", names)}
       </p>
     </div>
   )
@@ -243,8 +244,8 @@ const NewFolder = () => (
 
 type PageProps = Omit<SaveProps, "next" | "was" | "onDone"> & { drives?: Drive[]; chosen?: Access; choose: (changes: Record<string, Access | null>) => void }
 
-/** One in `list`, which takes any number of them. `folder`: with the name that it has, or none for a new one. */
-export function MoreFolderPage({ list, folder, chosen, choose, ...props }: PageProps & { list: OwnFolder }) {
+/** One in `list`, which takes any number of them. `taken`: where the app has one already. `folder`: with the name that it has, or none for a new one. */
+export function MoreFolderPage({ list, taken, folder, chosen, choose, ...props }: PageProps & { list: OwnFolder; taken: string[] }) {
   const { id, box, boxName, folders, drives, send } = props
   const app = box.apps[id]!
   const now = folder.now ?? chosen ?? null
@@ -256,7 +257,8 @@ export function MoreFolderPage({ list, folder, chosen, choose, ...props }: PageP
   const called = typed ?? callAs(calledIn(draft.inside) || shared?.name || "")
   const path = `${list.path}/${called}`
   const access = accessOf(draft)
-  const next = access && canBeCalled(called) ? access : undefined
+  const problem = calledProblem(called, list.path, taken, was)
+  const next = access && !problem ? access : undefined
   const back = app.enabled ? links.appSettings(id, "folders") : links.app(id)
   const usable = folders.filter((one) => isUsable(one) || one.id === draft.id)
   const names = { app: app.name, folder: now ? nameOf(now, folders) : "" }
@@ -284,7 +286,7 @@ export function MoreFolderPage({ list, folder, chosen, choose, ...props }: PageP
           <NewFolder />
         </Section>
         <HowFields app={app} folder={folder} draft={draft} set={setDraft} folders={folders} drives={drives} boxName={boxName} isBeside />
-        {shared && <CalledField app={app} list={list} name={called} set={setTyped} />}
+        {shared && <CalledField app={app} list={list} name={called} problem={problem} set={setTyped} />}
         <div className="space-y-4">
           {app.enabled ? (
             <SaveAccess {...props} folder={{ ...folder, path }} was={was} next={next} onDone={() => go(back)} />

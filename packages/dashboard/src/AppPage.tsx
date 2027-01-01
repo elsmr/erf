@@ -690,7 +690,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
         setChange({ ...change, folders: Object.fromEntries(Object.entries({ ...change.folders, ...changes }).filter((one): one is [string, Access] => one[1] !== null)) }),
       send: (...sent: Parameters<Send>) => send(...sent).finally(load),
     }
-    return list ? <MoreFolderPage key={folder} {...props} list={list} /> : <AppFolderPage key={folder} {...props} />
+    return list ? <MoreFolderPage key={folder} {...props} list={list} taken={app.enabled ? all.flatMap(({ now, path }) => (now ? [path] : [])) : Object.keys(change.folders ?? {})} /> : <AppFolderPage key={folder} {...props} />
   }
   const deeper = deeperPage()
   if (deeper && !app.enabled) return <div className="max-w-2xl">{deeper}</div>

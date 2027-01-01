@@ -817,7 +817,7 @@ const nowOf = (id: string, access: Scenario["access"]): AppSharing["folders"] =>
   return [...ownFolders(id), ...more].map((one) => ({ ...one, now: access[id]?.[one.path] ?? null }))
 }
 const drivesOf = ({ drives, shared }: Scenario): Drive[] =>
-  drives.map((drive) => ({ ...drive, folders: shared.flatMap(({ id, name, on }) => (on && on.drive === drive.id ? [{ id, name, path: on.path }] : [])) }))
+  drives.map((drive) => ({ ...drive, folders: shared.flatMap(({ id, name, on, gone }) => (on && on.drive === drive.id && !gone ? [{ id, name, path: on.path }] : [])) }))
 const sharedOf = ({ shared, access, drives }: Scenario): SharedFolder[] =>
   shared.map((one) => ({
     ...one,
@@ -1221,6 +1221,8 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const usable = Object.fromEntries(state.shared.filter(({ gone, busy }) => !gone && busy !== "remove").map((one) => [one.id, one]))
     const problem = accessProblem(asked, had, ownFolders(id).map(({ path }) => path), usable, manyIn(id))
     if (problem) return json({ error: problem }, 400)
+    const away = Object.entries(asked).flatMap(([path, access]) => sharedOf(state).filter((one) => access && one.id === idIn(access) && had[path]?.use !== access.use)).find(({ on }) => on && !on.isHere)
+    if (away) return json({ error: `first plug in the drive "${away.on!.name}"` }, 409)
     if (Object.values(asked).some((access) => access !== null) && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
     const has = Object.fromEntries(Object.entries({ ...had, ...asked }).filter((one): one is [string, Access] => one[1] !== null))
     const { access } = states.get(name) ?? state
@@ -1467,6 +1469,13 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       const nameOf = (id: string) => state.shared.find((one) => one.id === id)?.name ?? id
       // A folder inside it called "wrong" doesn't work, and is undone.
       const isWrong = Object.values(has).some(({ use }) => use.endsWith("/wrong"))
+      // Skoop makes those itself. Only root can see that, so the page hears it later.
+      const inTheWay = id === "skoop" && ["Movies", "Series"].find((one) => Object.keys(has).some((path) => !had[path] && path.toLowerCase() === `media/${one}`.toLowerCase()))
+      if (inTheWay) {
+        save({ access: { ...state.access, [id]: had } })
+        setTimeout(() => saveApp(id, { failure: { action, reason: `the app has a "${inTheWay}" of its own there; choose another name`, reverted: false, time: now() } }), 1500)
+        return json({}, 202)
+      }
       const before = state.box.apps[id].running
       const setDoing = (doing: Scenario["doing"], leaving?: string[]) => {
         const { shared } = states.get(name) ?? state

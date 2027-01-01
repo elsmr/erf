@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { type Access, type AppInfo, type AppSharing, type BoxInfo, idIn, isAccess, isOneOfMany, type SharedFolder, takenAway } from "@erf/contract/request.ts"
+import { type Access, type AppInfo, type AppSharing, type BoxInfo, idIn, isAccess, isOneOfMany, isSameName, type SharedFolder, takenAway } from "@erf/contract/request.ts"
 import { restartsWith } from "@erf/contract/apps.ts"
 import { get } from "./api.ts"
 import { formatBytes, t } from "./text.ts"
@@ -34,6 +34,11 @@ export const listOf = (path: string, folders: OwnFolder[]) => folders.find((one)
 export const calledIn = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 /** As an app can have it in such a folder: FOLDER in packages/contract/request.ts. */
 export const canBeCalled = (name: string) => /^[A-Za-z0-9._ -]{1,60}$/.test(name) && name === name.trim() && name !== "." && name !== ".."
+/** What is wrong with the name of one in `list`. `taken`: where the app has a shared folder. `was`: this one, before. */
+export const calledProblem = (name: string, list: string, taken: string[], was?: string) => {
+  if (!canBeCalled(name)) return "folder.more.wrong"
+  return taken.some((path) => path !== was && isSameName(path, `${list}/${name}`)) ? "folder.more.taken" : undefined
+}
 /** "Café" → "Cafe" */
 export const callAs = (name: string) => name.normalize("NFKD").replace(/[^A-Za-z0-9._ -]/g, "").trim()
 

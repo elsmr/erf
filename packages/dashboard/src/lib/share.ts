@@ -1,3 +1,4 @@
+import { listOf } from "./folders.ts"
 import { useEffect, useState } from "react"
 import { isTrace } from "@erf/contract/backups.ts"
 import type { AppDetail, AppInfo, BoxInfo, SharedFolder } from "@erf/contract/request.ts"
@@ -141,7 +142,8 @@ export function levelsOfApp({ id, detail, isLoading, box, boxName, what, folders
  * its parts; a virtual machine has none, and there it is the app's data.
  */
 export function shareOfFolders(id: string, app: AppInfo, { folders, sharing, parts = [] }: Partial<Pick<AppDetail, "folders" | "sharing" | "parts">> = {}): Whole {
-  const canOpen = (path: string) => sharing?.folders.some((folder) => folder.path === path)
+  // All of one that takes any number can't be a shared folder while there are some in it.
+  const canOpen = (path: string) => sharing?.folders.some((folder) => folder.path === path) && !sharing.folders.some((one) => one.now && listOf(one.path, sharing.folders)?.path === path)
   const own = folders?.filter(({ path, size }) => path !== "." || !isTrace(size)) ?? [{ path: ".", name: null, kind: null, size: sizeOf(app, "disk") }]
   const all = [
     ...own.map(({ path, name, kind, size }) => ({

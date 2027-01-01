@@ -15,6 +15,7 @@ assert.deepEqual(heard({ healthy: false, busy: { action: "restart", queued: fals
 assert.deepEqual(heard({ healthy: false, failure }), ["bad change-failed-a-7"], "one notice, with the cause");
 assert.deepEqual(heard({ healthy: true, failure }), [], "works again");
 assert.deepEqual(heard({ healthy: true, failure: { ...failure, reverted: true } }), ["info change-failed-a-7"]);
+assert.deepEqual(heard({ healthy: true, failure: { ...failure, action: "folders" } }), ["info change-failed-a-7"], "a shared folder that the box refused, while the page already said yes");
 assert.deepEqual(heard({ healthy: false, failure: { ...failure, reverted: true } }), ["bad app-down-a"], "down for another reason");
 assert.deepEqual(heard({ healthy: false, failure: { ...failure, code: "downloading-again" } }), ["info change-failed-a-7"]);
 const part = { healthy: false, failing: ["database"] };
