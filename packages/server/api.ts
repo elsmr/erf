@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type Answer,
@@ -23,13 +23,15 @@ import {
   chooseBackup,
   isClockSet,
   listDisks,
+  readConf,
   removePlaceRequest,
   savePlaceRequest,
 } from "@erf/common/backup-api.ts";
+import { cantMount, ejected, isHere, plugged, readDrives, roomOn, troubleOf, troubleText } from "@erf/common/drives.ts";
 import { PUSHED } from "@erf/common/app-file.ts";
 import { historyOf, note } from "@erf/common/changes.ts";
 import { logOf } from "./journal.ts";
-import { answerOver, APP_UPDATES, askOver, exec, failingIn, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, timeZoneIn, UPDATE, wait, WIFI_SOCKET, works, write } from "@erf/common/lib.ts";
+import { answerOver, APP_UPDATES, askOver, drivesAwaited, exec, failingIn, FOUND, INFLIGHT, INSTALL_ASKED, isStopped, isStoppedByHand, jsonFiles, LOOK_ASKED, ownFolders, readIfThere, readJson, REQUESTS, RUN_SOCKET, STATUS, timeZoneIn, UPDATE, wait, WIFI_SOCKET, works, write } from "@erf/common/lib.ts";
 import { isFromBox, Refused, textOf } from "@erf/common/codes.ts";
 import { answerConsent, continueToApp, disconnect, listConnections } from "./connections.ts";
 import { openLive } from "./live.ts";
@@ -117,6 +119,8 @@ import {
   type Busy,
   type By,
   DOMAIN,
+  type Drive,
+  DRIVE,
   type FolderKind,
   foldersIn,
   type HistoryLine,
@@ -128,7 +132,11 @@ import {
   type InputSpec,
   type InputValues,
   isAboutNetwork,
+  isOneOfMany,
   isSetting,
+  nameIn,
+  NO_LIMIT,
+  overlapping,
   type AddressPage,
   NO_ADDRESS,
   type NetworkChange,
@@ -191,7 +199,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   inputs?: Record<string, InputSpec>;
   version?: string | null;
   /** What app.toml says about sharing its folders. */
-  hints?: Record<string, { kind: FolderKind; share: "useful" | "risky" | null; writes: boolean }>;
+  hints?: Record<string, { kind: FolderKind; share: "useful" | "risky" | null; writes: boolean; /** Missing then too. */ many?: boolean }>;
   /** What it can do in shared folders, as in state.json. */
   access?: unknown;
   /** What people gave it, as in state.json. Missing when it can't have any. */
@@ -438,7 +446,7 @@ function busy(id: string, queued: AppPatch | undefined, last: ApplyStatus | unde
 /** A start or stop that someone chose during an update: it counts once that is done, see isBeingChanged in apply.ts. */
 function chosenInUpdate(id: string): AppPatch | undefined {
   const { update, stopped } = readIfThere<Inflight>(INFLIGHT) ?? {};
-  const isOff = isStopped(id);
+  const isOff = isStoppedByHand(id);
   if (!update || !(isOfErf(update) || update.app === id) || !stopped || stopped.includes(id) === isOff) return undefined;
   return isOff ? ACTIONS.stop : ACTIONS.start;
 }
@@ -535,6 +543,8 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
     return { cpu, memory };
   };
 
+  const { drives } = readDrives();
+  const away = (id: string) => drivesAwaited(id).map((one) => ({ id: one, name: drives[one]?.name ?? one }));
   const bytesOf = (size: string) => parseInt(size) * 1024 ** ("KMGT".indexOf(size.at(-1)!) + 1);
   const hasData = ({ dataDir }: App) => fs.existsSync(dataDir);
   const info = ([id, app]: [string, App]): [string, AppInfo] => {
@@ -566,6 +576,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       enabled: app.enabled,
       running: app.running,
       ...(app.enabled && !app.running && waits[id] && { waitsFor: mayKnow ? waits[id] : [] }),
+      ...(app.enabled && away(id).length > 0 && { waitsForDrives: mayKnow ? away(id) : [] }),
       healthy: health && health.isUp,
       ...(health && health.failing.length > 0 && { failing: mayDo(caller, "apps.logs") ? health.failing : [] }),
       ...using(id, app),
@@ -729,17 +740,19 @@ const accessOf = (id: string, apps: Box["apps"]) =>
 
 function sharingOf(id: string, app: App, apps: Box["apps"]): AppSharing {
   const { folders } = accessOf(id, apps);
-  const paths = [...new Set([...(ownFolders(app) ?? []), ...Object.keys(folders)])].toSorted();
+  const many = manyIn(app);
+  // One that was taken away again can still be in the first.
+  const own = (ownFolders(app) ?? []).filter((path) => !isOneOfMany(path, many));
+  const paths = [...new Set([...own, ...many, ...Object.keys(folders)])].toSorted();
   return {
     isChanging: changesOf(id, apps).some((patch) => patch.folders !== undefined),
-    folders: paths.map((path) => ({
-      path,
-      name: app.folders[path] ?? null,
-      now: accessIn(folders[path]),
-      ...(app.hints?.[path] ?? { share: null, writes: true }),
-    })),
+    folders: paths.map((path) => {
+      const { share = null, writes = true } = app.hints?.[path] ?? app.hints?.[isOneOfMany(path, many) ? dirname(path) : ""] ?? {};
+      return { path, name: app.folders[path] ?? null, now: accessIn(folders[path]), share, writes, ...(many.includes(path) && { many: true as const }) };
+    }),
   };
 }
+const manyIn = ({ hints = {} }: App) => Object.keys(hints).filter((path) => hints[path]!.many);
 
 const publicLink = ({ ingress: { from, name } }: AppNetwork) => (from === "public" && name ? `https://${name}` : null);
 
@@ -1018,6 +1031,7 @@ function listFolders(): SharedFolder[] {
   const queued = pending(apps).map(([app, patch]) => ({ app, patch, state: "applying" as const, reason: undefined, time: 0 }));
   const last = new Map([...statuses(), ...queued].flatMap((one) => (about(one.app) ? [[about(one.app)!, one] as const] : [])));
   const there = foldersIn(sharedFolders);
+  const { drives } = readDrives();
   const disk = diskUsage();
   const measured = [...disk.keys()].flatMap((whose) => (whose.startsWith("folders/") ? [whose.slice("folders/".length)] : []));
   const goneOf = (id: string): SharedFolder["gone"] => {
@@ -1048,7 +1062,7 @@ function listFolders(): SharedFolder[] {
   const others = [...new Set([...last.keys(), ...measured])].filter((id) => !Object.hasOwn(there, id) && isShown(id));
   return [...Object.keys(there), ...others].map((id) => {
     const { state, patch, reason = "unknown reason" } = last.get(id) ?? {};
-    const { name, kind, limit } = foldersIn(there[id] ?? patch?.sharedFolder) as Partial<SharedFolderSetting>;
+    const { name, kind, limit, drive, path } = foldersIn(there[id] ?? patch?.sharedFolder) as Partial<SharedFolderSetting>;
     if (name) folderNames.set(id, String(name));
     const appsIn = (all: typeof uses) => all.filter((one) => one.id === id).map(({ use }) => use.app);
     const leaving = [...new Set(appsIn(now))].filter((app) => !appsIn(uses).includes(app));
@@ -1068,6 +1082,7 @@ function listFolders(): SharedFolder[] {
       failure: state === "failed" || state === "reverted" ? reason : gone ? "its files are still there" : null,
       ...(leaving.length > 0 && { leaving }),
       ...(gone && { gone }),
+      ...(drive !== undefined && { on: { drive, name: drives[drive]?.name ?? drive, path: path ?? null, isHere: isHere(drive) } }),
     };
   });
 }
@@ -1087,7 +1102,7 @@ function checkFolders(id: string, asked: unknown, isInstall: boolean, confirm = 
   if (!isInstall && !now.enabled) throw new Refused(409, "the app is not installed");
   const folders = parsed(id, { folders: asked }).folders!;
   const shared = Object.fromEntries(listFolders().filter(({ id, busy }) => busy === "add" || (busy === null && Object.hasOwn(foldersIn(sharedFolders), id))).map((folder) => [folder.id, folder]));
-  const problem = accessProblem(folders, now.folders, ownFolders(apps[id]!), shared);
+  const problem = accessProblem(folders, now.folders, ownFolders(apps[id]!), shared, manyIn(apps[id]!));
   if (problem) throw new Refused(400, problem);
   // Also what it seems to have: when the box could not finish taking that away, giving it back is giving.
   if (Object.values(folders).some((access) => access !== null)) confirm();
@@ -1106,9 +1121,17 @@ function changeAccess(id: string, body: Record<string, unknown>, by: By, confirm
   return Object.keys(folders).length === 0 ? json({ error: "say what to change" }, 400) : queued(id, { folders }, by);
 }
 
-function addFolder({ name, kind, limit = "90%" }: Record<string, unknown>, by: By): Response {
+function addFolder({ name, kind, drive, path, limit = drive === undefined ? "90%" : NO_LIMIT }: Record<string, unknown>, by: By): Response {
   const id = randomUUID().slice(0, 8);
-  const { sharedFolder } = parsed(`${SHARED_FOLDER}${id}`, { sharedFolder: { name, kind, limit } });
+  const { sharedFolder } = parsed(`${SHARED_FOLDER}${id}`, { sharedFolder: { name, kind, limit, drive, path } });
+  if (sharedFolder && "name" in sharedFolder && sharedFolder.drive !== undefined) {
+    const { apps, sharedFolders } = readBox();
+    // With what waits: both can be added in one go.
+    const asked = changesOf(`${DRIVE}${sharedFolder.drive}`, apps).at(-1);
+    if (!(asked ? asked.drive : Object.hasOwn(readDrives().drives, sharedFolder.drive))) return json({ error: "that drive is not there" }, 404);
+    const other = overlapping(sharedFolder, foldersIn(sharedFolders));
+    if (other) return json({ error: `"${nameIn({ use: other, can: "read" }, foldersIn(sharedFolders))}" has files there already` }, 409);
+  }
   return queued(`${SHARED_FOLDER}${id}`, { sharedFolder }, by, { id });
 }
 
@@ -1118,9 +1141,81 @@ function removeFolder(id: string, { understood }: Record<string, unknown>, by: B
   if (!folder || folder.gone === "not-made") return json({ error: "that shared folder is not there" }, 404);
   const users = [...new Set(folder.uses.map(({ app }) => apps[app]!.name))];
   if (users.length > 0) return json({ error: `first take it away from ${users.join(", ")}` }, 409);
+  if (folder.on) return queued(`${SHARED_FOLDER}${id}`, { sharedFolder: null }, by);
   if (understood !== true) return json({ warning: `All files in ${folder.name} go with it, for good. ${hasBackups(id) ? "Only what is in the backups by now stays" : "No backup has them"}` }, 409);
   confirm();
   return queued(`${SHARED_FOLDER}${id}`, { sharedFolder: null }, by);
+}
+
+// --- drives ---
+
+async function listDrives(): Promise<Drive[]> {
+  const { apps } = readBox();
+  const { drives } = readDrives();
+  const all = (await plugged()).filter(({ isOwn }) => !isOwn);
+  const out = ejected(all);
+  const [room, onDisk, folders] = [roomOn(), foldersInside(), listFolders()];
+  const places = Object.entries(readConf().places).flatMap(([name, { disk }]) => (disk ? [{ name, disk }] : []));
+  const queued = pending(apps).map(([app, patch]) => ({ app, patch, state: "applying" as const, reason: undefined, time: 0 }));
+  const last = new Map([...statuses(), ...queued].flatMap((one) => (one.app?.startsWith(DRIVE) ? [[one.app.slice(DRIVE.length), one] as const] : [])));
+  const isRecent = ({ state, time = 0 }: { state: ApplyStatus["state"]; time?: number }) => state === "applying" || (state !== "applied" && Date.now() / 1000 - time < FAILED_FOR);
+  // Also those that could not be added, for who asked.
+  const tried = [...last].flatMap(([id, one]) => (!Object.hasOwn(drives, id) && one.patch?.drive && isRecent(one) ? [[id, one.patch.drive] as const] : []));
+  const added = [...Object.entries(drives), ...tried].map(([id, { name, uuid }]): Drive => {
+    const found = all.find((one) => one.uuid === uuid) ?? out.find((one) => one.uuid === uuid);
+    const { state, patch, reason = "unknown reason" } = last.get(id) ?? {};
+    const isThere = all.some((one) => one.uuid === uuid);
+    const inside = onDisk.flatMap((use) => (use.startsWith(`${id}/`) ? [use.slice(id.length + 1)] : [])).sort();
+    return {
+      id,
+      name,
+      uuid,
+      ...aboutDrive(found),
+      state: isThere ? (isHere(id) ? "here" : cantMount(id) ? "failed" : Object.hasOwn(drives, id) ? "starting" : "plugged") : found ? "ejected" : "away",
+      ...(room[id] && { free: room[id].free, ...(room[id].isReadOnly && { isReadOnly: true as const }) }),
+      ...(isHere(id) && inside.length > 0 && { inside }),
+      folders: folders.flatMap(({ id: folder, name, on }) => (on?.drive === id ? [{ id: folder, name, path: on.path }] : [])),
+      busy: state !== "applying" ? null : patch?.drive ? "add" : "remove",
+      failure: state === "failed" || state === "reverted" ? reason : null,
+    };
+  });
+  const isAdded = ({ uuid }: { uuid: string | null }) => added.some((one) => uuid !== null && one.uuid === uuid);
+  const others = [...all.map((one) => ({ ...one, state: "plugged" as const })), ...out.map((one) => ({ ...one, state: "ejected" as const }))].filter((one) => !isAdded(one));
+  return [
+    ...added,
+    ...others.map((one): Drive => {
+      const trouble = "isUsb" in one ? troubleOf(one, all, places.map(({ disk }) => disk)) : null;
+      const place = places.find(({ disk }) => disk === one.uuid)?.name;
+      return { uuid: one.uuid, ...aboutDrive(one), state: one.state, ...(trouble && { trouble }), ...(place && { place }), folders: [], busy: null, failure: null };
+    }),
+  ];
+}
+const aboutDrive = (one?: Pick<Drive, "label" | "model" | "size" | "format">) => ({ label: one?.label ?? null, model: one?.model ?? null, size: one?.size ?? null, format: one?.format ?? null });
+
+async function addDrive({ uuid, name }: Record<string, unknown>, by: By): Promise<Response> {
+  const id = randomUUID().slice(0, 8);
+  const { drive } = parsed(`${DRIVE}${id}`, { drive: { name, uuid } });
+  const all = await listDrives();
+  const found = all.find((one) => one.uuid === drive!.uuid);
+  if (!found || found.state === "ejected") return json({ error: "that drive is not plugged in" }, 404);
+  if (found.id !== undefined && (found.state !== "plugged" || found.busy)) return json({ error: "that drive was added already" }, 409);
+  if (found.trouble) return json({ error: troubleText(found.trouble, found.format) }, 409);
+  return queued(`${DRIVE}${id}`, { drive }, by, { id });
+}
+
+async function removeDrive(id: string, by: By): Promise<Response> {
+  const found = (await listDrives()).find((one) => one.id === id && one.busy !== "add");
+  if (!found) return json({ error: "that drive is not there" }, 404);
+  if (found.folders.length > 0) return json({ error: `first remove the shared folders on it: ${found.folders.map(({ name }) => name).join(", ")}` }, 409);
+  return queued(`${DRIVE}${id}`, { drive: null }, by);
+}
+
+/** Root says when it is done: for ejecting, that the drive can be unplugged. */
+async function switchDrive(what: "eject" | "back", uuid: string, { keepOpen }: Call): Promise<Response> {
+  keepOpen();
+  if (!/^[A-Za-z0-9-]{4,40}$/.test(uuid)) return json({ error: "that is not a drive" }, 404);
+  const answer = (await answerOver(RUN_SOCKET, `${what} ${uuid}`)).trim();
+  return answer === "done" ? json({}) : json({ error: answer || "the box did not do that" }, 409);
 }
 
 // --- backups ---
@@ -1405,6 +1500,11 @@ const ROUTES: Record<string, Route> = {
   // The password: not to take away. An app gets to see the cookie, and could give itself every folder with it. Or delete one.
   "POST apps/:id/folders": { needs: "folders.manage", run: ({ id, body, caller, request }) => changeAccess(id, body, byOf(caller), () => refuseUnconfirmed(caller, request)) },
   "POST folders/:id/remove": { needs: "folders.manage", run: ({ id, body, caller, request }) => removeFolder(id, body, byOf(caller), () => refuseUnconfirmed(caller, request)) },
+  "GET drives": { needs: "folders.manage", run: listDrives },
+  "POST drives/add": { needs: "folders.manage", run: ({ body, caller }) => addDrive(body, byOf(caller)) },
+  "POST drives/:id/remove": { needs: "folders.manage", run: ({ id, caller }) => removeDrive(id, byOf(caller)) },
+  "POST drives/:id/eject": { needs: "folders.manage", run: (call) => switchDrive("eject", call.id, call) },
+  "POST drives/:id/back": { needs: "folders.manage", run: (call) => switchDrive("back", call.id, call) },
   "GET backups": { needs: "status.read", run: ({ caller }) => backups(caller) },
   "GET backups/disks": { needs: "backups.manage", run: listDisks },
   "POST backups": { needs: "backups.manage", run: async () => answered(await backUpNow()) },

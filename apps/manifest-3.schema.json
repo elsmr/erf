@@ -1,0 +1,714 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "account": {
+      "additionalProperties": false,
+      "description": "The first account, which the box makes when it installs the app: it shows the name and the password to Admins. compose.yml gets the name as ${ACCOUNT_NAME}; empty where someone made an account before the app had this.",
+      "properties": {
+        "command": {
+          "description": "Makes the account, once every part is healthy, with $ACCOUNT_NAME and all of `secrets` in its environment. Runs again until it succeeds once, so it looks first whether the account is there. Without it, compose.yml is enough to make the account.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "description": "The key that other apps use it with, if people have to copy that: also a name under `secrets`.",
+          "pattern": "^([^\n]+)$",
+          "type": "string"
+        },
+        "name": {
+          "description": "What people sign in with. The start is who installs the app; behind it can only be what makes it an email address, for an app that wants one. Empty for an app that only asks for the password.",
+          "pattern": "^(([$][{]ACCOUNT_NAME[}](@[a-z0-9.-]+)?)?)$",
+          "type": "string"
+        },
+        "part": {
+          "description": "The service in compose.yml that `command` runs in.",
+          "pattern": "^([a-zA-Z0-9][a-zA-Z0-9._-]*)$",
+          "type": "string"
+        },
+        "password": {
+          "description": "Its password: the name of one under `secrets`, made with ${password:N}.",
+          "pattern": "^([^\n]+)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "password"
+      ],
+      "type": "object"
+    },
+    "description": {
+      "description": "One line under its name.",
+      "maxLength": 160,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
+      "type": "string"
+    },
+    "devices": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the app needs this: one line in plain words, for the box's people.",
+            "maxLength": 300,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "Devices that compose.yml may ask for; left out on a box that doesn't have them.",
+      "propertyNames": {
+        "pattern": "^(/dev/[A-Za-z0-9/_:-]+)$"
+      },
+      "type": "object"
+    },
+    "egress": {
+      "additionalProperties": false,
+      "properties": {
+        "apps": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "description": "Why the app needs this: one line in plain words, for the box's people.",
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Other apps by the name that this one calls them: http://jackett. A person says which app of the box that is.",
+          "propertyNames": {
+            "pattern": "^([a-z0-9]+)$"
+          },
+          "type": "object"
+        },
+        "internet": {
+          "additionalProperties": false,
+          "description": "Which websites it can reach.",
+          "properties": {
+            "mode": {
+              "enum": [
+                "none",
+                "listed",
+                "open"
+              ]
+            },
+            "names": {
+              "description": "For `listed`, with everything below them.",
+              "items": {
+                "pattern": "^(([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9])$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why the app needs this: one line in plain words, for the box's people.",
+              "maxLength": 300,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "lan": {
+          "additionalProperties": false,
+          "description": "Other devices at home, not the box itself.",
+          "properties": {
+            "devices": {
+              "description": "For `listed`.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "pattern": "^(((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9]))$",
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 60,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "mode": {
+              "enum": [
+                "none",
+                "listed",
+                "all"
+              ]
+            },
+            "reason": {
+              "description": "Why the app needs this: one line in plain words, for the box's people.",
+              "maxLength": 300,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "folders": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "settings and data: backed up unless someone turns it off; media: only when someone turns it on; cache: never, the app can make or download it again.",
+            "enum": [
+              "settings",
+              "data",
+              "media",
+              "cache"
+            ]
+          },
+          "many": {
+            "description": "People can give it any number of shared folders, each under a name of its own inside this one, as `films/Holidays`, and not one in its place. Since manifestVersion 3.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "What it is, for the box's people.",
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the app needs this: one line in plain words, for the box's people.",
+            "maxLength": 300,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+            "type": "string"
+          },
+          "share": {
+            "description": "A hint for who thinks of letting other apps use it: useful, as for films, or risky, as for a database. People decide.",
+            "enum": [
+              "useful",
+              "risky"
+            ]
+          },
+          "writes": {
+            "description": "A hint: false when the app only has to read what is in it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "description": "Folders in the app's data that are not like the rest of it, which counts as data.",
+      "propertyNames": {
+        "pattern": "^([A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*)$"
+      },
+      "type": "object"
+    },
+    "hostNetwork": {
+      "additionalProperties": false,
+      "description": "When it is there, compose.yml may use the box's network directly (network_mode: host), for discovery at home.",
+      "properties": {
+        "reason": {
+          "description": "Why the app needs this: one line in plain words, for the box's people.",
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ingress": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "Who can open it, until people choose something else. lan: devices at home. apps: only other apps that people let use it, for one without a sign-in. The second since manifestVersion 2.",
+          "enum": [
+            "apps",
+            "lan"
+          ]
+        },
+        "ports": {
+          "additionalProperties": {
+            "enum": [
+              "apps",
+              "lan"
+            ]
+          },
+          "description": "The same for a port that differs, by its name. Not for its page, which is as `from` says. Since manifestVersion 2.",
+          "propertyNames": {
+            "pattern": "^([a-z][a-z0-9-]*)$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "inputs": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "description": "As the app gets it. Not for a secret.",
+            "pattern": "^([^\n]+)$",
+            "type": "string"
+          },
+          "description": {
+            "description": "What it is for, and what happens without it.",
+            "maxLength": 500,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+            "type": "string"
+          },
+          "kind": {
+            "description": "secret: a password or key, never shown again; choice and choices: one, or one or more, of `options`.",
+            "enum": [
+              "secret",
+              "text",
+              "choice",
+              "choices",
+              "yes-no"
+            ]
+          },
+          "link": {
+            "description": "Where to get it.",
+            "pattern": "^(https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](/[!-~]*)?)$",
+            "type": "string"
+          },
+          "name": {
+            "description": "What it is, for the box's people.",
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "maxLength": 60,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+              "type": "string"
+            },
+            "description": "What there is to choose from: as the app gets it, and what people see.",
+            "propertyNames": {
+              "pattern": "^([A-Za-z0-9._:/+-]+)$"
+            },
+            "type": "object"
+          },
+          "required": {
+            "description": "Without it, or a default, the app can't be installed.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "description": "What only the box's people know, asked when installing; compose.yml uses it as ${NAME}: choices with a space in between, yes-no as true or false, and empty when there is nothing. A secret one only in `environment`.",
+      "propertyNames": {
+        "not": {
+          "pattern": "^((LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*)$"
+        },
+        "pattern": "^([A-Z_][A-Z0-9_]*)$"
+      },
+      "type": "object"
+    },
+    "leaveOut": {
+      "description": "What compose.yml asks for and the app has to do without, and the dashboard says so: docker.sock, a path, device, right (cap_add) or port (53/udp), a field such as privileged, or networks.<name> and volumes.<name>. A refusal says what to write here.",
+      "items": {
+        "pattern": "^([^\n]+)$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "properties": {
+        "disk": {
+          "description": "Its data and its images together.",
+          "pattern": "^([0-9]+[KMGT%])$",
+          "type": "string"
+        },
+        "memory": {
+          "description": "Ceiling for all of the app together, not a reservation.",
+          "pattern": "^([0-9]+[KMGT%])$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "links": {
+      "additionalProperties": false,
+      "properties": {
+        "compose": {
+          "description": "The maker's own Compose file.",
+          "pattern": "^(https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](/[!-~]*)?)$",
+          "type": "string"
+        },
+        "docs": {
+          "description": "The maker's explanation of how to use it.",
+          "pattern": "^(https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](/[!-~]*)?)$",
+          "type": "string"
+        },
+        "releases": {
+          "description": "Where the maker says what is new.",
+          "pattern": "^(https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](/[!-~]*)?)$",
+          "type": "string"
+        },
+        "source": {
+          "description": "Where its code is.",
+          "pattern": "^(https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](/[!-~]*)?)$",
+          "type": "string"
+        },
+        "website": {
+          "description": "The maker's website.",
+          "pattern": "^(https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](/[!-~]*)?)$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "login": {
+      "additionalProperties": false,
+      "description": "Sign-in for downloading images that are not public.",
+      "properties": {
+        "registry": {
+          "description": "Where its images are.",
+          "type": "string"
+        },
+        "secret": {
+          "description": "The app's id: the file with the token in /var/lib/erf/secrets has that name.",
+          "pattern": "^([a-z0-9-]+)$",
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "registry",
+        "secret",
+        "username"
+      ],
+      "type": "object"
+    },
+    "manifestVersion": {
+      "description": "The version of the manifest that the file is written in.",
+      "enum": [
+        1,
+        2,
+        3
+      ]
+    },
+    "mounts": {
+      "additionalProperties": {
+        "pattern": "^([A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*)$",
+        "type": "string"
+      },
+      "description": "For a path in compose.yml that is not next to it, such as an example to fill in: the app's own folder that takes its place.",
+      "type": "object"
+    },
+    "name": {
+      "description": "What people call it.",
+      "maxLength": 40,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
+      "type": "string"
+    },
+    "needs": {
+      "additionalProperties": false,
+      "properties": {
+        "disk": {
+          "description": "Its images and its own data, about, without people's own files.",
+          "pattern": "^([1-9][0-9]*[KMGT])$",
+          "type": "string"
+        },
+        "https": {
+          "additionalProperties": false,
+          "description": "When it is there, the app only works at an https address: a box without one doesn't install it, and Open goes there. Not for an app of which only a part needs that; say so in its description. Since manifestVersion 2.",
+          "properties": {
+            "reason": {
+              "description": "Why the app needs this: one line in plain words, for the box's people.",
+              "maxLength": 300,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]+$",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "memory": {
+          "description": "What all of the app takes in ordinary use, about.",
+          "pattern": "^([1-9][0-9]*[KMGT])$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ports": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "inside": {
+            "description": "Which port that is in a virtual machine. For its page it can be more than one, for a system that is not always on the same: the box takes the one that answers.",
+            "items": {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "What it is for, for the box's people.",
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\udb40]*$",
+            "type": "string"
+          },
+          "path": {
+            "description": "The page that opens first, if it has pages.",
+            "pattern": "^(/[!-~]*)$",
+            "type": "string"
+          },
+          "port": {
+            "description": "The port in compose.yml. The box may give another.",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protocol": {
+            "enum": [
+              "tcp",
+              "udp"
+            ]
+          },
+          "type": {
+            "description": "web: the app's page, which Open uses and other apps find on port 80; one at most. api: for programs, over http. dns: where it answers lookups, over both UDP and TCP, so without `protocol`; people can let it do that for the home, on port 53, and until then nobody gets there. Without it: anything else, such as a game. Since manifestVersion 2.",
+            "enum": [
+              "web",
+              "api",
+              "dns"
+            ]
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "type": "object"
+      },
+      "description": "Every port that compose.yml may publish, by a name. One called web is the app's page by itself. An app without a page has at least one, each with a `name`: people get its address to copy.",
+      "propertyNames": {
+        "pattern": "^([a-z][a-z0-9-]*)$"
+      },
+      "type": "object"
+    },
+    "public": {
+      "additionalProperties": false,
+      "description": "For when it is open to everyone on the internet. compose.yml gets ${PUBLIC_URL}, its address for that; while it is not open, the same as ${APP_URL}.",
+      "properties": {
+        "except": {
+          "description": "What stays closed of `paths`, such as signing in.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?)$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "paths": {
+          "description": "What strangers need for the links that people share, or other services to reach it: only this is open to everyone, unless an Admin opens all of the app. One that ends in a / is all that is under it.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?)$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "signIn": {
+          "description": "Where its own sign-in page sends a password: the box limits how often strangers can try that when all of the app is open.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?)$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "runtime": {
+      "description": "What runs it: containers, with a compose.yml next to this file, or a virtual machine, with `vm` here and no compose.yml. The second only for apps of the catalog. Since manifestVersion 2.",
+      "enum": [
+        "compose",
+        "vm"
+      ]
+    },
+    "secrets": {
+      "additionalProperties": {
+        "pattern": "^([$][{](password|hex|base64):[1-9][0-9]{1,2}[}])$",
+        "type": "string"
+      },
+      "description": "Made once by the box, never asked or shown; compose.yml uses them as ${NAME}. ${password:N}: N letters and digits; ${hex:N} and ${base64:N}: N random bytes, written that way. N is 10 to 999.",
+      "propertyNames": {
+        "not": {
+          "pattern": "^((LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*)$"
+        },
+        "pattern": "^([A-Za-z_][A-Za-z0-9_]*)$"
+      },
+      "type": "object"
+    },
+    "settings": {
+      "additionalProperties": {
+        "pattern": "^([^\n]*)$",
+        "type": "string"
+      },
+      "description": "Values for ${NAME} in compose.yml, and of the .env that it reads. Everyone with the box's settings can see them: what is secret goes under `secrets` or `inputs`.",
+      "propertyNames": {
+        "not": {
+          "pattern": "^((LD|BASH|GLIBC|DOCKER|COMPOSE)_.*|ENV|HOME|IFS|PATH|PS4|SHELLOPTS|BASHOPTS|APP_URL|PUBLIC_URL|SIGN_IN_.*|ACCOUNT_.*)$"
+        },
+        "pattern": "^([A-Za-z_][A-Za-z0-9_]*)$"
+      },
+      "type": "object"
+    },
+    "signIn": {
+      "additionalProperties": false,
+      "description": "How people sign in with their account of the box. With `callbacks` by OpenID Connect: compose.yml gets ${SIGN_IN_URL} (the issuer), ${SIGN_IN_ID} and ${SIGN_IN_SECRET}; what is in `environment` with one of these is left out when that is off. ${ACCOUNT_NAME} is who installs the app, as it gets to know them.",
+      "properties": {
+        "callbacks": {
+          "description": "Where people come back to: a path on the app's own address, or the address of a phone app, which has a dot in what is before the colon.",
+          "items": {
+            "pattern": "^(/[!-~]*|[a-z][a-z0-9+-]*\\.[a-z0-9.+-]*:/[!-~]*)$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "description": "For an app that keeps this in its database: tells it about the box, once every part is healthy and after the command of `account`, with $SIGN_IN_URL, $SIGN_IN_ID, $SIGN_IN_SECRET, $ACCOUNT_NAME, $ACCOUNT_EMAIL and all of `secrets` in its environment. Runs again until it succeeds, and when the box has another address. `part` only reaches the box with one of the first three in its `environment`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "door": {
+          "description": "At its https address, only who is signed in to the box gets to the app. For one without a sign-in of its own, or that takes a name in `header`. Its port is closed then, and compose.yml gets ${SIGN_IN_DOOR}, to turn off a sign-in of its own; what is in `environment` with it is left out otherwise. Without an https address the app stays as it is.",
+          "type": "boolean"
+        },
+        "header": {
+          "description": "With `door`: in which header the app gets the username of who is signed in.",
+          "pattern": "^((Remote|X)-[A-Za-z0-9]+(-[A-Za-z0-9]+)*)$",
+          "type": "string"
+        },
+        "open": {
+          "description": "With `door`: paths that stay open, without `header`, for phone apps that sign in with a password of the app. One that ends in a / is all that is under it.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*/?)$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "part": {
+          "description": "The service in compose.yml that `command` runs in.",
+          "pattern": "^([a-zA-Z0-9][a-zA-Z0-9._-]*)$",
+          "type": "string"
+        },
+        "signOut": {
+          "description": "The path where it hears from the box that someone signed out (back-channel logout), if it can.",
+          "pattern": "^(/[!-~]*)$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "startTimeout": {
+      "description": "Seconds until every part of the app must be healthy, at most an hour.",
+      "maximum": 3600,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "uid": {
+      "description": "Its user on the box, for an app of the catalog. Leave it out of any other: the box gives one. It keeps the first that it had, whatever this says later.",
+      "maximum": 59999,
+      "minimum": 31000,
+      "type": "integer"
+    },
+    "user": {
+      "description": "Who the app runs as in its containers, for when it changes that itself after the start. In a shared folder, other apps can then also open what it keeps to itself. `user` in compose.yml goes first.",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "version": {
+      "description": "The maker's version, then our own number for it, from 1: any change to a file of the app is a new version. An own app can do without.",
+      "pattern": "^([0-9A-Za-z][0-9A-Za-z._+-]*-[1-9][0-9]*)$",
+      "type": "string"
+    },
+    "vm": {
+      "additionalProperties": false,
+      "description": "The virtual machine: a whole system, that updates itself. It has an address of its own at home, and reaches what `egress` says, as any app.",
+      "properties": {
+        "cpus": {
+          "description": "How many processors it sees.",
+          "maximum": 16,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "disk": {
+          "description": "As large as its disk can become; it takes what is in it. More in a later version makes it larger, less does nothing.",
+          "pattern": "^([1-9][0-9]{0,3}G)$",
+          "type": "string"
+        },
+        "image": {
+          "additionalProperties": false,
+          "properties": {
+            "sha256": {
+              "description": "Of that file.",
+              "pattern": "^([0-9a-f]{64})$",
+              "type": "string"
+            },
+            "url": {
+              "description": "Its disk for the first start, as qcow2 in xz. It has to start with UEFI, without Secure Boot.",
+              "pattern": "^(https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](/[!-~]*)?)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sha256",
+            "url"
+          ],
+          "type": "object"
+        },
+        "memory": {
+          "description": "What the machine gets. The limit of the app follows from it.",
+          "pattern": "^([1-9][0-9]{0,4}[MG])$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cpus",
+        "disk",
+        "memory"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "manifestVersion",
+    "name",
+    "ports"
+  ],
+  "title": "app.toml, an app for erf",
+  "type": "object"
+}

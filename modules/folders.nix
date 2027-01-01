@@ -5,11 +5,15 @@
 # "folders": { "k3f9": { "name": "Films", "kind": "media", "limit": "500G" } } in state.json, and in an app there
 # "folders": { "media": { "use": "k3f9/Kids", "can": "read" } }, or "change".
 #
+# With "drive": "ab12cd34" and maybe "path": "Films" in the first, its files are there instead (drives.nix). The box changes none
+# of them, nor their rights: it has to work on the computer that it came from.
+#
 # The mount translates the owners of files, so that each app sees those of the others as if they were its own.
 {
   config,
   lib,
   pkgs,
+  programs,
   ...
 }:
 let
@@ -25,6 +29,7 @@ let
       lib.makeBinPath [
         pkgs.acl
         pkgs.btrfs-progs
+        pkgs.bun
         pkgs.coreutils
         pkgs.diffutils
         pkgs.findutils
@@ -86,6 +91,21 @@ let
       exit 1
     }
 
+    # On a drive: one that is not there can be made, and is then whose the folder around it is.
+    reach() {
+      [ -d "$1" ] && return
+      [ $mode = rw ] && mkdir "$1" && chown --reference="''${1%/*}" "$1" && chmod --reference="''${1%/*}" "$1" ||
+        { echo "$app: there is no folder ''${1#$view/} on the drive" >&2; exit 1; }
+    }
+
+    give() {
+      mkdir -p "$given/$name"
+      mount --no-canonicalize --bind -o "X-mount.idmap=$idmap,nosuid,nodev,nosymfollow,$mode" "$path" "$given/$name"
+      # Or the next one on it would be on the shared folder itself as well.
+      mount --make-private "$given/$name"
+      umount $view
+    }
+
     install -d -m 0700 ${cfg.dataDir}/folders
     install -d -m 0711 ${givenDir}
     install -d -m 0750 -g erf-$app $given
@@ -93,8 +113,23 @@ let
     # Apps can put links to anywhere in a shared folder. Through this view of it, none is followed.
     view=/run/erf-folders/.view
     mkdir -p $view
-    ! mountpoint -q $view || umount --lazy $view
-    while IFS=$'\t' read -r use name mode limit idmap; do
+    let_go() { ! mountpoint -q $view || umount --lazy $view; }
+    let_go; trap let_go EXIT
+    while IFS=$'\t' read -r use name mode limit idmap on main uid subids; do
+      if [ -n "$on" ]; then
+        # Only to download something for the app: without the folder none of its containers that use it starts, see `runtime`.
+        [ -e /run/erf-drives/here/''${on%%/*} ] || { echo "$app: a drive is not there" >&2; continue; }
+        folder=/mnt/drives/''${on%%/*}
+        IFS=/ read -r -a parts <<< "$on"
+        # The app gets to be whoever has the drive on the computer that it came from.
+        idmap=$(cd /; bun --no-install ${programs.compose} --idmap $(stat -c %u $folder) $main $uid $subids)
+        mount --bind -o nosymfollow,nosuid,nodev $folder $view
+        mount --make-private $view
+        path=$view
+        for part in "''${parts[@]:1}"; do path+=/$part; reach "$path"; done
+        give
+        continue
+      fi
       folder=${cfg.dataDir}/folders/''${use%%/*}
       await "folder:''${use%%/*}"
       [ "$(stat -c %i "$folder" 2>/dev/null)" = 256 ] || btrfs subvolume create "$folder"
@@ -111,12 +146,7 @@ let
       take $path
       IFS=/ read -r -a parts <<< "$use"
       for part in "''${parts[@]:1}"; do path+=/$part; take "$path"; done
-
-      mkdir -p "$given/$name"
-      mount --no-canonicalize --bind -o "X-mount.idmap=$idmap,nosuid,nodev,nosymfollow,$mode" "$path" "$given/$name"
-      # Or the next one on it would be on the shared folder itself as well.
-      mount --make-private "$given/$name"
-      umount $view
+      give
     done < $placed
   '';
 
