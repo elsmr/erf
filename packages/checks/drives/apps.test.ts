@@ -229,6 +229,10 @@ test("a drive with the backups on it is ejected, but not while one is made; and 
   await ann.confirms();
   await ann.does("backups/places/usb/remove", { understood: true });
   await done();
+
+  await ann.does(`drives/${uuid}/eject`);
   await pullsOut();
-  await removesDrive("backups");
+  const other = await makesDrive("other", "exfat", "1G");
+  await until("only the other one is there", async () => (await drives()).some((one) => one.uuid === other) && !(await drive()));
+  for (const name of ["other", "backups"]) await removesDrive(name);
 });
