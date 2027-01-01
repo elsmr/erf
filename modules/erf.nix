@@ -356,7 +356,7 @@ in
         inside() { find "$1" -mindepth 1 -maxdepth 1 -type d ! -name lost+found -printf "$2/%f\0" 2>/dev/null | head -z -n 100 || true; }
         {
           for folder in ${cfg.dataDir}/folders/*; do inside "$folder" "''${folder##*/}"; done
-          jq -r '.drives + .folders | to_entries[] | "\(.key) \(if (.value | type) == \"object\" then .key else .value end)"' /etc/erf/drives.json |
+          jq -r '(.drives | keys[] | [., .]), (.folders | to_entries[] | [.key, .value]) | join(" ")' /etc/erf/drives.json |
             while read -r id on; do [ ! -e "/run/erf-drives/here/''${on%%/*}" ] || inside "/mnt/drives/$on" "$id"; done
         } > /run/erf/inside.tmp
         mv /run/erf/inside.tmp /run/erf/inside
