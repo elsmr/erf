@@ -9,7 +9,7 @@ import { isatty } from "node:tty";
 import { promisify } from "node:util";
 import { plain, tell } from "@erf/common/commands.ts";
 import { readJson } from "@erf/common/lib.ts";
-import { detailOf, findApp, type Found } from "./app.ts";
+import { detailOf, findApp, type Found, offText } from "./app.ts";
 import { ask, type Call, type Command, WrongUse } from "./command.ts";
 
 /** Of docker inspect. Has the secrets of the app. */
@@ -195,7 +195,7 @@ async function shell({ flags, behind }: Call, asked: string, part?: string): Pro
   const found = await findApp(asked);
   const { id, app } = found;
   if (!app.enabled) throw new Error(`${app.name} is not installed.`);
-  if (!app.running) throw new Error(`${app.name} is stopped. To start it: erf apps start ${id}`);
+  if (!app.running) throw new Error(offText(found));
   const own = readJson<{ apps: Record<string, App> }>("/etc/erf/apply.json").apps[id]!;
   if (own.vm && (behind || part || flags.root)) throw new WrongUse(`${app.name} is a virtual machine, which only has a console: erf apps shell ${id}`);
   if (!behind && !isTerminal()) throw new WrongUse(`A shell needs a terminal. For one command: erf apps shell ${id} -- <command>`);

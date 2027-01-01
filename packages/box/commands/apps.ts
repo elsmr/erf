@@ -1,9 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { asksOf, goneText, isBad, lacksHttps, needsOf, restartsWith, sizesOf, stateOf } from "@erf/contract/apps.ts";
+import { asksOf, goneText, isBad, lacksHttps, needsOf, restartsWith, sizesOf, stateOf, stateText } from "@erf/contract/apps.ts";
 import { nameIn } from "@erf/contract/request.ts";
 import type { AppAccount, AppDetail, AppInfo, AppInput, BackupInfo, InputValues, SharedFolder } from "@erf/contract/request.ts";
 import { formatBytes, formatDate, formatPart, makersVersion, t } from "@erf/contract/text.ts";
-import { asJson, change, detailOf, findApp, type Found, nameOf, networkLines, pageOf, readBox } from "./app.ts";
+import { asJson, change, detailOf, findApp, type Found, nameOf, networkLines, offText, pageOf, readBox } from "./app.ts";
 import { LOG } from "./apps-log.ts";
 import { NETWORK } from "./apps-network.ts";
 import { DEVICES, TILE } from "./apps-settings.ts";
@@ -16,7 +16,7 @@ import { askFor } from "./inputs.ts";
 function stateLine(app: AppInfo) {
   const { busy, failing, newer } = app;
   const progress = busy?.progress?.step === "download" ? t("step.downloading", { done: formatBytes(busy.progress.done) }) : busy?.progress && t(`step.${busy.progress.step}`);
-  return [t(stateOf(app)), progress, failing?.length && failing.join(", "), newer && `version ${makersVersion(newer)} is available`].filter(Boolean).join(", ");
+  return [stateText(app), progress, failing?.length && failing.join(", "), newer && `version ${makersVersion(newer)} is available`].filter(Boolean).join(", ");
 }
 
 async function list({ flags }: Call) {
@@ -195,6 +195,7 @@ async function deleteData(given: Call, asked: string) {
 async function start(given: Call, asked: string) {
   const found = await findApp(asked);
   const done = await change(given, found, "start", {}, `Starting ${found.app.name}.`);
+  if (done.app.waitsForDrives) return { text: offText(done), json: asJson(done) };
   const { found: up, text } = await whenUp(done, `${found.app.name} runs`);
   return { text: `${text}.`, json: asJson(up) };
 }
@@ -207,8 +208,8 @@ async function stop(given: Call, asked: string) {
 
 async function restart(given: Call, asked: string) {
   const found = await findApp(asked);
-  const { id, app } = found;
-  if (app.enabled && !app.running) throw new Error(`${app.name} is stopped. To start it: erf apps start ${id}`);
+  const { app } = found;
+  if (app.enabled && !app.running) throw new Error(offText(found));
   const done = await change(given, found, "restart", {}, `Restarting ${app.name}.`);
   const { found: up, text } = await whenUp(done, `${app.name} has restarted`);
   return { text: `${text}.`, json: asJson(up) };
@@ -226,7 +227,7 @@ async function update(given: Call, asked: string) {
   const done = await change(given, found, "update", { version: detail.update.version }, `${t("update.doing", { app: app.name })}. ${t("update.doing.text")}`);
   const text = `${t("update.done", { app: app.name })}, to version ${makersVersion(detail.update.version)}`;
   // One that was off stays off.
-  if (!done.app.running) return { text: `${text}. It is stopped, as before.`, json: asJson(done) };
+  if (!done.app.running) return { text: `${text}. ${done.app.waitsForDrives ? offText(done) : "It is stopped, as before."}`, json: asJson(done) };
   const up = await whenUp(done, text);
   return { text: `${up.text}.`, json: asJson(up.found) };
 }

@@ -143,7 +143,9 @@ for (const args of [["poeple"], ["wifi", "ad", "x"], ["people", "add"], ["name",
 
 // With a stand-in for the dashboard, which says what it was asked. Nothing is typed: `input` comes from a pipe.
 const FAKE = `
+process.getuid = () => 0;
 const app = { name: "Photos", enabled: process.argv.includes("inputs") || process.argv.includes("folder"), busy: null, failure: null, running: false, healthy: null };
+const shelf = { ...app, name: "Shelf", enabled: true, waitsForDrives: [{ id: "ab12", name: "Arjan extra" }] };
 const chosen = { now: null };
 const input = { id: "KEY", name: "Key", kind: "secret", required: false, default: null, options: {}, isSet: true };
 globalThis.fetch = async (url, { body } = {}) => {
@@ -151,7 +153,8 @@ globalThis.fetch = async (url, { body } = {}) => {
   if (body) console.error("ASKED", path, body);
   if (body && path.endsWith("/folders")) chosen.now = JSON.parse(body).media;
   if (path === "folders") return Response.json([{ id: "k3f9", name: "Films", uses: [] }]);
-  if (path === "apps") return Response.json({ hostName: "maple", apps: { photos: app } });
+  if (path === "apps") return Response.json({ hostName: "maple", apps: { photos: app, shelf, frame: { ...shelf, name: "Frame", waitsForDrives: [] } } });
+  if (path === "apps/shelf") return Response.json({ update: { version: "2.0-1", date: "2027-01-11", asks: [] } });
   return Response.json({ inputs: [input], sharing: { folders: [{ path: "media", name: "Films and series", now: chosen.now }] } });
 };
 const { execute } = await import("@erf/common/commands.ts");
@@ -160,7 +163,7 @@ await execute(COMMANDS, process.argv.slice(1)).catch((error) => { console.error(
 `;
 const fake = (argv: string[], input = "") => {
   const { status, stdout, stderr } = spawnSync("bun", ["--no-install", "-e", FAKE, "--", ...argv], { encoding: "utf8", input, cwd: import.meta.dirname });
-  return { code: status, out: stdout.trimEnd().split("\n").at(-1), error: stderr, asked: [...stderr.matchAll(/^ASKED (.*)$/gm)].map(([, asked]) => asked) };
+  return { code: status, out: stdout.trimEnd().split("\n").at(-1), all: stdout + stderr, error: stderr, asked: [...stderr.matchAll(/^ASKED (.*)$/gm)].map(([, asked]) => asked) };
 };
 // A variable that is not there sends an empty line: that must not take away a password.
 for (const nothing of ["", "\n"]) {
@@ -175,6 +178,20 @@ assert.deepEqual(fake(["apps", "install", "photos", "--yes", "--inputs"], "KEY=a
 assert.equal(fake(["folder", "give", "photos", "media", "films/Kids", "read"]).out, "Photos can read Films/Kids, as its Films and series.");
 assert.equal(fake(["folder", "give", "photos", "media", "Films", "change"]).out, "Photos can read and change Films, as its Films and series.");
 assert.equal(fake(["folder", "take", "Photos", "media"]).out, "Photos has no shared folder as its Films and series any more, and uses its own again.");
+// It starts by itself, so nobody has to, and it doesn't run after someone did.
+const WAITS = "Shelf waits for the drive Arjan extra. Shelf starts by itself once it is back.";
+for (const [argv, wanted] of [
+  [["apps"], "Shelf  Waits for Arjan extra"],
+  [["apps", "start", "shelf"], WAITS],
+  [["apps", "restart", "shelf"], WAITS],
+  // For who doesn't get to see drives.
+  [["apps", "restart", "frame"], "Frame waits for a drive that is not there. Frame starts by itself once it is back."],
+  [["apps", "shell", "shelf", "--", "ls"], WAITS],
+  [["apps", "update", "shelf"], `Shelf is updated, to version 2.0. ${WAITS}`],
+] as const) {
+  const { all } = fake([...argv]);
+  assert(all.includes(wanted), `erf ${argv.join(" ")}: ${all}`);
+}
 
 // What cosign says is only for when it says no.
 const bin = mkdtempSync(join(tmpdir(), "erf-31-"));

@@ -36,6 +36,13 @@ export const asJson = ({ id, app }: Found) => ({ id, ...app });
 export const addressOf = ({ port, path = "", url }: AppInfo, { hostName }: BoxInfo) => `${url ?? `http://${hostName}.local:${port}`}${path}`;
 export const pageOf = (app: AppInfo, box: BoxInfo) => (app.enabled && hasPage(app) ? addressOf(app, box) : undefined);
 
+/** Of one that is installed and doesn't run. */
+export function offText({ id, app: { name: app, waitsForDrives } }: Found) {
+  if (!waitsForDrives) return `${app} is stopped. To start it: erf apps start ${id}`;
+  const drives = waitsForDrives.map(({ name }) => name).join(", ");
+  return `${drives ? t("app.waitsForDrive.title", { app, drives }) : t("app.waitsForDrive.unknown", { app })}. ${t("app.waitsForDrive.text", { app })}`;
+}
+
 /** It can be UTC, or that of who set up the box for someone else. */
 export const TIME_ZONE = `Times are in ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`;
 
