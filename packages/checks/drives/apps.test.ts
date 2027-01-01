@@ -158,6 +158,15 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
     expect(await onBox(`journalctl -q -u 'mnt-drives-*' --since=@${back} -o cat`), "it was put away properly, so there is nothing to repair").not.toMatch(/recover|repair|dirty|fix/i);
 
+    await onBox(`mount -o remount,ro /mnt/drives/${id}; systemctl start erf-disk-usage`);
+    expect(await driveOf(id)).toMatchObject({ isReadOnly: true });
+    // Before the box is done with stopping its apps.
+    await pullsOut();
+    await plugsIn(format);
+    await until("the box noticed", async () => (await app("camera")).waitsForDrives);
+    for (const name of ["camera", "frame", "shelf"] as App[]) await works(name);
+    expect(await onTheBox(id), "after it was out for a moment").toBe(before);
+
     await restart();
     for (const name of ["camera", "frame", "shelf"] as App[]) await until(`${name} waits for it from the start`, async () => (await app(name)).waitsForDrives);
     await works("player");
@@ -186,3 +195,40 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     await removesDrive(format);
   });
 }
+
+test("a drive with the backups on it is ejected, but not while one is made; and the box's own disk never", async () => {
+  const uuid = await makesDrive("backups", "exfat", "1G");
+  await ann.confirms();
+  await ann.does("backups/places/usb/save", { place: { kind: "disk", disk: uuid } });
+  await until("the place is set up", async () => (await ann.seesBackups()).setup?.state === "done");
+  const drive = async () => (await drives()).find((one) => one.uuid === uuid);
+  expect(await drive()).toMatchObject({ state: "plugged", trouble: "backups", place: "usb" });
+  expect((await ann.ask("drives/add", { uuid, name: "Films" })).status).toBe(409);
+
+  const places = async () => (await ann.seesBackups()).places.usb!;
+  await onBox(`settled; until_true eval '! systemctl is-active -q erf-backup erf-backup-config'
+    head -c 200000000 /dev/urandom > /data/apps/player/data/much; systemctl start --no-block erf-backup
+    until_true eval 'pgrep -f "restic.* backup" > /dev/null'; systemctl kill -s STOP erf-backup`);
+  expect((await ann.ask(`drives/${uuid}/eject`, {})).body.error).toContain("busy with the backups");
+  expect(await drive()).toMatchObject({ state: "plugged" });
+  await onBox("systemctl kill -s CONT erf-backup; systemctl start erf-backup");
+  expect((await places()).warning, "it was not cut off").toBeNull();
+
+  await ann.does(`drives/${uuid}/eject`);
+  expect(await drive()).toMatchObject({ state: "ejected", place: "usb" });
+  expect(await onBox("lsblk -rno TRAN | grep -c usb || true")).toBe("0");
+  await onBox("systemctl start erf-backup || true");
+  expect((await places()).warning).toMatchObject({ code: "unplugged" });
+  await ann.does(`drives/${uuid}/back`);
+  await onBox("systemctl start erf-backup");
+  expect((await places()).warning).toBeNull();
+
+  const own = await onBox("findmnt -no UUID /");
+  expect((await ann.ask(`drives/${own}/eject`, {})).body.error).toContain("only a USB drive");
+  expect((await drives()).some((one) => one.uuid === own)).toBe(false);
+  await ann.confirms();
+  await ann.does("backups/places/usb/remove", { understood: true });
+  await done();
+  await pullsOut();
+  await removesDrive("backups");
+});
