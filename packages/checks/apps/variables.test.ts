@@ -297,12 +297,14 @@ test("a key that she brings along is there from the first start", async () => {
 });
 
 test("the settings of a backup bring back a secret one that she took away since", async () => {
-  const line = () => onBox("grep -cF -f /tmp/check/marker /var/lib/erf/secrets/apps/taker.env || true");
-  const since = Date.now() / 1000;
+  const line = () => onBox("grep -c ^ERF_VAR_ /var/lib/erf/secrets/apps/taker.env || true");
+  // It is gone since the restart.
+  await onBox("serves_place");
   await ann.does("backups");
+  const since = Number(await onBox("stat -c %Y /var/lib/erf/secrets/apps/taker.env"));
   await until("the settings are in a backup", async () => {
     const { running, config } = await ann.seesBackups();
-    return !running && config.backups[0]!.time >= since - 60;
+    return !running && config.backups[0]!.time >= since;
   }, 300);
   expect(await sets({ "web/PASS": null }, { confirmed: true })).toBeNull();
   expect(await line()).toBe("0");
