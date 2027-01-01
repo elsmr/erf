@@ -27,6 +27,7 @@ export const cantMount = (id: string) => fs.existsSync(join(RUN, "failed", id));
 
 type Block = {
   name: string;
+  type: string;
   uuid: string | null;
   label: string | null;
   model: string | null;
@@ -53,10 +54,11 @@ const mountsOf = ({ mountpoints, children = [] }: Block): (string | null)[] => [
 
 export async function plugged(): Promise<Plugged[]> {
   // Without NAME it doesn't say which partitions are on which disk.
-  const { stdout } = await exec("lsblk", ["-bJ", "-o", "NAME,UUID,LABEL,MODEL,SIZE,TRAN,FSTYPE,PARTTYPE,MOUNTPOINTS"]);
+  const { stdout } = await exec("lsblk", ["-bJ", "-o", "NAME,TYPE,UUID,LABEL,MODEL,SIZE,TRAN,FSTYPE,PARTTYPE,MOUNTPOINTS"]);
   const { blockdevices } = JSON.parse(stdout) as { blockdevices: Block[] };
   const own = ["/", "/boot", "/nix/store", "[SWAP]", readDrives().dataDir];
-  return blockdevices.flatMap((disk) => {
+  // Not a card reader without a card, nor the small CD with programs that some drives say they have.
+  return blockdevices.filter(({ type, size }) => type !== "rom" && size > 0).flatMap((disk) => {
     const isOwn = !disk.tran || mountsOf(disk).some((path) => path !== null && own.includes(path));
     return (disk.children ?? [disk]).map(({ uuid, label, size, fstype, parttype }) => ({
       uuid,
