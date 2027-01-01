@@ -155,6 +155,9 @@ line() { printf '\n{"time":%s,"what":"restart","app":"%s","by":null}' $(old $1) 
 line 364 Almost; line 366 Over; line 430 Long
 [ $(ls $H | wc -l) -ge 3 ]
 sees ann 'any(.app == "Almost") and all(.app != "Over" and .app != "Long")'
+# Two things in one millisecond, and more of those around the end of a page.
+now=$(($(date +%s) - 1)); for n in $(seq 120); do printf '\n{"time":%s,"what":"restart","app":"Once%s","by":null}' $now $n >> $file; done
+sees ann '[.[].app] | index("Once120") + 1 == index("Once119") and index("Once2") + 1 == index("Once1")'
 until_true [ -e /run/systemd/timesync/synchronized ]
 does tom apps/checkpast/restart '{}'; sees ann '.[0].by.name == "Tom"'
 ! grep -r Long $H || fail "what is far too old is still on the disk"

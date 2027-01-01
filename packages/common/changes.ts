@@ -137,10 +137,13 @@ export function historyOf(isShown: (line: HistoryLine) => boolean, before = Infi
   const found: HistoryLine[] = [];
   for (const name of files().toReversed()) {
     const lines = linesIn(name).filter((line) => line.time < before && line.time > first && isShown(line));
-    found.push(...lines.toSorted((a, b) => b.time - a.time));
+    // Of the same millisecond, the last one written is the newest.
+    found.push(...lines.toReversed().toSorted((a, b) => b.time - a.time));
     if (found.length > PAGE) break;
   }
-  return { lines: found.slice(0, PAGE), hasOlder: found.length > PAGE };
+  // With all of its last millisecond, as the next page begins before that.
+  const shown = found.filter(({ time }, i) => i < PAGE || time === found[PAGE - 1]!.time);
+  return { lines: shown, hasOlder: found.length > shown.length };
 }
 
 /** Of the box that this one replaces, from its backup in `dir`. */
