@@ -54,19 +54,19 @@ async function give(call: Call, app: string, folder: string, shared: string, can
 }
 
 async function remove(given: Call, asked: string) {
-  const { id, name, uses } = await findFolder(asked);
+  const { id, name, uses, on } = await findFolder(asked);
   // With apps that use it, the box refuses and says which.
-  if (uses.length === 0) {
+  if (uses.length === 0 && !on) {
     const { backups = [] } = (await call<BackupInfo>("backups")).folders[id] ?? {};
     const left = backups.length > 0 ? "Only what is in the backups by now stays" : "No backup has them";
     await confirm(given, `All files in ${name} go with it, for good. ${left}`, name);
   }
-  await call(`folders/${id}/remove`, { understood: uses.length === 0 });
+  await call(`folders/${id}/remove`, { understood: uses.length === 0 && !on });
   await untilDone(async () => {
     const left = (await listFolders()).find((one) => one.id === id);
     return left?.busy ? undefined : (left?.failure ?? null);
   });
-  return { text: `${name} is gone, with its files.`, json: { name, removed: true } };
+  return { text: on ? `${name} is not shared any more. Its files are still on the drive ${on.name}.` : `${name} is gone, with its files.`, json: { name, removed: true } };
 }
 
 export const FOLDER: Command[] = [
@@ -99,7 +99,7 @@ export const FOLDER: Command[] = [
     name: "folder remove",
     args: ["<shared folder>"],
     options: { yes: "don't ask" },
-    does: "delete a shared folder with all files in it, after asking",
+    does: "delete a shared folder with all files in it, after asking; those on a drive stay there",
     examples: ["erf folder remove Films"],
     asks: "its name, without --yes",
     isFinal: true,
