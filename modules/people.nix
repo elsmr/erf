@@ -14,6 +14,12 @@ let
     exec ${lib.getExe pkgs.bun} --no-install ${programs.box}/erf.ts "$@"
   '';
 
+  # It asks `erf` itself, so a new command is there at once.
+  completion = pkgs.writeTextDir "share/bash-completion/completions/erf" ''
+    _erf() { COMPREPLY=($(erf complete -- "''${COMP_LINE:0:COMP_POINT}" 2> /dev/null)); }
+    complete -F _erf erf
+  '';
+
   cantSignIn = pkgs.writeShellScript "erf-cant-sign-in" ''
     # Not for whoever walks by later. Also after Ctrl-C.
     clear() { printf '\033[H\033[2J\033[3J'; }
@@ -29,5 +35,8 @@ in
   erf.screenEnter = "${cantSignIn}";
   # No password: whoever stands at the box can become an Admin on the first screen, and an Admin can add an SSH key.
   services.getty.autologinUser = "root";
-  environment.systemPackages = [ erf ];
+  environment.systemPackages = [
+    erf
+    completion
+  ];
 }

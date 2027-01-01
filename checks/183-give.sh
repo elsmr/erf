@@ -228,7 +228,7 @@ jq --arg use "$id/ Kids" '.apps.checkshelf.folders.films = { use: $use, can: "re
 nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 30 /tmp/switch.log; fail "switch"; }
 findmnt -rno TARGET | grep -q "^/data/given/checkshelf/" || fail "control: it is not mounted"
 folder 'any(.id == "'$id'" and (.uses | map(.app) == ["checkshelf"]))'; refuses 409 ann folders/$id/remove '{"understood":true}'
-erf folder take checkshelf films; no_way_in checkshelf; [ -s /data/folders/$id/heat ]; erf folder remove Notes <<< Notes
+erf folder take checkshelf films; no_way_in checkshelf; [ -s /data/folders/$id/heat ]; erf folder remove Notes --yes
 erf folder give checkshelf films Films read; works checkshelf
 ok "written in state.json by hand, in a way that nobody can ask for: it counts too"
 
@@ -243,14 +243,14 @@ settled; works checkshelf; can checkshelf "grep film /films/heat"
 erf folder take checkshelf films
 proof=; refuses 409 ann folders/$id/remove '{}'; jq -e '.warning | contains("All files in Films go")' /tmp/body >/dev/null || fail "it does not say what goes"
 refuses 403 ann folders/$id/remove '{"understood":true}'
-! erf folder remove Films <<< "films?" 2>/dev/null || fail "it takes another name"
+! erf folder remove Films <<< Films 2>/dev/null || fail "it does not ask for --yes without a terminal"
 [ -s /data/folders/$id/heat ] || fail "the files went before she said so"
 # Linux doesn't delete the one that the disk opens with.
 btrfs subvolume set-default /data/folders/$id
-! erf folder remove Films <<< Films 2>/dev/null || fail "it says that the files are gone"
+! erf folder remove Films --yes 2>/dev/null || fail "it says that the files are gone"
 folder '.[0] | .name == "Films" and .gone == "files-left"'; refuses 400 ann apps/checkloader/folders "{\"films\":{\"use\":\"$id\",\"can\":\"read\"}}"
 btrfs subvolume set-default 5 /data
-erf folder remove Films <<< Films; [ ! -e /data/folders/$id ] || fail "the files are still there"
+erf folder remove Films --yes; [ ! -e /data/folders/$id ] || fail "the files are still there"
 folder '. == []'; tells '.[0].what == "folder-remove" and .[0].by == "root" and .[0].failure == null and .[1].what == "folder-remove" and .[1].folder == "Films" and .[1].failure != null'
 erf folder add "Our notes" 10%; folder 'map([.name, .limit, .kind]) == [["Our notes", "10%", null]]'
 asks tom history; ! grep -q Films /tmp/body || fail "Tom reads what Ann did"

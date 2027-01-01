@@ -1,0 +1,34 @@
+import type { AppDetail, AppInput } from "@erf/contract/request.ts";
+import { ask, type Call, call, type Command } from "./command.ts";
+
+const describe = ({ id, name, kind, isSet, value, default: standard }: AppInput) =>
+  `${id}  ${name}: ${kind === "secret" || !isSet ? (isSet ? "set" : (standard ?? "not set")) : value}`;
+
+async function inputs(_: Call, app: string, name?: string) {
+  const inputsNow = async () => (await call<AppDetail>(`apps/${app}`)).inputs ?? [];
+  const asked = await inputsNow();
+  if (name === undefined) return { text: asked.map(describe).join("\n") || `${app} asks for nothing`, json: asked };
+  const wanted = asked.find(({ id }) => id === name);
+  if (!wanted) throw new Error(`${app} does not ask for ${name}. What it asks for: erf inputs ${app}`);
+  const options = Object.entries(wanted.options).map(([value, label]) => `  ${value}  ${label}\n`).join("");
+  const isSecret = wanted.kind === "secret";
+  const value = await ask(`${options}${wanted.name}${isSecret ? " (not shown while you type)" : ""}${wanted.isSet ? "; empty takes away what is set" : ""}: `, isSecret);
+  await call(`apps/${app}/inputs`, { [name]: value || null });
+  return {
+    text: `${app} restarts with it. If it doesn't work then, the old one comes back; erf inputs ${app} shows what is set.`,
+    json: (await inputsNow()).find(({ id }) => id === name),
+  };
+}
+
+export const INPUTS: Command[] = [
+  {
+    name: "inputs",
+    args: ["<app>", "[NAME]"],
+    does: "what an app asks for, and what is set; with a NAME, sets that one and restarts the app",
+    more: "Empty takes away what is set. From a script, with the value in a file: erf inputs photos API_KEY < key.txt",
+    examples: ["erf inputs photos", "erf inputs photos API_KEY"],
+    asks: "the value, with a NAME; also from a pipe",
+    routes: ["POST apps/:id/inputs"],
+    run: inputs,
+  },
+];

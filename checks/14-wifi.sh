@@ -196,8 +196,10 @@ echo "ok: the dashboard's part"
 
 # On the box itself, without the dashboard.
 systemctl stop erf-dashboard
-[[ "$(erf wifi)" == $'Cable: connected\nWi-Fi: on Our home\nNetworks it knows:\n  Our home\n\n'*"erf wifi add <name>"* ]] || fail "erf wifi says: $(erf wifi)"
+[[ "$(erf wifi)" == $'Cable: connected\nWi-Fi: on Our home\nNetworks it knows:\n  Our home' ]] || fail "erf wifi says: $(erf wifi)"
 [ "$(erf wifi --json | jq -c '[.cable, .connected, (.networks[] | select(.known) | .name)]')" = '[true,"Our home","Our home"]' ] || fail "erf wifi --json says: $(erf wifi --json)"
+[[ "$(erf wifi 2>&1 > /dev/null)" == *"erf wifi add <name>"* ]] || fail "erf wifi does not say what you can do"
+[ "$(. /run/current-system/sw/share/bash-completion/completions/erf; COMP_LINE="erf wifi a" COMP_POINT=10; _erf; echo "${COMPREPLY[*]}")" = add ] || fail "Tab does not complete erf"
 [[ "$(erf wifi add --help)" == *'erf wifi add "Our home"'* ]] || fail "erf wifi has no help"
 code=0; erf wifi ad Elsewhere > /dev/null 2>&1 || code=$?
 [ $code = 2 ] || fail "wrong use of erf wifi ends with $code"

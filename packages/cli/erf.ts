@@ -621,7 +621,7 @@ function problemNow(box: string, target: Target, direct: boolean): string | null
 }
 
 /** Nothing once someone is on it. */
-const firstVisit = (box: string, target: Target) => onBox(box, target, `who=$(erf people); [ "$who" != nobody ] || erf claim-code`);
+const firstVisit = (box: string, target: Target) => onBox(box, target, `who=$(erf people 2> /dev/null); [ "$who" != nobody ] || erf claim-code`);
 
 async function check(box: string, target: Target, direct: boolean, patience: number) {
   const found = await problem(box, target, direct, patience);

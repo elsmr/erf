@@ -29,8 +29,9 @@ move_paths() {
   for part in contract common box server; do
     mkdir -p "$1/packages/$part"; cp "$repo/packages/$part"/*.ts "$repo/packages/$part/tsconfig.json" "$1/packages/$part/"
   done
+  cp -R "$repo/packages/box/commands" "$1/packages/box/"
   cp "$repo/packages/tsconfig.json" "$1/packages/"
-  perl -pi -e "s#([\"\`])/etc/erf/#\$1$2/etc/#; s#([\"\`])/run/#\$1$2/run/#; s#([\"\`])/var/lib/erf/#\$1$2/lib/#" "$1"/packages/*/*.ts
+  perl -pi -e "s#([\"\`])/etc/erf/#\$1$2/etc/#; s#([\"\`])/run/#\$1$2/run/#; s#([\"\`])/var/lib/erf/#\$1$2/lib/#" "$1"/packages/*/*.ts "$1"/packages/box/commands/*.ts
 }
 bundle() {
   ln -s "$repo/packages/server/node_modules" "$1/packages/server/node_modules"
