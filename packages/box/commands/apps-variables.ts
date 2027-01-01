@@ -38,6 +38,7 @@ function describe(found: Found, { parts, variables = [] }: AppDetail) {
 /** As `variables` of the API takes them: lines NAME=value. Never says what is in one, as it can be a password. */
 function readLines(text: string) {
   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0) throw new WrongUse("Nothing came in, so nothing was changed. It takes lines NAME=value");
   const wrong = lines.findIndex((line) => !/^[^\s=]+=/.test(line));
   if (wrong !== -1) throw new WrongUse(`Line ${wrong + 1} of what came in is not NAME=value`);
   return lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)] as const);
@@ -79,6 +80,8 @@ async function variables(given: Call, asked: string, action?: string, name?: str
   });
   for (const warning of warnings) await confirm(given, warning);
   const values = lines ?? [[name!, action === "reset" ? null : await ask(`${name}${isSecret ? " (not shown while you type)" : ""}: `, isSecret)] as const];
+  // As where a script's variable is missing.
+  if (!lines && values[0]![1] === "" && !process.stdin.isTTY) throw new WrongUse(`Nothing came in, so nothing was changed. For an empty value, leave out the name and give the line ${name}=`);
   const wanted: VariableValues = Object.fromEntries(values.map(([one, value]) => [`${part}/${one}`, value === null ? null : { value, secret: isSecret }]));
   const since = await change(given, found, "variables", { variables: wanted, confirmed: warnings.length > 0 }, app.enabled ? `${app.name} restarts with it. If it doesn't work then, what it had before comes back.` : `${app.name} gets it when you install it.`);
   const after = await detailOf(since);

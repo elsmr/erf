@@ -2,6 +2,9 @@
 // it, and still there after an update, a restart and a restore. And that a secret one is nowhere else. Needs a box that checks/01
 // just was on.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AppDetail, VariableValues } from "@erf/contract/request.ts";
 import { boxPort, onBox, putFile, restart, until } from "../box.ts";
 import { button, field, openBrowser } from "../browser.ts";
@@ -154,6 +157,24 @@ test("with erf, from a pipe", async () => {
   await says("erf apps variables taker reset MORE --part web");
   expect(await inApp("MORE")).toBe("(none)");
   expect(JSON.parse(await onBox("erf apps variables taker --json"))).toEqual((await detail()).variables!);
+});
+
+test("with erf on her own computer", async () => {
+  const [fleet, port] = [fs.mkdtempSync(join(tmpdir(), "erf-check-variables-")), await boxPort(0)];
+  try {
+    const key = /ssh-ed25519 \S+/.exec(await Bun.$`ssh-keyscan -t ed25519 -p ${port} 127.0.0.1`.quiet().text())![0];
+    fs.mkdirSync(join(fleet, "boxes/erf"), { recursive: true });
+    fs.writeFileSync(join(fleet, "known_hosts"), `erf.local ${key}\n`);
+    const erf = (args: string[], input: string) =>
+      Bun.$`${process.execPath} ${join(import.meta.dirname, "../../cli/erf.ts")} erf apps variables ${args} --target 127.0.0.1:${port} < ${new Response(input)} 2>&1`.cwd(fleet).env({ ...process.env, ERF_FLEET: fleet }).nothrow().quiet().text();
+    expect(await erf(["taker", "set", "AWAY", "--part", "web", "--visible"], "a $b 'c'\n")).toContain("AWAY=a $b 'c'");
+    expect(await inApp("AWAY")).toBe("a $b 'c'");
+    expect(await erf(["taker", "set", "AWAY", "--part", "web", "--visible"], "")).toContain("Nothing came in");
+    await erf(["taker", "reset", "AWAY", "--part", "web"], "");
+    expect(await inApp("AWAY")).toBe("(none)");
+  } finally {
+    fs.rmSync(fleet, { recursive: true });
+  }
 });
 
 test("in a browser", async () => {
