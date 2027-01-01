@@ -1,5 +1,5 @@
 import { type BoxInfo, type DeviceInfo, type Invite, type PersonInfo, type RemoteInfo, ROLES, type Session, type SshKey } from "@erf/contract/request.ts";
-import { boxNameOf, formatDay, t } from "@erf/contract/text.ts";
+import { boxNameOf, formatDate, formatDay, t } from "@erf/contract/text.ts";
 import { ask, type Call, call, type Command, confirm, WrongUse } from "./command.ts";
 
 const ROLE_NAMES = Object.keys(ROLES).join("|");
@@ -56,17 +56,25 @@ async function list() {
   return { text: lines.join("\n") || "nobody", json };
 }
 
-async function showInvite(name: string, { code, until }: Invite) {
-  const { hostName } = await call<Session>("session");
-  const link = `http://${hostName}.local/#/invite/${code}`;
-  return { text: `For ${name}, to choose a password. Works once, until ${isoDay(until)}:\n\n    ${link}`, json: { name, code, until, link } };
+/** Whoever helps mostly does that from elsewhere, so their link has the address for there, if the box has one. */
+async function showInvite({ name, isSupport }: Pick<PersonInfo, "name" | "isSupport">, { code, until }: Invite) {
+  const [{ hostName }, remote] = await Promise.all([call<Session>("session"), isSupport ? call<RemoteInfo>("remote") : null]);
+  const date = formatDate(until);
+  const atHome = { address: `${hostName}.local`, text: t("inviteLink.text", { name, date }) };
+  const { address, text } =
+    remote?.state === "on" || remote?.state === "wireguard"
+      ? { address: remote.address, text: t("inviteLink.outside", { name, date, way: remote.state === "on" ? "Tailscale" : "WireGuard" }) }
+      : atHome;
+  const share = remote?.state === "on" ? `\n\n${t("support.share", { name, hostName })}. ${t("support.share.text", { name })}` : "";
+  const link = `http://${address}/#/invite/${code}`;
+  return { text: `${t("inviteLink.title", { name })}. ${text}\n\n    ${link}${share}`, json: { name, code, until, link } };
 }
 
-const add = async (_: Call, name: string, role?: string) => showInvite(name, await call<Invite>("people/add", { name, role }));
+const add = async (_: Call, name: string, role?: string) => showInvite({ name, isSupport: false }, await call<Invite>("people/add", { name, role }));
 
 async function reset(_: Call, asked: string) {
-  const { id, name } = await findPerson(asked);
-  return showInvite(name, await call<Invite>(`people/${id}/invite`, {}));
+  const person = await findPerson(asked);
+  return showInvite(person, await call<Invite>(`people/${person.id}/invite`, {}));
 }
 
 async function change(asked: string, path: string, body: unknown = {}) {
@@ -158,7 +166,7 @@ async function atConsole() {
   console.error();
   if (!name) return claimCode(1);
   const person = await findPerson(name);
-  return showInvite(person.name, await call<Invite>(`people/${person.id}/invite`, {}));
+  return showInvite(person, await call<Invite>(`people/${person.id}/invite`, {}));
 }
 
 export const PEOPLE: Command[] = [

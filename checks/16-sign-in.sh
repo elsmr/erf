@@ -546,6 +546,10 @@ for asked in "ssh-keys remove laptop" "people role Ann member" "people last-day 
   [[ $said == *"the last SSH key"*--yes* ]] || fail "$asked: $said"
 done
 rm -r $dir/lib/ssh
+echo "{\"state\":\"on\",\"address\":\"100.64.0.7\"}" > $dir/run/erf/remote.json
+erf people reset Ann | has "^    http://maple.local/#/invite/" || fail "the link for at home: $(erf people reset Ann)"
+erf people support Ann on >/dev/null; said=$(erf people reset Ann); rm $dir/run/erf/remote.json
+[[ $said == *"with Tailscale"*"http://100.64.0.7/#/invite/"* ]] || fail "the link for who helps from elsewhere: $said"
 erf people remove --all --yes; rm -rf $work
 cp $dir/server/api.good.js $dir/server/api.js; restart
 echo "ok: a last day that passes ends access"
