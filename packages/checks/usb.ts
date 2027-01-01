@@ -31,3 +31,16 @@ export async function makesDrive(name: string, format: Format, size = "3G"): Pro
 export const plugsIn = (name: string) => onBox(`${LIB}plug ${name}`);
 /** Without a word to the box. */
 export const pullsOut = () => onBox("rmmod dummy_hcd g_mass_storage; udevadm settle");
+/** Runs that in the drive while nothing else has it, as if on the computer that it came from: $at is where its files are. */
+export const onComputer = (name: string, text: string) =>
+  onBox(`${LIB}at=/run/check-usb; mkdir -p $at
+    load loop; part=$(losetup -Pf --show ${DIR}/${name}.img); udevadm settle
+    trap 'cd /; ! mountpoint -q /run/check-usb || umount /run/check-usb; losetup -d $part; udevadm settle' EXIT
+    case $(blkid -p -s TYPE -o value \${part}p2) in
+      ext4) mount \${part}p2 $at ;;
+      ntfs) mount -i -t ntfs3 -o uid=1000,gid=1000,umask=000 \${part}p2 $at ;;
+      *) mount -o uid=1000,gid=1000,umask=000 \${part}p2 $at ;;
+    esac
+    cd $at; ${text}`);
+/** For the drive itself: not even a file system that nobody sees any more has it. */
+export const removesDrive = (name: string) => onBox(`! lsmod | grep -q g_mass_storage || rmmod dummy_hcd g_mass_storage; rm -f ${DIR}/${name}.img; fstrim / || true`);
