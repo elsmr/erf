@@ -97,14 +97,16 @@ export function troubleText(trouble: DriveTrouble | null, format: string | null)
 
 // --- ejected ---
 
-export type Ejected = Pick<Plugged, "uuid" | "label" | "model" | "size" | "format"> & { host: string };
+export type Ejected = Pick<Plugged, "uuid" | "label" | "model" | "size" | "format"> & { host: string; /** Another drive can get a host of the same name. */ hostId: number };
 export const hostPath = (host: string) => join("/sys/class/scsi_host", host);
+export const hostIdOf = (host: string) => fs.statSync(hostPath(host), { throwIfNoEntry: false })?.ino;
+export const isStillIn = ({ host, hostId }: Ejected) => hostIdOf(host) === hostId;
 export const ejectedPath = (uuid: string) => join(EJECTED, `${uuid}.json`);
 /** As long as it is still plugged in. */
 export const ejected = (all: Plugged[]): Ejected[] =>
   (fs.existsSync(EJECTED) ? fs.readdirSync(EJECTED) : [])
     .flatMap((name) => readIfThere<Ejected>(join(EJECTED, name)) ?? [])
-    .filter(({ host, uuid }) => fs.existsSync(hostPath(host)) && !all.some((one) => one.uuid === uuid));
+    .filter((one) => isStillIn(one) && !all.some(({ uuid }) => uuid === one.uuid));
 
 export const roomOn = (): Record<string, { free: number; isReadOnly: boolean }> =>
   Object.fromEntries(

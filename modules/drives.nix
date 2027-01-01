@@ -234,14 +234,14 @@ in
         };
       };
       "erf-drive-again@" = {
-      after = [ "mnt-drives-%i.mount" ];
-      restartIfChanged = false;
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${lib.getExe script} mount %i";
+        after = [ "mnt-drives-%i.mount" ];
+        restartIfChanged = false;
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${lib.getExe script} mount %i";
+        };
       };
-    };
-    erf-drives = lib.mkIf (drives != { }) {
+      erf-drives = lib.mkIf (drives != { }) {
         wantedBy = [ "multi-user.target" ];
         restartTriggers = [ (builtins.toJSON drives) ];
         serviceConfig = {
