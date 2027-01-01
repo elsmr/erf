@@ -308,11 +308,13 @@ function ownOf(service: Service, { made = [], later = [] }: Policy) {
     return names.some((name) => later.includes(name)) ? "inputs" : null;
   };
   return Object.fromEntries(
-    Object.entries(environmentOf(service)).flatMap(([name, value]) => {
+    Object.entries(environmentOf(service)).flatMap(([name, written]) => {
+      // `PORT: 80` is still a number here.
+      const value = written === null ? null : String(written);
       // Without a value it is the one that the app's service has under this name, if it does.
       if (value === null && !later.includes(name)) return [];
       const from = fromOf(value ?? `$${name}`);
-      return [[name, from ? { from } : String(value).replaceAll("$$", "$")]];
+      return [[name, from ? { from } : value!.replaceAll("$$", "$")]];
     }),
   );
 }
