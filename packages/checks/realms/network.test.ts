@@ -1,9 +1,9 @@
 // What each app reaches: nothing but what it was granted, by address or by name, over IPv6 as well, and nothing at all without the
 // rules. Needs a new box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { onBox, until } from "../box.ts";
+import { onBox, restart, until } from "../box.ts";
 import { claims } from "../person.ts";
-import { answers, type App, BUSYBOX, put, putBare, putClosed, putGuest, startOf, switches, works } from "./begin.ts";
+import { answers, type App, BUSYBOX, isUp, put, putBare, putClosed, putGuest, startOf, switches, works } from "./begin.ts";
 
 setDefaultTimeout(240_000);
 await putClosed();
@@ -66,6 +66,40 @@ test("an app reaches neither the box, other apps, the home network nor the inter
 test("it does reach itself", async () => {
   expect(await onBox("d closed exec closed-hog-1 wget -T 3 -qO- http://web:9991/"), "between its parts").toBe("A");
   expect(await reaches("closed", [`${me} 9991`]), "by the box's address").toEqual([`${me} 9991`]);
+});
+
+/** An app on the box's network opens that port of 127.0.0.1, over TCP and UDP. */
+const listens = (port: number) =>
+  onBox(`d bare exec -d bare-web-1 httpd -f -p 127.0.0.1:${port} -h /etc; d bare exec -d bare-web-1 nc -u -l -p ${port} -s 127.0.0.1 -e cat; sleep 1`);
+const echoes = (port: number) => works(`[ "$(d bare exec bare-web-1 sh -c "echo hi | timeout 3 nc -u -w 1 127.0.0.1 ${port}")" = hi ]`);
+test("on the box's network it reaches any port of 127.0.0.1 that it opened itself, and no one else's", async () => {
+  const [own, others] = ["127.0.0.1 38295", ["127.0.0.1 38296", "::1 38296", `${me} 38296`, "127.0.0.1 9991"]];
+  await listens(38295);
+  await onBox(`${AS}; box=${STATIC}; $box httpd -p 127.0.0.1:38296 -h /etc; $box httpd -p "[::1]:38296" -h /etc; $box httpd -p ${me}:38296 -h /etc
+    systemd-run -q --unit=check-own -p StandardOutput=truncate:/tmp/got-own $box nc -u -l -p 38296 -s 127.0.0.1
+    setpriv --reuid $(id -u erf-homely) --regid $(id -g erf-homely) --clear-groups $box httpd -p 127.0.0.1:38297 -h /etc; sleep 1`);
+  expect(await reaches("bare", [own, ...others, "127.0.0.1 38297", "127.0.0.1 38298"])).toEqual([own]);
+  expect(await reaches("bare", [own, "127.0.0.1 38296"], "--user 1000:1000"), "another user in the realm").toEqual([own]);
+  expect(await echoes(38295), "UDP").toBe(true);
+  await onBox('d bare exec bare-web-1 sh -c "echo x | timeout 3 nc -u -w 1 127.0.0.1 38296" || true');
+  expect(await onBox("stat -c %s /tmp/got-own"), "UDP to the box").toBe("0");
+  expect(await opens("homely", [own]), "another app on the box's network").toEqual([]);
+  await onBox("echo x > /dev/udp/127.0.0.1/38296; sleep 1");
+  expect(await onBox("stat -c %s /tmp/got-own"), "control").toBe("2");
+  for (const place of [...others, "127.0.0.1 38297"]) expect(await works(`timeout 3 bash -c '</dev/tcp/${place.replace(" ", "/")}'`), `control: ${place}`).toBe(true);
+});
+
+test("a port that was its own is not when the box has it, nor does a connection outlive a grant", async () => {
+  await onBox(`d bare exec bare-web-1 pkill -f 127.0.0.1:38295; ${STATIC} httpd -p 127.0.0.1:38295 -h /etc`);
+  expect(await reaches("bare", ["127.0.0.1 38295"])).toEqual([]);
+  await onBox(`nft insert rule inet erf app_bare ip daddr 127.0.0.1 tcp dport 9991 accept
+    d bare exec -d bare-web-1 sh -c "while :; do printf x; sleep 0.1; done | nc 127.0.0.1 9991"`);
+  const isOpen = () => works('in_app bare pgrep -f "^nc 127.0.0.1 9991"');
+  await Bun.sleep(2000);
+  expect(await isOpen(), "control").toBe(true);
+  await reloads();
+  await Bun.sleep(2000);
+  expect(await isOpen()).toBe(false);
 });
 
 test("one that was granted a device and an app reaches those, and no others", async () => {
@@ -161,6 +195,8 @@ test("rules of an older version, with a set that can't become what it is now, ma
   expect(await reaches("closed", [`${me} 9117`])).toEqual([]);
   expect(await reaches("guest", [`${TV} 80`])).toEqual([`${TV} 80`]);
   expect(await gets("guest", "http://example.com/"), "a listed site").toBe("yes");
+  await listens(38299);
+  expect(await reaches("bare", ["127.0.0.1 38299", "127.0.0.1 9991"]), "its own port").toEqual(["127.0.0.1 38299"]);
 });
 
 test("an app reaches the listed sites, whatever server it asks", async () => {
@@ -231,4 +267,14 @@ test("without the rules no app starts", async () => {
   await onBox(`rm -r ${dir}; systemctl daemon-reload; systemctl reset-failed
     systemctl start erf-egress erf-apply.timer erf-apply.path erf-app-closed.target; systemctl start erf-app-closed`);
   expect(await answers("closed"), "with them again").toBe(true);
+});
+
+test("an app still reaches its own ports after it restarts, and after the box does", async () => {
+  const restarts = [() => onBox("systemctl restart user@39992; systemctl start erf-app-bare"), restart];
+  for (const again of restarts) {
+    await again();
+    await until("it runs", () => isUp("bare"));
+    await listens(38295);
+    expect(await reaches("bare", ["127.0.0.1 38295", "127.0.0.1 80"])).toEqual(["127.0.0.1 38295"]);
+  }
 });
