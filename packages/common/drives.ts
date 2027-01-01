@@ -14,7 +14,7 @@ const ROOM = "/run/erf/drives";
 type Drives = { dataDir: string; drives: Record<string, DriveSetting>; folders: Record<string, string>; apps: Record<string, string[]> };
 // Read every time: switching to a new system replaces it. Missing on a box that has not switched to this version yet.
 export const readDrives = (): Drives => readIfThere<Drives>("/etc/erf/drives.json") ?? { dataDir: "/data", drives: {}, folders: {}, apps: {} };
-export const uuidsIn = ({ drives }: Drives) => Object.values(drives).map(({ uuid }) => uuid);
+export const uuidsIn = ({ drives }: Pick<Drives, "drives">) => Object.values(drives).map(({ uuid }) => uuid);
 export const folderOfDrive = (id: string) => `/mnt/drives/${id}`;
 export const mountOfDrive = (id: string) => `mnt-drives-${id}.mount`;
 /** Mounted, and apps can use it. */
