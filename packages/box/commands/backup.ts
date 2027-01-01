@@ -16,6 +16,7 @@ import {
   settingOf,
 } from "@erf/contract/request.ts";
 import { boxNameOf, diskName, formatBytes, formatDate, formatWhen, isOlderThan, sentence, t } from "@erf/contract/text.ts";
+import { exec } from "@erf/common/lib.ts";
 import { ask, type Call, call, type Command, confirm, untilDone, WrongUse } from "./command.ts";
 
 const look = () => call<BackupInfo>("backups");
@@ -24,9 +25,17 @@ const nameOfBox = async () => boxNameOf(await call<Session>("session"));
 /** As someone can type it, to choose a backup. */
 const at = (seconds: number) => new Date(seconds * 1000).toLocaleString("sv").slice(0, 16);
 const sizeOf = (bytes: number | null | undefined) => (typeof bytes === "number" ? formatBytes(bytes) : "");
-const quoted = (name: string) => (/^[\w.:@/-]+$/.test(name) ? name : `"${name}"`);
+/** For the shell. */
+const quoted = (name: string) => (/^[\w.:@/-]+$/.test(name) ? name : `'${name.replaceAll("'", `'\\''`)}'`);
 const table = (rows: string[][]) =>
   rows.map((row) => `  ${row.map((cell, i) => cell.padEnd(Math.max(...rows.map((other) => other[i]!.length)))).join("  ")}`.trimEnd());
+
+/** Longer than the pages say: they don't show how it ends. Also when the dashboard restarts meanwhile. */
+async function untilOver(unit: "erf-backup.service" | "erf-restore.service") {
+  const show = async () => (await exec("systemctl", ["show", "-p", "ActiveState,Job,Result", unit])).stdout;
+  await untilDone(async () => (/^(ActiveState=(de)?activating|Job=[1-9]\d*)$/m.test(await show()) ? undefined : null));
+  return { hasWorked: /^Result=success$/m.test(await show()) };
+}
 
 // --- what someone means ---
 
@@ -39,13 +48,13 @@ const backupsOf = (info: BackupInfo, { kind, id }: Thing) =>
 const restoreOf = (info: BackupInfo, { kind, id }: Thing) => (kind === "app" ? info.apps[id] : (info.folders[id] ?? info.deleted?.[id]))?.restore;
 const usersOf = ({ apps }: BackupInfo, folder: string) => Object.keys(apps).filter((app) => apps[app]!.shared.some(({ id }) => id === folder));
 
-/** An app or a shared folder; "app:" or "folder:" before it says which of the two. */
-async function find(info: BackupInfo, asked: string): Promise<Thing> {
+/** An app or a shared folder; "app:" or "folder:" before it says which of the two. Deleted ones only for `restore` and `list`. */
+async function find(info: BackupInfo, asked: string, withDeleted = false): Promise<Thing> {
   const { apps } = await call<BoxInfo>("apps");
   const all: (Thing & { title?: string })[] = [
     ...Object.keys(info.apps).map((id) => ({ kind: "app" as const, id, name: id, title: apps[id]?.name })),
     ...Object.entries(info.folders).map(([id, { name }]) => ({ kind: "folder" as const, id, name })),
-    ...Object.entries(info.deleted ?? {}).map(([id, { name }]) => ({ kind: "folder" as const, id, name, isDeleted: true as const })),
+    ...Object.entries((withDeleted && info.deleted) || {}).map(([id, { name }]) => ({ kind: "folder" as const, id, name, isDeleted: true as const })),
   ];
   const [, kind, name = ""] = /^(?:(app|folder):)?(.*)$/.exec(asked)!;
   const found = all.filter((one) => (!kind || one.kind === kind) && [one.id, one.name, one.title].some((its) => its?.toLowerCase() === name.toLowerCase()));
@@ -114,7 +123,7 @@ function problemsOf(info: BackupInfo, box: string) {
 
 /** Of the app itself: not what a shared one took the place of, nor what the app makes again by itself. */
 const ownFolders = ({ folders, shared }: AppBackup) =>
-  shownFolders(folders)
+  Object.entries(folders)
     .filter(([path, { policy, on }]) => (policy !== "none" || on) && !shared.some(({ folder }) => folder === path))
     .map(([path, folder]) => ({ ...folder, path, name: folderName(path, folder) }));
 const named = (folders: { name: string; size: number | null }[]) => folders.map(({ name, size }) => (size === null ? name : `${name} (${formatBytes(size)})`)).join(", ");
@@ -151,18 +160,26 @@ const placeLines = ({ places }: BackupInfo) =>
     ]),
   );
 
+function aboutSetup({ state, name, time, warning }: NonNullable<BackupInfo["setup"]>) {
+  if (state === "checking" || state === "saving") return [`A change of the place ${name} is still going on.`];
+  return state === "failed" && !isOlderThan(time, 24) ? [`${t("backup.lastSetup", { when: formatWhen(time) })} ${name}: ${warning && t(troubleOf(warning))}`] : [];
+}
+
 const SET_UP = "To set up backups: erf backup add-place <where>";
 
 function describe(info: BackupInfo, box: string) {
   const { places, running, next, apps, folders, deleted = {}, config, sheetShown, setup } = info;
-  const lastSetup =
-    setup?.state === "failed" && !isOlderThan(setup.time, 24) ? [`${t("backup.lastSetup", { when: formatWhen(setup.time) })} ${setup.name}: ${setup.warning && t(troubleOf(setup.warning))}`] : [];
+  const lastSetup = setup ? aboutSetup(setup) : [];
   if (Object.keys(places).length === 0) return [`${t("backup.none")}. ${t("backup.none.text", { box })}`, ...lastSetup, SET_UP].join("\n");
-  const problems = problemsOf(info, box);
+  const all = [...Object.values(apps), ...Object.values(folders)];
+  const warnings = [...Object.values(places), config, ...all].flatMap(({ warning }) => (warning && !isChoice(warning) ? [warning] : []));
+  const isFirst = warnings.length > 0 && warnings.every(({ code }) => code === "never") && all.every(({ backups }) => backups.length === 0);
+  const problems = isFirst ? [] : problemsOf(info, box);
+  const title = isFirst ? "backup.first" : problems.length === 0 ? "backup.fine" : "backup.trouble";
   const todo = [...problems, ...lastSetup, ...(sheetShown === null ? [`${t("sheet.missing")}. ${t("sheet.missing.text", { box })} To see it: erf backup code`] : [])];
   const when = running ? `${t("backup.running")}.` : next === null ? "" : t("backup.next", { when: formatWhen(next) });
   return [
-    `${t(problems.length === 0 ? "backup.fine" : "backup.trouble")}. ${when}`.trim(),
+    `${t(title)}. ${when}`.trim(),
     ...todo.map((one) => `  ! ${one}`),
     `\n${t("backup.what")}:`,
     ...table([
@@ -184,22 +201,22 @@ async function status() {
 async function now({ say }: Call) {
   await call("backups", {});
   say("Backing up. It goes on when you leave; erf backup shows how it went.");
-  await untilDone(async () => ((await look()).running ? undefined : null));
+  const { hasWorked } = await untilOver("erf-backup.service");
   const info = await look();
-  const problems = problemsOf(info, await nameOfBox());
+  const problems = [...(hasWorked ? [] : ["It stopped halfway: journalctl -u erf-backup says why."]), ...problemsOf(info, await nameOfBox())];
   if (problems.length > 0) throw new Error([`${t("backup.trouble")}.`, ...problems.map((problem) => `  ! ${problem}`)].join("\n"));
   return { text: `${t("backup.fine")}.`, json: info };
 }
 
 async function list(_: Call, asked: string) {
   const info = await look();
-  const thing = await find(info, asked);
+  const thing = await find(info, asked, true);
   const { kind, id, name, isDeleted } = thing;
   const backups = backupsOf(info, thing);
   const app = kind === "app" ? info.apps[id]! : undefined;
   const isOn = info.folders[id]?.on;
   const about = [
-    ...(app ? [`${t("backup.what")}:`, ...table(ownFolders(app).map((one) => [one.name, sizeOf(one.size), one.on ? "" : "not backed up"]))] : []),
+    ...(app ? [`${t("backup.what")}:`, ...table(ownFolders(app).filter(({ path }) => shownFolders(app.folders).some(([shown]) => shown === path)).map((one) => [one.name, sizeOf(one.size), one.on ? "" : "not backed up"]))] : []),
     ...(app?.shared ?? []).map((one) => `  ${one.name ?? one.folder} is in the shared folder ${info.folders[one.id]?.name ?? one.id}, which has its own backups`),
     ...(kind === "folder" ? [isDeleted ? "This shared folder is deleted. Only its newest backup is shown here." : `${t(isOn ? "backup.folder.on" : "backup.folder.off")}.`] : []),
   ];
@@ -214,32 +231,43 @@ async function list(_: Call, asked: string) {
 const pick = (backups: Backup[], wanted?: string, from?: string) =>
   backups.find(({ place, id, time }) => (from === undefined || place === from) && (wanted === undefined || [id, at(time), at(time).slice(0, 10)].includes(wanted)));
 
-/** Until it is over, whoever began it. */
-async function followRestore(thing: Thing, more = "") {
-  await untilDone(async () => {
-    const restore = restoreOf(await look(), thing);
-    if (!restore || isRestoring(restore)) return undefined;
-    if (restore.state === "done") return null;
-    // Not the shorter words of the page: these say what to do about it.
-    return `${restore.warning?.code === "not-undone" ? `${t("restore.broken")}.` : t("restore.failed")} ${restore.warning && sentence(restore.warning.text)}${more}`;
-  });
+/** Of the apps that start again with it: why not, and which of them wait for something else. */
+async function startsOf(apps: string[], since: number) {
+  const box = (await call<BoxInfo>("apps")).apps;
+  const there = apps.flatMap((id) => (box[id] ? [{ id, ...box[id] }] : []));
+  const failures = there.flatMap(({ id, failure }) => (failure && failure.time >= since ? [`${id} does not start: ${failure.reason}`] : []));
+  return { failures, waiting: there.filter(({ waitsFor = [] }) => waitsFor.length > 0).map(({ id }) => id) };
+}
+
+/** `stops`: the apps that start again after it. */
+async function followRestore(thing: Thing, stops: string[], more = "") {
+  const since = Date.now() / 1000 - 1;
+  await untilOver("erf-restore.service");
   const info = await look();
-  const keptUntil = restoreOf(info, thing)?.keptUntil ?? null;
+  const { state, warning = null, keptUntil = null } = restoreOf(info, thing) ?? {};
+  if (state !== "done") {
+    // Not the shorter words of the page: these say what to do about it.
+    throw new Error(`${warning?.code === "not-undone" ? `${t("restore.broken")}.` : t("restore.failed")} ${warning ? sentence(warning.text) : "journalctl -u erf-restore says why."}${more}`);
+  }
+  const { failures } = await startsOf(stops, since);
+  if (failures.length > 0) throw new Error(`${thing.name} is restored, but ${failures.join("; ")}`);
   const kept = keptUntil === null ? "" : ` What it had before that is kept until ${formatDate(keptUntil)}: erf backup put-back ${quoted(thing.name)}`;
   return { kept, json: thing.kind === "app" ? info.apps[thing.id] : info.folders[thing.id] };
 }
+
+const stopsFor = (info: BackupInfo, { kind, id }: Thing) => (kind === "app" ? [id] : usersOf(info, id));
 
 const GOES_ON = "It goes on when you leave; erf backup shows how far it is.";
 
 async function restore(given: Call, asked: string, when?: string) {
   const info = await look();
-  const thing = await find(info, asked);
-  const { kind, id, name, isDeleted } = thing;
+  const thing = await find(info, asked, true);
+  const { kind, name, isDeleted } = thing;
   const from = given.values.from === undefined ? undefined : knownPlace(info, given.values.from);
   const backups = backupsOf(info, thing);
   const chosen = pick(backups, when, from);
   if (!chosen) throw new Error(`There is no such backup of ${name}. The ones there are: erf backup list ${quoted(asked)}`);
-  const stops = kind === "app" ? [id] : usersOf(info, id);
+  const stops = stopsFor(info, thing);
   const why = [
     `${name} gets back what it had ${formatWhen(chosen.time)}, from ${chosen.place}.`,
     t(isDeleted ? "deleted.restore.text" : "restore.kept"),
@@ -250,7 +278,7 @@ async function restore(given: Call, asked: string, when?: string) {
   await call(`${pathOf(thing)}/restore`, { place: chosen.place, backup: chosen.id });
   given.say(`${t("restore.going", { when: formatWhen(chosen.time) })}, from ${chosen.place}. ${GOES_ON}`);
   const others = [...new Set(backups.map(({ place }) => place))].filter((place) => place !== chosen.place);
-  const { kept, json } = await followRestore(thing, others.length > 0 ? `\nTo try one from another place, add: --from ${others.join(" or ")}` : "");
+  const { kept, json } = await followRestore(thing, stops, others.length > 0 ? `\nTo try one from another place, add: --from ${others.join(" or ")}` : "");
   return { text: `${t("restore.done", { when: formatWhen(chosen.time) })}.${kept}`, json };
 }
 
@@ -260,7 +288,7 @@ async function putBack({ say }: Call, asked: string) {
   if ((restoreOf(info, thing)?.keptUntil ?? null) === null) throw new Error(`Nothing is kept of ${thing.name} from before a restore. Its backups: erf backup list ${quoted(asked)}`);
   await call(`${pathOf(thing)}/put-back`, {});
   say(`${t("restore.puttingBack")}. ${GOES_ON}`);
-  const { kept, json } = await followRestore(thing);
+  const { kept, json } = await followRestore(thing, stopsFor(info, thing));
   return { text: `${t("restore.isBack")}.${kept}`, json };
 }
 
@@ -272,16 +300,13 @@ async function startEmpty(given: Call, asked: string) {
   await confirm(given, `${name} goes on empty, and the apps that use it start with that. ${t("folderWaits.empty.text").replace(/\.$/, "")}`);
   const since = Date.now() / 1000 - 1;
   await call(`${pathOf(thing)}/start-empty`, {});
-  const end = Date.now() + 300_000;
-  await untilDone(async () => {
-    if ((await look()).folders[id]?.waiting) return Date.now() > end ? "It still waits for its files: journalctl -u erf-restore says why." : undefined;
-    const { apps } = await call<BoxInfo>("apps");
-    const users = usersOf(info, id).flatMap((app) => (apps[app] ? [{ app, ...apps[app] }] : []));
-    if (users.some(({ busy }) => busy)) return undefined;
-    const failures = users.flatMap(({ app, failure }) => (failure && failure.time >= since ? [`${app} does not start: ${failure.reason}`] : []));
-    return failures.length > 0 ? `${name} is empty now, but ${failures.join("; ")}` : null;
-  });
-  return { text: `${name} is empty now, and the apps that use it go on.`, json: (await look()).folders[id] };
+  await untilOver("erf-restore.service");
+  const now = (await look()).folders[id];
+  if (now?.waiting) throw new Error(`${name} still waits for its files: journalctl -u erf-restore says why.`);
+  const { failures, waiting } = await startsOf(usersOf(info, id), since);
+  if (failures.length > 0) throw new Error(`${name} is empty now, but ${failures.join("; ")}`);
+  const except = waiting.length > 0 ? `, except what still waits for another one: ${waiting.join(", ")}` : "";
+  return { text: `${name} is empty now, and the apps that use it go on${except}.`, json: now };
 }
 
 // --- what is backed up ---
@@ -289,15 +314,19 @@ async function startEmpty(given: Call, asked: string) {
 export async function choose(given: Call, wanted: "on" | "off", asked: string, folder?: string) {
   const info = await look();
   const thing = await find(info, asked);
-  const { kind, id, name, isDeleted } = thing;
+  const { kind, id, name } = thing;
   const on = wanted === "on";
-  if (isDeleted) throw new Error(`${name} is deleted. To get it back: erf backup restore ${quoted(asked)}`);
   if (kind === "folder" && folder !== undefined) throw new WrongUse(`${name} is a shared folder, which goes into the backups as a whole`);
   const own = kind === "folder" ? [{ ...info.folders[id]!, path: "." }] : ownFolders(info.apps[id]!);
   // Also what the app makes again by itself, when someone asks for it by name.
   const all = kind === "folder" ? own : Object.entries(info.apps[id]!.folders).map(([path, one]) => ({ ...one, path, name: folderName(path, one) }));
   const asOf = all.filter(({ path, name }) => [path, name].some((its) => its.toLowerCase() === folder?.toLowerCase()));
   if (folder !== undefined && asOf.length === 0) throw new Error(`${name} has no folder ${folder}. What it has: ${own.map(({ name }) => quoted(name)).join(", ")}`);
+  const shared = kind === "app" && info.apps[id]!.shared.find((one) => asOf.some(({ path }) => path === one.folder));
+  if (shared) {
+    const its = info.folders[shared.id]?.name ?? shared.id;
+    throw new Error(`${folder} of ${name} is in the shared folder ${its}${shared.inside ? `, in ${shared.inside}` : ""}. To change that: erf backup ${wanted} ${quoted(`folder:${its}`)}`);
+  }
   // Films and the like can fill a backup place, so only when someone says so.
   const meant = folder !== undefined ? asOf : own.filter(({ policy }) => !on || kind === "folder" || policy === "required");
   const changing = meant.filter((one) => one.on !== on);
@@ -336,40 +365,42 @@ const PLACES = `<where> is one of:
 Instead of a password, a private key can come from a file. For S3, type <key ID>:<secret key>.`;
 
 const disksNow = () => call<BackupDisk[]>("backups/disks");
+/** Plugged in, and not a place yet. */
+const freeDisks = async ({ places }: BackupInfo) =>
+  (await disksNow()).filter(({ disk }) => !Object.values(places).some(({ place }) => place?.kind === "disk" && place.disk === disk));
+const isCalled = (one: BackupDisk, asked: string) => ["usb", one.label, one.model, one.disk, diskName(one)].some((its) => its?.toLowerCase() === asked.toLowerCase());
 const diskLines = (disks: BackupDisk[]) => table(disks.map((one) => [diskName(one), formatBytes(one.size), one.disk]));
 
 async function places() {
-  const [info, disks] = await Promise.all([look(), disksNow()]);
+  const info = await look();
+  const free = await freeDisks(info);
   const all = Object.values(info.places);
-  const used = all.flatMap(({ place }) => (place?.kind === "disk" ? [place.disk] : []));
-  const free = disks.filter(({ disk }) => !used.includes(disk));
   const text = [
     ...aboutPlaces(info).map((problem) => `  ! ${problem}`),
     ...(all.length > 0 ? placeLines(info) : [`${t("trouble.no-place")} ${SET_UP}`]),
     ...(all.length === 1 && all[0]!.kind === "disk" ? [t("backup.onlyHome")] : []),
     ...(free.length > 0 ? ["\nUSB disks that could be one:", ...diskLines(free), "To use one: erf backup add-place <its name>"] : []),
   ];
-  return { text: text.join("\n"), json: { places: info.places, setup: info.setup, disks } };
+  return { text: text.join("\n"), json: { places: info.places, setup: info.setup, freeDisks: free } };
 }
 
-async function findDisk(asked: string) {
-  const disks = await disksNow();
+async function findDisk(info: BackupInfo, asked: string) {
+  const disks = await freeDisks(info);
   if (disks.length === 0) throw new Error(t("setup.noDisk"));
-  const named = disks.filter((one) => [one.label, one.model, one.disk, diskName(one)].some((its) => its?.toLowerCase() === asked.toLowerCase()));
-  const found = named.length === 0 && asked.toLowerCase() === "usb" ? disks : named;
-  if (found.length === 1) return found[0]!.disk;
+  const found = disks.filter((one) => isCalled(one, asked));
+  if (found.length === 1) return found[0]!;
   throw new Error([found.length === 0 ? `There is no USB disk called ${asked}. Plugged in:` : "Say which disk, by its name or what is behind it:", ...diskLines(disks)].join("\n"));
 }
 
 /** What someone typed as the place, as the dashboard sends it. */
-async function readPlace(where: string) {
+async function readPlace(info: BackupInfo, where: string) {
   const [, user, host, port, path] = /^(?:sftp:\/\/|ssh:\/\/)?([^@/:]+)@([^@/:]+)(?::(\d+))?(?:\/(.*))?$/.exec(where) ?? [];
   if (user && host) return { kind: "ssh", host, user, ...(port && { port: Number(port) }), ...(path && { path }) };
   const [, endpoint, bucket] = /^(?:s3:)?(https?:\/\/[^/]+)\/([^/]+)\/?$/.exec(where) ?? [];
   if (endpoint && bucket) return { kind: "s3", endpoint, bucket };
   // Not what it was: there can be a password in it.
   if (/[@/]/.test(where)) throw new WrongUse(`That is not an address the box can use.\n\n${PLACES}`);
-  return { kind: "disk", disk: await findDisk(where) };
+  return { kind: "disk", disk: (await findDisk(info, where)).disk };
 }
 
 const isSame = (a: BackupPlace | null, b: BackupPlace | null) => (a?.kind === "disk" && b?.kind === "disk" ? a.disk === b.disk : a !== null && isDeepStrictEqual(a, b));
@@ -382,20 +413,23 @@ async function askSignIn(kind: "ssh" | "s3", where: string, isKnown: boolean) {
   return secret || undefined;
 }
 
-/** Until the box has tried and saved it. */
+/** Until the box has tried and saved it. Of one at a time it says how it went: another name means that this one is over. */
 const followSetup = (name: string) =>
   untilDone(async () => {
     const { setup } = await look();
-    if (setup?.name !== name || setup.state === "checking" || setup.state === "saving") return undefined;
-    if (setup.state === "done") return null;
+    if (setup?.name !== name || setup.state === "done") return null;
+    if (setup.state !== "failed") return undefined;
     const other = setup.warning?.code === "other-host" ? [...(setup.fingerprint ? [`${t("setup.fingerprint")} ${setup.fingerprint}`] : []), "If it is the right one: the same command, with --trust-new-server"] : [];
     return [`Nothing changed. ${setup.warning && t(troubleOf(setup.warning))}`, ...other].join("\n");
   });
 
 async function addPlace({ flags, say }: Call, where: string) {
   const info = await look();
-  const named = findPlace(info, where);
-  const place = named === undefined ? await readPlace(where) : undefined;
+  const found = findPlace(info, where);
+  // A new disk can be called as one that is a place already, or just usb.
+  const isOther = found !== undefined && info.places[found]!.kind === "disk" && (await freeDisks(info)).some((disk) => isCalled(disk, where));
+  const named = isOther ? undefined : found;
+  const place = named === undefined ? await readPlace(info, where) : undefined;
   const wanted = place && placeOf(settingOf(place, hostname()));
   const known = named ?? Object.keys(info.places).find((name) => wanted && isSame(info.places[name]!.place, wanted));
   const current = known === undefined ? undefined : info.places[known]!;
@@ -407,6 +441,7 @@ async function addPlace({ flags, say }: Call, where: string) {
   say(kind === "disk" ? "Looking at the disk, and saving it. That takes about a minute." : "Checking the sign-in, and saving it. That takes about a minute.");
   await followSetup(name);
   const [after, box] = await Promise.all([look(), nameOfBox()]);
+  if (!after.places[name]) throw new Error(`${shown} is not a place now. Someone may have changed it meanwhile: erf backup places`);
   const aboutCode = after.sheetShown === null ? `\n${t("sheet.missing.text", { box })} Once the first one is made, write that code down: erf backup code` : "";
   return { text: `${box} backs up to ${shown} now, and calls it ${name}. A backup has begun; erf backup shows how it goes.${aboutCode}`, json: { name, ...after.places[name] } };
 }
@@ -419,6 +454,7 @@ async function removePlace(given: Call, asked: string) {
   await confirm(given, `This stops backing up to ${where}. ${t(isLast ? "removePlace.last" : "removePlace.text").replace(/\.$/, "")}`);
   await call(`backups/places/${name}/remove`, { understood: true });
   await followSetup(name);
+  if ((await look()).places[name]) throw new Error(`${where} is still a place. Someone may have changed it meanwhile: erf backup places`);
   return { text: `Nothing is backed up to ${where} any more. ${t("removePlace.text")}`, json: { name, removed: true } };
 }
 

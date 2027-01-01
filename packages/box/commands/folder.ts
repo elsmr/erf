@@ -99,7 +99,7 @@ export const FOLDER: Command[] = [
     examples: ["erf folder backup Films on"],
     routes: ["POST backups/folders/:id/on", "POST backups/folders/:id/off"],
     asks: "a yes before it stops, unless it can be made again; or --yes",
-    run: (call, folder: string, wanted: string) => choose(call, wanted as "on" | "off", `folder:${folder}`),
+    run: (call, folder: string, wanted: string) => choose(call, wanted as "on" | "off", folder.startsWith("folder:") ? folder : `folder:${folder}`),
   },
   {
     name: "folder remove",

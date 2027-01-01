@@ -165,9 +165,10 @@ test("Ann removes the place: the box forgets how to sign in, and the backups sta
 test("the same at the command line", async () => {
   const add = (password: string) => onBox(`erf backup add-place vault@127.0.0.1/extra/box --json <<< ${password}`);
   await expect(add("wrong")).rejects.toThrow("The sign-in doesn’t work");
-  expect(JSON.parse(await add("letmein"))).toMatchObject({ name: "offsite-2", kind: "ssh", warning: null });
+  expect(JSON.parse(await add("letmein"))).toMatchObject({ name: "offsite-2", kind: "ssh" });
   await isBackedUp(ann);
   await settled();
+  expect(await troubleAt("offsite-2")).toBeNull();
   expect(await onBox("erf backup places")).toContain("vault@127.0.0.1:22/extra/box");
   await expect(onBox("erf backup remove-place offsite-2")).rejects.toThrow("The backups that are there stay. To go on, add --yes");
   await onBox("erf backup remove-place offsite-2 --yes");
