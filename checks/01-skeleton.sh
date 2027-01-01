@@ -39,7 +39,8 @@ nix flake update erf 2>&1 | tail -n 2
 git add -A && { git diff --cached --quiet || git commit -qm 'box: update erf'; }
 # The first switch replaces the image's GRUB, whose kernels would leave no room for a second one on the small ESP.
 install=\$([ -d /boot/loader/entries ] || echo --install-bootloader)
-nixos-rebuild switch \$install --flake /etc/nixos#box 2>&1 | tail -n 5
+nixos-rebuild switch \$install --flake /etc/nixos#box > /tmp/switch.log 2>&1 || { tail -n 60 /tmp/switch.log; exit 1; }
+tail -n 5 /tmp/switch.log
 [ -z \"\$install\" ] || rm -rf /boot/grub /boot/kernels
 
 findmnt -no FSTYPE /data | grep -qx btrfs || { echo 'FAIL: /data is not btrfs'; exit 1; }
