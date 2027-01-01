@@ -296,7 +296,7 @@ in
       _: place:
       lib.nameValuePair place.mount {
         device = "/dev/disk/by-uuid/${place.disk}";
-        fsType = "auto";
+        fsType = "erf-drive";
         # Only there while it is used, so it can be unplugged.
         options = [
           "noauto"
@@ -304,6 +304,8 @@ in
           "x-systemd.automount"
           "x-systemd.idle-timeout=1min"
           "x-systemd.device-timeout=10s"
+          # A repair reads all of it.
+          "x-systemd.mount-timeout=30min"
           "nosuid"
           "nodev"
           "noexec"

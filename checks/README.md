@@ -72,6 +72,13 @@ itself. 5 to 8 minutes each, so before a release, and by hand after a change to 
 - `failing`: places that are away or empty, old backups, and a new recovery code at the command line.
 - `new-box`: the machine is replaced.
 
+## Drives
+
+In `packages/checks/drives`, by hand after a change to `modules/drives.nix` and before a release. The box's own kernel plays the
+drive (`usb.ts`), so that it can be pulled out without a word:
+
+- `plugged`: backups on a drive with exFAT, NTFS and ext4, which comes back after it was pulled out while the box wrote on it. 3 minutes.
+
 ## Realms
 
 In `packages/checks/realms`: what keeps apps apart, tried with throwaway apps, each on a new VM that `checks/01` has been on. Before a
