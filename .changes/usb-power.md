@@ -1,4 +1,4 @@
 ---
 kind: fixes
 ---
-USB disks that kept disconnecting from {box} because of power saving now work. This starts after the next restart of {box}.
+Some USB disks never appeared on {box}, because of power saving in USB 2. They now do, after the next restart of {box}.

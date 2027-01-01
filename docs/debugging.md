@@ -97,24 +97,25 @@ refuses while there is something uncommitted. Afterwards, `erf pull home` brings
 | In the log | What to try |
 |---|---|
 | Nothing, or "USB disconnect" while it is still in | Another cable or port, or a hub with its own power: a disk can need more than a port gives |
-| "reset high-speed USB device" or "reset SuperSpeed USB device", again and again | The same. Then `usbcore.quirks` with `k`: no power saving on its link |
+| "reset high-speed USB device", again and again | The same. It is on a USB 2 link, where a box has power saving off already |
+| "reset SuperSpeed … USB device", again and again | The same. Then `usbcore.quirks` with `k`: no power saving on its USB 3 link |
 | "uas_eh_abort_handler" | `usb-storage.quirks` with `u`: the older way to talk to a disk, slower |
 
-These settings are for one kind of disk, by the `idVendor` and `idProduct` in that log. Try it until the next restart, then
-unplug the disk and plug it in again:
+These settings are for one kind of disk, by the `idVendor` and `idProduct` in that log. Try one until the next restart,
+then unplug the disk and plug it in again. This replaces what `host.nix` has in that setting, so write those disks too:
 
 ```sh
-echo 125f:a15a:k > /sys/module/usbcore/parameters/quirks
-echo 125f:a15a:u > /sys/module/usb_storage/parameters/quirks
+echo 0bc2:2312:k > /sys/module/usbcore/parameters/quirks
+echo 0bc2:2312:u > /sys/module/usb_storage/parameters/quirks
 ```
 
 If it helps, [make it last](#changes-that-last) in `host.nix`, and restart the box. More disks go in the same setting, with commas:
 
 ```nix
-boot.kernelParams = [ "usbcore.quirks=125f:a15a:k,0bc2:2312:k" ];
+boot.kernelParams = [ "usbcore.quirks=0bc2:2312:k,0bc2:ab24:k" ];
 ```
 
-On USB 2, a box has that power saving off for every device. `power/usb2_hardware_lpm` in `/sys` says "enabled" all the same;
+For USB 2, `power/usb2_hardware_lpm` in `/sys` can say "enabled" while the box has it off;
 `/sys/module/xhci_hcd/parameters/quirks` is right: 536870912.
 
 ## It doesn't start
