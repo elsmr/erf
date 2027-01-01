@@ -98,7 +98,7 @@ settled; [ "$(refusal)" = "checkown can't run: apps/checkown/app.toml, line 6: c
 [ "$(app checkrival .healthy)$(app jackett .healthy)" = truetrue ] || fail "another app is down as well"
 says() { [ "$(app "$1" '[.enabled, .failure.action, .failure.reason]')" = "$(jq -nc --arg reason "${1//\"/} can't run: $2" '[false, "install", $reason]')" ] || fail "the dashboard says of $1: $(app "$1" .)"; }
 [ "$(app aaa '[.name, .enabled, .failure]')" = '["Copy",false,null]' ] && [ "$(id -u erf-aaa)" != "$(id -u erf-checkown)" ] || fail "a copy with the same uid in its file: $(app aaa .)"
-says '"my-app"' "apps/my-app: the name of this folder can only have a-z and 0-9, and not be realms"
+says '"my-app"' "apps/my-app: the name of this folder can only have a-z and 0-9, at most 27 of them, and not be realms"
 [[ $(app nottoml .failure.reason) = *"apps/nottoml/app.toml, line 5: "* ]] || fail "nottoml: $(app nottoml .)"
 says slash 'apps/slash/app.toml, line 6: folders.x: it has to be a table, not "/etc/hostname"'
 [ "$(change jackett '"egress": { "internet": { "mode": "listed", "names": ["example.com"] } }')$(change jackett '"egress": { "internet": null }')" = appliedapplied ] || fail "what another app can reach can't be changed"
