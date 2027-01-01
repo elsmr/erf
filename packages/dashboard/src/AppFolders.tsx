@@ -2,7 +2,7 @@ import { ChevronRight, Plus } from "lucide-react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { accessOf, accessText, calledIn, callAs, calledProblem, type Chosen, type Draft, draftOf, insideFor, isLess, isUsable, isWaiting, labelOf, listOf, nameOf, type OwnFolder, placeOf, takeText, waitText } from "@/lib/folders"
+import { accessOf, accessText, calledIn, callIn, calledProblem, type Chosen, type Draft, draftOf, insideFor, isLess, isUsable, isWaiting, labelOf, listOf, nameOf, type OwnFolder, placeOf, takeText, waitText } from "@/lib/folders"
 import { FolderIcon, RemoveIcon } from "@/lib/icons"
 import { go, links } from "@/lib/route"
 import { formatBytes, t } from "@/lib/text"
@@ -244,8 +244,8 @@ const NewFolder = () => (
 
 type PageProps = Omit<SaveProps, "next" | "was" | "onDone"> & { drives?: Drive[]; chosen?: Access; choose: (changes: Record<string, Access | null>) => void }
 
-/** One in `list`, which takes any number of them. `taken`: where the app has one already. `folder`: with the name that it has, or none for a new one. */
-export function MoreFolderPage({ list, taken, folder, chosen, choose, ...props }: PageProps & { list: OwnFolder; taken: string[] }) {
+/** One in `list`, which takes any number of them. `given`: where the app has one already. `folder`: with the name that it has, or none for a new one. */
+export function MoreFolderPage({ list, given, folder, chosen, choose, ...props }: PageProps & { list: OwnFolder; given: string[] }) {
   const { id, box, boxName, folders, drives, send } = props
   const app = box.apps[id]!
   const now = folder.now ?? chosen ?? null
@@ -254,10 +254,10 @@ export function MoreFolderPage({ list, taken, folder, chosen, choose, ...props }
   const [typed, setTyped] = useState(was && calledIn(was))
   const [isTaking, setIsTaking] = useState(false)
   const shared = folders.find((one) => one.id === draft.id)
-  const called = typed ?? callAs(calledIn(draft.inside) || shared?.name || "")
+  const called = typed ?? (shared ? callIn(list, given, shared, draft.inside) : "")
   const path = `${list.path}/${called}`
   const access = accessOf(draft)
-  const problem = calledProblem(called, list.path, taken, was)
+  const problem = calledProblem(called, list, given, was)
   const next = access && !problem ? access : undefined
   const back = app.enabled ? links.appSettings(id, "folders") : links.app(id)
   const usable = folders.filter((one) => isUsable(one) || one.id === draft.id)

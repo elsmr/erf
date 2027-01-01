@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input"
 import { get, post } from "@/lib/api"
 import { isRestoring, restoreTroubleOf, useBackups } from "@/lib/backups"
 import { aboutDrive, isAdded, useDrives } from "@/lib/drives"
-import { accessOf, calledIn, callAs, calledProblem, canText, type Draft, draftOf, isUsable, isWaiting, labelOf, listOf, type OwnFolder, placeOf, spaceOf, takeText, useFolders, waitText } from "@/lib/folders"
+import { accessOf, calledIn, callIn, calledProblem, canText, type Draft, draftOf, isUsable, isWaiting, labelOf, listOf, type OwnFolder, placeOf, spaceOf, takeText, useFolders, waitText } from "@/lib/folders"
 import { FolderIcon, RemoveIcon } from "@/lib/icons"
 import { may } from "@/lib/people"
 import { go, links } from "@/lib/route"
@@ -471,8 +471,9 @@ export function GiveFolder({ id, box, boxName, send }: Props & { id: string }) {
   const draft = folder && (chosen?.draft ?? { ...draftOf({ ...folder, now: null }), id })
   // Unless all of it is a shared one: that is replaced, as with any other folder.
   const isBeside = folder?.many === true && folder.now === null
-  const called = chosen?.called ?? callAs(shared.name)
-  const calledWrong = folder && isBeside ? calledProblem(called, folder.path, (all ?? []).flatMap(({ now, path }) => (now ? [path] : []))) : undefined
+  const others = (all ?? []).flatMap(({ now, path }) => (now ? [path] : []))
+  const called = chosen?.called ?? (folder && draft ? callIn(folder, others, shared, draft.inside) : "")
+  const calledWrong = folder && isBeside ? calledProblem(called, folder, others) : undefined
   const given = folder && isBeside ? { ...folder, path: `${folder.path}/${called}` } : folder
   return (
     <div>
