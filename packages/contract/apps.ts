@@ -4,14 +4,21 @@ import { reasonLine } from "./network.ts";
 import type { AppInfo, AppNetworkInfo, Asked, BackupInfo, BoxInfo, SharedFolder } from "./request.ts";
 import { formatBytes, t } from "./text.ts";
 
-export const stateOf = ({ busy, enabled, running, healthy, failing, waitsFor }: AppInfo) => {
+export const stateOf = ({ busy, enabled, running, healthy, failing, waitsFor, waitsForDrives }: AppInfo) => {
   if (busy) return busy.queued ? "app.waiting" : busy.isUndoing ? "doing.undo" : (`doing.${busy.action}` as const);
   if (!enabled) return "app.notInstalled";
-  if (!running) return waitsFor ? "app.waitsFor" : "app.stopped";
+  if (!running) return waitsFor ? "app.waitsFor" : waitsForDrives ? "app.waitsForDrive" : "app.stopped";
   if (failing) return "app.partFails";
   return healthy === false ? "app.notAnswering" : "app.running";
 };
 export const isBad = (app: AppInfo) => ["app.notAnswering", "app.partFails", "app.waitsFor"].includes(stateOf(app));
+
+/** With which drive it waits for, where there is room for that. */
+export const stateText = (app: AppInfo): string => {
+  const state = stateOf(app);
+  const drives = (app.waitsForDrives ?? []).map(({ name }) => name).join(", ");
+  return state === "app.waitsForDrive" && drives ? t("drive.waits", { drives }) : t(state);
+};
 
 /** One that people can open, not only other apps. */
 export const hasPage = ({ port, exposure }: AppInfo) => port !== undefined && exposure !== "apps";
