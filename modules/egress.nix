@@ -25,7 +25,8 @@ let
   marks = what: lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "${toString app.uid} : ${what}${id}") taps);
 
   # On the box's network an app may open any port on 127.0.0.1, and reach those it opened itself: `input` sees who listens.
-  # Such connections have this as their mark, which is no app's uid.
+  # Such connections have this as their mark, which is no app's uid. Only over `lo`: a program can also send to 127.0.0.1 over
+  # a network card, which `input` never sees.
   onBoxNetwork = lib.filterAttrs (_: app: app.hostNetwork != null) apps;
   toItself = app: toString (app.uid + 65536);
 
@@ -159,7 +160,7 @@ let
         }
       ''}
       chain app_${id} {
-        ${lib.optionalString (onBoxNetwork ? ${id}) "ct mark ${toItself app} accept"}
+        ${lib.optionalString (onBoxNetwork ? ${id}) "oifname \"lo\" ct mark ${toItself app} accept"}
         # For counting, below.
         ct mark set ${toString app.uid}
         # Answers to visitors. What the app itself opens is judged on every packet, or it would outlive a grant.
@@ -178,7 +179,7 @@ let
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
         ${lib.optionalString (withNames ? ${id}) "ip daddr ${resolver app} meta l4proto { tcp, udp } th dport 53 accept"}
         ${lib.optionalString (onBoxNetwork ? ${id})
-          "ip daddr 127.0.0.1 meta l4proto { tcp, udp } ct state new ct mark set ${toItself app} accept"
+          "oifname \"lo\" ip daddr 127.0.0.1 meta l4proto { tcp, udp } ct state new ct mark set ${toItself app} accept"
         }
         fib daddr type local goto refuse_${id}
         # Link-local addresses of the box itself.

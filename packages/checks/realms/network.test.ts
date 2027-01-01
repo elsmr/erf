@@ -102,6 +102,17 @@ test("a port that was its own is not when the box has it, nor does a connection 
   expect(await isOpen()).toBe(false);
 });
 
+test("nor does it get out by asking for 127.0.0.1 over the network card", async () => {
+  const sends = () => onBox(`${AS}; card=$(ip route show default | grep -o "dev [^ ]*" | cut -d" " -f2 | head -n 1)
+    nft "table inet check; delete table inet check; table inet check { chain out { type filter hook postrouting priority 300; oifname != lo ip daddr 127.0.0.1 counter; }; }"
+    as bare "curl -s -m 2 -o /dev/null --interface if!$card http://127.0.0.1:38296/" || true
+    nft list table inet check | grep -o "packets [0-9]*"; nft delete table inet check`);
+  expect(await sends()).toBe("packets 0");
+  await onBox("nft insert rule inet erf app_bare ip daddr 127.0.0.1 accept");
+  expect(await sends(), "control").not.toBe("packets 0");
+  await reloads();
+});
+
 test("one that was granted a device and an app reaches those, and no others", async () => {
   expect(await reaches("guest", [`${me} 9991`, `${me} 9117`, `${TV} 80`, `${PRINTER} 80`])).toEqual([`${me} 9991`, `${TV} 80`]);
 });
@@ -274,7 +285,7 @@ test("an app still reaches its own ports after it restarts, and after the box do
   for (const again of restarts) {
     await again();
     await until("it runs", () => isUp("bare"));
-    await listens(38295);
-    expect(await reaches("bare", ["127.0.0.1 38295", "127.0.0.1 80"])).toEqual(["127.0.0.1 38295"]);
+    await listens(38300);
+    expect(await reaches("bare", ["127.0.0.1 38300", "127.0.0.1 80"])).toEqual(["127.0.0.1 38300"]);
   }
 });
