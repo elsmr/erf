@@ -355,7 +355,7 @@ async function unsavedNotices(): Promise<Notice[]> {
     if (!isBusy()) unsaved.files = files;
   }
   const { files = [] } = unsaved;
-  return files.length > 0 ? [{ kind: "unsaved", id: "unsaved", level: "warn", since: null, canDismiss: true, files }] : [];
+  return files.length > 0 ? [{ kind: "unsaved", id: "unsaved", level: "info", since: null, canDismiss: true, files }] : [];
 }
 const isStuck = () => readIfThere<Inflight>(INFLIGHT)?.undoing?.isStuck ?? false;
 

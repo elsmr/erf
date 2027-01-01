@@ -39,8 +39,10 @@ test("a change that she only tried is gone at the next change to an app, and the
   expect(await unsaved()).toEqual([]);
   await edits("tried");
   await until("a message", async () => (await unsaved()).length > 0, 10);
-  expect(await messages()).toMatchObject([{ level: "warn", canDismiss: true, files: ["host.nix"] }]);
+  expect(await messages()).toMatchObject([{ level: "info", canDismiss: true, files: ["host.nix"] }]);
   expect(await onBox("erf messages")).toContain("git commit -am");
+  // Nothing is broken while she tries something.
+  expect(await onBox("erf status --json | jq .isFine")).toBe("true");
   await types("nixos-rebuild test --flake .#box 2> /dev/null");
   expect(await byHand()).toBe("tried");
 
