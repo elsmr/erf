@@ -16,8 +16,8 @@ services:
       - ./config:/config
       - ./media:/media
     environment:
-      SKOOP_LIBRARY__MOVIES: /media/Movies
-      SKOOP_LIBRARY__SERIES: /media/Series
+      # Not SKOOP_LIBRARY__MOVIES and __SERIES, which would lock these in its settings: they are /media/Movies and /media/Series
+      # until someone adds others there.
       # On the library's filesystem, so imports hardlink instead of copying.
       SKOOP_CLIENTS__BUILTIN__DOWNLOAD_DIR: /media/downloads
       # Without it nobody can sign in at an https address. Its own IP addresses always work; the second is for other apps.
