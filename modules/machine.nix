@@ -11,6 +11,9 @@
   boot.kernelParams = [
     "panic=5"
     "boot.panic_on_fail"
+    # XHCI_HW_LPM_DISABLE: some USB 2 disks don't wake from the link's power saving, and are then reset without end. Not a
+    # udev rule for disks, because each reset turns it on again. What USB 3 has for this is something else, and stays on.
+    "xhci_hcd.quirks=0x20000000"
   ];
   systemd.settings.Manager.RuntimeWatchdogSec = "30s";
 }

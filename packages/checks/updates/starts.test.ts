@@ -28,6 +28,14 @@ const commit = (message: string) => onBox(`cd /etc/nixos; git add -A; git -c use
 
 const ownWrites = (text: string) => onBox(`in_app own sh -c "echo ${text} > /data/x"; sync`);
 
+// A VM has no USB controller that can save power, so nothing here says that a disk works.
+test("the power saving of USB 2 is off, with the bit that this kernel has for it", async () => {
+  const bit = await onBox(`src=$(nix build --no-link --print-out-paths /etc/nixos#nixosConfigurations.box.config.boot.kernelPackages.kernel.src 2> /dev/null)
+    tar -xOf $src --wildcards '*/drivers/usb/host/xhci.h' | sed -nE 's/^#define XHCI_HW_LPM_DISABLE\\s+BIT_ULL\\(([0-9]+)\\)$/\\1/p'`);
+  expect(bit).toMatch(/^[0-9]+$/);
+  expect(await onBox("$(cat /proc/sys/kernel/modprobe) xhci_hcd; cat /sys/module/xhci_hcd/parameters/quirks")).toBe(String(2 ** Number(bit)));
+});
+
 test("Ann has an app of her own, without an exact image", async () => {
   await putFile("/etc/nixos/apps/own/app.toml", 'manifestVersion = 1\nversion = "1.0-1"\nuid = 50001\nname = "own"\nports.web.port = 9993');
   await putFile("/etc/nixos/apps/own/compose.yml", `services:

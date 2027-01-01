@@ -4,6 +4,7 @@
 - [A shell](#a-shell)
 - [Logs](#logs)
 - [Changes that last](#changes-that-last)
+- [A USB disk that doesn't work](#a-usb-disk-that-doesnt-work)
 - [It doesn't start](#it-doesnt-start)
 
 `erf` on your own computer is `bun packages/cli/erf.ts`. The `erf` on the box is another one, with other commands.
@@ -88,6 +89,33 @@ Commit it: the next change in the dashboard is built from the last commit, and w
 refuses while there is something uncommitted. Afterwards, `erf pull home` brings it to your fleet.
 
 `state.json` is the dashboard's. Change apps there.
+
+## A USB disk that doesn't work
+
+`journalctl -k -b | grep -iE 'usb|uas|sd[a-z]'`, just after you plugged it in:
+
+| In the log | What to try |
+|---|---|
+| Nothing, or "USB disconnect" while it is still in | Another cable or port, or a hub with its own power: a disk can need more than a port gives |
+| "reset high-speed USB device" or "reset SuperSpeed USB device", again and again | The same. Then `usbcore.quirks` with `k`: no power saving on its link |
+| "uas_eh_abort_handler" | `usb-storage.quirks` with `u`: the older way to talk to a disk, slower |
+
+These settings are for one kind of disk, by the `idVendor` and `idProduct` in that log. Try it until the next restart, then
+unplug the disk and plug it in again:
+
+```sh
+echo 125f:a15a:k > /sys/module/usbcore/parameters/quirks
+echo 125f:a15a:u > /sys/module/usb_storage/parameters/quirks
+```
+
+If it helps, [make it last](#changes-that-last) in `host.nix`, and restart the box. More disks go in the same setting, with commas:
+
+```nix
+boot.kernelParams = [ "usbcore.quirks=125f:a15a:k,0bc2:2312:k" ];
+```
+
+On USB 2, a box has that power saving off for every device. `power/usb2_hardware_lpm` in `/sys` says "enabled" all the same;
+`/sys/module/xhci_hcd/parameters/quirks` is right: 536870912.
 
 ## It doesn't start
 
