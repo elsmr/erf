@@ -231,7 +231,7 @@ systemctl start erf-dashboard
 # What the shell on Alt+F2 says about the keyboard: the key next to Tab is an A then.
 grep -q "loadkeys be-latin1" /etc/issue || fail "the shell does not say how to change the keyboard"
 loadkeys -q -C /dev/tty2 be-latin1 || fail "no AZERTY"
-dumpkeys -C /dev/tty2 | grep -qE '^keycode +16 = \+?a ' || fail "AZERTY does nothing: $(dumpkeys -C /dev/tty2 | grep -E '^keycode +16 ')"
+dumpkeys -C /dev/tty2 | grep -E '^keycode +16 = \+?a ' > /dev/null || fail "AZERTY does nothing: $(dumpkeys -C /dev/tty2 | grep -E '^keycode +16 ')"
 loadkeys -q -C /dev/tty2 us
 echo "ok: erf wifi on the box"
 EOF
