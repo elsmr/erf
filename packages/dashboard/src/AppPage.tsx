@@ -494,6 +494,7 @@ type SettingsProps = Pick<Props, "id" | "app" | "box" | "boxName" | "act" | "sen
   Loaded & {
     load: () => Promise<unknown>
     folders?: SharedFolder[]
+    isLoadingFolders: boolean
     /** One level deeper than its page. */
     deeper?: ReactNode
   }
@@ -555,7 +556,7 @@ function AboutApp(props: RemoveProps) {
   )
 }
 
-function AppSettings({ id, app, box, boxName, act, send, part, detail, status, load, folders, deeper }: SettingsProps) {
+function AppSettings({ id, app, box, boxName, act, send, part, detail, status, load, folders, isLoadingFolders, deeper }: SettingsProps) {
   const { backups, load: loadBackups } = useBackups(may(box, "backups.manage"))
   // Until then it is not known which pages there are, and the first one is what opens.
   if (status === "loading" && may(box, "apps.install")) {
@@ -598,7 +599,7 @@ function AppSettings({ id, app, box, boxName, act, send, part, detail, status, l
           )
         )
       case "folders":
-        return detail?.sharing && <FoldersSection id={id} app={app} sharing={detail.sharing} sizes={detail.folders} folders={folders} boxName={boxName} />
+        return detail?.sharing && !isLoadingFolders && <FoldersSection id={id} app={app} sharing={detail.sharing} sizes={detail.folders} folders={folders} boxName={boxName} />
       case "devices":
         return <DevicesSection id={id} app={app} boxName={boxName} send={send} />
       case "backup":
@@ -703,7 +704,7 @@ export function AppPage({ id, app, notices, box, boxName, act, send, dismiss, ch
       case "access":
         return <AppTraffic id={id} box={box} network={detail?.network} send={(...sent) => send(...sent).finally(load)} />
       case "settings":
-        return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} part={part} deeper={deeper} />
+        return <AppSettings id={id} app={app} box={box} boxName={boxName} act={act} send={send} detail={detail} status={status} load={load} folders={folders} isLoadingFolders={isLoadingFolders} part={part} deeper={deeper} />
       default:
         return <AppOverview id={id} detail={detail} isLoading={isLoading} account={account} folders={folders} isLoadingFolders={isLoadingFolders} box={box} boxName={boxName} range={range} setRange={setRange} update={(version) => void act(id, "update", { version })} />
     }
