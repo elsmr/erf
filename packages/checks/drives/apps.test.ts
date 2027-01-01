@@ -139,6 +139,7 @@ for (const format of ["exfat", "ntfs", "ext4"] as Format[]) {
     await ann.does("folders/add", { name: "Meanwhile" });
     await ann.does("apps/frame/stop");
     await done();
+    expect((await app("frame")).waitsForDrives, "it doesn't start by itself any more").toBeUndefined();
     const meanwhile = (await folders()).find(({ name }) => name === "Meanwhile")!;
     expect(meanwhile, "another change to the box").toMatchObject({ busy: null, failure: null });
     await ann.does(`folders/${meanwhile.id}/remove`, { understood: true });

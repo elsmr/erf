@@ -27,7 +27,7 @@ import {
   removePlaceRequest,
   savePlaceRequest,
 } from "@erf/common/backup-api.ts";
-import { cantMount, ejected, isHere, plugged, readDrives, roomOn, troubleOf, troubleText } from "@erf/common/drives.ts";
+import { cantMount, ejected, isHere, plugged, readDrives, roomOn, troubleOf, troubleText, uuidsIn } from "@erf/common/drives.ts";
 import { PUSHED } from "@erf/common/app-file.ts";
 import { historyOf, note } from "@erf/common/changes.ts";
 import { logOf } from "./journal.ts";
@@ -557,7 +557,7 @@ async function boxInfo(caller: Caller, patience = PATIENCE): Promise<BoxInfo> {
       enabled: app.enabled,
       running: app.running,
       ...(app.enabled && !app.running && waits[id] && { waitsFor: mayKnow ? waits[id] : [] }),
-      ...(app.enabled && away(id).length > 0 && { waitsForDrives: mayKnow ? away(id) : [] }),
+      ...(app.enabled && !isStoppedByHand(id) && away(id).length > 0 && { waitsForDrives: mayKnow ? away(id) : [] }),
       healthy: health && health.isUp,
       ...(health && health.failing.length > 0 && { failing: mayDo(caller, "apps.logs") ? health.failing : [] }),
       ...using(id, app),
@@ -1142,8 +1142,16 @@ async function listDrives(): Promise<Drive[]> {
   const queued = pending(apps).map(([app, patch]) => ({ app, patch, state: "applying" as const, reason: undefined, time: 0 }));
   const last = new Map([...statuses(), ...queued].flatMap((one) => (one.app?.startsWith(DRIVE) ? [[one.app.slice(DRIVE.length), one] as const] : [])));
   const isRecent = ({ state, time = 0 }: { state: ApplyStatus["state"]; time?: number }) => state === "applying" || (state !== "applied" && Date.now() / 1000 - time < FAILED_FOR);
-  // Also those that could not be added, for who asked.
-  const tried = [...last].flatMap(([id, one]) => (!Object.hasOwn(drives, id) && one.patch?.drive && isRecent(one) ? [[id, one.patch.drive] as const] : []));
+  // Also those that could not be added, for who asked: the last try of each.
+  const tries = [...last].flatMap(([id, one]) => (!uuidsIn({ drives }).includes(one.patch?.drive?.uuid ?? "") && one.patch?.drive && isRecent(one) ? [[id, one.patch.drive] as const] : []));
+  const tried = tries.filter(([, { uuid }], n) => tries.findLastIndex(([, other]) => other.uuid === uuid) === n);
+  const besides = (uuid: string | null) => {
+    if (uuid === null) return {};
+    const [mine, gone] = [all.find((one) => one.uuid === uuid), out.find((one) => one.uuid === uuid)];
+    const same = mine ? all.filter(({ parent, isEfi }) => parent === mine.parent && !isEfi) : gone ? out.filter(({ hostId }) => hostId === gone.hostId) : [];
+    const others = same.flatMap((one) => (one.uuid && one.uuid !== uuid ? [one.uuid] : []));
+    return others.length > 0 && { with: others };
+  };
   const added = [...Object.entries(drives), ...tried].map(([id, { name, uuid }]): Drive => {
     const found = all.find((one) => one.uuid === uuid) ?? out.find((one) => one.uuid === uuid);
     const { state, patch, reason = "unknown reason" } = last.get(id) ?? {};
@@ -1154,7 +1162,8 @@ async function listDrives(): Promise<Drive[]> {
       name,
       uuid,
       ...aboutDrive(found),
-      state: isThere ? (isHere(id) ? "here" : cantMount(id) ? "failed" : Object.hasOwn(drives, id) ? "starting" : "plugged") : found ? "ejected" : "away",
+      ...besides(uuid),
+      state: isThere ? (!Object.hasOwn(drives, id) ? "plugged" : isHere(id) ? "here" : cantMount(id) ? "failed" : "starting") : found ? "ejected" : "away",
       ...(room[id] && { free: room[id].free, ...(room[id].isReadOnly && { isReadOnly: true as const }) }),
       ...(isHere(id) && inside.length > 0 && { inside }),
       folders: folders.flatMap(({ id: folder, name, on }) => (on?.drive === id ? [{ id: folder, name, path: on.path }] : [])),
@@ -1169,7 +1178,7 @@ async function listDrives(): Promise<Drive[]> {
     ...others.map((one): Drive => {
       const trouble = "isUsb" in one ? troubleOf(one, all, places.map(({ disk }) => disk)) : null;
       const place = places.find(({ disk }) => disk === one.uuid)?.name;
-      return { uuid: one.uuid, ...aboutDrive(one), state: one.state, ...(trouble && { trouble }), ...(place && { place }), folders: [], busy: null, failure: null };
+      return { uuid: one.uuid, ...aboutDrive(one), ...besides(one.uuid), state: one.state, ...(trouble && { trouble }), ...(place && { place }), folders: [], busy: null, failure: null };
     }),
   ];
 }

@@ -222,8 +222,8 @@ export type AppInfo = {
    */
   waitsFor?: string[];
   /**
-   * It is off, and not `running`, until these drives are there again; then it starts by itself, unless someone stopped it. None
-   * for who doesn't get to see drives. Missing when it doesn't wait.
+   * It is off, and not `running`, until these drives are there again; then it starts by itself. None for who doesn't get to see
+   * drives. Missing when it doesn't wait, or someone stopped it.
    */
   waitsForDrives?: { id: string; name: string }[];
   /** null while the app is not supposed to run, or when it can't be told yet. */
@@ -745,6 +745,8 @@ export type Drive = {
   state: "plugged" | "starting" | "here" | "failed" | "ejected" | "away";
   /** Of one that was not added: why it can't be. */
   trouble?: DriveTrouble;
+  /** The UUIDs of the others on the same disk, which are ejected with it. Missing for none. */
+  with?: string[];
   /** The name of the place for backups that it is. */
   place?: string;
   /** Bytes; only while it is here. */
