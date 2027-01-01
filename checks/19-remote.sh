@@ -205,7 +205,7 @@ expect 202 "installing it" post admin apps/checkout/install; settled
 curl -sf -o /dev/null http://localhost:9981/hostname || fail "the app does not answer"
 ! web $(box_ip 0) && ! web $(box_ip 1) || fail "an app for at home is open outside"
 expect 403 "a Member" post member apps/checkout/network "{\"ingress\":{\"from\":\"private\"}}"
-expect 400 "to everyone" post admin apps/checkout/network "{\"ingress\":{\"from\":\"public\"}}"
+expect 409 "to everyone" post admin apps/checkout/network "{\"ingress\":{\"from\":\"public\"}}"
 change private; for _ in $(seq 5); do ! web $(box_ip 0) || break; done; web $(box_ip 0) || fail "not open outside"
 ! reach $(box_ip 0) 8097 || fail "another port opened with it"
 mkfifo hold; limit=90 computer nc $(box_ip 0) 9981 < hold > /dev/null 2>&1 & open=$!
