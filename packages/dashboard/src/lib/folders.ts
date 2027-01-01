@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { type Access, type AppInfo, type AppSharing, type BoxInfo, idIn, isAccess, type SharedFolder, takenAway } from "@erf/contract/request.ts"
+import { type Access, type AppInfo, type AppSharing, type BoxInfo, idIn, isAccess, isOneOfMany, type SharedFolder, takenAway } from "@erf/contract/request.ts"
 import { restartsWith } from "@erf/contract/apps.ts"
 import { get } from "./api.ts"
 import { formatBytes, t } from "./text.ts"
@@ -29,6 +29,14 @@ export type Chosen = Record<string, Access>
 export type OwnFolder = AppSharing["folders"][number]
 export const labelOf = ({ name, path }: Pick<OwnFolder, "name" | "path">) => name ?? path
 
+/** The folder that takes any number, when `path` is one of those in it. */
+export const listOf = (path: string, folders: OwnFolder[]) => folders.find((one) => one.many && isOneOfMany(path, [one.path]))
+export const calledIn = (path: string) => path.slice(path.lastIndexOf("/") + 1)
+/** As an app can have it in such a folder: FOLDER in packages/contract/request.ts. */
+export const canBeCalled = (name: string) => /^[A-Za-z0-9._ -]{1,60}$/.test(name) && name === name.trim() && name !== "." && name !== ".."
+/** "Café" → "Cafe" */
+export const callAs = (name: string) => name.normalize("NFKD").replace(/[^A-Za-z0-9._ -]/g, "").trim()
+
 /** Apps can be given it, or will be once it is made. */
 export const isUsable = ({ gone, busy }: SharedFolder) => !gone && busy !== "remove"
 
@@ -36,8 +44,16 @@ export const insideOf = ({ use }: Access) => use.split("/").slice(1).join("/")
 export const nameOf = (access: Access, folders: SharedFolder[] = []) => folders.find(({ id }) => id === idIn(access))?.name ?? t("folder.unknown")
 /** "can read and change, only Kids" */
 export const canText = (can: Access["can"], inside: string | null) => (inside ? t("folder.only", { can: t(`folder.can.${can}`), inside }) : t(`folder.can.${can}`))
-export const accessText = (access: Access | null, folders?: SharedFolder[]) =>
-  access ? `${nameOf(access, folders)}: ${canText(access.can, insideOf(access))}` : t("folder.own")
+export const accessText = (access: Access | null, folders?: SharedFolder[]) => {
+  if (!access) return t("folder.own")
+  const on = folders?.find(({ id }) => id === idIn(access))?.on
+  const name = nameOf(access, folders)
+  return `${on ? t("folder.on", { what: name, drive: on.name }) : name}: ${canText(access.can, insideOf(access))}`
+}
+/** "Films, on Arjan extra" */
+export const placeOf = ({ path, name }: Pick<NonNullable<SharedFolder["on"]>, "path" | "name">) => (path ? t("folder.on", { what: path, drive: name }) : t("folder.onAll", { drive: name }))
+/** On a drive that is away. */
+export const isWaiting = ({ on }: SharedFolder) => on !== undefined && !on.isHere
 
 /** Taking away, also when it gets something else instead. */
 export const isLess = (now: Access | null, next: Access | null) => now !== null && takenAway({ one: now }, { one: next }).length > 0
@@ -84,7 +100,8 @@ export function accessOf({ id, inside, can }: Draft): Access | null | undefined 
 
 const UNITS: Record<string, string> = { M: "MB", G: "GB", T: "TB" }
 /** "12 GB, at most 90% of the disk" */
-export function spaceOf({ used, limit }: SharedFolder) {
+export function spaceOf({ used, limit, on }: SharedFolder) {
+  if (on) return placeOf(on)
   const most = limit.endsWith("%") ? t("folder.most.disk", { share: limit }) : t("folder.most", { size: limit.replace(/[MGT]$/, (unit) => ` ${UNITS[unit]}`) })
   return `${used === null ? t("folder.unused") : formatBytes(used)}, ${most}`
 }

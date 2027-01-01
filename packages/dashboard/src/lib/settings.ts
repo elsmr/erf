@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react"
 import type { BoxInfo, Permission } from "@erf/contract/request.ts"
-import { AboutIcon, AccountIcon, AddressIcon, BackupsIcon, ConnectedIcon, DevicesIcon, DiskIcon, FolderIcon, HistoryIcon, HomeDnsIcon, LookIcon, ModeIcon, NetworkIcon, PeopleIcon, RemoteIcon, TimeZoneIcon, UpdatesIcon } from "./icons.ts"
+import { AboutIcon, AccountIcon, AddressIcon, BackupsIcon, ConnectedIcon, DevicesIcon, DiskIcon, DrivesIcon, FolderIcon, HistoryIcon, HomeDnsIcon, LookIcon, ModeIcon, NetworkIcon, PeopleIcon, RemoteIcon, TimeZoneIcon, UpdatesIcon } from "./icons.ts"
 import { may } from "./people.ts"
 import { links } from "./route.ts"
 import { t } from "./text.ts"
@@ -27,6 +27,7 @@ export function settingsFor(box: BoxInfo): Page[] {
     ...page("home-dns", "box", links.homeDns, t("homeDns.title"), HomeDnsIcon, "network.manage"),
     ...page("remote", "box", links.remote, t("remote.title"), RemoteIcon, "network.manage"),
     ...page("folders", "box", links.folders, t("folders.title"), FolderIcon, "folders.manage"),
+    ...page("drives", "box", links.drives, t("drives.title"), DrivesIcon, "folders.manage"),
     ...page("space", "box", links.space, t("space.title"), DiskIcon, "apps.remove"),
     ...page("look", "box", links.look, t(box.look?.color === undefined ? "look.name" : "look.title"), LookIcon, "settings.manage", box.look !== undefined),
     ...page("time-zone", "box", links.timeZone, t("timeZone.title"), TimeZoneIcon, "settings.manage", box.timeZone !== undefined),

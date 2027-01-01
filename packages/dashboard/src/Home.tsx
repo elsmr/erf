@@ -5,7 +5,7 @@ import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNo
 import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
-import { actionsFor, appUrl, hasSettings, isBad, isHere, isReady, remedyFor, stateOf } from "@/lib/app"
+import { actionsFor, appUrl, hasSettings, isBad, isHere, isReady, remedyFor, stateOf, stateText } from "@/lib/app"
 import { AboutIcon, AppsIcon, DiskIcon, MemoryIcon, ProcessorIcon, SettingsIcon } from "@/lib/icons"
 import { useLive } from "@/lib/live"
 import { ceilingFor, lastOf, pathFor } from "@/lib/metrics"
@@ -24,6 +24,7 @@ const SIGNS: Partial<Record<ReturnType<typeof stateOf>, { icon: LucideIcon; look
   "app.notAnswering": { icon: TriangleAlert, look: "bg-destructive-fill text-destructive-foreground" },
   "app.partFails": { icon: TriangleAlert, look: "bg-warning-soft text-warning" },
   "app.waitsFor": { icon: Hourglass, look: "bg-warning-soft text-warning" },
+  "app.waitsForDrive": { icon: Hourglass, look: "bg-accent" },
   "app.stopped": { icon: Pause, look: "bg-accent [&>svg]:size-3.5 [&>svg]:fill-current" },
 }
 
@@ -43,7 +44,7 @@ function Sign({ icon: Icon, look, text, isBusy = false }: SignProps) {
 function signOf(app: AppInfo): SignProps | undefined {
   const state = stateOf(app)
   const sign = app.busy ? { icon: LoaderCircle, look: "bg-accent", isBusy: true } : SIGNS[state]
-  if (sign) return { ...sign, text: t(state) }
+  if (sign) return { ...sign, text: stateText(app) }
   return app.newer ? { icon: ArrowUp, look: "bg-accent", text: t("home.update") } : undefined
 }
 

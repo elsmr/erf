@@ -38,9 +38,14 @@ export const links = {
   space: "#/settings/space",
   folders: "#/settings/folders",
   addFolder: "#/settings/folders/add",
+  /** With this drive chosen. */
+  addFolderOn: (drive: string) => `#/settings/folders/add/${drive}`,
   folder: (id: string) => `#/settings/folders/${id}`,
   giveFolder: (id: string) => `#/settings/folders/${id}/give`,
-  /** `path`: as the app has it, with a / in it for one inside another. */
+  drives: "#/settings/drives",
+  /** By its UUID, or by its id once it was added. */
+  drive: (one: string) => `#/settings/drives/${one}`,
+  /** `path`: as the app has it, with a / in it for one inside another, and at the end for a new one in there. */
   appFolder: (id: string, path: string) => `#/apps/${id}/settings/folders/${encodeURIComponent(path)}`,
   appSettings: (id: string, page: string) => `#/apps/${id}/settings/${page}`,
   appNetwork: (id: string, part: string) => `#/apps/${id}/settings/${part}`,
