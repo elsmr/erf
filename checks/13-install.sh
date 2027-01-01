@@ -57,6 +57,7 @@ at="--target 127.0.0.1:$port"
 out=$work/out
 nix() { PATH=$PATH:/nix/var/nix/profiles/default/bin command nix "$@"; }
 erf() { local command=$1; shift; "$repo/packages/cli/erf.ts" $command testbox "$@"; }
+its_own() { "$repo/packages/cli/erf.ts" $at testbox "$@"; }
 ssh_to() { /usr/bin/ssh -F none -i "$key" -p "$port" -o IdentityAgent=none -o IdentitiesOnly=yes -o LogLevel=ERROR "$@"; }
 installer() { ssh_to -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@127.0.0.1 "$@"; }
 root() { ssh_to -o UserKnownHostsFile="$ERF_FLEET/known_hosts" -o HostKeyAlias=testbox.internal admin@127.0.0.1 sudo "$@"; }
@@ -222,9 +223,10 @@ ssh-keygen -F testbox.local -f "$ERF_FLEET/known_hosts" >/dev/null || fail "the 
 # As if this were the box of another home, that has the same name there.
 commit=$(git -C "$ERF_FLEET" rev-parse HEAD)
 perl -pi -e "s|^testbox.local,.*|testbox.local,testbox.internal $other|" "$ERF_FLEET/known_hosts"
-for command in check pull deploy claim handover; do
+for command in check pull deploy restore handover; do
   ! echo testbox | erf $command $at > "$out" 2>&1 && grep -q "127.0.0.1 is not testbox" "$out" || fail "$command goes to another box: $(cat "$out")"
 done
+! its_own claim-code > "$out" 2>&1 && grep -q "127.0.0.1 is not testbox" "$out" || fail "the box's own commands go to another box: $(cat "$out")"
 git -C "$ERF_FLEET" diff --quiet "$commit" -- boxes || fail "another box changed the fleet"
 git -C "$ERF_FLEET" reset -q --hard "$commit"
 ok "first boot, jackett${with_skoop:+ and skoop} up"
@@ -243,7 +245,7 @@ succeeds() { result=$(act $1 $2); [ -z "$result" ] || fail "$2 $1: $result"; }
 opens() { curl -sf -m 10 --retry 10 --retry-all-errors --retry-delay 2 -o /dev/null http://127.0.0.1:$1; }
 curl -sf $dashboard/ | grep -q "<html" || fail "no dashboard"
 sign_in() { post codes/use "{\"code\":\"$(grep -m 1 -owE '[0-9A-Z]{4,5}-[0-9A-Z]{4,5}' "$1")\",\"password\":\"correct horse battery\",\"name\":\"Check\",\"device\":\"check\"}"; }
-erf claim $at > "$out"; sign_in "$out" || fail "the code from erf claim does not work"
+its_own claim-code > "$out"; sign_in "$out" || fail "the code from erf testbox claim-code does not work"
 opens $((port + 2)) || fail "jackett does not open"
 [ -z "$with_skoop" ] || opens $((port + 3)) || fail "skoop does not open"
 succeeds jackett remove

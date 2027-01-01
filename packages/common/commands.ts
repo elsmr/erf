@@ -40,9 +40,9 @@ export type Command = {
 export class WrongUse extends Error {}
 
 const EVERYWHERE = { json: "the result as JSON, and nothing else on stdout", help: "how this is used, with an example" };
-const EXIT_CODES = { 0: "done", 1: "failed", 2: "wrong use, or it needs an answer and there is no terminal" };
+export const EXIT_CODES = { 0: "done", 1: "failed", 2: "wrong use, or it needs an answer and there is no terminal" };
 
-const subjectOf = ({ name }: Command) => name.split(" ")[0]!;
+export const subjectOf = ({ name }: Command) => name.split(" ")[0]!;
 const shown = (commands: Command[]) => commands.filter(({ isHidden }) => !isHidden);
 /** The subject's own command first. */
 const withSubject = (commands: Command[], subject: string) => shown(commands).filter((command) => subjectOf(command) === subject);
@@ -61,7 +61,7 @@ const readOptions = (options: Record<string, string> = {}) =>
 const usageOf = ({ name, args = [], options }: Command) => ["erf", name, ...args, ...readOptions(options).map(({ usage }) => `[${usage}]`)].join(" ");
 
 /** In two columns; what is too long for the first goes on behind it. */
-function columns(rows: [string, string][]) {
+export function columns(rows: [string, string][]) {
   const width = Math.max(...rows.map(([left]) => left.length).filter((length) => length <= 46));
   return rows.map(([left, right]) => `  ${left.padEnd(width)}  ${right}`).join("\n");
 }
@@ -70,13 +70,17 @@ const listed = (commands: Command[]) => columns(commands.map((command) => [usage
 
 // --- help ---
 
-export const overview = (commands: Command[]) => `What this box can do:
+/** A subject that shows nothing by itself is there with its verbs. */
+const isInOverview = (command: Command, _: number, all: Command[]) => command.name === subjectOf(command) || !all.some(({ name }) => name === subjectOf(command));
 
-${columns(shown(commands).filter((command) => command.name === subjectOf(command)).map(({ name, does }) => [`erf ${name}`, does]))}
+/** `others`: what comes after them. */
+export const overview = (commands: Command[], { title = "What this box can do:", others = "", exitCodes = EXIT_CODES as Record<number, string> } = {}) => `${title}
 
+${columns(shown(commands).filter(isInOverview).map(({ name, does }) => [`erf ${name}`, does]))}
+${others}
 More about one: erf <subject> --help
 Everything at once, for scripts and agents: erf help --json
-Exit codes: ${Object.entries(EXIT_CODES).map(([code, means]) => `${code} ${means}`).join("; ")}`;
+Exit codes: ${Object.entries(exitCodes).map(([code, means]) => `${code} ${means}`).join("; ")}`;
 
 /** Of a subject with verbs, those as well. */
 export function helpOf(commands: Command[], command: Command) {
@@ -104,7 +108,7 @@ const shortUsage = (command: Command) => `Usage: ${usageOf(command)}\nMore: erf 
 
 export const asJson = (commands: Command[]) => ({
   runAs: "root",
-  exitCodes: EXIT_CODES,
+  exitCodes: EXIT_CODES as Record<number, string>,
   everywhere: readOptions(EVERYWHERE).map(({ usage, does }) => ({ option: usage, does })),
   commands: shown(commands).map((command) => ({
     name: `erf ${command.name}`,
@@ -139,14 +143,14 @@ function nearest(typed: string, known: string[]) {
   const [best] = known.map((word) => ({ word, far: distance(typed, word) })).sort((a, b) => a.far - b.far);
   return best && best.far < typed.length && best.far <= Math.max(2, typed.length / 3) ? best.word : undefined;
 }
-const didYouMean = (typed: string, known: string[], show: (word: string) => string) => {
+export const didYouMean = (typed: string, known: string[], show: (word: string) => string) => {
   const word = nearest(typed, known);
   return word === undefined ? "" : ` Did you mean ${show(word)}?`;
 };
 
 const typeOf = ({ value }: { value?: string }) => (value ? "string" : "boolean");
 /** Without the options and their values, wherever those are; an option means the same in each command. */
-function wordsIn(commands: Command[], argv: string[]) {
+export function wordsIn(commands: Command[], argv: string[]) {
   const options = commands.flatMap((command) => readOptions(command.options)).map((option) => [option.name, { type: typeOf(option) }] as const);
   return parseArgs({ args: argv, options: Object.fromEntries(options), strict: false, allowPositionals: true }).positionals;
 }
@@ -156,11 +160,12 @@ export function find(commands: Command[], argv: string[]): Command {
   const words = wordsIn(commands, argv);
   const found = commands.filter((command) => isNamed(command, words)).sort((a, b) => b.name.length - a.name.length)[0];
   const [subject = argv[0] ?? "", verb] = words;
-  if (!found) throw new WrongUse(`There is no erf ${subject}.${didYouMean(subject, [...new Set(shown(commands).map(subjectOf))], (word) => `erf ${word}`)}\n\nAll there is: erf`);
-  const all = withSubject(commands, found.name);
-  if (found.name !== subject || verb === undefined || all.length < 2) return found;
+  const all = withSubject(commands, subject);
+  if (!found && all.length === 0) throw new WrongUse(`There is no erf ${subject}.${didYouMean(subject, [...new Set(shown(commands).map(subjectOf))], (word) => `erf ${word}`)}\n\nAll there is: erf`);
+  if (found && (found.name !== subject || verb === undefined || all.length < 2)) return found;
   const verbs = all.flatMap(({ name }) => name.split(" ").slice(1, 2));
-  throw new WrongUse(`There is no erf ${subject} ${verb}.${didYouMean(verb, verbs, (word) => `erf ${subject} ${word}`)}\n\n${listed(all)}`);
+  const wrong = verb === undefined ? `What is missing: ${verbs.join(" or ")}` : `There is no erf ${subject} ${verb}.${didYouMean(verb, verbs, (word) => `erf ${subject} ${word}`)}`;
+  throw new WrongUse(`${wrong}\n\n${listed(all)}`);
 }
 
 /** What was given to that command. Throws what is wrong with it. */

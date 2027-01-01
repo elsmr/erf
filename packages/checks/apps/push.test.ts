@@ -109,7 +109,7 @@ test("one that asks for the internet: only when someone agrees, and that once", 
   fs.writeFileSync(join(project, "app.toml"), 'manifestVersion = 2\nname = "hello"\nports.web.port = 8080\negress.internet.mode = "open"\n');
   const head = await onBox("git -C /etc/nixos rev-parse HEAD");
   // There is no terminal here.
-  expect(await erf(["app", "push", "erf"])).toMatchObject({ code: 1, said: expect.stringContaining("hello also asks for:\n- Internet: everything\n") });
+  expect(await erf(["app", "push", "erf"])).toMatchObject({ code: 2, said: expect.stringContaining("hello also asks for:\n- Internet: everything\n") });
   expect(await onBox("git -C /etc/nixos rev-parse HEAD")).toBe(head);
   expect(await push("--yes")).toContain("- Internet: everything");
   expect(await onBox("jq -r .apps.hello.network.egress.internet.mode /etc/erf/apps.json")).toBe("open");

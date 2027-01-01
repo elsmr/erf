@@ -7,7 +7,8 @@
 - [A USB disk that doesn't work](#a-usb-disk-that-doesnt-work)
 - [It doesn't start](#it-doesnt-start)
 
-`erf` on your own computer is `bun packages/cli/erf.ts`. The `erf` on the box is another one, with other commands.
+`erf` on your own computer is `bun packages/cli/erf.ts`. What the box's own `erf` does, you can do from there as well, with the name
+of the box first: `erf home wifi` is `erf wifi` on `home`. `erf` alone shows all of it.
 
 ## It can't be reached
 
@@ -23,7 +24,7 @@ Look at its screen first. It shows what the box knows itself:
 
 No screen? These work without one:
 
-- **By address:** `erf check home --target <address>`. The router's list of devices has it.
+- **By address:** `erf check home --target <address>`, or `erf --target <address> home wifi`. The router's list of devices has it.
 - **A cable from your computer straight into the box.** They give themselves addresses, and `home.local` and SSH work.
 - **Its own Wi-Fi:** after 3 minutes on no network, a box with Wi-Fi opens `home-setup`. The password is on its sticker.
 - **Tailscale,** if that was on.
@@ -132,4 +133,4 @@ For USB 2, `power/usb2_hardware_lpm` in `/sys` can say "enabled" while the box h
   journalctl -D /mnt/var/log/journal -p warning -n 200
   ```
 
-- **Start over:** `erf install home`, then `erf backup restore home --config`, and `--app <app>` for each app.
+- **Start over:** `erf install home`, then `erf restore home`, and `erf home backup restore <app>` for each app.

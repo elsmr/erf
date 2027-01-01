@@ -69,15 +69,15 @@ In the box's `host.nix`, one directory or bucket per box:
 They can be set up in the dashboard too; those are in the box's `state.json`, and win. The sign-in is the
 secret `<box>-backup-offsite`: a password, a private SSH key made for this (`ssh-keygen -t ed25519 -N '' -f <file>`, the
 public half goes to the storage provider), or `<key id>:<secret key>` for `s3:https://<host>/<bucket>`. `erf install`
-puts it on the box. After the first backup, `erf backup code <box>` shows the recovery sheet to print and keeps a
+puts it on the box. After the first backup, `erf <box> backup code` shows the recovery sheet to print and keeps a
 copy of the recovery code in `~/.config/erf/secrets`. Without that code and the box, the backups cannot be opened.
 
 Have the provider keep what gets deleted: the box can delete its own backups, so whoever breaks into it can too. For a
 Storage Box, turn on automatic snapshots. For B2, use a key without `deleteFiles` and let the bucket drop hidden files
 after 30 days.
 
-`erf backup code <box> --replace` replaces the recovery code, but does not encrypt the backups anew: someone who opened
+`erf <box> backup replace-code` replaces the recovery code, but does not encrypt the backups anew: someone who opened
 them with the old one may have kept the key inside, and can read them as long as they can sign in to the place. If that
 is a worry, change that sign-in as well, or start over in an empty directory.
 
-A broken machine: `erf install <box>` on the new one, `erf backup restore <box> --config`, then `--app <id>` for each app.
+A broken machine: `erf install <box>` on the new one, `erf restore <box>`, then `erf <box> backup restore <app>` for each app.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Wi-Fi in the test box with the kernel's simulated radios: the box's, a home router's (hostapd and dnsmasq) and a phone's,
-# those two in network namespaces. Networks come from the CLI on this Mac, the dashboard's code and the box's own setup
+# those two in network namespaces. Networks come from `erf <box> wifi add` on this Mac, the dashboard's code and the box's own setup
 # network. Not covered: real cards, their firmware, distance. Takes the box off the network for a few minutes.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -59,7 +59,7 @@ case $target in
   lima:*) address=$target_host:${target_ssh[1]} ;;
   *) address=$target_host ;;
 esac
-mkdir -p "$work/fleet/boxes/erf" "$work/secrets"
+mkdir -p "$work/fleet/boxes/erf"
 
 box <<'EOF'
 [ -z "$(systemctl --failed --plain --no-legend)" ] || fail "failed units without a Wi-Fi card: $(systemctl --failed --plain --no-legend)"
@@ -81,15 +81,28 @@ EOF
 
 touch "$work/fleet/boxes/erf/host.nix"
 echo "erf.local,erf.internal $(box <<<'cut -d" " -f1,2 /etc/ssh/ssh_host_ed25519_key.pub')" > "$work/fleet/known_hosts"
-# Typed in, the first time; from a file after that.
-wifi() {
-  [ -n "${3:-}" ] || printf '%s\n' "$2" > "$work/secrets/wifi-$1"
-  echo "${3:-}" | ERF_FLEET=$work/fleet ERF_SECRETS=$work/secrets "$repo/packages/cli/erf.ts" wifi erf "$1" --target "$address"
+# The box's own erf, from here.
+its_own=(env "ERF_FLEET=$work/fleet" "$repo/packages/cli/erf.ts" --target "$address" erf)
+adds=("${its_own[@]}" wifi add)
+# types <name> <password> [redirection]: at a terminal; what that shows is in $shown.
+types() {
+  # Only the one of Linux takes a command like this.
+  script --version > /dev/null 2>&1 || { "${adds[@]}" "$1" <<<"$2"; return; }
+  shown=$({ sleep 10; echo "$2"; sleep 5; } | SHELL=$BASH script -qec "$(quoted "${adds[@]}" "$1")${3:-}" /dev/null) || fail "cannot type a network here: $shown"
+  [[ $shown == *"Password of $1"* && $shown != *"$2"* ]] || fail "does not ask for the password here, or shows it: $shown"
 }
+# A QR code is as whole on a terminal here as on one of the box. checks/212 has the rest of it.
+if script --version > /dev/null 2>&1; then
+  for command in "remote on wireguard" "remote home-address 198.51.1.2" "people add Ann"; do "${its_own[@]}" $command > "$work/said" 2>&1 || fail "erf erf $command: $(cat "$work/said")"; done
+  SHELL=$BASH script -qec "$(quoted "${its_own[@]}" remote add tv Ann qr)" /dev/null < /dev/null > "$work/drawn" || fail "no QR code here: $(cat -v "$work/drawn")"
+  [ "$(grep -c $'\e\\[97;40m.*\e\\[0m' "$work/drawn")" -gt 20 ] && ! grep -q $'^\\[97;40m' "$work/drawn" || fail "the QR code on a terminal here: $(cat -v "$work/drawn" | head -n 6)"
+  for command in "remote off --yes" "people remove Ann --yes"; do "${its_own[@]}" $command > "$work/said" 2>&1 || fail "erf erf $command: $(cat "$work/said")"; done
+  echo "ok: a QR code from here"
+fi
 # A quote and a backslash: neither may end or escape anything.
 password='it"s a \secret 14'
 
-wifi "Our home" "" "$password"
+"${adds[@]}" "Our home" <<<"$password"
 box <<EOF
 access_point "Our home" '$password' WPA-PSK 0
 joined "Our home"
@@ -124,7 +137,8 @@ echo "ok: cable and Wi-Fi on one network"
 EOF
 
 # A new router: the network is added while the old one still works, then the old one goes away.
-wifi "Näch=ste" "another password"
+types "Näch=ste" "another password" " > $work/said"
+[ -z "${shown:-}" ] || [[ "$(cat "$work/said")" == "erf knows Näch=ste now"* && $shown != *"knows Näch"* ]] || fail "what the box says is not apart: $(cat "$work/said") and $shown"
 box <<EOF
 access_point "Näch=ste" "another password" SAE 2
 address=; for _ in \$(seq 60); do ! wpa_cli -p /run/wpa_supplicant/control -i wlan0 status | grep -q key_mgmt=SAE || break; sleep 1; done
@@ -136,7 +150,7 @@ joined "Our home"
 echo "ok: goes back to one it knows"
 EOF
 # The same network with a new password: it replaces the old one once it has worked.
-wifi "Our home" "changed password"
+types "Our home" "changed password"
 box <<'EOF'
 access_point "Our home" "changed password" WPA-PSK 0
 joined "Our home"

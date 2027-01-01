@@ -30,7 +30,7 @@ export async function ask(question: string, isSecret = false) {
   if (isSecret) process.stderr.write(question);
   const answer = await terminal.question(isSecret ? "" : question);
   terminal.close();
-  if (isSecret) console.error();
+  if (isSecret) process.stderr.write("\n");
   return answer;
 }
 

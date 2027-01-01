@@ -258,7 +258,7 @@ test("Ann has all of it on an empty box, with the address", async () => {
   await startsWith(NEXT);
   await usesNames();
   await onBox(`[ ! -e ${SECRETS}/address.json ] && [ ! -e /data/apps/photos ] || fail "control: this is no empty box"`);
-  // What a person types on a new box, before `erf backup restore <box> --config`.
+  // What a person types on a new box, before `erf restore <box>`.
   await choosesPlace(await claims("Ann", OTHER_PASSWORD));
   await onBox(`settled; erf-backup restore-config <<< ${paper.code} 2>&1`);
   // As tryOut in packages/cli/erf.ts.

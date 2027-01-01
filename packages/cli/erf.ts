@@ -2,49 +2,19 @@
 // Sets up and looks after boxes from your own computer. Every box has a directory in the fleet repo; the box itself
 // runs from its own copy in /etc/nixos.
 
-import { spawnSync, type SpawnSyncOptions } from "node:child_process";
+import { spawn, spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import * as fs from "node:fs";
 import { lookup } from "node:dns/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
+import { isatty } from "node:tty";
 import { BOX_PORTS, type Checked, checkAll, ownApps, PUSHED, readSmall, uidsIn, wishIn, withUids } from "@erf/common/app-file.ts";
+import { asJson, type Command, columns, didYouMean, EXIT_CODES, execute, find, helpFor, overview, type Result, subjectOf, tell, wordsIn, WrongUse } from "@erf/common/commands.ts";
 import { Refused } from "@erf/common/release.ts";
 import type { ApplyStatus } from "@erf/contract/request.ts";
 import { asksOf, filesFor, idOf, mountedFrom } from "./push.ts";
-
-const USAGE = `erf new <box> [--apps a,b]              add a box to the fleet; --name <name> gives it another name in its own
-                                        home than here. More than one box can be called "home" there
-erf iso [--system aarch64-linux]        build the installer for a USB stick
-erf install <box> --target <host>       ERASE the machine running the installer and install the box on it; with
-                                        --wifi <name> the box works without a cable afterwards; --version as for deploy
-erf wifi <box> <name>                   teach the box a Wi-Fi network, next to those it knows
-erf check <box>                         is it reachable, are its apps up; and the code for the first visit, while nobody is on it
-erf pull <box>                          bring what changed on the box into the fleet
-erf deploy <box> [--version <version>]  the same, then apply the fleet's changes on the box; --version gives it another erf: a
-                                        release (0.4.1), or a branch or commit
-erf app push <box> [--yes]              in the folder of a project with a Dockerfile: builds it here and runs it on the box as an app,
-                                        with the name of the folder. Again after a change: the box goes to the new one, and
-                                        back when that doesn't start. When it asks for something, such as the internet,
-                                        you have to agree first; --yes does
-erf claim <box>                         the code for the first visit; or once people are on it, one that makes a new Admin
-erf backup status|now <box>             is everything backed up; make a backup now
-erf backup code <box> [--replace]       show the recovery sheet to print, and keep a copy of the recovery code here;
-                                        --replace makes a new one first
-erf backup restore <box> --app <id>     restore an app's data; --list shows the backups there are
-erf backup restore <box> --folder <id>  the same for a shared folder; the apps that use it stop for it. Its id: erf
-                                        backup status
-erf backup restore <box> --config       bring a newly installed box back to its settings and apps, without their data;
-                                        --from <place> and --backup <id> pick another backup than the newest
-erf handover <box>                      ERASE everything people left on it, to give the box to someone else: people, what the
-                                        apps stored, backup places, passwords, Wi-Fi networks, history. Interrupted?
-                                        Run it again
-
-A box is found as <name>.internal where the network knows that name, else as <name>.local. <name> is <box>, unless erf new
-got --name. When another box with that name answers, erf sees that by its key, and leaves it alone. check, pull, deploy,
-app push, claim, backup, wifi and handover take --target too, for when neither works. A target is <host[:port]>. Wi-Fi passwords are
-asked for, or read from ~/.config/erf/secrets/wifi-<network>.`;
 
 const HOME = homedir();
 const ERF = resolve(import.meta.dirname, "../..");
@@ -86,9 +56,15 @@ type Api = {
 };
 
 class Stop extends Error {}
+/** Ends with 4. */
+class Unreachable extends Error {}
 const stop = (message: string): never => {
   throw new Stop(message);
 };
+
+/** Where what happens meanwhile goes: with --json only the result is on stdout. */
+const OUT = process.argv.includes("--json") ? 2 : 1;
+const say = OUT === 2 ? tell : console.log;
 
 // --- running things ---
 
@@ -179,9 +155,12 @@ const askSecret = (question: string) =>
     }).stdout,
   );
 
-function confirm(question: string, answer: string) {
-  console.log(question);
-  if (ask(`Type ${answer} to continue:`) !== answer) stop("nothing was changed");
+/** `yes`: the option, of a command that has it. */
+function confirm(question: string, answer: string, yes = false) {
+  say(question);
+  if (yes || ask(`Type ${answer} to continue:`) === answer) return;
+  if (!process.stdin.isTTY) throw new WrongUse(`Nobody agreed to that, so nothing was changed. Do it in a terminal`);
+  stop("nothing was changed");
 }
 
 // --- Wi-Fi ---
@@ -195,50 +174,32 @@ function wifiNetwork(name: string) {
   return JSON.stringify({ name, password });
 }
 
-async function wifi(box: string, target: Target, name: string) {
-  const network = wifiNetwork(name);
-  const ask = "curl -s -m 20 --unix-socket /run/erf-wifi/socket";
-  type Info = { cable: boolean; connected: string | null; networks: { name: string; signal: number | null; refused: boolean }[] };
-  const look = () => {
-    const { ok, out } = onBox(box, target, `${ask} http://box/info`, { stdio: ["ignore", "pipe", "ignore"] });
-    return ok ? (JSON.parse(out) as Info | null) : null;
-  };
-  const wasOnIt = look()?.connected === name;
-  const added = onBox(box, target, `${ask} -d @- http://box/add`, { input: network, stdio: ["pipe", "pipe", "inherit"] });
-  if (!added.ok) stop(`cannot reach the Wi-Fi of ${box}`);
-  const { error } = JSON.parse(added.out) as { error?: string };
-  if (error) stop(error);
-  console.log(`${box} knows ${name} now`);
-  if (wasOnIt) return console.log("and is on it; if this was a new password, it counts from the next time it connects");
-  for (const end = Date.now() + 45_000; Date.now() < end; await sleep(3)) {
-    const info = look();
-    if (!info) continue;
-    const found = info.networks.find((other) => other.name === name);
-    if (found?.refused) stop(`${name} turned ${box} away: is the password right?`);
-    if (info.connected === name) return console.log(`and is on it${info.cable ? ", next to its cable" : ""}`);
-    if (info.connected) return console.log(`and stays on ${info.connected} as long as that works`);
-  }
-  console.log(`but is not on it yet: is it in reach? It keeps trying`);
-}
-
 // --- the fleet ---
 
-const dirOf = (box: string) => {
-  const dir = join(FLEET, "boxes", box);
-  return fs.existsSync(join(dir, "host.nix")) ? dir : stop(`there is no box ${box} in ${FLEET}`);
+const boxes = () => {
+  const dir = join(FLEET, "boxes");
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((box) => fs.existsSync(join(dir, box, "host.nix"))) : [];
 };
+const yourBoxes = () => (boxes().length > 0 ? `Your boxes: ${boxes().join(", ")}` : `There are none yet in ${FLEET}; to add one: erf new <box>`);
+
+const dirOf = (box: string) => (boxes().includes(box) ? join(FLEET, "boxes", box) : stop(`there is no box called ${box}. ${yourBoxes()}`));
 
 /**
- * dirOf, and stops when another box answers. Asked first, as some commands hide what ssh says, and it makes this look like
- * an attack. A box that does not answer at all is for the command itself.
+ * dirOf, and stops when the box doesn't answer, or another one does. Asked first, as some commands hide what ssh says, and it
+ * makes the second look like an attack. With `isPatient` the command itself waits for a box that doesn't answer.
  */
-function reach(box: string, target: Target) {
+function reach(box: string, target: Target, isPatient = false) {
   const dir = dirOf(box);
-  const { stderr } = spawnSync("ssh", [...boxOptions(box, target), `admin@${target.host}`, "true"], { env: ENV, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
-  if (!/host key verification failed/i.test(stderr ?? "")) return dir;
-  if (/host key is known for/i.test(stderr)) stop(`${KNOWN_HOSTS} has no key for ${box}, so it is not sure that ${target.host} is that box. Nothing was done to it`);
-  return stop(`${target.host} is not ${box}: it has another key than ${box} in ${KNOWN_HOSTS}. Nothing was done to it.
-It may be another box with the same name. If you know the address of ${box}, use --target`);
+  const { status, stderr } = spawnSync("ssh", [...boxOptions(box, target), `admin@${target.host}`, "true"], { env: ENV, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+  if (/host key is known for/i.test(stderr)) throw new Unreachable(`${KNOWN_HOSTS} has no key for ${box}, so it is not sure that ${target.host} is that box. Nothing was done to it`);
+  if (/host key verification failed/i.test(stderr)) {
+    throw new Unreachable(`${target.host} is not ${box}: it has another key than ${box} in ${KNOWN_HOSTS}. Nothing was done to it.
+It may be another box with the same name. If you know the address of ${box}, put --target <address> right behind erf`);
+  }
+  if (status !== 255 || isPatient) return dir;
+  throw new Unreachable(`${box} can't be reached: ${plain(stderr.trim().split("\n").at(-1) || `no answer from ${target.host}`)}
+Is it on, and is this computer on its network or its Tailscale? If only the name doesn't work, put --target <address> right behind erf.
+Its screen shows the address, and what is wrong. More: ${join(ERF, "docs/debugging.md")}`);
 }
 
 /** What the box is called in its own home, where it is <name>.local. In the fleet it is always its directory. */
@@ -256,7 +217,7 @@ function commitFleet(message: string, ...paths: string[]) {
   git(FLEET, "add", "--", ...paths);
   if (run("git", ["-C", FLEET, "diff", "--cached", "--quiet", "--", ...paths]).ok) return;
   git(FLEET, "commit", "-q", "-m", message, "--", ...paths);
-  console.log(`fleet: ${message}`);
+  say(`fleet: ${message}`);
 }
 
 /** What makes up a box, without files git ignores. */
@@ -281,7 +242,7 @@ function checkName(box: string) {
   if (box === "erf-installer") stop("that is the installer's name");
 }
 
-function create(box: string, home: string, apps: string[]) {
+function create(box: string, home: string, apps: string[]): Result {
   const unknown = apps.filter((app) => !/^[a-z0-9]+$/.test(app) || !fs.existsSync(join(ERF, "apps", app)));
   if (unknown.length > 0) stop(`not in the catalog: ${unknown.join(", ")}`);
   const locked = apps.filter((app) => (Bun.TOML.parse(fs.readFileSync(join(ERF, "apps", app, "app.toml"), "utf8")) as { needs?: { https?: object } }).needs?.https);
@@ -307,21 +268,22 @@ function create(box: string, home: string, apps: string[]) {
   fs.writeFileSync(join(dir, "host.nix"), host);
   fs.writeFileSync(join(dir, "state.json"), `${JSON.stringify(state, null, 2)}\n`);
   commitFleet(`${box}: new`, dir);
-  console.log(`${dir}\nNext: start the machine from the installer, then erf install ${box} --target erf-installer.local`);
+  return { text: `${dir}\nNext: start the machine from the installer, then erf install ${box} --target erf-installer.local`, json: { box, name: home, folder: dir } };
 }
 
 // --- installer ---
 
 /** Built on lab: a Mac cannot build for Linux itself. */
-function iso(system: string) {
+function iso(system: string): Result {
   const file = join(HOME, "Downloads", `erf-installer-${system.split("-")[0]}.iso`);
   const fd = fs.openSync(`${file}.part`, "w");
   must(join(ERF, "dev/lab-vm.sh"), ["iso", `${KEY}.pub`, system], { stdio: ["ignore", fd, "inherit"] });
   fs.closeSync(fd);
   fs.renameSync(`${file}.part`, file);
-  console.log(`${file} (${git(ERF, "describe", "--always", "--dirty")})
+  const text = `${file} (${git(ERF, "describe", "--always", "--dirty")})
 Write it to a USB stick with balenaEtcher, or find the stick with \`diskutil list external\` and then (this erases it):
-  diskutil unmountDisk /dev/diskN && sudo dd if=${file} of=/dev/rdiskN bs=4m && diskutil eject /dev/diskN`);
+  diskutil unmountDisk /dev/diskN && sudo dd if=${file} of=/dev/rdiskN bs=4m && diskutil eject /dev/diskN`;
+  return { text, json: { file } };
 }
 
 // --- install ---
@@ -388,7 +350,7 @@ const tokensFor = (box: string, { hostName, secrets }: Plan) =>
     const file = join(SECRETS, secret.startsWith(own) ? `${box}-backup-${secret.slice(own.length)}` : secret);
     if (fs.existsSync(file)) return [{ name: secret, value: fs.readFileSync(file) }];
     if (enable) stop(`${app} needs a token in ${file}`);
-    console.log(`note: no token in ${file}, so ${app} cannot be installed on this box`);
+    say(`note: no token in ${file}, so ${app} cannot be installed on this box`);
     return [];
   });
 
@@ -398,7 +360,7 @@ async function install(box: string, target: Target, wifiName: string | undefined
   const work = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), "erf-install-"));
   // Not `finally`: Ctrl-C while waiting ends this process without it.
   process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
-  await installFrom(work, box, dir, target, wifiName ? wifiNetwork(wifiName) : null, version);
+  return installFrom(work, box, dir, target, wifiName ? wifiNetwork(wifiName) : null, version);
 }
 
 async function installFrom(work: string, box: string, dir: string, target: Target, firstWifi: string | null, version: string | undefined) {
@@ -426,8 +388,8 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
       confirm(`\n${target.host} says that it is installing ${box}, but that was not started here. Only go on if its screen shows this key:\n  ${fingerprint}`, box);
       saveKey(`${box}.installing`, installer);
     }
-    console.log(`${target.host} is installing ${box} already (key ${fingerprint}); watching that`);
-    if (firstWifi) console.log("note: it goes on with the Wi-Fi it was started with, not the one from now; erf wifi can add that one later");
+    say(`${target.host} is installing ${box} already (key ${fingerprint}); watching that`);
+    if (firstWifi) say(`note: it goes on with the Wi-Fi it was started with, not the one from now; to add that one later: erf ${box} wifi add`);
     collectKeys(box, home, onInstaller, confirmed !== null);
     return watchInstall(box, dir, target, options);
   }
@@ -439,7 +401,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   fs.writeFileSync(join(source, "facter.json"), `${JSON.stringify(JSON.parse(onInstaller("nixos-facter")), null, 2)}\n`);
   const state = withUidsFor(source);
   if (state) fs.writeFileSync(join(source, "state.json"), state);
-  console.log("Checking the configuration");
+  say("Checking the configuration");
   nix(["flake", "lock", `path:${source}`, ...overrideFor(version)]);
 
   const { blockdevices } = JSON.parse(onInstaller("lsblk -bJ -o NAME,SIZE,MODEL,TYPE,TRAN,FSTYPE,LABEL")) as { blockdevices: Block[] };
@@ -467,7 +429,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
       stop(`found no disk of at least ${MIN_DISK / 1e9} GB inside the machine; to use another one, set erf.disk.device in host.nix`);
     }
     if (candidates.length === 1) return candidates[0]!.device;
-    console.log(candidates.map(({ device, label }, i) => `${i + 1}. ${label}  ${device}`).join("\n"));
+    say(candidates.map(({ device, label }, i) => `${i + 1}. ${label}  ${device}`).join("\n"));
     return candidates[Number(ask("Which disk?")) - 1]?.device ?? stop("nothing was changed");
   };
 
@@ -515,7 +477,7 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   const { inputs } = JSON.parse(nix(["flake", "archive", "--json", `path:${source}`])) as { inputs: { erf: { path: string } } };
   nix(["copy", "--no-check-sigs", "--to", `ssh-ng://root@${target.host}`, inputs.erf.path], {
     env: { ...nixEnv(), NIX_SSHOPTS: options.join(" ") },
-    stdio: "inherit",
+    stdio: ["inherit", OUT, "inherit"],
   });
   onInstaller(`echo ${inputs.erf.path} > /run/erf-install/platform; cat > /run/erf-install/install.sh`, fs.readFileSync(join(ERF, "packages/cli/install.sh")));
   // Its keys first: known here before the install starts, they cannot get lost when this computer goes away.
@@ -523,8 +485,8 @@ async function installFrom(work: string, box: string, dir: string, target: Targe
   collectKeys(box, home, onInstaller, false);
   onInstaller(`systemd-run --quiet --collect --unit=erf-install --setenv=PATH=/run/current-system/sw/bin --setenv=HOME=/root \
     --property=OOMScoreAdjust=-500 bash /run/erf-install/install.sh install ${box} ${home}`);
-  console.log("The machine now installs itself, which takes 10 to 20 minutes. Its screen shows how far it is.");
-  await watchInstall(box, dir, target, options);
+  say("The machine now installs itself, which takes 10 to 20 minutes. Its screen shows how far it is.");
+  return watchInstall(box, dir, target, options);
 }
 
 const knownKeys = () => (fs.existsSync(KNOWN_HOSTS) ? fs.readFileSync(KNOWN_HOSTS, "utf8").split("\n").filter(Boolean) : []);
@@ -545,7 +507,7 @@ function collectKeys(box: string, home: string, onInstaller: (script: string) =>
   const before = keyOf(`${box}.local`);
   if (again && before && before !== key) stop(`the machine gives another key for ${box} than when the install started; do not use it`);
   saveKey(`${box}.local,${box}.internal`, key);
-  console.log(`\n${stickerOf(home, setupCode)}\n`);
+  say(`\n${stickerOf(home, setupCode)}\n`);
 }
 
 const stickerOf = (home: string, setupCode: string) => `For a sticker on the box:
@@ -553,7 +515,7 @@ const stickerOf = (home: string, setupCode: string) => `For a sticker on the box
   No network? After 3 minutes it opens its own Wi-Fi: connect a phone to ${`${home}-setup`.slice(-32)}, password ${setupCode}`;
 
 /** Also for an install that was started before. Ctrl-C ends the watching, not the install. */
-async function watchInstall(box: string, dir: string, target: Target, options: string[]) {
+async function watchInstall(box: string, dir: string, target: Target, options: string[]): Promise<Result> {
   const ssh = (script: string, stdio: SpawnSyncOptions["stdio"] = ["ignore", "pipe", "pipe"]) => {
     const { status, stdout, stderr } = spawnSync("ssh", [...options, `root@${target.host}`, script], { env: ENV, stdio, encoding: "utf8" });
     return { ok: status === 0, out: stdout?.trim() ?? "", problem: stderr ?? "" };
@@ -565,7 +527,7 @@ async function watchInstall(box: string, dir: string, target: Target, options: s
   for (let lines = "all", answered = Date.now(); ; lines = "0") {
     // Each round ends when the install does, or the connection. The pause also lets Ctrl-C through.
     const started = Date.now();
-    ssh(`journalctl -fqu erf-install -n ${lines} -o cat & until ${isOver}; do sleep 1; done; sleep 1; kill $!`, ["ignore", "inherit", "ignore"]);
+    ssh(`journalctl -fqu erf-install -n ${lines} -o cat & until ${isOver}; do sleep 1; done; sleep 1; kill $!`, ["ignore", OUT, "ignore"]);
     // It was there all that time.
     if (Date.now() - started > 10_000) answered = Date.now();
     await sleep(2);
@@ -582,9 +544,11 @@ async function watchInstall(box: string, dir: string, target: Target, options: s
   }
   saveKey(`${box}.installing`, null);
   commitFleet(`${box}: installed`, KNOWN_HOSTS);
-  console.log(`
+  const address = `http://${homeOf(box)}.local`;
+  const text = `
 Done. The machine turns itself off within a minute: then take the USB stick out and turn it on. After a minute, erf check ${box}
-shows the code to open http://${homeOf(box)}.local with`);
+shows the code to open ${address} with`;
+  return { text, json: { box, address } };
 }
 
 // --- a running box ---
@@ -623,12 +587,13 @@ function problemNow(box: string, target: Target, direct: boolean): string | null
 /** Nothing once someone is on it. */
 const firstVisit = (box: string, target: Target) => onBox(box, target, `who=$(erf people 2> /dev/null); [ "$who" != nobody ] || erf claim-code`);
 
-async function check(box: string, target: Target, direct: boolean, patience: number) {
+async function check(box: string, target: Target, direct: boolean, patience: number): Promise<Result> {
   const found = await problem(box, target, direct, patience);
+  if (found) reach(box, target);
   if (found) stop(`${box}: ${found}`);
-  console.log(`${box}: OK (SSH, dashboard, apps)${direct ? `  http://${target.host}` : ""}`);
-  const { out } = firstVisit(box, target);
-  if (out) console.log(`\n${out}`);
+  const address = direct ? `http://${target.host}` : null;
+  const { ok, out } = firstVisit(box, target);
+  return { text: `${box}: OK (SSH, dashboard, apps)${address ? `  ${address}` : ""}${out ? `\n\n${out}` : ""}`, json: { box, address, hasPeople: ok ? !out : null } };
 }
 
 const RELEASE = /^https:\/\/github\.com\/elsmr\/erf\/releases\/download\/v\d+\.\d+\.\d+\/erf\.tar\.gz$/;
@@ -750,7 +715,7 @@ If that is right, put the box's version of these in ${path}, commit, then run th
   inIndex("read-tree", tree!);
   fs.rmSync(index);
 
-  if (known && known !== theirs) console.log(plain(git(FLEET, "log", "--reverse", "--format=on the box, %ar: %s", `${base}..${theirs}`)));
+  if (known && known !== theirs) say(plain(git(FLEET, "log", "--reverse", "--format=on the box, %ar: %s", `${base}..${theirs}`)));
   // Into the index as well: what git ignores here is still one of the box's files.
   git(FLEET, "rm", "-rq", "--", path);
   git(FLEET, "read-tree", "-u", `--prefix=${path}/`, tree!);
@@ -786,7 +751,7 @@ const asPulled = (dir: string) => `[ ! -e /var/lib/erf/inflight.json ] || { echo
     [ "$(git -C /etc/nixos rev-parse HEAD)" = ${pulledOf(dir)} ] || { echo "the box changed just now; run this again" >&2; exit 1; }
     git -C /etc/nixos diff --quiet HEAD || { echo "someone changed files in the box's /etc/nixos without committing them" >&2; exit 1; }`;
 
-async function deploy(box: string, target: Target, direct: boolean, version?: string) {
+async function deploy(box: string, target: Target, direct: boolean, version?: string): Promise<Result> {
   needGit();
   const dir = dirOf(box);
   const undecided = filesOf(dir).filter((file) => /^<{7} /m.test(fs.readFileSync(join(dir, file), "utf8")));
@@ -801,7 +766,7 @@ async function deploy(box: string, target: Target, direct: boolean, version?: st
   // The box gets its inputs from this computer.
   nix(["flake", "archive", "--to", `ssh-ng://admin@${target.host}`, `path:${dir}`], {
     env: { ...nixEnv(), NIX_SSHOPTS: boxOptions(box, target).join(" ") },
-    stdio: "inherit",
+    stdio: ["inherit", OUT, "inherit"],
   });
   const files = filesOf(dir).filter((file) => file !== "state.json");
   // As pulled, so nothing that the box chose since gets lost.
@@ -822,9 +787,10 @@ async function deploy(box: string, target: Target, direct: boolean, version?: st
     { input: tar(dir, files), stdio: ["pipe", "pipe", "inherit"] },
   );
   if (!built.ok) stop("nothing was changed on the box");
-  if (built.out === "nothing to deploy") return console.log(built.out);
+  if (built.out === "nothing to deploy") return { text: built.out, json: { box, commit: pulledOf(dir), changed: false } };
   await tryOut(box, target, direct);
   pull(box, target, "deployed");
+  return { text: `${box} has what is in the fleet`, json: { box, commit: pulledOf(dir), changed: true } };
 }
 
 /**
@@ -864,12 +830,12 @@ async function tryOut(box: string, target: Target, direct: boolean) {
   );
   if (kept.status === 3) return undo(box, target, direct, "an app was changed on the box at the same time, or this took too long; run erf deploy again");
   if (!kept.ok) return undo(box, target, direct, "the new configuration could not be kept");
-  await check(box, target, direct, 60);
+  say((await check(box, target, direct, 60)).text);
 }
 
 async function undo(box: string, target: Target, direct: boolean, reason: string) {
   const quiet: SpawnSyncOptions = { stdio: "ignore" };
-  console.log(`${reason}. Going back to the previous configuration; if the box is cut off it does so itself, within ${UNDO_MINUTES} minutes`);
+  say(`${reason}. Going back to the previous configuration; if the box is cut off it does so itself, within ${UNDO_MINUTES} minutes`);
   onBox(box, target, "systemctl start erf-deploy-undo.service", quiet);
   const end = Date.now() + (UNDO_MINUTES + 5) * 60_000;
   while (!onBox(box, target, `[ "$(realpath /run/current-system)" = "$(realpath ${PROFILE})" ]`, quiet).ok) {
@@ -945,11 +911,11 @@ function sendImage(box: string, target: Target, id: string, image: string, uid: 
     "\${docker[@]}" -X POST -H 'Content-Type: application/x-tar' -T - -o /dev/null http://docker/images/load
     "\${docker[@]}" -o /dev/null http://docker/images/${image}/json`;
   const ssh = ["ssh", ...boxOptions(box, target), `admin@${target.host}`, `sudo bash -euo pipefail -c ${quote(load)}`];
-  const { ok } = run("bash", ["-o", "pipefail", "-c", `docker save ${image} | ${ssh.map(quote).join(" ")}`], { stdio: ["ignore", "inherit", "inherit"] });
+  const { ok } = run("bash", ["-o", "pipefail", "-c", `docker save ${image} | ${ssh.map(quote).join(" ")}`], { stdio: ["ignore", OUT, "inherit"] });
   if (!ok) stop(isNew ? `${id} is on ${box}, but can't run yet, as not all of it got there: push it again` : `the new ${id} did not get to ${box}, which goes on with the one before`);
 }
 
-function push(box: string, target: Target, yes: boolean) {
+function push(box: string, target: Target, yes: boolean): Result {
   const project = process.cwd();
   const id = idOf(basename(project));
   const isThere = (name: string) => fs.existsSync(join(project, name));
@@ -974,14 +940,14 @@ function push(box: string, target: Target, yes: boolean) {
   for (const path of compose === null ? [] : mountedFrom(compose)) {
     const found = fs.statSync(join(project, path), { throwIfNoEntry: false });
     if (found?.isFile()) stop(`compose.yml mounts ${path}, which doesn't go to the box: put it in the image, with COPY in the Dockerfile`);
-    if (found) console.log(`note: on the box ${path} begins empty: what is in it here doesn't go along`);
+    if (found) say(`note: on the box ${path} begins empty: what is in it here doesn't go along`);
   }
 
   const work = fs.mkdtempSync(join(tmpdir(), "erf-push-"));
   process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
   const hash = join(work, "hash");
   // Otherwise the image is a list of two, with how it was made as the second.
-  const built = run("docker", ["build", "--platform", `linux/${machine}`, "--iidfile", hash, "."], { cwd: project, env: { ...ENV, BUILDX_NO_DEFAULT_ATTESTATIONS: "1" }, stdio: "inherit" });
+  const built = run("docker", ["build", "--platform", `linux/${machine}`, "--iidfile", hash, "."], { cwd: project, env: { ...ENV, BUILDX_NO_DEFAULT_ATTESTATIONS: "1" }, stdio: ["inherit", OUT, "inherit"] });
   if (!built.ok) stop(`it does not build. Nothing was changed on ${box}`);
   const made = fs.readFileSync(hash, "utf8").trim();
   const image = `${PUSHED}${id}:${made.split(":")[1]!.slice(0, 12)}`;
@@ -995,15 +961,14 @@ function push(box: string, target: Target, yes: boolean) {
 
   const { name: title } = Bun.TOML.parse(files["app.toml"]) as { name: string };
   const isOther = before && before.name !== title;
-  if (before && !isOther) console.log(plain(`${before.name} is on ${box} already: this replaces it`));
+  if (before && !isOther) say(plain(`${before.name} is on ${box} already: this replaces it`));
   const asks = asksOf(before ? tomlThere.join("\n") : "", files["app.toml"], box);
   const question = plain([
     ...(isOther ? [`This puts ${title} in the place of ${before.name} on ${box}, with the data of that one: both are ${id} there.`] : []),
     ...(asks.length > 0 ? [`${title} ${before ? "also asks" : "asks"} for:`, ...asks.map((one) => `- ${one}`)] : []),
   ].join("\n"));
-  if (question && !yes && !process.stdin.isTTY) stop(`${question}\nNobody can agree to that here: do it in a terminal, or with --yes. Nothing was changed on ${box}`);
-  if (question && yes) console.log(question);
-  else if (question) confirm(question, id);
+  if (question && !yes && !process.stdin.isTTY) throw new WrongUse(`${question}\nNobody can agree to that here: do it in a terminal, or with --yes. Nothing was changed on ${box}`);
+  if (question) confirm(question, id, yes);
 
   // Then the box has nothing to change, and would throw the image away that no container uses yet: a restored one lacks it.
   const isSame = createHash("sha256").update(files["app.toml"] + files["compose.yml"]).digest("hex") === hashThere;
@@ -1013,23 +978,25 @@ function push(box: string, target: Target, yes: boolean) {
     if (before?.uid === undefined) putApp(box, target, id, files, false);
     const { uid } = appsOf(box, target).apps[id] ?? {};
     if (uid === undefined) stop(`${box} could not make room for ${id}, see journalctl -u erf-apply there`);
-    console.log(`Sending it to ${box}`);
+    say(`Sending it to ${box}`);
     sendImage(box, target, id, image, uid!, !before?.enabled);
     if (before?.uid !== undefined && !isSame) putApp(box, target, id, files, before.enabled);
   } finally {
     run("docker", ["rmi", image], { stdio: "ignore" });
   }
   if (!before?.enabled) installApp(box, target, id);
-  const { hostName, apps: now } = appsOf(box, target);
-  const { name, port, url } = now[id]!;
+  const { hostName, apps: after } = appsOf(box, target);
+  const { name, port, url } = after[id]!;
   // The first also downloads what else is missing.
   const { out } = onBox(box, target, `! grep -qsF '"${id}"' /var/lib/erf/backup/waiting.json || { echo waits; exit; }; [ ! -e /var/lib/erf/stopped/${id} ] || { echo stopped; exit; }; ${isSame ? "systemctl start erf-apply; " : ""}systemctl start erf-app-${id}.service
     ${port ? `curl -s -m 5 -o /dev/null --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:${port}/` : ""}
     echo runs`);
-  if (out === "waits") return console.log(plain(`${box} has ${name}, which starts once its data is back from the backups: see its dashboard`));
-  if (out === "stopped") return console.log(plain(`${box} has the new ${name}, but someone stopped the app: start it on the dashboard`));
+  const address = port ? (url ?? `http://${hostName}.local:${port}`) : null;
+  const now = (text: string, state: string): Result => ({ text: plain(text), json: { box, app: id, name, address, state } });
+  if (out === "waits") return now(`${box} has ${name}, which starts once its data is back from the backups: see its dashboard`, "waits");
+  if (out === "stopped") return now(`${box} has the new ${name}, but someone stopped the app: start it on the dashboard`, "stopped");
   if (out !== "runs") stop(plain(`${name} is on ${box}, but does not start or answer: see its page on the dashboard`));
-  console.log(plain(`${name} runs on ${box}${port ? `: ${url ?? `http://${hostName}.local:${port}`}` : ""}`));
+  return now(`${name} runs on ${box}${address ? `: ${address}` : ""}`, "runs");
 }
 
 // --- handover ---
@@ -1121,7 +1088,7 @@ const FORGET_WIFI = `trap 'systemctl reboot' EXIT
   sync; fstrim --all --quiet-unsupported || true
   rm ${HANDOVER}; sync`;
 
-async function handover(box: string, target: Target, direct: boolean) {
+async function handover(box: string, target: Target, direct: boolean, yes: boolean): Promise<Result> {
   needGit();
   const dir = reach(box, target);
   const look = onBox(box, target, `! systemctl is-active -q handover || { echo "it is still erasing, and restarts after that" >&2; exit 1; }
@@ -1134,16 +1101,17 @@ async function handover(box: string, target: Target, direct: boolean) {
 - everyone on it, everything its apps stored, and its shared folders:
 ${plain(stored.join("\n")) || "(nothing)"}
 - its backup places with their sign-ins, and the recovery code. The backups themselves stay where they are, but only
-  open with that code: erf backup code ${box} keeps a copy of it here
+  open with that code: erf ${box} backup code keeps a copy of it here
 - the apps' passwords, the Wi-Fi networks it knows, its history and logs`,
     box,
+    yes,
   );
   // Also when it says "erased": since then someone may have signed in, or used an app.
   if (stage === "new") pull(box, target);
   const { apps } = prepareEmpty(box, target, dir, stage === "new");
   // Whether these go as well is still open (ERF-154, question 2). For that, make this [].
   const kept = Object.values(apps).flatMap(({ login }) => (login ? [login.passwordFile] : []));
-  console.log("Erasing");
+  say("Erasing");
   await untilRestarted(box, target, erase(kept));
   if (onBox(box, target, `cat ${HANDOVER}`).out !== "erased") stop(`${box} was interrupted while erasing; run it again`);
 
@@ -1155,12 +1123,12 @@ ${plain(stored.join("\n")) || "(nothing)"}
     commitFleet(`${box}: starts again`, dir);
   }
   pull(box, target, "handed over");
-  console.log("Erased, but for its Wi-Fi networks and logs. Its apps are downloaded again, which can take a while");
+  say("Erased, but for its Wi-Fi networks and logs. Its apps are downloaded again, which can take a while");
   const found = await problem(box, target, direct, 30 * 60);
   if (found) {
     stop(`${box}: ${found}
 The handover is not done: ${box} still has its Wi-Fi networks and logs. Solve this first, for example by removing that app in the
-dashboard (erf claim ${box}), then run it again. That erases everything once more, also whoever signed in meanwhile`);
+dashboard (erf ${box} claim-code), then run it again. That erases everything once more, also whoever signed in meanwhile`);
   }
 
   const first = firstVisit(box, target);
@@ -1170,7 +1138,7 @@ dashboard (erf claim ${box}), then run it again. That erases everything once mor
   if (!first.ok || !more.ok) stop(`${box} does not answer; run it again`);
   if (!first.out) stop(`someone signed in to ${box} meanwhile; run it again, which erases that as well`);
   const [home, setupCode, network, ...signIns] = more.out.split("\n");
-  console.log(plain(`
+  say(plain(`
 For whoever gets the box:
 
 ${first.out}
@@ -1189,24 +1157,18 @@ If one of its backup places was a disk, take that out: the backups on it are not
 With special tools, some of what was erased may still be read from the disk. If that matters, put in a new one.
 `));
   if (network === "wifi") {
-    console.log(`Last, it forgets its Wi-Fi, so ${box} goes off this network now. If it is still there after 5 minutes, run this again`);
-    return untilRestarted(box, target, FORGET_WIFI, false);
+    say(`Last, it forgets its Wi-Fi, so ${box} goes off this network now. If it is still there after 5 minutes, run this again`);
+    await untilRestarted(box, target, FORGET_WIFI, false);
+    return { text: `${box} can go to its new people`, json: { box } };
   }
-  console.log("Last, it forgets its Wi-Fi networks and logs. Leave it on until this says that it is done");
+  say("Last, it forgets its Wi-Fi networks and logs. Leave it on until this says that it is done");
   await untilRestarted(box, target, FORGET_WIFI);
   if (!onBox(box, target, `test ! -e ${HANDOVER}`).ok) stop(`${box} did not forget its Wi-Fi and logs; run it again`);
-  await check(box, target, direct, 300);
-  console.log(`Done: ${box} can go to its new people`);
+  say((await check(box, target, direct, 300)).text);
+  return { text: `Done: ${box} can go to its new people`, json: { box } };
 }
 
-function claim(box: string, target: Target) {
-  reach(box, target);
-  const { ok, out } = onBox(box, target, "erf claim-code");
-  if (!ok) stop(`could not get a code from ${box}`);
-  console.log(out);
-}
-
-// --- backups ---
+// --- its settings from the backups ---
 
 const codeFile = (box: string) => join(SECRETS, `${box}-recovery-code`);
 
@@ -1221,70 +1183,36 @@ function keepCode(box: string, code: string) {
   fs.writeFileSync(file, `${code}\n`, { mode: 0o600 });
 }
 
-function showCode(box: string, target: Target, replace: boolean) {
-  if (replace) confirm(`The recovery code on ${box}'s recovery sheet stops working. The box's people need a new sheet.`, box);
-  const { ok, out } = onBox(box, target, `erf-backup ${replace ? "replace-code" : "code"}`);
-  if (!ok) stop(`no recovery code from ${box}`);
-  keepCode(box, out.match(/^Recovery code: +(\S+)$/m)?.[1] ?? stop("cannot read the recovery code"));
-  console.log(`${out}\n`);
-  console.error(`(a copy of the recovery code is in ${codeFile(box)}; to print the sheet: erf backup code ${box} | lpr)`);
-}
-
-type Which = { from?: string; backup?: string };
 const LETTERS = /^[a-z0-9-]*$/;
+type Which = { from?: string; backup?: string };
 
-function restoreApp(box: string, target: Target, app: string, { from = "", backup = "" }: Which) {
-  confirm(
-    `This stops ${app.startsWith("folder:") ? `the apps that use ${app}` : app} on ${box} and replaces what is in it with ${backup ? `backup ${backup}` : "the newest backup"}.
-What it has now is kept on the box for a week, in /data/.backup/replaced.`,
-    box,
-  );
-  // Its own unit, so that it finishes when this connection breaks.
-  const { ok } = onBox(
-    box,
-    target,
-    `systemd-run --quiet --collect --wait --verbose --output=cat --unit=erf-backup-restore --property=RequiresMountsFor=/data \
-      --property=ExecStopPost='/run/current-system/sw/bin/erf-backup undo' \
-      /run/current-system/sw/bin/erf-backup restore ${app} "${from}" "${backup}"`,
-    { stdio: "inherit" },
-  );
-  if (!ok) stop(`${app} was not restored`);
+/** Of its settings. */
+function listBackups(box: string, target: Target): Result {
+  const { ok, out } = onBox(box, target, "erf-backup list config");
+  if (!ok) stop("cannot list the backups");
+  const json = out.split("\n").filter(Boolean).map((line) => {
+    const [id, time, size, place, incomplete] = line.split("  ");
+    return { id, time, size, place, isIncomplete: incomplete !== undefined };
+  });
+  return { text: plain(out) || "There are none", json };
 }
 
-async function restoreConfig(box: string, target: Target, direct: boolean, { from = "", backup = "" }: Which) {
-  needGit();
+async function restoreConfig(box: string, target: Target, direct: boolean, { from = "", backup = "" }: Which, yes: boolean): Promise<Result> {
   const file = codeFile(box);
   const typed = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ask("The recovery code, from the recovery sheet:");
   const letters = typed.toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1");
-  const code = letters.match(/.{1,4}/g)?.join("-") ?? stop("no recovery code");
-  confirm(`This gives ${box} the settings, secrets and apps from ${backup ? `backup ${backup}` : "its newest backup"}.`, box);
+  const code = letters.match(/.{1,4}/g)?.join("-") ?? stop("the recovery code is missing. It is on the recovery sheet; type it, or give it through a pipe");
+  confirm(`This gives ${box} the settings, secrets and apps from ${backup ? `backup ${backup}` : "its newest backup"}.`, box, yes);
   const prepared = onBox(box, target, `erf-backup restore-config "${from}" "${backup}"`, {
     input: code,
-    stdio: ["pipe", "inherit", "inherit"],
+    stdio: ["pipe", OUT, "inherit"],
   });
   if (!prepared.ok) stop("nothing was changed on the box");
   await tryOut(box, target, direct);
-  if (!onBox(box, target, "erf-backup finish-restore", { stdio: "inherit" }).ok) stop("the box is restored, but makes no backups yet; run it again");
+  if (!onBox(box, target, "erf-backup finish-restore", { stdio: ["ignore", OUT, "inherit"] }).ok) stop("the box is restored, but makes no backups yet; run it again");
   keepCode(box, code);
   pull(box, target);
-}
-
-async function backup(action: string, box: string, target: Target, direct: boolean, options: Which & { app?: string; folder?: string; config?: boolean; list?: boolean; replace?: boolean }) {
-  reach(box, target);
-  // They end up in a command for the box.
-  if ([options.app, options.folder, options.from, options.backup].some((value) => value !== undefined && !LETTERS.test(value))) stop(USAGE);
-  const show = (script: string) => onBox(box, target, script, { stdio: "inherit" }).ok;
-  // As erf-backup has it.
-  const what = options.folder ? `folder:${options.folder}` : options.app;
-  if (action === "status" || action === "now") {
-    if (action === "now" && !show("systemctl start erf-backup.service")) stop("the backup did not run");
-    if (!show("erf-backup status")) stop(`${box}: not everything is backed up`);
-  } else if (action === "code") showCode(box, target, options.replace ?? false);
-  else if (action === "restore" && options.list && (what || options.config)) {
-    if (!show(`erf-backup list ${what ?? "config"}`)) stop("cannot list the backups");
-  } else if (action === "restore" && what && !options.config) restoreApp(box, target, what, options);
-  else if (action === "restore" && options.config && !what) await restoreConfig(box, target, direct, options);
-  else stop(USAGE);
+  return { text: `${box} has its settings and apps back. Then what was in each app: erf ${box} backup restore <app>`, json: { box, commit: pulledOf(dirOf(box)) } };
 }
 
 // --- command line ---
@@ -1302,90 +1230,278 @@ const addressOf = (name: string) =>
 
 /** The box's name becomes the address people type and bookmark, so it has to be the only one. */
 async function claimName(home: string, installing: boolean) {
-  console.log(`${home} will be the box's address in the home: http://${home}.local`);
+  say(`${home} will be the box's address in the home: http://${home}.local`);
   const local = await addressOf(`${home}.local`);
   if (local) {
     const taken = `something on this network is already called ${home}.local (${local})`;
     if (installing) stop(`${taken}; switch it off, or give one of them another name`);
-    console.log(`note: ${taken}. Two in one home do not work; choose another name if this box goes on the same network`);
+    say(`note: ${taken}. Two in one home do not work; choose another name if this box goes on the same network`);
   }
   const internal = await addressOf(`${home}.internal`);
   if (!internal) return;
   // Routers keep the names of devices that are gone, such as this box before it was installed again.
-  console.log(`note: this network's router has a ${home}.internal (${internal}). If that is another device, choose another name`);
+  say(`note: this network's router has a ${home}.internal (${internal}). If that is another device, choose another name`);
 }
 
 const nameOf = (home: string) =>
   addressOf(`${home}.internal`).then((address) => (address ? `${home}.internal` : `${home}.local`));
 
-async function main() {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: {
-      apps: { type: "string" },
-      name: { type: "string" },
-      target: { type: "string" },
-      version: { type: "string" },
-      wifi: { type: "string" },
-      system: { type: "string" },
-      app: { type: "string" },
-      folder: { type: "string" },
-      from: { type: "string" },
-      backup: { type: "string" },
-      config: { type: "boolean" },
-      list: { type: "boolean" },
-      replace: { type: "boolean" },
-      yes: { type: "boolean" },
-    },
+const targetOf = async (box: string, asked: string | undefined) => {
+  dirOf(box);
+  return parseTarget(asked ?? (await nameOf(homeOf(box))));
+};
+
+// --- what a box does itself ---
+
+/** What a box with this version of erf can do. Asked as on a box, as this package may not have that one. */
+const ofABox = () => (JSON.parse(must(process.execPath, ["--no-install", join(ERF, "packages/box/erf.ts"), "help", "--json"], { cwd: "/" })) as ReturnType<typeof asJson>).commands;
+const subjectsOfABox = () => ofABox().filter(({ name }) => name.split(" ").length === 2).map(({ name, does }) => ({ name: name.slice(4), does }));
+
+/** What the script below ends with when that erf doesn't know the command. Its own are lower. */
+const UNKNOWN = 99;
+
+/**
+ * `erf <box> …` is `erf …` on that box, as it is typed: what it prints, asks and ends with. First asks whether the box knows it,
+ * as an older erf would say that the command is wrong.
+ */
+async function passOn(box: string, target: Target, argv: string[], isKnown = false): Promise<number> {
+  const words = argv.filter((arg) => !arg.startsWith("-")).slice(0, 2);
+  const erf = (...args: string[]) => ["erf", ...args].map(quote).join(" ");
+  const look = isKnown || words.length === 0 ? "" : `${erf("help", ...words)} > /dev/null 2>&1 < /dev/null || exit ${UNKNOWN}; `;
+  // Or Ctrl-C would look like a connection that broke off: for both, ssh ends with 255.
+  const script = `trap "exit 130" INT; ${look}${erf(...argv)}`;
+  const isCode = words[0] === "backup" && /^(replace-)?code$/.test(words[1] ?? "") && !argv.some((arg) => arg === "--help" || arg === "-h");
+  const isTyped = isatty(0);
+  const isAllHere = isTyped && isatty(1) && isatty(2) && !isCode;
+  // A terminal of ssh makes one of stdout and stderr. So when those go to different places, only questions get a terminal.
+  const isApart = isTyped && !isAllHere;
+  const apart = `script -qec ${quote(`stty -onlcr; { ${script}; } >&3`)} /dev/null 3>&1 >&2`;
+  const command = `sudo bash -c ${quote(isApart ? apart : script)}`;
+  // Before this terminal passes on all that is typed, as Ctrl-C does nothing then until there is a connection.
+  if (isApart) reach(box, target);
+  if (isApart) process.stdin.setRawMode(true);
+  const ssh = spawn("ssh", ["-q", ...(isAllHere ? ["-t"] : []), ...boxOptions(box, target), `admin@${target.host}`, command], { env: ENV, stdio: ["inherit", isCode ? "pipe" : "inherit", "inherit"] });
+  const printed: Buffer[] = [];
+  ssh.stdout?.on("data", (chunk: Buffer) => {
+    printed.push(chunk);
+    process.stdout.write(chunk);
   });
-  const action = ["backup", "app"].includes(positionals[0]!) ? positionals[1] : undefined;
-  const [command, box = "", ...rest] = action === undefined ? positionals : [positionals[0], ...positionals.slice(2)];
-  if (rest.length !== (command === "wifi" ? 1 : 0) || (command !== "iso" && !box)) stop(USAGE);
-  if (values.version !== undefined && command !== "deploy" && command !== "install") stop(USAGE);
-  if (values.name !== undefined && command !== "new") stop(USAGE);
-  if (values.yes !== undefined && command !== "app") stop(USAGE);
-  if (command === "new") {
-    const home = values.name ?? box;
-    checkName(box);
-    checkName(home);
-    await claimName(home, false);
-    return create(box, home, values.apps?.split(",").filter(Boolean) ?? []);
+  const [status] = (await once(ssh, "close")) as [number | null];
+  if (isApart) process.stdin.setRawMode(false);
+
+  if (status === 255) {
+    reach(box, target);
+    throw new Unreachable(`The connection to ${box} broke off. It may go on there: erf ${box} ${words[0] ?? ""}`.trimEnd());
   }
-  if (command === "iso") return iso(values.system ?? "x86_64-linux");
-  const target = parseTarget(values.target ?? (await nameOf(homeOf(box))));
-  const direct = values.target === undefined;
-  switch (command) {
-    case "install":
-      if (!values.target) stop("which machine? --target erf-installer.local, or its address");
-      dirOf(box);
-      await claimName(homeOf(box), true);
-      return install(box, target, values.wifi, values.version);
-    case "check":
-      reach(box, target);
-      return check(box, target, direct, 60);
-    case "pull":
-      return pull(box, target);
-    case "wifi":
-      reach(box, target);
-      return wifi(box, target, rest[0]!);
-    case "deploy":
-      return deploy(box, target, direct, values.version);
-    case "app":
-      if (action !== "push") stop(USAGE);
-      return push(box, target, values.yes ?? false);
-    case "claim":
-      return claim(box, target);
-    case "backup":
-      return backup(action ?? "", box, target, direct, values);
-    case "handover":
-      return handover(box, target, direct);
-    default:
-      return stop(USAGE);
+  if (status === UNKNOWN && !isKnown) {
+    needsUpdate(box, target, words);
+    return passOn(box, target, argv, true);
   }
+  if (isCode && status === 0) {
+    keepCode(box, /(?:^Recovery code: +|"code":")([0-9A-Z-]+)/m.exec(Buffer.concat(printed).toString())?.[1] ?? stop("cannot read the recovery code, so there is no copy of it here"));
+    tell(`\n(a copy of the recovery code is in ${codeFile(box)})`);
+  }
+  // Null when something here ended it.
+  return status ?? 130;
 }
 
-await main().catch((error: unknown) => {
-  if (!(error instanceof Stop || error instanceof Refused)) throw error;
-  console.error(error.message);
-  process.exit(1);
-});
+/** Stops when this erf has a command that the one on the box doesn't have. */
+function needsUpdate(box: string, target: Target, words: string[]) {
+  const typed = `erf ${words.join(" ")} `;
+  const command = ofABox().map(({ name }) => name).filter((name) => typed.startsWith(`${name} `)).sort((a, b) => b.length - a.length)[0];
+  if (!command) return;
+  // Up to 0.5.0 it has no help as JSON, but says how all of it is used.
+  const { out } = onBox(box, target, "erf help --json 2> /dev/null || erf 2>&1 || true");
+  const known = out.startsWith("{") ? (JSON.parse(out) as ReturnType<typeof asJson>).commands.map(({ name }) => name) : out.split("\n");
+  if (!known.some((line) => `${line} `.startsWith(`${command} `))) stop(`${box} has an older erf, without ${command}. To see the newer versions: erf ${box} update`);
+}
+
+// --- command line ---
+
+const TARGET = { "target <host[:port]>": "where the box is, when its name doesn't work" };
+
+export const COMMANDS: Command[] = [
+  {
+    name: "check",
+    args: ["<box>"],
+    options: TARGET,
+    does: "can it be reached, and are its apps up; and the code for the first visit, while nobody is on it",
+    examples: ["erf check home", "erf check home --target 192.168.1.20"],
+    routes: [],
+    run: async ({ values }, box: string) => {
+      const target = await targetOf(box, values.target);
+      reach(box, target, true);
+      return check(box, target, values.target === undefined, 60);
+    },
+  },
+  {
+    name: "deploy",
+    args: ["<box>"],
+    options: { "version <version>": "give it another erf: a release such as 0.5.0, or a branch or commit", ...TARGET },
+    does: "apply what you changed in the fleet on the box, after erf pull",
+    more: "It is undone if the box or an app doesn't work with it.",
+    examples: ["erf deploy home", "erf deploy home --version 0.5.0"],
+    routes: [],
+    run: async ({ values }, box: string) => deploy(box, await targetOf(box, values.target), values.target === undefined, values.version),
+  },
+  {
+    name: "pull",
+    args: ["<box>"],
+    options: TARGET,
+    does: "bring what changed on the box into the fleet",
+    examples: ["erf pull home"],
+    routes: [],
+    run: async ({ values }, box: string) => {
+      pull(box, await targetOf(box, values.target));
+      return { text: `The fleet has all that is on ${box}`, json: { box, commit: pulledOf(dirOf(box)) } };
+    },
+  },
+  {
+    name: "app push",
+    args: ["<box>"],
+    options: { yes: "agree to what it asks for, such as the internet", ...TARGET },
+    does: "build the project in this folder, and run it on the box as an app",
+    more: `The folder needs a Dockerfile, and its name is the name of the app. Again after a change: the box goes to the new one, and back
+when that doesn't start.`,
+    examples: ["erf app push home"],
+    asks: "the name of the app when it wants something, such as the internet, without --yes",
+    routes: [],
+    run: async ({ flags, values }, box: string) => push(box, await targetOf(box, values.target), flags.yes ?? false),
+  },
+  {
+    name: "new",
+    args: ["<box>"],
+    options: { "apps <a,b>": "what it has from the start", "name <name>": "what it is called in its own home, when that is not the same as here" },
+    does: "add a box to the fleet",
+    more: 'More than one box can be called "home" in its own home. Here each has its own name.',
+    examples: ["erf new home", "erf new arjan --name home --apps immich,jellyfin"],
+    routes: [],
+    run: async ({ values }, box: string) => {
+      const home = values.name ?? box;
+      checkName(box);
+      checkName(home);
+      if ([...COMMANDS.map(subjectOf), ...subjectsOfABox().map(({ name }) => name)].includes(box)) stop(`erf ${box} is a command already, so the box needs another name here. At home it can be called ${box}: erf new <box> --name ${box}`);
+      await claimName(home, false);
+      return create(box, home, values.apps?.split(",").filter(Boolean) ?? []);
+    },
+  },
+  {
+    name: "iso",
+    options: { "system <system>": "aarch64-linux for ARM" },
+    does: "build the installer for a USB stick",
+    examples: ["erf iso", "erf iso --system aarch64-linux"],
+    routes: [],
+    run: async ({ values }) => iso(values.system ?? "x86_64-linux"),
+  },
+  {
+    name: "install",
+    args: ["<box>"],
+    options: { "target <host[:port]>": "the machine that runs the installer", "wifi <network>": "works without a cable afterwards", "version <version>": "a release such as 0.5.0, or a branch or commit" },
+    does: "ERASE the machine that runs the installer, and install the box on it",
+    more: `There is no --yes: someone has to compare the key with the one on its screen, and look at the disk. The password of the
+Wi-Fi comes from ${SECRETS}/wifi-<network>, if that is there.`,
+    examples: ["erf install home --target erf-installer.local --version 0.5.0", "erf install home --target erf-installer.local --wifi Home"],
+    asks: "the name of the box, after it has shown the disk and the key; which disk, if there are more; and the password of the Wi-Fi",
+    isFinal: true,
+    routes: [],
+    run: async ({ values }, box: string) => {
+      if (!values.target) throw new WrongUse("Which machine? --target erf-installer.local, or its address");
+      const target = await targetOf(box, values.target);
+      await claimName(homeOf(box), true);
+      return install(box, target, values.wifi, values.version);
+    },
+  },
+  {
+    name: "restore",
+    args: ["<box>"],
+    options: { list: "only show the backups there are", "from <place>": "another backup place than the first", "backup <id>": "another one than the newest", yes: "don't ask", ...TARGET },
+    does: "give a newly installed box its settings and apps back from its backups, without what was in them",
+    more: `After that, what was in each app: erf <box> backup restore <app>. The recovery code comes from ${SECRETS}/<box>-recovery-code,
+if that is there.`,
+    examples: ["erf restore home", "erf restore home --list"],
+    asks: "the recovery code, if there is no copy of it here; also from a pipe. And for the name of the box, without --yes",
+    routes: [],
+    run: async ({ flags, values }, box: string) => {
+      needGit();
+      const { from, backup } = values;
+      // They end up in a command for the box.
+      if ([from, backup].some((value) => value !== undefined && !LETTERS.test(value))) throw new WrongUse("A place or a backup has only a-z, 0-9 and -");
+      const target = await targetOf(box, values.target);
+      reach(box, target);
+      return flags.list ? listBackups(box, target) : restoreConfig(box, target, values.target === undefined, { from, backup }, flags.yes ?? false);
+    },
+  },
+  {
+    name: "handover",
+    args: ["<box>"],
+    options: { yes: "don't ask", ...TARGET },
+    does: "ERASE everything people left on it, to give the box to someone else",
+    more: `That is: people, what the apps stored, backup places, passwords, Wi-Fi networks and history. Interrupted? Run it again.`,
+    examples: ["erf handover home"],
+    asks: "the name of the box, without --yes",
+    isFinal: true,
+    routes: [],
+    run: async ({ flags, values }, box: string) => handover(box, await targetOf(box, values.target), values.target === undefined, flags.yes ?? false),
+  },
+  {
+    name: "help",
+    args: ["[command]", "[verb]"],
+    does: "all commands, or how one is used",
+    examples: ["erf help", "erf help deploy", "erf help --json"],
+    routes: [],
+    run: async (_, ...words) => (words.length > 0 ? helpFor(COMMANDS, findHere(words)) : help()),
+  },
+];
+
+const isHere = (word: string) => COMMANDS.some((command) => subjectOf(command) === word);
+
+/** Throws what someone may have meant. */
+function findHere(words: string[]) {
+  const [word = "", ...others] = words;
+  if (isHere(word)) return find(COMMANDS, words);
+  if (boxes().includes(word)) throw new WrongUse(`${word} says that itself: erf ${[word, "help", ...others].join(" ")}`);
+  const box = others.find((other) => boxes().includes(other));
+  const ofBox = subjectsOfABox().map(({ name }) => name);
+  if (ofBox.includes(word)) throw new WrongUse(`A box does that itself, so its name goes first: erf ${box ?? "<box>"} ${word}\n${yourBoxes()}`);
+  const meant = didYouMean(word, [...new Set(COMMANDS.map(subjectOf)), ...boxes(), ...ofBox], (one) => `erf ${ofBox.includes(one) ? `${box ?? "<box>"} ${one}` : one}`);
+  const there = box ? `All that ${box} can do itself: erf ${box}` : yourBoxes();
+  throw new WrongUse(`There is no command or box called ${word}.${meant}\n\nAll there is: erf\n${there}`);
+}
+
+function help(): Result {
+  const exitCodes = { ...EXIT_CODES, 4: "the box can't be reached" };
+  const [example = "home"] = boxes();
+  const others = `
+What a box does itself, with its name first. Where it says erf wifi, type erf ${example} wifi here:
+
+${columns([["erf <box>", "all of this, as that box has it"], ...subjectsOfABox().map(({ name, does }) => [`erf <box> ${name}`, does] as [string, string])])}
+`;
+  const here = asJson(COMMANDS);
+  const named = (text: string, box: string) => text.replace(/^erf /, `erf ${box} `);
+  const there = ofABox().map((one) => ({ ...one, name: named(one.name, "<box>"), usage: named(one.usage, "<box>"), examples: one.examples.map((line) => named(line, example)) }));
+  return {
+    text: overview(COMMANDS, { title: "For your boxes, from this computer:", others, exitCodes }),
+    json: { ...here, runAs: "you", exitCodes, commands: [...here.commands, ...there] },
+  };
+}
+
+async function main(argv: string[]) {
+  const words = wordsIn(COMMANDS, argv);
+  const [word] = words;
+  if (word === undefined && argv.every((arg) => ["--json", "--help", "-h"].includes(arg))) return execute(COMMANDS, ["help", ...argv.filter((arg) => arg === "--json")]);
+  if (word === undefined || isHere(word)) return execute(COMMANDS, argv);
+  if (!boxes().includes(word)) return findHere(words);
+  // Behind the name everything is for the box, also options.
+  const [, target] = /^--target[= ](\S+) /.exec(argv.join(" ")) ?? [];
+  const behind = argv.slice(target === undefined ? 0 : argv[0] === "--target" ? 2 : 1);
+  if (behind[0] !== word) throw new WrongUse(`What is for ${word} goes behind its name: erf ${word} <command> [options]. Only --target goes before it`);
+  process.exit(await passOn(word, await targetOf(word, target), behind.slice(1)));
+}
+
+if (import.meta.main) {
+  await main(process.argv.slice(2)).catch((error: unknown) => {
+    if (!(error instanceof Stop || error instanceof Refused || error instanceof WrongUse || error instanceof Unreachable)) throw error;
+    console.error(error.message);
+    process.exit(error instanceof Unreachable ? 4 : error instanceof WrongUse ? 2 : 1);
+  });
+}

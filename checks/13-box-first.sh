@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# erf pull and erf deploy between two git repos on this computer: no box, no network, seconds instead of checks/13's
+# erf pull, erf deploy and what goes to a box's own erf, with two git repos on this computer: no box, no network, seconds instead of checks/13's
 # minutes. ssh, sudo and nix are stand-ins, and trying the new system out is left out: checks/13 has the real ones.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -154,7 +154,7 @@ t_a_version_that_does_not_build_is_forgotten() {
 }
 t_a_version_is_only_for_deploy_and_install() {
   for command in pull check; do
-    erf $command --version 0.4.1; grep -q '^erf deploy <box>' "$work/out" || no "$command ignores --version"
+    erf $command --version 0.4.1; grep -q "^There is no --version here" "$work/out" || no "$command ignores --version"
   done
 }
 t_state_is_the_boxs_when_the_box_did_not_change() {
@@ -346,8 +346,8 @@ t_a_git_that_is_too_old_stops_first() {
   local before; before=$(in_fleet rev-parse HEAD; in_fleet status --short)
   for version in 1.99.0 2.39.5 "2.44.9 (Apple Git-1)"; do
     is "$version"
-    for command in pull deploy handover "backup restore --config"; do
-      ! bun "$cli" $command b --target box < /dev/null > "$work/out" 2>&1 || no "$command goes on with $version"
+    for command in pull deploy handover restore; do
+      ! erf $command || no "$command goes on with $version"
       grep -q "needs git 2.45" "$work/out" || no "$command does not say which git it needs, with $version"
     done
     [ "$(in_fleet rev-parse HEAD; in_fleet status --short)" = "$before" ] || no "$version changed the fleet"
@@ -365,7 +365,8 @@ t_new_with_another_name_at_home() {
   at_home new cabin && grep -q 'hostName = "cabin"' "$ERF_FLEET/boxes/cabin/host.nix" || no "without --name it is not the box's"
   at_home new other --name home-13 || no "two homes can't both have a home-13"
   for name in erf-installer 'x"y' ''; do ! at_home new wrong --name "$name" && [ ! -e "$ERF_FLEET/boxes/wrong" ] || no "takes the name '$name'"; done
-  ! at_home pull b --name x && grep -q '^erf new <box>' "$work/out" || no "pull ignores --name"
+  ! at_home pull b --name x && grep -q "^There is no --name here" "$work/out" || no "pull ignores --name"
+  for name in wifi deploy help; do ! at_home new $name && grep -q "is a command already" "$work/out" || no "takes the name $name, which is a command"; done
 }
 t_found_by_its_name_at_home() {
   echo '  networking.hostName = "home-13";' >> "$BOX/etc/nixos/host.nix"; box_commit; erf pull || no "pull failed"
@@ -385,23 +386,76 @@ t_found_by_its_directory_otherwise() {
 }
 t_another_box_with_that_name_is_refused() {
   echo '  networking.hostName = "home-13";' >> "$BOX/etc/nixos/host.nix"; box_commit; erf pull || no "pull failed"
-  echo "wifi password" > "$HOME/secrets/wifi-x"
   local before; before=$(in_fleet rev-parse HEAD)
   refuses() {
-    for command in "check b" "pull b" "deploy b" "claim b" "wifi b x" "handover b" "backup status b" "backup now b" "backup code b" \
-      "backup restore b --app x" "backup restore b --config"; do
+    for command in "check b" "pull b" "deploy b" "handover b" "restore b" "restore b --list" "b wifi" "b backup code"; do
       rm -f "$HOME/asked"
-      ! at_home $command || no "$command goes on"
+      at_home $command; [ $? = 4 ] || no "$command goes on, or does not say with its exit code that it is not the box"
       grep -q "$1" "$work/out" || no "$command does not say why"
       only_asked home-13.local
-      [ "$(wc -l < "$HOME/asked")" -eq 1 ] || no "$command tries again: $(cat "$HOME/asked")"
+      # The box's own first try, and then why not.
+      [ "$(wc -l < "$HOME/asked")" -le "$([[ $command = b\ * ]] && echo 2 || echo 1)" ] || no "$command tries again: $(cat "$HOME/asked")"
     done
   }
   echo "Host key verification failed." > "$HOME/another-box"; refuses "home-13.local is not b"
   printf 'No ED25519 host key is known for b.local and you have requested strict checking.\nHost key verification failed.\n' > "$HOME/another-box"
   refuses "has no key for b"
   [ "$(in_fleet rev-parse HEAD)" = "$before" ] || no "changed the fleet"
-  rm "$HOME/secrets/wifi-x"
+}
+# The box's own erf: which commands it has is in $HOME/knows, and it says what it got.
+own_erf() {
+  cat > "$work/bin/erf" <<'SH'
+#!/bin/bash
+if [ "$1" = help ]; then
+  [ "$2" != --json ] || { [ ! -e "$HOME/is-old" ] || exit 1; sed 's/.*/{"name":"erf &"}/' "$HOME/knows" | paste -sd, - | sed 's/.*/{"commands":[&]}/'; exit; }
+  [ ! -e "$HOME/is-old" ] && grep -qx "${*:2}" "$HOME/knows"; exit
+fi
+[ $# -gt 0 ] || { sed 's/.*/erf & <name>   what it does/' "$HOME/knows"; exit 1; }
+printf '<%s>' "$@"; cat; echo "on stderr" >&2
+exit "$(cat "$HOME/code")"
+SH
+  chmod +x "$work/bin/erf"; printf '%s\n' wifi "wifi add" people > "$HOME/knows"; echo 0 > "$HOME/code"; rm -f "$HOME/is-old"
+}
+t_what_is_behind_a_box_goes_to_its_own_erf() {
+  own_erf
+  local odd=$'O\'ur "h$HOME `id`\n*\\x '
+  for code in 0 1 2; do
+    echo $code > "$HOME/code"
+    printf 'from a pipe' | bun "$cli" --target box b wifi add "$odd" "" --json --target y > "$work/out" 2> "$work/err"
+    [ $? = $code ] || no "ends with something else than $code"
+    [ "$(cat "$work/out")" = "<wifi><add><$odd><><--json><--target><y>from a pipe" ] || no "the box gets something else"
+    [ "$(cat "$work/err")" = "on stderr" ] || no "stderr has something else: $(cat "$work/err")"
+  done
+  echo 2 > "$HOME/code"; at_home b wifi ad; grep -q "^<wifi><ad>" "$work/out" || no "the box does not say itself what is wrong"
+}
+t_an_older_erf_needs_an_update() {
+  own_erf
+  for age in new old; do
+    [ $age = new ] || touch "$HOME/is-old"
+    at_home b wifi add Home || no "$age: does not do what it knows"
+    at_home b wifi forget Home; [ $? = 1 ] && grep -q "older erf, without erf wifi forget.*erf b update" "$work/out" || no "$age: does not say that it needs an update"
+    at_home b nonsense && grep -q "^<nonsense>" "$work/out" || no "$age: what nobody knows is for the box to say"
+  done
+}
+t_a_copy_of_the_recovery_code_stays_here() {
+  own_erf; printf '%s\n' "backup code" "backup replace-code" >> "$HOME/knows"
+  local file=$HOME/secrets/b-recovery-code
+  says() { printf '#!/bin/bash\n[ "$1" = help ] || printf %%s\\\\n %q\n' "$1" > "$work/bin/erf"; }
+  says $'Recovery sheet\n\nRecovery code:   ABCD-1234'; at_home b backup code || no "fails"
+  [ "$(cat "$file")" = ABCD-1234 ] && grep -q "^Recovery sheet" "$work/out" || no "keeps no copy"
+  says '{"code":"EFGH-5678","places":[]}'; at_home b backup replace-code --yes --json || no "fails"
+  [ "$(cat "$file")" = EFGH-5678 ] && [ "$(cat "$file".*)" = ABCD-1234 ] || no "does not keep both the new and the old one"
+  [ "$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file")" = 600 ] || no "others can read it"
+}
+t_what_someone_may_have_meant() {
+  says() { at_home "${@:2}"; [ $? = 2 ] && grep -qF "$1" "$work/out" || no "${*:2} does not say: $1"; }
+  says "erf b wifi" wifi b Home
+  says "erf <box> wifi" wifi add Home
+  says "Did you mean erf check?" chek b
+  says "Your boxes: b" nonsense
+  says "behind its name" --json b wifi
+  says "erf b help wifi" help b wifi
+  says "What is missing: push" app
 }
 t_secrets_are_refused() {
   echo "a secret of this computer" > "$HOME/secrets/token"; cp "$HOME/secrets/token" "$BOX/etc/nixos/oops"; box_commit

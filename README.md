@@ -24,6 +24,8 @@ bun packages/cli/erf.ts install home --target erf-installer.local --version 0.2.
 
 Then open `http://home.local`. The screen of the box shows a code: with that you choose your username and password.
 
+`bun packages/cli/erf.ts home` shows what the box can do from your computer too, over SSH, such as `… home wifi` or `… home backup`.
+
 New versions are in the dashboard, under Settings, Updates, and in [Releases](https://github.com/elsmr/erf/releases).
 
 ## Run your own code

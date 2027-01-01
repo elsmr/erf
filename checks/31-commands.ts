@@ -1,9 +1,10 @@
-// bun checks/31-commands.ts   What `erf` on the box makes of what someone types, and its help. Without a box, so not what the commands do.
+// bun checks/31-commands.ts   What `erf` makes of what someone types, and its help. Without a box, so not what the commands do.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { commandsFor } from "@erf/box/commands/status.ts";
 import { COMMANDS } from "@erf/box/erf.ts";
+import { COMMANDS as ON_A_COMPUTER } from "@erf/cli/erf.ts";
 import { asJson, complete, find, helpOf, overview, parse, WrongUse } from "@erf/common/commands.ts";
 import { type Notice, NOTICE_NEEDS } from "@erf/contract/request.ts";
 
@@ -12,9 +13,9 @@ const erf = (args: string[]) => {
   const { status, stdout, stderr } = spawnSync("bun", ["--no-install", ERF, ...args], { encoding: "utf8", input: "" });
   return { code: status, out: stdout.trimEnd(), error: stderr.trimEnd() };
 };
-const wrong = (argv: string[]) => {
+const wrong = (argv: string[], commands = COMMANDS) => {
   try {
-    parse(find(COMMANDS, argv), argv).check();
+    parse(find(commands, argv), argv).check();
   } catch (error) {
     assert(error instanceof WrongUse, `${argv}: ${error}`);
     return error.message.split("\n")[0];
@@ -44,6 +45,16 @@ for (const { name, args, examples, isFinal, options = {} } of COMMANDS) {
 }
 for (const command of shown) assert(helpOf(COMMANDS, command).includes(`erf ${command.name}`) && asJson(COMMANDS).commands.some(({ name }) => name === `erf ${command.name}`), command.name);
 assert(!overview(COMMANDS).includes("deployed") && !overview(COMMANDS).includes("people add"), "only the subjects");
+
+// On someone's own computer. What goes to a box from there: 13-box-first.sh.
+for (const { name, examples } of ON_A_COMPUTER) {
+  assert(name === "help" || !COMMANDS.some((command) => command.name.split(" ")[0] === name), `erf ${name} is there twice, on a computer and on a box`);
+  for (const example of examples) {
+    const argv = example.split(" ").slice(1);
+    assert.equal(find(ON_A_COMPUTER, argv).name, name, `the example is of this command: ${example}`);
+    assert.equal(wrong(argv, ON_A_COMPUTER), undefined, example);
+  }
+}
 
 // What is wrong, and what someone may have meant.
 assert.equal(wrong(["poeple"]), "There is no erf poeple. Did you mean erf people?");
