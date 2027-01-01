@@ -551,6 +551,8 @@ in
             X-RestartIfChanged = app.enable;
             # See UserStopDelaySec.
             X-StopIfChanged = false;
+            # What listens in here is the app's own: see egress.nix.
+            NFTSet = lib.mkIf (app.hostNetwork != null) "cgroup:inet:erf:own_${id}";
             # On the box's network it could take the place of an app that answers the home. Other apps can't, and this also counts
             # inside their containers.
             SocketBindDeny = lib.mkIf (app.hostNetwork != null) (

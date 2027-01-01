@@ -24,6 +24,11 @@ let
   taps = lib.filterAttrs (_: app: app.enable && app.tap != null) apps;
   marks = what: lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "${toString app.uid} : ${what}${id}") taps);
 
+  # On the box's network an app may open any port on 127.0.0.1, and reach those it opened itself: `input` sees who listens.
+  # Such connections have this as their mark, which is no app's uid.
+  onBoxNetwork = lib.filterAttrs (_: app: app.hostNetwork != null) apps;
+  toItself = app: toString (app.uid + 65536);
+
   range = app: "${toString app.subidBase}-${toString (app.subidBase + 65535)}";
 
   # The other apps that it may use. The ports of one that is not installed can be another app's.
@@ -143,7 +148,18 @@ let
         limit rate 1/second burst 30 packets log prefix "${id}" group ${toString refusedGroup}
         counter goto refuse
       }
+      ${lib.optionalString (onBoxNetwork ? ${id}) ''
+        # Filled by systemd: see NFTSet in realms.nix.
+        set own_${id} { type cgroupsv2; }
+        chain own_${id} {
+          # Once it is open. Every new one is judged, also between the same two ports as one before.
+          tcp flags & (syn | ack) != syn ct state established accept
+          socket cgroupv2 level 3 @own_${id} accept
+          goto refuse_${id}
+        }
+      ''}
       chain app_${id} {
+        ${lib.optionalString (onBoxNetwork ? ${id}) "ct mark ${toItself app} accept"}
         # For counting, below.
         ct mark set ${toString app.uid}
         # Answers to visitors. What the app itself opens is judged on every packet, or it would outlive a grant.
@@ -161,6 +177,9 @@ let
         oifname "erf-remote" goto refuse_${id}
         meta skgid @downloading meta skgid ${toString app.engineGid} jump internet
         ${lib.optionalString (withNames ? ${id}) "ip daddr ${resolver app} meta l4proto { tcp, udp } th dport 53 accept"}
+        ${lib.optionalString (onBoxNetwork ? ${id})
+          "ip daddr 127.0.0.1 meta l4proto { tcp, udp } ct state new ct mark set ${toItself app} accept"
+        }
         fib daddr type local goto refuse_${id}
         # Link-local addresses of the box itself.
         oifname "lo" goto refuse_${id}
@@ -386,6 +405,9 @@ let
       chain input {
         type filter hook input priority filter; policy accept;
         ${lib.optionalString (taps != { }) "meta mark vmap { ${marks "jump app_"} }"}
+        ${lib.optionalString (onBoxNetwork != { })
+          "ct mark vmap { ${lib.concatStringsSep ", " (lib.mapAttrsToList (id: app: "${toItself app} : jump own_${id}") onBoxNetwork)} }"
+        }
         ${lib.optionalString (apps != { }) "iifname != \"lo\" counter name ct mark map { ${counters "received"} }"}
       }
       chain postrouting {
@@ -431,6 +453,14 @@ let
       # They only open what they look up, not what they still know.
       systemctl kill --signal=HUP 'erf-names-*'
     }
+    # Of apps that run already, for when the sets are new.
+    ${lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (id: app: ''
+        group=user.slice/user-${toString app.uid}.slice/user@${toString app.uid}.service
+        # It can stop in between.
+        [ ! -e /sys/fs/cgroup/$group ] || nft add element inet erf own_${id} "{ \"$group\" }" || true
+      '') onBoxNetwork
+    )}
   '';
 in
 {
