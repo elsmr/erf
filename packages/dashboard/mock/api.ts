@@ -30,6 +30,7 @@ import {
   type ConnectedApp,
   type ConsentRequest,
   type Device,
+  type Drive,
   type DeviceInfo,
   type Openness,
   type HistoryLine,
@@ -41,8 +42,11 @@ import {
   type Me,
   type NetworkChange,
   isAway,
+  isOneOfMany,
   networkAfter,
+  NO_LIMIT,
   opennessOf,
+  overlapping,
   type NetworkHint,
   type NewPerson,
   type Notice,
@@ -73,7 +77,9 @@ import { connections, destinations, eachOf, live, log, metrics, traffic } from "
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts"
 
 type Shared = Omit<SharedFolder, "uses">
-type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; /** Apps that got theirs. */ updated?: string[]; /** Apps of which a newer one came out since the page was opened. */ cameOut?: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
+/** `folders`: see `drivesOf`. */
+type PluggedDrive = Omit<Drive, "folders">
+type Scenario = { session: Session; box: BoxInfo; devices: DeviceInfo[]; connections: AppConnection[]; dismissed: string[]; backups: BackupInfo; wifi: WifiInfo | null; /** Apps that got theirs. */ updated?: string[]; /** Apps of which a newer one came out since the page was opened. */ cameOut?: string[]; people: PersonInfo[]; networks: Record<string, { now: AppNetwork; isChanging: boolean }>; entered?: Record<string, InputValues>; exposures: Openness[]; mayOnlyLook?: true; remote?: RemoteInfo; homeDns?: HomeDnsInfo; sshKeys: SshKey[]; shared: Shared[]; drives: PluggedDrive[]; access: Record<string, Record<string, Access>>; doing?: Record<string, "folders">; /** Of Home Assistant, and when someone first looked at what is plugged in. */ given?: Device[]; isGiving?: true; looked?: number; tries?: number; signedIn?: true; proof?: Proof & { until: number }; isDown?: true; isSlow?: true; isOld?: true; wifiFails?: ErrorBody & { status: number } }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -300,9 +306,15 @@ const HISTORY: HistoryLine[] = [
 ]
 
 const folder = (id: string, name: string, more: Partial<Shared> = {}): Shared => ({ id, name, kind: "media", limit: "90%", used: null, busy: null, failure: null, ...more })
+const plugged = (uuid: string, format: string, more: Partial<PluggedDrive> = {}): PluggedDrive => ({ uuid, label: null, model: null, size: 931 * GB, format, state: "plugged", busy: null, failure: null, ...more })
+const ARJAN = plugged("6FFF-B652", "exfat", { id: "d1a2b3c4", name: "Arjan extra", label: "Extra", model: "WD My Passport", size: 1863 * GB, free: 628 * GB, state: "here", inside: ["Films", "Music", "Series"] })
+const STICK = plugged("1A2B-3C4D", "exfat", { label: "HOLIDAY", model: "SanDisk Ultra", size: 57 * GB })
+const onDrive = ({ id, name, state }: PluggedDrive, path: string | null) => ({ limit: NO_LIMIT, on: { drive: id!, name: name!, path, isHere: state === "here" } })
+const ON_ARJAN = folder("f1l2m3s4", "Arjan films", onDrive(ARJAN, "Films"))
 const FILMS = folder("k3f9", "Films", { used: 96 * GB })
 
 const fine: Scenario = {
+  drives: [ARJAN, STICK],
   shared: [FILMS, folder("p7q2", "Family documents", { kind: "data", limit: "50G" })],
   access: { skoop: { media: { use: "k3f9", can: "change" } } },
   session: { state: "signed-in", hostName: "maple" },
@@ -416,6 +428,26 @@ const manyApps = (count: number) => {
 }
 const withUrls = (all: Record<string, AppInfo>) => Object.fromEntries(Object.entries(all).map(([id, one]) => [id, { ...one, url: `https://${id}.maple.example.com` }]))
 const asMember = (people: PersonInfo[]) => people.map((person) => ({ ...person, isMe: person.role === "member" && person.name === "Mum" }))
+const LAPTOP = plugged("01D9A4C2F0", "ntfs", { id: "d2a2b3c4", name: "Old laptop", model: "Seagate Expansion", free: 120 * GB, state: "here", isReadOnly: true, inside: ["Documents", "Photos"] })
+const AWAY = plugged("5f0c1d2e-77aa", "ext4", { id: "d3a2b3c4", name: "Mum’s drive", size: null, format: null, state: "away" })
+const DRIVES: PluggedDrive[] = [
+  // Two parts of one disk.
+  { ...ARJAN, with: ["6FFF-B653"] },
+  plugged("6FFF-B653", "ext4", { id: "d4a2b3c4", name: "Arjan small", model: "WD My Passport", size: 120 * GB, free: 80 * GB, state: "here", with: [ARJAN.uuid!] }),
+  LAPTOP,
+  AWAY,
+  plugged("77AA-0001", "vfat", { id: "d5a2b3c4", name: "Camera card", label: "EOS", size: 29 * GB, state: "ejected" }),
+  plugged("77AA-0002", "exfat", { id: "d6a2b3c4", name: "Big one", model: "LaCie d2", size: 7452 * GB, state: "starting" }),
+  plugged("77AA-0003", "ext4", { id: "d7a2b3c4", name: "From the shed", model: "TOSHIBA MQ01", size: 298 * GB, state: "failed" }),
+  STICK,
+  plugged("77AA-0004", "exfat", { id: "d8a2b3c4", name: "Tapes", model: "Intenso", size: 465 * GB, failure: "the box can't read what is on that drive. Does it still work on a computer?" }),
+  plugged("8f1c-22", "ext4", { label: "Backup", model: "Samsung T7", trouble: "backups", place: "usb" }),
+  plugged("mac-1", "apfs", { model: "Apple SSD", trouble: "format" }),
+  { ...plugged("", "", { model: "Kingston DataTraveler", size: 14 * GB, trouble: "empty" }), uuid: null, format: null },
+  plugged("67E3-17ED", "vfat", { label: "EFI", model: "Apple SSD", size: 200 * MB, trouble: "starts-computers" }),
+  plugged("twin-1", "ntfs", { label: "Copy", trouble: "twins" }),
+  plugged("inside-1", "ext4", { model: "Samsung 870 EVO", trouble: "not-usb" }),
+]
 const SCENARIOS: Record<string, Scenario> = {
   fine,
   attention,
@@ -439,6 +471,27 @@ const SCENARIOS: Record<string, Scenario> = {
   old: { ...attention, box: { ...oldBox, apps: oldApps }, isOld: true },
   // The same on a box where nothing is installed.
   oldfirst: { ...fine, box: { ...oldBox, apps: Object.fromEntries(Object.entries(oldApps).map(([id, info]) => [id, { ...info, ...available, busy: null, failure: null }])), full: false, stuck: false }, isOld: true },
+  // A drive in each state, and apps that use them.
+  drives: {
+    ...fine,
+    drives: DRIVES,
+    shared: [
+      ...fine.shared,
+      ON_ARJAN,
+      folder("s1h2o3w4", "Arjan series", onDrive(ARJAN, "Series")),
+      folder("p1h2o3t4", "Photos of 2012", onDrive(LAPTOP, null)),
+      folder("b1o2o3k4", "Audiobooks of Mum", onDrive(AWAY, "Audio/Books")),
+    ],
+    access: {
+      skoop: { "media/Arjan films": { use: ON_ARJAN.id, can: "change" }, "media/Arjan series": { use: "s1h2o3w4/Kids", can: "read" } },
+      immich: { library: { use: "p1h2o3t4", can: "read" } },
+      audiobookshelf: { audiobooks: { use: "b1o2o3k4", can: "read" } },
+    },
+    backups: { ...backups, places: { ...backups.places, usb: { kind: "disk", place: { kind: "disk", disk: "8f1c-22", label: "Backup", model: "Samsung T7" }, preset: false, warning: null, checked: night(2), used: 226 * GB } } },
+    box: { ...box, apps: { ...apps, skoop: { ...apps.skoop, ...on, disk: 33.6 * GB }, audiobookshelf: { ...apps.audiobookshelf, ...off, waitsForDrives: [{ id: AWAY.id!, name: AWAY.name! }] } } },
+  },
+  nodrives: { ...fine, drives: [] },
+  memberdrives: { ...fine, box: { ...box, apps: { ...apps, audiobookshelf: { ...apps.audiobookshelf, ...off, waitsForDrives: [] } } }, people: asMember(fine.people) },
   // Nobody made a shared folder yet.
   nofolders: { ...fine, shared: [], access: {}, backups: { ...backups, folders: {} } },
   // All that can be with one, at once. In this one, an app from which something is taken away doesn't work without.
@@ -576,7 +629,11 @@ const SCENARIOS: Record<string, Scenario> = {
   },
   down: { ...fine, isDown: true },
   // Each answer takes a while, see `waitOf`. Two more apps, that have an account.
-  slow: { ...fine, isSlow: true, box: { ...box, apps: { ...apps, jackett: { ...apps.jackett, ...on }, jellyfin: { ...apps.jellyfin, ...on } } } },
+  slow: {
+    ...fine,
+    shared: [...fine.shared, ON_ARJAN],
+    access: { skoop: { "media/Arjan films": { use: ON_ARJAN.id, can: "change" } } },
+    isSlow: true, box: { ...box, apps: { ...apps, jackett: { ...apps.jackett, ...on }, jellyfin: { ...apps.jellyfin, ...on } } } },
   // Nobody uses it yet: the code is 7K3M9-QTX4B.
   new: { ...fine, session: { state: "signed-out", hostName: "maple", isNew: true }, people: [] },
   // The password is "correct horse battery" for everyone; Zoë has an invite, ZOE2-4567.
@@ -718,7 +775,7 @@ const ASKS_ALL: AppUpdate["asks"] = [
   { what: "folder", folder: "Pictures", can: "change", reason: "To keep pictures where your other apps see them." },
   ...["/g/", "/api/explore/", "/icon.svg"].map((path) => ({ what: "strangers" as const, path, reason: null })),
 ]
-const detail = (id: string): AppDetail => ({
+const detail = (id: string, { access }: Scenario): AppDetail => ({
   version: "1.4.2-1",
   ...(id === "immich" && {
     folders: [
@@ -728,9 +785,10 @@ const detail = (id: string): AppDetail => ({
       { path: ".", name: null, kind: null, size: 0.2 * GB },
     ],
   }),
-  // Its films are in a shared folder.
   ...(id === "skoop" && {
     folders: [
+      // Not when all of it is a shared folder.
+      ...(access.skoop?.media ? [] : [{ path: "media", name: "Movies and shows", kind: "media" as const, size: 33 * GB }]),
       { path: "config", name: "Lists, accounts and settings", kind: "settings", size: 0.05 * GB },
       { path: ".", name: null, kind: null, size: 0.55 * GB },
     ],
@@ -747,13 +805,23 @@ const OWN_FOLDERS: Record<string, OwnFolder[]> = {
   hermes: [],
   immich: [own("database", "Albums, people and accounts", "risky"), own("library", "Photos and videos")],
   jellyfin: [own("config", "Accounts and settings", "risky"), own("media", "Films and series", "useful", false)],
-  skoop: [own("config", null, "risky"), own("media", "Movies and shows", "useful")],
+  skoop: [own("config", "Accounts, settings and what you watched", "risky"), { ...own("media", "Movies and shows", "useful"), many: true }],
 }
 const ownFolders = (id: string) => OWN_FOLDERS[id] ?? [own("data", null)]
-const nowOf = (id: string, access: Scenario["access"]): AppSharing["folders"] => ownFolders(id).map((one) => ({ ...one, now: access[id]?.[one.path] ?? null }))
-const sharedOf = ({ shared, access }: Scenario): SharedFolder[] =>
+const manyIn = (id: string) => ownFolders(id).flatMap(({ path, many }) => (many ? [path] : []))
+const nowOf = (id: string, access: Scenario["access"]): AppSharing["folders"] => {
+  const more = Object.keys(access[id] ?? {}).flatMap((path) => {
+    const list = ownFolders(id).find((one) => one.many && isOneOfMany(path, [one.path]))
+    return list ? [own(path, null, list.share, list.writes)] : []
+  })
+  return [...ownFolders(id), ...more].map((one) => ({ ...one, now: access[id]?.[one.path] ?? null }))
+}
+const drivesOf = ({ drives, shared }: Scenario): Drive[] =>
+  drives.map((drive) => ({ ...drive, folders: shared.flatMap(({ id, name, on }) => (on && on.drive === drive.id ? [{ id, name, path: on.path }] : [])) }))
+const sharedOf = ({ shared, access, drives }: Scenario): SharedFolder[] =>
   shared.map((one) => ({
     ...one,
+    ...(one.on && { on: { ...one.on, isHere: drives.some(({ id, state }) => id === one.on!.drive && state === "here") } }),
     inside: ["Films", "Kids", "Series"],
     uses: Object.keys(access).flatMap((id) =>
       nowOf(id, access).flatMap(({ path, name, now }) =>
@@ -797,7 +865,7 @@ function needs(method: string, resource?: string, id?: string, action?: string):
   if (resource?.startsWith("traffic")) return "apps.logs"
   if (resource === "apps" && action && /^(log|destinations|traffic|connections)/.test(action)) return "apps.logs"
   if (resource === "apps" && method === "GET") return "apps.install"
-  if (resource === "folders" || (resource === "apps" && action === "folders")) return "folders.manage"
+  if (resource === "folders" || resource === "drives" || (resource === "apps" && action === "folders")) return "folders.manage"
   if (resource === "apps" && (action === "update" || action === "tile")) return "settings.manage"
   if (resource === "apps") {
     if (action === "network" || action === "devices") return "apps.network"
@@ -902,6 +970,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     }
     if (resource === "network" && id === "devices" && !isOld) return json(SEEN)
     if (resource === "folders" && !isOld) return json(sharedOf(state))
+    if (resource === "drives" && !isOld) return json(drivesOf(state))
     if (resource === "wifi" && !isOld) return json(state.wifi)
     if (resource === "remote" && !isOld) return json(state.remote ?? { state: "off" })
     if (resource === "home-dns" && !isOld) return json(state.homeDns ?? HOME_DNS)
@@ -934,7 +1003,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
       if (what === "traffic") return json({ ...traffic([id], asked), egress: { [id]: networkOf(id, state).now.egress } })
       return json({ error: "not found" }, 404)
     }
-    if (resource === "apps" && id && !isOld) return json({ ...detail(id), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(state.updated?.includes(id) ? { version: updateOf(id).version } : hasUpdate(id) && { update: updateOf(id) }) })
+    if (resource === "apps" && id && !isOld) return json({ ...detail(id, state), ...(INPUTS[id] && { inputs: inputsOf(id, state) }), ...(state.box.apps[id]?.enabled && ACCOUNTS[id] !== undefined && { account: { name: ACCOUNTS[id] } }), ...(id === "homeassistant" && { canHaveDevices: true }), network: networkOf(id, state), reasons: REASONS[id] ?? SAYS_NOTHING, ...(me.permissions.includes("folders.manage") && id !== "homeassistant" && { sharing: { folders: nowOf(id, state.access), isChanging: state.doing?.[id] === "folders" } satisfies AppSharing }), ...(state.updated?.includes(id) ? { version: updateOf(id).version } : hasUpdate(id) && { update: updateOf(id) }) })
     if (resource !== "apps" || id) return json({ error: "not found" }, 404)
     const hasPlace = Object.keys(state.backups.places).length > 0
     const last = Math.min(...Object.values(state.backups.apps).map(({ backups }) => backups[0]?.time ?? 0))
@@ -1096,11 +1165,43 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   }
   const saveShared = (id: string, change: Partial<Shared> | null) =>
     save({ shared: (states.get(name) ?? state).shared.flatMap((one) => (one.id !== id ? [one] : change ? [{ ...one, ...change }] : [])) })
-  if (resource === "folders" && id === "add") {
-    const { name: called, kind = "data" } = body as Partial<SharedFolderSetting>
+  const saveDrives = (uuids: unknown[], change: Partial<PluggedDrive> | null) =>
+    save({ drives: (states.get(name) ?? state).drives.flatMap((one) => (!uuids.includes(one.uuid) ? [one] : change ? [{ ...one, ...change }] : [])) })
+  if (resource === "drives" && id === "add") {
+    const found = state.drives.find(({ uuid }) => uuid === body.uuid)
+    if (!found) return json({ error: "that drive is not plugged in" }, 404)
+    const added = { id: Math.random().toString(36).slice(2, 10).padEnd(8, "x"), name: String(body.name) }
+    saveDrives([found.uuid], { ...added, busy: "add", failure: null })
     // Call it "wrong" to see it fail.
-    const made = folder(Math.random().toString(36).slice(2, 10).padEnd(8, "x"), String(called), { kind, busy: "add" })
-    save({ shared: [...state.shared, made], backups: { ...state.backups, folders: { ...state.backups.folders, [made.id]: folderBackup(made.name, kind, null) } } })
+    const isWrong = body.name === "wrong"
+    setTimeout(() => saveDrives([found.uuid], isWrong ? { busy: null, failure: "the box can't read what is on that drive. Does it still work on a computer?" } : { busy: null, state: "here", free: found.size! / 2, inside: ["Films", "Photos"] }), 3000)
+    return json({ id: added.id }, 202)
+  }
+  if (resource === "drives" && id) {
+    const found = drivesOf(state).find((one) => (action === "remove" ? one.id : one.uuid) === id)
+    if (!found) return json({ error: "that drive is not there" }, 404)
+    if (action === "remove") {
+      if (found.folders.length > 0) return json({ error: "first remove the shared folders on it" }, 409)
+      saveDrives([found.uuid], { busy: "remove" })
+      setTimeout(() => saveDrives([found.uuid], found.state === "away" ? null : { id: undefined, name: undefined, free: undefined, inside: undefined, isReadOnly: undefined, busy: null, state: "plugged" }), 3000)
+      return json({}, 202)
+    }
+    if (action === "eject" && state.backups.running && found.place) return json({ error: "the box is busy with the backups; try again when that is done" }, 409)
+    const gone = [found, ...state.drives.filter(({ uuid }) => found.with?.includes(uuid!))]
+    const users = [...new Set(sharedOf(state).flatMap(({ on, uses }) => (gone.some((one) => one.id === on?.drive) ? uses.map(({ app }) => app) : [])))]
+    saveDrives(gone.map(({ uuid }) => uuid), { state: action === "eject" ? "ejected" : found.id ? "here" : "plugged" })
+    // One that was stopped by hand stays so.
+    for (const app of users.filter((one) => (action === "eject" ? state.box.apps[one]?.running : state.box.apps[one]?.waitsForDrives))) saveApp(app, action === "eject" ? { ...off, waitsForDrives: gone.map((one) => ({ id: one.id!, name: one.name! })).slice(0, 1) } : { running: true, healthy: true, waitsForDrives: undefined })
+    return json({})
+  }
+  if (resource === "folders" && id === "add") {
+    const { name: called, kind = "data", drive, path = null } = body as Partial<SharedFolderSetting>
+    const isOn = state.drives.find((one) => one.id === drive && drive !== undefined)
+    const other = isOn && overlapping({ drive, ...(path && { path }) }, Object.fromEntries(state.shared.map(({ id, on }) => [id, on && { drive: on.drive, ...(on.path && { path: on.path }) }])))
+    if (other) return json({ error: `"${state.shared.find((one) => one.id === other)!.name}" has files there already` }, 409)
+    // Call it "wrong" to see it fail.
+    const made = folder(Math.random().toString(36).slice(2, 10).padEnd(8, "x"), String(called), { ...(isOn ? { kind: null, ...onDrive(isOn, path) } : { kind }), busy: "add" })
+    save({ shared: [...state.shared, made], ...(!isOn && { backups: { ...state.backups, folders: { ...state.backups.folders, [made.id]: folderBackup(made.name, kind, null) } } }) })
     setTimeout(() => saveShared(made.id, { busy: null, ...(called === "wrong" && { gone: "not-made", failure: "something went wrong on the box" }) }), 3000)
     return json({ id: made.id }, 202)
   }
@@ -1108,8 +1209,8 @@ export function handle(method: string, url: string, referer = "", body: Record<s
     const one = sharedOf(state).find((one) => one.id === id)
     if (!one || one.gone === "not-made") return json({ error: "that shared folder is not there" }, 404)
     if (one.uses.length > 0) return json({ error: "first take it away from every app" }, 409)
-    if (!body.understood) return json({ warning: "" }, 409)
-    if (!isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
+    if (!one.on && !body.understood) return json({ warning: "" }, 409)
+    if (!one.on && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
     saveShared(id, { busy: "remove", failure: null, gone: undefined })
     setTimeout(() => saveShared(id, null), 4000)
     return json({}, 202)
@@ -1118,7 +1219,7 @@ export function handle(method: string, url: string, referer = "", body: Record<s
   const share = (id: string, asked: Record<string, Access | null>) => {
     const had = state.access[id] ?? {}
     const usable = Object.fromEntries(state.shared.filter(({ gone, busy }) => !gone && busy !== "remove").map((one) => [one.id, one]))
-    const problem = accessProblem(asked, had, ownFolders(id).map(({ path }) => path), usable)
+    const problem = accessProblem(asked, had, ownFolders(id).map(({ path }) => path), usable, manyIn(id))
     if (problem) return json({ error: problem }, 400)
     if (Object.values(asked).some((access) => access !== null) && !isProven) return json({ error: "type your password again", code: "password-needed" }, 403)
     const has = Object.fromEntries(Object.entries({ ...had, ...asked }).filter((one): one is [string, Access] => one[1] !== null))
