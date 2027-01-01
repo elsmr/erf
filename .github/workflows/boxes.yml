@@ -144,7 +144,7 @@ jobs:
           PATH=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#{nodejs,pnpm} | sed 's|$|/bin|' | paste -sd:):$PATH
           pnpm install --frozen-lockfile --ignore-scripts && pnpm --filter=@erf/dashboard build
       - name: What drives the browser of this machine
-        if: matrix.check == 'stories/first-day' || matrix.check == '103-https'
+        if: matrix.check == 'stories/first-day' || matrix.check == 'apps/variables' || matrix.check == '103-https'
         run: |
           npm install --silent --ignore-scripts --prefix "$RUNNER_TEMP/browser" "playwright-core@$(jq -r '.devDependencies["playwright-core"]' packages/checks/package.json)"
           echo "PLAYWRIGHT=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
