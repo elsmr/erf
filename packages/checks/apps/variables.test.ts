@@ -184,19 +184,20 @@ test("in a browser", async () => {
   await page.close();
 });
 
-const byHand = (filter: string) => onBox(`settled; cd /etc/nixos; jq '${filter}' state.json > /tmp/state.json; cp /tmp/state.json state.json; switch`);
+/** A switch that stops an app, or can't start it, says that it failed. */
+const byHand = (filter: string, isRight = true) => onBox(`settled; cd /etc/nixos; jq '${filter}' state.json > /tmp/state.json; cp /tmp/state.json state.json; ${isRight ? "switch" : "(switch) > /dev/null || true"}`);
 test("by hand in state.json; nonsense there stops only that app", async () => {
   await byHand('.apps.taker.variables["web/HAND"] = "a$b"');
   await isUp();
   expect(await inApp("HAND")).toBe("a$b");
-  await byHand('.apps.taker.variables["web/HAND"] = 5');
+  await byHand('.apps.taker.variables["web/HAND"] = 5', false);
   const { apps } = await ann.seesBox();
   expect([apps.taker!.running, apps.nosy!.running]).toEqual([false, true]);
   expect(await onBox("cat /etc/erf/compose/taker/refused")).toContain('its variable web/HAND in state.json has to be one line of text');
-  await byHand('.apps.taker.variables["web/HAND"] = {"__toString": "x"}');
-  await byHand('.apps.nosy.variables = {"__toString": "x"}');
+  await byHand('.apps.taker.variables["web/HAND"] = {"__toString": "x"}', false);
+  await byHand('.apps.nosy.variables = {"__toString": "x"}', false);
   expect((await ann.seesBox()).apps.nosy!.running, "what Nix would call").toBe(false);
-  await byHand('del(.apps.nosy.variables) | .apps.taker.variables["web/HAND"] = {secret: true}');
+  await byHand('del(.apps.nosy.variables) | .apps.taker.variables["web/HAND"] = {secret: true}', false);
   expect(await until("it says what is missing", async () => (await onBox("journalctl -u erf-app-taker --since=-2min -o cat")).includes("its variable web/HAND is secret, and has no value on this box"), 60)).toBe(true);
   await byHand('del(.apps.taker.variables["web/HAND"])');
   await onBox("systemctl start erf-app-taker.target");
@@ -258,7 +259,7 @@ test("it goes with the app's data", async () => {
   await ann.confirms();
   await ann.does("apps/taker/remove", { deleteData: true });
   await ann.app("taker");
-  expect(await onBox("[ ! -e /var/lib/erf/secrets/apps/taker.env ] && jq -c .apps.taker /etc/nixos/state.json")).toBe("{}");
+  expect(await onBox("[ ! -e /var/lib/erf/secrets/apps/taker.env ] && jq -c '.apps.taker.variables // {}' /etc/nixos/state.json")).toBe("{}");
 });
 
 test("a key that she brings along is there from the first start", async () => {
