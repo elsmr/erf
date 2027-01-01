@@ -60,6 +60,9 @@ confirms; does people/add '{"name":"Ben"}'; confirms; does people/add '{"name":"
 adds phone $(person Ann)
 wrong remote add tablet Ben; erf remote add tablet ben file > tablet.conf 2> said || fail "erf remote add: $(cat said)"
 erf remote add tv Ann qr 2> said | grep -q "▀" || fail "no QR code: $(cat said)"
+# On a terminal it has colours, and a camera needs each line whole.
+erf remote remove TV > /dev/null; script -qec "erf remote add tv Ann qr" /dev/null < /dev/null > drawn || fail "erf remote add, on a terminal: $(cat -v drawn)"
+[ "$(grep -c $'\e\\[97;40m.*\e\\[0m' drawn)" -gt 20 ] && ! grep -q $'^\\[97;40m' drawn || fail "the QR code on a terminal: $(cat -v drawn | head -n 6)"
 erf remote remove TV > /dev/null; erf remote > said; ! grep -q "  tv " said || fail "it is still there"
 adds third $(person Cas)
 [ "$(ann remote/devices/add '{"person":"nobody","name":"x"}')" = 404 ] || fail "a device of nobody"

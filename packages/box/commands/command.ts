@@ -11,7 +11,12 @@ import { boxNameOf } from "@erf/contract/text.ts";
 /** `flags`: the options without a value that were given. `say`: what happens meanwhile; not on stdout with --json. */
 export type Call = { flags: Record<string, true | undefined>; values: Record<string, string | undefined>; say: (line: string) => void };
 /** `json`: what --json prints, on one line. For what shows something the API's own answer, so that the types of the contract hold. */
-export type Result = { text: string; json: unknown };
+export type Result = {
+  text: string;
+  json: unknown;
+  /** Made only of signs of our own, with colours, so it goes to the terminal as it is. Never with a name or a word from elsewhere in it. */
+  isDrawn?: true;
+};
 export type Command = {
   /** What comes after `erf`: a subject, which shows how things are, or a subject and a verb. Never three words. */
   name: string;
@@ -40,8 +45,8 @@ export type Command = {
 /** Ends with 2 instead of 1, and shows how the command is used. */
 export class WrongUse extends Error {}
 
-export async function call<T>(path: string, body?: unknown): Promise<T> {
-  const init = { unix: ADMIN_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
+export async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const init = { unix: ADMIN_SOCKET, signal, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
   const response = await fetch(`http://localhost/api/${path}`, init as RequestInit).catch(() => {
     if (process.getuid!() !== 0) throw new Error("Only root can do this: put sudo before it");
     throw new Error("The dashboard is not running. Try again in a minute; if that does not help: journalctl -u erf-dashboard");

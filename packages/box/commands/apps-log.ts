@@ -79,13 +79,13 @@ async function* follow(given: Call, asked: string): AsyncGenerator<Result> {
   const { id } = await findApp(asked);
   const { only, since } = filterOf(given);
   const { lines, hasOlder } = await read(id, only, since);
-  if (hasOlder && since !== undefined) console.error(`These begin with the newest ${lines.length} lines. ${FEWER}`);
+  if (hasOlder && since !== undefined) process.stderr.write(`These begin with the newest ${lines.length} lines. ${FEWER}\n`);
   const last = { id: lines.at(-1)?.id };
   const shown = (line: LogLine) => ({ text: lineText(line), json: line });
   yield* lines.map(shown);
   for (;;) {
     for await (const page of listen(pathOf("live", { app: id, log: "1", ...only, after: last.id }))) {
-      if (page.isStart && last.id) console.error("Some lines are missing here: there were too many at once.");
+      if (page.isStart && last.id) process.stderr.write("Some lines are missing here: there were too many at once.\n");
       yield* page.lines.filter(({ time }) => time >= (since ?? 0)).map(shown);
       last.id = page.lines.at(-1)?.id ?? last.id;
     }

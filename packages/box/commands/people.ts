@@ -161,9 +161,9 @@ It makes a new Admin. It works once, for ${hours === 1 ? "an hour" : `${hours} h
 async function atConsole() {
   const people = await call<PersonInfo[]>("people");
   if (people.length === 0) return claimCode(1);
-  console.error(`On this box: ${people.map(({ name }) => name).join(", ")}\n`);
+  process.stderr.write(`On this box: ${people.map(({ name }) => name).join(", ")}\n\n`);
   const name = (await ask("Who can't sign in? Type their name, or just Enter for a new Admin: ")).trim();
-  console.error();
+  process.stderr.write("\n");
   if (!name) return claimCode(1);
   const person = await findPerson(name);
   return showInvite(person, await call<Invite>(`people/${person.id}/invite`, {}));

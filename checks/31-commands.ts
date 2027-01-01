@@ -4,7 +4,9 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { WrongUse } from "@erf/box/commands/command.ts";
 import { asJson, complete, find, helpOf, overview, parse } from "@erf/box/commands/help.ts";
+import { commandsFor } from "@erf/box/commands/status.ts";
 import { COMMANDS } from "@erf/box/erf.ts";
+import { type Notice, NOTICE_NEEDS } from "@erf/contract/request.ts";
 
 const ERF = join(import.meta.dirname, "../packages/box/erf.ts");
 const erf = (args: string[]) => {
@@ -60,6 +62,10 @@ assert.equal(wrong(["--nope"]), "There is no erf --nope.");
 assert.equal(wrong(["people", "add", "--", "-x"]), undefined, "a name that begins with a dash");
 assert.equal(wrong(["inputs", "photos", "KEY"]), undefined, "a subject that takes words of its own");
 assert.equal(wrong(["--json", "wifi", "--yes", "forget", "Home"]), undefined, "options can be anywhere");
+
+// What `erf status` says to do about each message.
+const advice = Object.keys(NOTICE_NEEDS).flatMap((kind) => commandsFor({ kind, app: "photos", apps: ["photos"], action: "start" } as unknown as Notice));
+for (const command of advice.filter((one) => one.startsWith("erf "))) assert.equal(wrong(command.split(" ").slice(1)), undefined, command);
 
 // Options with a value.
 const LOG = find(COMMANDS, ["apps", "log"]);

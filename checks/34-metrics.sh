@@ -98,7 +98,9 @@ jq -e --arg ip "$gateway" 'any(.lines[]; .id == $ip and .port == 81 and (.isAllo
 # times <id>: of its newest line, and how many times there are
 times() { local line; line=$(jq --arg id "$1" '[.lines[] | select(.id == $id)][0]' <<<"$page"); echo "$(jq .times <<<"$line") $(api "apps/jackett/connections?$(jq -r '"to=\(.to)&id=\(.id | @uri)&day=\(.day)&isAllowed=\(.isAllowed)"' <<<"$line")" | jq '.connections | length')"; }
 for one in example.org "$gateway" norish "*box"; do read -r counted listed <<<"$(times "$one")"; [ "$counted" = "$listed" ] || [ "$listed" = 50 ] || fail "$one: $counted times, but $listed are listed"; done
-inside "for i in \$(seq 70); do getent ahostsv4 $tag-\$i.example >/dev/null; done; true"; sleep 1
+inside "for i in \$(seq 70); do getent ahostsv4 $tag-\$i.example >/dev/null; done; true"
+# One that waits long for its answer counts later.
+for _ in $(seq 30); do [ "$(erf traffic jackett --search $tag --all --json | jq length)" = 70 ] && break; sleep 1; done
 one=$(api apps/jackett/traffic); two=$(api "apps/jackett/traffic?before=$(jq .older <<<"$one")")
 [ "$(jq -s --arg tag $tag '[.[].lines[].id | select(startswith($tag))] | [length, (unique | length)] == [70, 70]' <<<"$one$two")" = true ] || fail "pages: $(jq -sc '[.[].lines[].id]' <<<"$one$two" | head -c 900)"
 from=$(awk -F, '$1 == "jackett" { print $2 }' /run/erf/traffic.csv); inside 'curl -s -m 60 -o /dev/null "https://speed.cloudflare.com/__down?bytes=20000000"; true'; sleep 11
@@ -106,6 +108,33 @@ got=$(($(awk -F, '$1 == "jackett" { print $2 }' /run/erf/traffic.csv) - from)); 
 over "$(highest "apps/jackett/metrics?range=hour" received)" 1000000 && over "$(highest "apps/jackett/metrics?range=hour" sent)" 1000 || fail "the graph of the network doesn't show it"
 ! journalctl -b -q -o cat --no-pager | grep -q "OUT=.* DST=" || fail "what was refused is in the box's own log as well"
 echo "ok: where it connects to, what was refused, and how much"
+
+# has <jq condition> <erf's arguments>...
+has() { erf "${@:2}" --json > /var/tmp/check-34-erf && jq -e --arg ip "$gateway" "$1" /var/tmp/check-34-erf >/dev/null || fail "erf ${*:2}: $(head -c 900 /var/tmp/check-34-erf)"; }
+has '.summary.cpu.highest > 0 and (.metrics.cpu | length) == 360' usage Jackett --range hour
+has 'any(.uses[]; .app == "jackett" and .memory > 0) and .capacity.diskFree > 0' usage
+has 'any(.[]; .id == $ip) and all(.[]; .isAllowed | not)' traffic jackett --blocked
+has '.lines[0] | .times > 0 and (.connections | length) > 0' traffic jackett example.org
+has '(.lines | length) > 70 and .older == null' traffic --all
+erf traffic jackett | grep -q "was blocked:" || fail "erf traffic: $(erf traffic jackett)"
+has '(.lines | length) == 20 and .older != null' traffic
+has 'any(.lines[]; .what == "install" and .app == "Jackett")' history --all
+erf history --all | grep -q "installed Jackett" || fail "erf history: $(erf history)"
+has '.hasDashboard and .apps.jackett.healthy and all(.notices[]; .app != "jackett")' status
+engine() { $(ls -d /nix/store/*-docker-*/bin/docker | head -n 1) -H unix:///run/user/$(id -u erf-jackett)/docker.sock "$@" >/dev/null; }
+engine pause jackett-jackett-1
+for _ in $(seq 30); do erf status | grep -q "^! Jackett has stopped answering" && break; sleep 2; done
+has 'any(.notices[]; .app == "jackett" and .commands[0] == "erf apps log jackett") and (.isFine | not)' status
+! erf messages hide app-down-jackett 2>/dev/null || fail "what is wrong can be hidden"
+engine unpause jackett-jackett-1
+curl -sf -X POST --unix-socket /run/erf-dashboard/admin.sock -H "Content-Type: application/json" -d '{"version":"0.0.1-1"}' localhost/api/apps/jackett/update >/dev/null
+for _ in $(seq 60); do erf messages | grep -q "^- Jackett was not updated" && break; sleep 2; done
+has '.isHidden' messages hide change-failed-jackett
+has 'all(.[]; .app != "jackett")' messages
+systemctl stop erf-dashboard
+has '(.hasDashboard | not) and (.isFine | not) and .systemDisk.free > 0 and (.notices[0].title | test("doesn’t run"))' status
+systemctl start erf-dashboard; for _ in $(seq 30); do api session >/dev/null && break; sleep 1; done
+echo "ok: the same with erf status, usage, traffic and history, also with an app that hangs and without the dashboard"
 
 times=$(seen example.org); points=$(known "apps/jackett/metrics?range=hour" cpu); systemctl restart erf-dashboard; sleep 12
 [ "$(known "apps/jackett/metrics?range=hour" cpu)" -ge "$points" ] || fail "a restart lost history: $points -> $(known "apps/jackett/metrics?range=hour" cpu)"
@@ -124,7 +153,7 @@ EOF
 reboot_box
 box <<'EOF'
 for _ in $(seq 60); do api session >/dev/null && break; sleep 2; done
-sleep 25; points=$(</var/tmp/check-34-points); rm /var/tmp/check-34-points /var/tmp/check-34-live
+sleep 25; points=$(</var/tmp/check-34-points); rm /var/tmp/check-34-{points,live,erf}
 [ "$(known "apps/jackett/metrics?range=hour" cpu)" -gt "$points" ] || fail "a restart of the box lost history: $points -> $(known "apps/jackett/metrics?range=hour" cpu)"
 echo "ok: a restart of the box keeps it"
 act jackett stop; sleep 21

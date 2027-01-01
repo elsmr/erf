@@ -133,7 +133,7 @@ async function addDevice(_: Call, device: string, asked: string, as: string) {
   const { config, code } = await call<RemoteDeviceAdded>("remote/devices/add", { person: id, name: device });
   // Not on stdout, which can be going into the file. Not console.error either: Bun makes that red.
   process.stderr.write(`${as === "qr" ? t("remote.devices.added", { device }) : `The file for the WireGuard app on ${device}`}. ${t("remote.devices.once")} Who has it gets in.\n\n`);
-  return as === "qr" ? { text: draw(code), json: { device, person: name, code } } : { text: config.trimEnd(), json: { device, person: name, config } };
+  return as === "qr" ? { text: draw(code), isDrawn: true as const, json: { device, person: name, code } } : { text: config.trimEnd(), json: { device, person: name, config } };
 }
 
 async function removeDevice(_: Call, asked: string) {

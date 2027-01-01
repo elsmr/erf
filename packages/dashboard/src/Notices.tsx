@@ -8,7 +8,7 @@ import { settle, snappy } from "@/lib/motion"
 import { links } from "@/lib/route"
 import { formatTime, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
-import { appName, MOST_STEPS, wordsFor } from "@erf/contract/messages.ts"
+import { appName, MOST_STEPS, timeOf, wordsFor } from "@erf/contract/messages.ts"
 import type { BoxInfo, Notice } from "@erf/contract/request.ts"
 
 type Step = { link: string; label: string }
@@ -67,6 +67,7 @@ export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: P
         <ul className="divide-y">
           {notices.map((notice) => {
             const { title, text } = wordsFor(notice, box, boxName)
+            const time = timeOf(notice)
             const steps = isAppPage ? [] : [stepFor(notice, box) ?? []].flat()
             const Icon = notice.level === "info" ? Info : CircleAlert
             return (
@@ -82,7 +83,7 @@ export function Notices({ notices, box, boxName, dismiss, isAppPage = false }: P
                     <div className="space-y-3 pr-4 pb-4 pl-11 text-sm">
                       <p className="max-w-prose break-words text-muted-foreground">
                         {text}
-                        {notice.since !== null && notice.kind !== "app-updates" && !notice.kind.startsWith("backup-") && !("dataFrom" in notice) && ` ${formatTime(notice.since)}.`}
+                        {time !== null && ` ${formatTime(time)}.`}
                       </p>
                       {(steps.length > 0 || notice.canDismiss) && (
                         <div className="flex flex-wrap gap-2">

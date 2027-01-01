@@ -1,22 +1,9 @@
 // bun checks/31-routes.ts   What the dashboard can do, `erf` on the box can do: each route of packages/server/api.ts has a command that
-// names it, or is on one of these lists. Take a route off the list when its command is there.
+// names it, or is on one of these lists with the reason why not.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { COMMANDS } from "@erf/box/erf.ts";
-
-const STILL_TO_DO: Record<string, string[]> = {
-  "ERF-31.4": [
-    "GET metrics",
-    "GET apps/:id/metrics",
-    "GET apps/:id/destinations",
-    "GET apps/:id/connections",
-    "GET apps/:id/traffic",
-    "GET traffic",
-    "POST notices/:id/dismiss",
-    "GET history",
-  ],
-};
 
 const NOT_FOR_A_COMMAND: Record<string, string[]> = {
   "a passkey belongs to a browser, and root has none": [
@@ -32,6 +19,7 @@ const NOT_FOR_A_COMMAND: Record<string, string[]> = {
   "it signs a browser in to an app": ["POST apps/:id/open", "POST continue", "POST consent"],
   "it signs a browser in or out; root is always in": ["GET session", "POST sign-in", "POST sign-out", "POST codes/look", "POST codes/use", "POST password/confirm"],
   "someone's own, and root is nobody; `erf people` has rename and reset": ["POST me/name", "POST password"],
+  "`erf traffic` adds up apps/:id/traffic itself, as this leaves out all but the newest 500 places": ["GET apps/:id/destinations"],
   "the order of the tiles on someone's own page": ["POST me/app-order"],
 };
 
@@ -41,7 +29,7 @@ const routes = new Set([...source.matchAll(/"(GET|POST) (?:\/api\/)?([^" ]+)"/g)
 assert(routes.size > 100 && routes.has("GET apps") && routes.has("POST claim-code"), "control: it finds the routes");
 
 const named = new Set(COMMANDS.flatMap((command) => command.routes));
-const lists = Object.entries({ ...STILL_TO_DO, ...NOT_FOR_A_COMMAND }).flatMap(([list, all]) => all.map((route) => ({ route, list })));
+const lists = Object.entries(NOT_FOR_A_COMMAND).flatMap(([list, all]) => all.map((route) => ({ route, list })));
 const problems = [
   ...[...routes].filter((route) => !named.has(route) && !lists.some((one) => one.route === route)).map((route) => `${route}: no command names it, and it is on no list here`),
   ...[...named].filter((route) => !routes.has(route)).map((route) => `${route}: a command names it, but it is not there`),
@@ -50,4 +38,4 @@ const problems = [
   ...lists.filter(({ route }, i) => lists.findIndex((one) => one.route === route) !== i).map(({ route }) => `${route}: on two lists`),
 ];
 assert.deepEqual(problems, []);
-console.log(`ok: ${named.size} routes have a command, ${Object.values(STILL_TO_DO).flat().length} still to do`);
+console.log(`ok: ${named.size} routes have a command, ${lists.length} need none`);

@@ -74,6 +74,9 @@ export function wordsFor(notice: Notice, box: BoxInfo, boxName: string): { title
   }
 }
 
+/** When it happened, where the text doesn't say that already. */
+export const timeOf = (notice: Notice) => (notice.kind === "app-updates" || notice.kind.startsWith("backup-") || "dataFrom" in notice ? null : notice.since);
+
 // --- history ---
 
 const placeOf = ({ to, id, name }: Destination) => (id === "*" && to !== "app" ? t(`history.reach.${to}`) : name);
