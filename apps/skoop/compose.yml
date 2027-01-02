@@ -3,7 +3,7 @@
 name: skoop
 services:
   skoop:
-    image: ghcr.io/elsmr/skoop:0.8.0@sha256:a2980d50fdfde425ed89ef91c60520ba8652702a8455957e3991aa86afe488c5
+    image: ghcr.io/elsmr/skoop:0.8.1@sha256:a0e0964cad0ada75688eb23f436768233511f8c83920685030070fdc840a7a12
     restart: unless-stopped
     # Root in there is the app's own user on the box.
     user: "0:0"
@@ -43,7 +43,7 @@ services:
 
   # Skoop takes a library folder that is missing for a drive that is unplugged, and then downloads nothing.
   folders:
-    image: ghcr.io/elsmr/skoop:0.8.0@sha256:a2980d50fdfde425ed89ef91c60520ba8652702a8455957e3991aa86afe488c5
+    image: ghcr.io/elsmr/skoop:0.8.1@sha256:a0e0964cad0ada75688eb23f436768233511f8c83920685030070fdc840a7a12
     volumes:
       - ./media:/media
     environment:
