@@ -3,6 +3,7 @@
 // its disk: that is half a gigabyte, and then downloads the rest. This one is made here, of the box's own kernel.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { onBox, putFile, restart, until } from "../box.ts";
+import { SERVE } from "../notes.ts";
 import { claims } from "../person.ts";
 
 setDefaultTimeout(240_000);
@@ -77,7 +78,8 @@ await onBox(`cd ${DIR}
   printf "[Service]\\nEnvironment=CURL_CA_BUNDLE=${DIR}/cert.pem\\n" > /run/systemd/system/erf-apply.service.d/check.conf; systemctl daemon-reload
   sed -i 's|^  networking.hostName|  networking.hosts."${MAKER.address}" = [ "${MAKER.name}" ];\\n&|' /etc/nixos/host.nix
   sed -i "s|^url = .*|url = \\"https://${MAKER.name}/disk.qcow2.xz\\"|; s|^sha256 = .*|sha256 = \\"$(sha256sum < disk.qcow2.xz | cut -d' ' -f1)\\"|" /var/lib/erf-src/apps/${APP}/app.toml
-  nix flake update erf --flake /etc/nixos 2> /dev/null; switch`);
+  nix flake update erf --flake /etc/nixos 2> /dev/null
+  write_app /etc/nixos/apps/notes 9991 $(image busybox) "${SERVE}"; switch`);
 
 // --- her home ---
 
@@ -94,12 +96,19 @@ async function reaches(places: string[]) {
   return places.filter((_, index) => answers[index] === "yes");
 }
 const PLACES = ["example.com:80", "1.1.1.1:80", `${TV}:80`];
+/** An app that is only for other apps. */
+const NOTES = [`${me}:9991`, "notes:80", "notes:9991"];
 
 const ann = await claims("Ann");
 const isHealthy = () => until("it is healthy", async () => (await ann.seesBox()).apps[APP]!.healthy);
 
-test("Ann installs an app that is a virtual machine", async () => {
-  await ann.installs(APP);
+test("Ann installs an app that is a virtual machine, and one that is only for other apps", async () => {
+  // In one go, or the box makes a change for each.
+  await onBox("settled; systemctl stop erf-apply.path");
+  await ann.does(`apps/${APP}/install`);
+  await ann.does("apps/notes/install", { network: { ingress: { from: "apps" } } });
+  await onBox("systemctl start erf-apply.path");
+  for (const app of [APP, "notes"]) expect((await ann.app(app)).failure).toBeNull();
   await isHealthy();
   const asked = (await onBox("journalctl --sync; journalctl -u check-maker -o cat --no-pager | grep '^from'")).split("\n");
   expect(asked, "it goes on where the connection dropped").toEqual(["from 0", expect.stringMatching(/^from [1-9]/)]);
@@ -119,28 +128,18 @@ test("its console is there for root, and stays in its log", async () => {
   expect(await onBox("journalctl --namespace=erf-apps --sync; journalctl --namespace=erf-apps -a CONTAINER_NAME=system -o cat --no-pager -n 20")).toContain("it is 42");
 });
 
-test("Ann closes the internet for it, while it runs", async () => {
-  expect(await reaches(PLACES)).toEqual(PLACES);
+test("Ann closes the internet for it and lets it use the other app, while it runs", async () => {
+  expect(await reaches([...PLACES, ...NOTES])).toEqual(PLACES);
   const start = await opens("cgi-bin/start");
-  await ann.does(`apps/${APP}/network`, { egress: { internet: { mode: "none", names: [] } } });
+  await ann.does(`apps/${APP}/network`, { egress: { internet: { mode: "none", names: [] }, apps: ["notes"] } });
   await onBox("settled");
   expect((await ann.app(APP)).failure).toBeNull();
-  expect(await reaches(PLACES)).toEqual([`${TV}:80`]);
+  expect(await reaches([...PLACES, ...NOTES])).toEqual([`${TV}:80`, ...NOTES]);
   expect(await opens("cgi-bin/start")).toBe(start);
-  expect(await ann.sees(`apps/${APP}/destinations`)).toContainEqual(expect.objectContaining({ to: "internet", id: "1.1.1.1", isAllowed: false }));
-});
-
-test("Ann lets it use an app that is only for other apps, and her television can't", async () => {
-  await ann.does("apps/jackett/install", { network: { ingress: { from: "apps" } } });
-  expect((await ann.app("jackett", 300)).failure).toBeNull();
-  const places = [`${me}:9117`, "jackett:80", "jackett:9117"];
-  expect(await reaches(places)).toEqual([]);
-  await ann.does(`apps/${APP}/network`, { egress: { apps: ["jackett"] } });
-  await onBox("settled");
-  expect(await reaches(places)).toEqual(places);
-  expect(await onBox(`ip netns exec check-home curl -s -m 4 -o /dev/null http://${me}:9117/ && echo yes || echo no`)).toBe("no");
-  await ann.does("apps/jackett/remove");
-  await onBox("settled");
+  // The dashboard reads it in a log, a moment later.
+  await until("Ann sees what was refused", async () =>
+    (await ann.sees(`apps/${APP}/destinations`)).some(({ to, id, isAllowed }: { to: string; id: string; isAllowed: boolean }) => to === "internet" && id === "1.1.1.1" && !isAllowed), 20);
+  expect(await onBox(`ip netns exec check-home curl -s -m 4 -o /dev/null http://${me}:9991/ && echo yes || echo no`), "her television, to the other app").toBe("no");
 });
 
 test("Ann restarts the box, and finds it as she left it", async () => {
@@ -150,5 +149,6 @@ test("Ann restarts the box, and finds it as she left it", async () => {
   await comesHome();
   expect(await opens("cgi-bin/start"), "control: it started again").not.toBe(start);
   expect(await opens("cgi-bin/note")).toBe("buy-milk");
-  expect(await reaches(PLACES)).toEqual([`${TV}:80`]);
+  await until("the other app is healthy", async () => (await ann.seesBox()).apps.notes!.healthy);
+  expect(await reaches([...PLACES, ...NOTES])).toEqual([`${TV}:80`, ...NOTES]);
 });

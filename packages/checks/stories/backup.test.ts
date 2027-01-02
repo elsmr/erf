@@ -1,7 +1,8 @@
-// Someone makes backups, loses something and gets it back, first on the same box and then on one that has lost all its data.
+// Someone makes backups, loses something and gets it back, first on the same box and then on one that has lost all its data; and
+// the power goes off while she does.
 // Needs a box that checks/01 has been on. More kinds of places, and what can go wrong with them: packages/checks/backups.
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { onBox, until } from "../box.ts";
+import { cutPowerDuring, onBox, until } from "../box.ts";
 import { note, SERVE, writeNote } from "../notes.ts";
 import { claims } from "../person.ts";
 import { choosesPlace } from "./place.ts";
@@ -92,4 +93,16 @@ test("Ann opens the backups with only her paper, without erf", async () => {
   const found = await onBox(`AWS_ACCESS_KEY_ID=key AWS_SECRET_ACCESS_KEY=secret RESTIC_PASSWORD=${paper.code} \
     $(nix build --no-link --print-out-paths nixpkgs#restic^out)/bin/restic -r s3:http://127.0.0.1:9024/box dump latest --tag app=notes /data/data/note`);
   expect(found).toBe("buy milk");
+});
+
+test("the power goes off between the two renames of a restore: Ann has what was there before", async () => {
+  const moving = "/var/lib/erf/backup/moving.json";
+  await cutPowerDuring(`cd /data; mkdir -p .backup/restore/notes .backup/replaced
+    echo '{"app":"notes","moves":[["/data/apps/notes","/data/.backup/replaced/notes-1"],["/data/.backup/restore/notes/next","/data/apps/notes"]]}' > ${moving}
+    systemctl stop erf-app-notes.target "user@$(id -u erf-notes)"
+    btrfs subvolume create .backup/restore/notes/next; mv apps/notes .backup/replaced/notes-1; sync
+    echo cue; sleep 60`);
+  await until("the app works", async () => (await ann.seesBox()).apps.notes!.healthy);
+  expect(await note()).toBe("buy milk");
+  expect(await onBox(`[ -e ${moving} ] && echo yes || echo no`), "still to be undone").toBe("no");
 });
