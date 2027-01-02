@@ -44,7 +44,7 @@ adds() {
 id_of() { [ "$(ann remote)" = 200 ]; jq -r ".devices[] | select(.name == \"$1\") | .id" /tmp/body; }
 person() { [ "$(ann people)" = 200 ]; jq -r ".[] | select(.name == \"$1\") | .id" /tmp/body; }
 '
-box() { on_box bash -c "$lib$(cat)"; }
+box() { on_box bash -c "PS4='+T \$EPOCHREALTIME '; set -x; $lib$(cat)"; }
 
 box <<'EOF'
 # Of a run that did not get to the end.

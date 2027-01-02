@@ -21,7 +21,7 @@ works() {
 }
 EOL
 lib="$realm_lib$story_lib$names_lib$own_lib"$'\n'
-box() { on_box bash -c "$lib$(cat)"; }
+box() { on_box bash -c "PS4='+T \$EPOCHREALTIME '; set -x; $lib$(cat)"; }
 
 box <<'EOF'
 serves_names

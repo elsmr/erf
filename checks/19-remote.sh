@@ -10,7 +10,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
 [[ $target != lima:* ]] || { echo "FAIL: not on a Lima box"; exit 1; }
 ok() { echo "ok: $1"; }
-root() { on_box bash -euo pipefail -c "$realm_lib . /var/lib/erf-check/remote/lib.sh; $1"; }
+root() { on_box bash -euo pipefail -c "PS4='+T \$EPOCHREALTIME '; set -x; $realm_lib . /var/lib/erf-check/remote/lib.sh; $1"; }
 
 on_box bash -euo pipefail -c 'mkdir -p /var/lib/erf-check/remote; cat > /var/lib/erf-check/remote/lib.sh' <<'BOX'
 export NIX_CONFIG="experimental-features = nix-command flakes"

@@ -34,7 +34,7 @@ joined() {
   router curl -sf --connect-timeout 2 --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://$address/api/session || fail "the dashboard does not answer over Wi-Fi"
 }
 '
-box() { on_box bash -c "$lib$(cat)"; }
+box() { on_box bash -c "PS4='+T \$EPOCHREALTIME '; set -x; $lib$(cat)"; }
 cleanup() {
   [ -z "${way:-}" ] || kill "$way" 2>/dev/null || true
   rm -rf "$work"
@@ -96,6 +96,7 @@ cat > /run/erf-check-14.sh <<PHONE
 $(declare -f fail router status joined)
 set -euo pipefail
 export PATH=$PATH
+PS4='+T \$EPOCHREALTIME '; set -x
 PHONE
 cat >> /run/erf-check-14.sh <<'PHONE'
 cable=$(ip route show default | awk '{ print $5; exit }')
@@ -121,6 +122,7 @@ visit() { phone curl -s -m 10 "$@"; }
 dashboard() { setpriv --reuid erf --regid erf --init-groups "$@"; }
 
 ip link set "$cable" down
+( set +x; for _ in $(seq 300); do echo "SCAN $EPOCHREALTIME $(wpa_cli -p /run/wpa_supplicant/control -i wlan0 status | grep wpa_state) $(wpa_cli -p /run/wpa_supplicant/control -i wlan0 scan_results | grep -c Our)"; sleep 0.5; done ) &
 opened "the box does not open its own network"
 code=$(sed -n 2p /run/erf-wifi/open)
 [ "$(stat -c %U:%a /var/lib/erf/setup-code)" = root:600 ] || fail "others can read the code"
@@ -177,6 +179,7 @@ echo "$result" | grep -v "^exit"
 grep -qx "exit 0" <<<"$result" || fail "a phone could not connect the box"
 
 box <<'EOF'
+journalctl -u dhcpcd -u wpa_supplicant -u erf-wifi --since=-100s -o short-precise --no-pager | sed 's/^/PRINTJ /'; ip route
 [ "$(stat -c %U:%a /etc/wpa_supplicant)" = wpa_supplicant:700 ] || fail "others can look at the passwords: $(stat -c %U:%a /etc/wpa_supplicant)"
 ! setpriv --reuid erf --regid erf --init-groups cat /etc/wpa_supplicant/imperative.conf 2>/dev/null || fail "the dashboard's user can read the passwords"
 ! grep -rqsF 'secret 14' /run/current-system/etc /etc/static $(readlink -f /run/current-system) /etc/nixos || fail "the password is in the system's configuration"
