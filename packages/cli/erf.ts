@@ -308,7 +308,7 @@ function checkedApps(dir: string): Record<string, Checked> {
     const file = join(apps, name, "app.toml");
     return [name, { file: isFile(file) ? file : null, hasCompose: isFile(join(apps, name, "compose.yml")) }];
   });
-  const checked = checkAll({ schema: join(ERF, "apps/manifest-3.schema.json"), ports: BOX_PORTS, apps: Object.fromEntries(asked) });
+  const checked = checkAll({ schema: join(ERF, "apps/manifest-4.schema.json"), ports: BOX_PORTS, apps: Object.fromEntries(asked) });
   const mistakes = Object.entries(checked).flatMap(([app, { mistake }]) => (mistake ? [`${app} can't run: ${mistake}`] : []));
   if (mistakes.length > 0) stop(`${plain(mistakes.join("\n"))}\nNothing was changed on the box`);
   return checked;
@@ -958,7 +958,7 @@ function push(box: string, target: Target, yes: boolean): Result {
   const made = fs.readFileSync(hash, "utf8").trim();
   const image = `${PUSHED}${id}:${made.split(":")[1]!.slice(0, 12)}`;
   const config = JSON.parse(must("docker", ["image", "inspect", "-f", "{{json .Config}}", made]));
-  const files = filesFor(JSON.parse(fs.readFileSync(join(ERF, "apps/manifest-3.schema.json"), "utf8")), {
+  const files = filesFor(JSON.parse(fs.readFileSync(join(ERF, "apps/manifest-4.schema.json"), "utf8")), {
     ...{ id, folder: basename(project), image, config },
     ...{ toml, compose },
     taken: [...BOX_PORTS.tcp, ...Object.values(others).flatMap(({ enabled, ports = {} }) => (enabled ? Object.values(ports).map(({ port }) => port) : []))],

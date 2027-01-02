@@ -253,6 +253,19 @@ let
           default = null;
           description = "When it is there, compose.yml may use the box's network directly (network_mode: host), for discovery at home.";
         };
+        mdns = {
+          query = mkOption {
+            type = types.bool;
+            default = false;
+            description = "It can look for devices at home over mDNS, such as Chromecasts. Only for an app with `hostNetwork` and for a virtual machine, as all of `mdns`: for others it does nothing. Since manifestVersion 4.";
+          };
+          respond = mkOption {
+            type = types.bool;
+            default = false;
+            description = "Devices at home can find it over mDNS, and with that it picks a name there that ends in .local. It can then also look for them, as it has to ask whether that name is free.";
+          };
+          inherit reason;
+        };
         startTimeout = mkOption {
           type = types.ints.positive // {
             max = 3600;
@@ -658,6 +671,7 @@ let
       1
       2
       3
+      4
     ];
     description = "The version of the manifest that the file is written in.";
   };

@@ -16,7 +16,7 @@ start_local_box() {
   # As on a box: one file, and nothing to get from npm.
   bundle "$dir"
   bun -e "import { handle } from '$repo/packages/dashboard/mock/api.ts'; console.log(await handle('GET', '/api/apps').text())" |
-    jq '{ ingress: { from: "lan" }, egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] } } as $network
+    jq '{ ingress: { from: "lan" }, egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] }, mdns: { query: false, respond: false } } as $network
       | { version, hostName, names: [.hostName, "\(.hostName).local"], apps: (.apps | with_entries(.value += { target: "", slice: "", uid: 1, enabled: false, needs: {}, network: $network, standard: $network })) }' > "$dir/etc/apps.json"
   echo '{ "hostName": "maple", "dataDir": "", "uploadLimit": null, "places": {}, "apps": {}, "folders": {} }' > "$dir/etc/backup.json"
   start

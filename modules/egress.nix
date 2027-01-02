@@ -116,6 +116,10 @@ let
     // lib.optionalAttrs (ingress ? from) { from = oneOf (levels ++ [ "public" ]) ingress.from; }
     // lib.optionalAttrs (lib.isAttrs (ingress.ports or null)) { ports = lib.mapAttrs (_: oneOf levels) ingress.ports; };
 
+  readMdns =
+    chosen:
+    lib.genAttrs [ "query" "respond" ] (what: lib.mkForce (lib.isAttrs chosen && chosen.${what} or false == true));
+
   # Of installed apps, only for others: the firewall has them closed too (network.nix).
   onlyForApps = lib.concatMap (app: lib.filter (port: port.from == "apps") (lib.attrValues app.opens)) (
     lib.filter (app: app.enable) (lib.attrValues apps)
@@ -135,6 +139,34 @@ let
   toPorts =
     protocol: ports: rule:
     lib.optionalString (ports != [ ]) "${protocol} dport { ${lib.concatMapStringsSep ", " toString ports} } ${rule}";
+
+  # Who answers over mDNS has a name at home that ends in .local, and says first which one it wants (RFC 6762, 8.1). Both show in
+  # the head of the message. LLMNR and NetBIOS give names too, and no app gets those. What someone sends as one packet and the
+  # kernel cuts up (UDP_SEGMENT) is judged by its first part, so `query` alone only holds who doesn't try to get around it.
+  namesAtHome =
+    { mdns, ... }:
+    no:
+    lib.concatStringsSep "\n    " (
+      [
+        "udp sport { 137, 5355 } ${no}"
+        "udp dport { 137, 5355 } ${no}"
+      ]
+      ++ lib.optionals (!mdns.respond) (
+        if mdns.query then
+          [
+            "udp sport 5353 udp dport != 5353 ${no}"
+            "udp dport 5353 @th,80,1 1 ${no}"
+            "udp dport 5353 @th,128,16 != 0 ${no}"
+          ]
+        else
+          [
+            "udp sport 5353 ${no}"
+            "udp dport 5353 ${no}"
+          ]
+      )
+    );
+  # To all at home. Whoever may respond has to ask as well, whether its name is free.
+  asks = { mdns, ... }: mdns.query || mdns.respond;
 
   chain =
     id: app:
@@ -163,6 +195,8 @@ let
         ${lib.optionalString (onBoxNetwork ? ${id}) "oifname \"lo\" ct mark ${toItself app} accept"}
         # For counting, below.
         ct mark set ${toString app.uid}
+        # Before answers to visitors: a device can ask it for its name.
+        ${namesAtHome app "goto refuse_${id}"}
         # Answers to visitors. What the app itself opens is judged on every packet, or it would outlive a grant.
         ct direction reply ct state established,related accept
         ${lib.optionalString (taps ? ${id} && withNames ? ${id}) "ip daddr ${resolverForTap app} meta l4proto { tcp, udp } th dport 53 accept"}
@@ -184,6 +218,10 @@ let
         fib daddr type local goto refuse_${id}
         # Link-local addresses of the box itself.
         oifname "lo" goto refuse_${id}
+        ${lib.optionalString (asks app) ''
+          ip daddr 224.0.0.251 udp dport 5353 accept
+          ip6 daddr ff02::fb udp dport 5353 accept
+        ''}
         # The router looks up names for anyone, which is a way out to the internet.
         ${lib.optionalString (internet.mode == "none")
           "ip daddr @dns meta l4proto { tcp, udp } th dport 53 goto refuse_${id}"
@@ -236,6 +274,14 @@ let
               ip daddr 255.255.255.255 udp sport 68 udp dport 67 accept
               # What answers it, even with a refusal, would send that elsewhere.
               ip saddr != @home drop
+              # Of a part of a packet, the lines below don't see all that they judge.
+              exthdr frag exists drop
+              ${lib.optionalString (!app.mdns.respond) "ip frag-off & 0x3fff != 0 udp dport 5353 drop"}
+              ${namesAtHome app "goto turned"}
+              ${lib.optionalString (asks app) ''
+                ip daddr 224.0.0.251 udp dport 5353 accept
+                ip6 saddr { fe80::/10, fc00::/7 } ip6 daddr ff02::fb udp dport 5353 accept
+              ''}
               ${lib.optionalString (lan.mode != "none") "meta l4proto { tcp, udp } th dport 53 goto turned"}
               ${lib.optionalString (lan.mode == "all") ''
                 ip daddr @home accept
@@ -258,6 +304,7 @@ let
                   ''
                     ether type arp accept
                     udp sport 67 udp dport 68 accept
+                    ${lib.optionalString (asks app) "udp dport 5353 accept"}
                     ${lib.optionalString (lan.mode == "listed" && lan.devices != [ ]) "ip saddr { ${devices} } accept"}
                     drop
                   ''
@@ -503,6 +550,7 @@ in
           part: value: lib.mkForce (if part == "apps" then lib.genAttrs value (_: { }) else value)
         )
       ) (lib.intersectAttrs { egress = null; } chosen // lib.optionalAttrs (chosen ? ingress) { ingress = readIngress chosen.ingress; })
+      // lib.optionalAttrs (chosen ? mdns) { mdns = readMdns chosen.mdns; }
     ) (lib.intersectAttrs cfg.catalog cfg.state.apps);
 
     networking.firewall =

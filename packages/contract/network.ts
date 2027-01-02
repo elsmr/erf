@@ -5,6 +5,7 @@ import {
   type AppNetworkInfo,
   type BoxInfo,
   type Egress,
+  type Mdns,
   type NetworkChange,
   networkAfter,
   type NetworkHint,
@@ -26,9 +27,10 @@ export const isPart = (text: string): text is Part => text === "exposure" || (RE
 /** Who can open it. `ports`: those that can differ, each with who gets to that now. */
 export type Opened = { to: Openness; ports: Record<string, PortExposure> };
 /** The same as AppNetwork, by part. */
-export type Parts = Egress & { exposure: Opened };
-const partsOf = ({ ingress, egress }: AppNetwork, ports: AppNetworkInfo["ports"]): Parts => ({
+export type Parts = Egress & { exposure: Opened; mdns: Mdns };
+const partsOf = ({ ingress, egress, mdns }: AppNetwork, ports: AppNetworkInfo["ports"]): Parts => ({
   ...egress,
+  mdns,
   exposure: { to: opennessOf(ingress), ports: Object.fromEntries(Object.keys(ports ?? {}).map((port) => [port, openTo(ingress, port)])) },
 });
 export const standardOf = ({ standard, ports }: AppNetworkInfo) => partsOf(standard, ports);
@@ -38,7 +40,8 @@ export const differingIn = ({ to, ports }: Opened) => {
   return Object.fromEntries(Object.entries(ports).filter(([, from]) => from !== others));
 };
 
-export function changeOf<P extends Part>(part: P, value: Parts[P] | null): NetworkChange {
+export function changeOf<P extends keyof Parts>(part: P, value: Parts[P] | null): NetworkChange {
+  if (part === "mdns") return { mdns: value as Mdns | null };
   if (part !== "exposure") return { egress: { [part]: value } };
   if (value === null) return { ingress: null };
   const { to, ports } = value as Opened;
@@ -64,6 +67,9 @@ export function isGiven(hint: NetworkHint, { internet, lan, apps }: Egress, box:
   if (internet.mode === "open") return true;
   return internet.mode === "listed" && hint.names.length > 0 && hint.names.every((name) => internet.names.includes(name));
 }
+
+/** As on the page: who can announce itself can also find devices. */
+export const mdnsOf = ({ mdns: { query, respond } }: Pick<Parts, "mdns">): Mdns => ({ query: query || respond, respond });
 
 const PART_OF = { internet: "internet", lan: "lan", app: "apps" } as const;
 export const hintsFor = (part: Part, hints: NetworkHint[]) => hints.filter(({ to }) => PART_OF[to] === part);

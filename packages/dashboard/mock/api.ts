@@ -390,6 +390,7 @@ const oldApps = Object.fromEntries(Object.entries(oldBox.apps).map(([id, app]) =
 const NOTHING: AppNetwork = {
   ingress: { from: "lan" },
   egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] },
+  mdns: { query: false, respond: false },
 }
 const listed = (...names: string[]) => ({ ...NOTHING.egress, internet: { mode: "listed" as const, names } })
 const STANDARD: Record<string, AppNetwork> = {
@@ -398,18 +399,18 @@ const STANDARD: Record<string, AppNetwork> = {
   jackett: { ...NOTHING, egress: { ...NOTHING.egress, internet: { mode: "open", names: [] } } },
   hermes: { ...NOTHING, egress: { ...NOTHING.egress, internet: { mode: "open", names: [] } } },
   paperless: { ...NOTHING, egress: listed("raw.githubusercontent.com") },
-  homeassistant: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: [] } },
+  homeassistant: { ...NOTHING, mdns: { query: true, respond: false }, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: [] } },
   ollama: { ...NOTHING, ingress: { from: "apps" } },
   clickstack: { ...NOTHING, ingress: { from: "lan", ports: { telemetry: "apps" } } },
-  skoop: { ...NOTHING, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: ["jackett"] } },
+  skoop: { ...NOTHING, mdns: { query: true, respond: true }, egress: { internet: { mode: "open", names: [] }, lan: { mode: "all", devices: [] }, apps: ["jackett"] } },
 }
 /** Each app another choice, to see how that is shown. */
 const CHOSEN: Scenario["networks"] = Object.fromEntries(
   Object.entries({
-    immich: { ingress: { from: "public", whole: true }, egress: listed("tiles.immich.cloud") },
+    immich: { ...NOTHING, ingress: { from: "public", whole: true }, egress: listed("tiles.immich.cloud") },
     mealie: { ...NOTHING, ingress: { from: "private" } },
     paperless: NOTHING,
-    audiobookshelf: { ingress: { from: "public" }, egress: { internet: { mode: "listed", names: ["podcasts.a-broadcaster-with-a-long-name.example.com", "audible.com", "openlibrary.org"] }, lan: { mode: "listed", devices: [{ id: "tv", name: "Grandma’s old television in the guest room upstairs" }, { id: "printer", name: "Printer" }] }, apps: ["jellyfin", "immich"] } },
+    audiobookshelf: { ...NOTHING, ingress: { from: "public" }, egress: { internet: { mode: "listed", names: ["podcasts.a-broadcaster-with-a-long-name.example.com", "audible.com", "openlibrary.org"] }, lan: { mode: "listed", devices: [{ id: "tv", name: "Grandma’s old television in the guest room upstairs" }, { id: "printer", name: "Printer" }] }, apps: ["jellyfin", "immich"] } },
     skoop: { ...NOTHING, egress: { internet: { mode: "listed", names: ["themoviedb.org"] }, lan: { mode: "listed", devices: [{ id: "tv", name: "Living room TV" }] }, apps: ["jackett"] } },
   } satisfies Record<string, AppNetwork>).map(([id, now]) => [id, { now, isChanging: false }]),
 )
@@ -688,7 +689,7 @@ const HINTS: Record<string, NetworkHint[]> = {
     { to: "app", name: "Searching torrent sites", app: "jackett", isNeeded: true },
   ],
 }
-const SAYS_NOTHING: Reasons = { internet: null, lan: null, apps: {}, devices: {}, hostNetwork: null }
+const SAYS_NOTHING: Reasons = { internet: null, lan: null, mdns: null, apps: {}, devices: {}, hostNetwork: null }
 const REASONS: Record<string, Reasons> = {
   // As in apps/, the longest there is.
   hermes: {
@@ -697,10 +698,11 @@ const REASONS: Record<string, Reasons> = {
       "For the AI model you choose, whose maker gets what you tell Hermes and often asks money for it, and to read any website. A website can trick it into sending away what is in it, so only give it keys and papers that you could do without.",
   },
   paperless: { ...SAYS_NOTHING, internet: "To download the languages of your papers. The papers stay on the box." },
-  homeassistant: { ...SAYS_NOTHING, internet: "Its updates, and the services of the devices that you add.", lan: "To find and control the devices in your home." },
+  homeassistant: { ...SAYS_NOTHING, internet: "Its updates, and the services of the devices that you add.", lan: "To control the devices in your home.", mdns: "To find the devices in your home." },
   skoop: {
     internet: "Films and series can come from any website.",
     lan: "To play on the TVs in your home.",
+    mdns: "So that the Skoop app on your TV finds it, and it finds your Chromecasts.",
     apps: { jackett: "To search torrent sites with it." },
     devices: { "/dev/dri": "To convert films on the graphics chip." },
     hostNetwork: { reason: "To find TVs, and to be found by them." },
@@ -751,6 +753,7 @@ const networkOf = (id: string, { networks, exposures, mayOnlyLook }: Scenario): 
         : [],
     used: destinations(id).flatMap(({ to, id: place, isAllowed }) => (to === "internet" && isAllowed ? [place] : [])),
     exposures: exposures.filter((one) => one !== "apps" || id !== "homeassistant"),
+    ...(["homeassistant", "skoop"].includes(id) && { hasMdns: true as const }),
     ...(id === "clickstack" && { ports: { telemetry: "What your apps send" } }),
     ...(chosen.ingress.from === "apps" && { forApps: [`http://${id}:11434`] }),
     opens: ["public", "whole"],
@@ -783,6 +786,8 @@ const ASKS_ALL: AppUpdate["asks"] = [
   { what: "port", protocol: "udp", port: 25565, name: "Recipes for other devices", reason: null },
   { what: "device", device: "/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0", reason: "To read your kitchen scale." },
   { what: "box-network", reason: "To find printers." },
+  { what: "mdns", can: "query", reason: "To find printers." },
+  { what: "mdns", can: "respond", reason: "To find printers." },
   { what: "folder", folder: "Pictures", can: "change", reason: "To keep pictures where your other apps see them." },
   ...["/g/", "/api/explore/", "/icon.svg"].map((path) => ({ what: "strangers" as const, path, reason: null })),
 ]

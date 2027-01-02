@@ -205,13 +205,14 @@ type Manifest = {
   };
   devices?: Record<string, { reason?: string }>;
   hostNetwork?: { reason?: string };
+  mdns?: { query?: boolean; respond?: boolean; reason?: string };
   signIn?: { door?: boolean; header?: string; open?: string[] };
   public?: { paths?: string[]; except?: string[] };
   folders?: Record<string, { name?: string; share?: string; writes?: boolean; reason?: string }>;
 };
 /** With the defaults of lib/app-file.nix. More rights in compose.yml than Docker gives by itself no app gets, see compose.ts. */
 function asksIn(toml: string): Asked[] {
-  const { ports = {}, ingress = {}, egress = {}, devices = {}, hostNetwork, folders = {}, public: strangers = {} } = Bun.TOML.parse(toml) as Manifest;
+  const { ports = {}, ingress = {}, egress = {}, devices = {}, hostNetwork, mdns = {}, folders = {}, public: strangers = {} } = Bun.TOML.parse(toml) as Manifest;
   const { internet = {}, lan = {}, apps = {} } = egress;
   const why = (one?: { reason?: string }) => ({ reason: one?.reason ?? null });
   const isOpen = (name: string) => (ingress.ports?.[name] ?? ingress.from) !== "apps";
@@ -224,6 +225,7 @@ function asksIn(toml: string): Asked[] {
     ),
     ...Object.entries(devices).map(([device, one]) => ({ what: "device" as const, device, ...why(one) })),
     ...(hostNetwork ? [{ what: "box-network" as const, ...why(hostNetwork) }] : []),
+    ...(["query", "respond"] as const).flatMap((can) => (mdns[can] ? [{ what: "mdns" as const, can, ...why(mdns) }] : [])),
     ...Object.entries(folders).flatMap(([path, one]) => (one.share === "useful" ? [{ what: "folder" as const, folder: one.name ?? path, can: one.writes === false ? ("read" as const) : ("change" as const), ...why(one) }] : [])),
     ...(strangers.paths ?? []).map((path) => ({ what: "strangers" as const, path, reason: null })),
   ];
@@ -245,6 +247,8 @@ function covers(had: Asked, one: Asked): boolean {
       return had.what === "device" && had.device === one.device;
     case "box-network":
       return had.what === "box-network";
+    case "mdns":
+      return had.what === "mdns" && (had.can === "respond" || had.can === one.can);
     case "folder":
       return had.what === "folder" && had.folder === one.folder && (had.can === "change" || had.can === one.can);
     case "no-sign-in":

@@ -144,6 +144,8 @@ export type Change =
       from?: Openness;
       /** The same of ports that differ; `name`: what they are for. */
       ports?: { name: string; from: PortExposure }[];
+      /** What it can since, or no longer. */
+      mdns?: Partial<Mdns>;
       inputs?: string[];
       variables?: string[];
       folders?: AccessChange[];
@@ -677,6 +679,8 @@ export type Asked = { reason: string | null } & (
   | { what: "port"; port: number; protocol: "tcp" | "udp"; name: string | null }
   | { what: "device"; device: string }
   | { what: "box-network" }
+  /** As in Mdns. */
+  | { what: "mdns"; can: keyof Mdns }
   | { what: "folder"; folder: string; can: Access["can"] }
   /** What strangers can open since, below that path of its address, when someone opened the app to everyone. */
   | { what: "strangers"; path: string }
@@ -977,7 +981,7 @@ export const opennessOf = ({ from, whole }: AppNetwork["ingress"]): Openness => 
 export type HomeDevice = { id: string; name: string };
 /**
  * Who can open one app, and what it can reach; the box blocks the rest. The catalog only says what it starts with. In
- * state.json these are `ingress` and `egress` of the app, only where they differ from the catalog, so that the catalog
+ * state.json these are `ingress`, `egress` and `mdns` of the app, only where they differ from the catalog, so that the catalog
  * can still improve the rest. On screen they are "Who can open it" and "What it can reach", never by these names.
  */
 export type AppNetwork = {
@@ -988,7 +992,10 @@ export type AppNetwork = {
    */
   ingress: { from: Exposure; ports?: Record<string, PortExposure>; whole?: true; name?: string };
   egress: Egress;
+  mdns: Mdns;
 };
+/** Over mDNS, whatever `egress` says. `query`: look for devices. `respond`: be found, and pick a name that ends in .local; also what `query` does. */
+export type Mdns = { query: boolean; respond: boolean };
 export type Egress = {
   /** `names` also counts for what is below them: example.com for www.example.com. Kept when `mode` is another one. */
   internet: { mode: "none" | "listed" | "open"; names: string[] };
@@ -1005,6 +1012,7 @@ export type Egress = {
 export type NetworkChange = {
   ingress?: AppNetwork["ingress"] | null;
   egress?: { [Part in keyof Egress]?: Egress[Part] | null };
+  mdns?: Mdns | null;
 };
 /** Why the catalog lets it reach something, or offers to: "Subtitles". `isNeeded`: it does not work without. */
 export type NetworkHint = { name: string; isNeeded: boolean } & (
@@ -1020,6 +1028,7 @@ export type NetworkHint = { name: string; isNeeded: boolean } & (
 export type Reasons = {
   internet: string | null;
   lan: string | null;
+  mdns: string | null;
   /** By the id of the other app. */
   apps: Record<string, string | null>;
   /** What it uses of the box itself. `devices`: by path. */
@@ -1043,6 +1052,8 @@ export type AppNetworkInfo = {
   used?: string[];
   /** What this box can do; `private` takes Tailscale, `public` a tunnel, and `apps` no virtual machine. */
   exposures: Openness[];
+  /** On the home network itself: for any other app `mdns` does nothing. */
+  hasMdns?: true;
   /** What the ports are called that differ, or did as the app came: by their name in app.toml. */
   ports?: Record<string, string>;
   /** What of it can be open to everyone, on a box that can do that. */
@@ -1078,7 +1089,7 @@ export function ingressProblem({ from, ports = {} }: AppNetwork["ingress"], app:
   return unknown === undefined ? null : `the app has no port ${unknown}`;
 }
 /** What an app gets after a change, as far as is known before it is made. */
-export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, egress = {} }: NetworkChange): AppNetwork {
+export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, egress = {}, mdns }: NetworkChange): AppNetwork {
   const pick = <T>(chosen: T | null | undefined, before: T, catalog: T) => (chosen === null ? catalog : (chosen ?? before));
   return {
     ingress: pick(ingress && { ...withPorts(now.ingress, ingress), from: ingress.from ?? standard.ingress.from }, now.ingress, standard.ingress),
@@ -1087,6 +1098,7 @@ export function networkAfter(now: AppNetwork, standard: AppNetwork, { ingress, e
       lan: pick(egress.lan, now.egress.lan, standard.egress.lan),
       apps: pick(egress.apps, now.egress.apps, standard.egress.apps),
     },
+    mdns: pick(mdns, now.mdns, standard.mdns),
   };
 }
 const isIngress = (value: unknown) =>
@@ -1558,7 +1570,7 @@ export const mergePatch = (first: AppPatch, second: AppPatch): AppPatch => ({
   ...(first.sharedFolder && second.sharedFolder && { sharedFolder: { ...first.sharedFolder, ...second.sharedFolder } }),
 });
 
-export const isAboutNetwork = ({ ingress, egress }: NetworkChange) => ingress !== undefined || egress !== undefined;
+export const isAboutNetwork = ({ ingress, egress, mdns }: NetworkChange) => ingress !== undefined || egress !== undefined || mdns !== undefined;
 
 // They end up in firewall rules and in the settings of a DNS server, both of which root reads.
 export const MOST = 100;
@@ -1579,6 +1591,7 @@ const isPartOf: Record<keyof Egress, (value: unknown) => boolean> = {
 const isEgress = (value: unknown) =>
   hasOnly(value, Object.keys(isPartOf)) &&
   Object.entries(value).every(([part, chosen]) => chosen === null || isPartOf[part as keyof Egress](chosen));
+const isMdns = (value: unknown) => hasOnly(value, ["query", "respond"]) && typeof value.query === "boolean" && typeof value.respond === "boolean";
 
 const isGivenDevice = (value: unknown) =>
   hasOnly(value, ["kind", "id", "serial", "port", "name"]) &&
@@ -1806,14 +1819,14 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     if (keys.length !== 1 || typeof patch.update !== "string" || !/^[\w.+-]{1,100}$/.test(patch.update)) throw new Error("not a version to update to");
     return { app, update: patch.update };
   }
-  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "variables", "folders", "ingress", "egress", "deleteData", "devices"].includes(key))) {
-    throw new Error("expected app plus enabled, running, backup, inputs, variables, folders, ingress, egress, devices and/or deleteData");
+  if (keys.length === 0 || !keys.every((key) => ["enabled", "running", "backup", "inputs", "variables", "folders", "ingress", "egress", "mdns", "deleteData", "devices"].includes(key))) {
+    throw new Error("expected app plus enabled, running, backup, inputs, variables, folders, ingress, egress, mdns, devices and/or deleteData");
   }
   const { deleteData, enabled = false, ...others } = patch;
   if (deleteData !== undefined && (deleteData !== true || enabled !== false || Object.keys(others).length > 0)) {
     throw new Error("deleteData must be true, and goes only with removing the app");
   }
-  const { backup, inputs, variables, folders, ingress, egress, devices, ...switches } = patch;
+  const { backup, inputs, variables, folders, ingress, egress, mdns, devices, ...switches } = patch;
   if (!Object.values(switches).every((value) => typeof value === "boolean")) {
     throw new Error("enabled and running must be booleans");
   }
@@ -1822,6 +1835,7 @@ export function parseRequest(raw: string, isKnownApp: (app: string) => boolean):
     throw new Error("ingress must be apps, lan, private or public, whole only goes with public, and ports are names with apps, lan or private");
   }
   if (egress !== undefined && !isEgress(egress)) throw new Error("egress must be websites, devices at home and apps");
+  if (mdns !== undefined && mdns !== null && !isMdns(mdns)) throw new Error("mdns must be query and respond, both true or false");
   if (devices !== undefined && !isDevices(devices)) {
     const isOther = Array.isArray(devices) && devices.some((one) => isObject(one) && one.kind !== "usb");
     throw new Error(isOther ? "an app can only be given devices of the kind usb" : "devices must be a list, each with kind, id and name, and maybe serial and port");

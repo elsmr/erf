@@ -17,7 +17,7 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
      don't have it. `kind = "secret"` only works in `environment`.
    - A health check for each part that people need, if its image has none.
    - The maker's update check and usage reports off, if there is a setting.
-2. **`app.toml`**, the manifest: the fields are in `manifest-3.schema.json`, which most editors show as you type.
+2. **`app.toml`**, the manifest: the fields are in `manifest-4.schema.json`, which most editors show as you type.
    - `version`: the maker's, then our own number from 1, as in `4.0.1-1`.
    - `uid`: 30000 + the port, or any other from 31000 to 49999 that no app has. It never changes, also when the port does.
    - `[ports.<name>]` for every port of `compose.yml`. The one with `type = "web"`, which `web` has by itself, is the page
@@ -54,6 +54,9 @@ here. The app's id is the folder's name: only a–z and 0–9, and it never chan
    - `[needs.https]` with a `reason` when nothing of it works at an http address: a box without an address refuses it, and Open
      goes to https. When only a part needs it, say that in `description` instead.
    - `egress` as small as it can be, with a `reason` that people understand. `devices`, `hostNetwork` and folders take one too.
+   - `[mdns]`, with `manifestVersion = 4`, for an app with `hostNetwork` or a virtual machine: `query` when it looks for devices at
+     home, such as Chromecasts. `respond` only when devices have to find it by itself: with that it picks a name that ends in
+     .local, as any device does. Not even `lan.mode = "all"` lets it do either without this.
 3. **`icon.svg`** or `icon.png`, from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) or
    [selfh.st/icons](https://github.com/selfhst/icons).
 4. `<app>_fill` and `<app>_has`, and with `[account]` `<app>_changes`, in `checks/182-catalog.sh`: what puts something in it, and finds it again.
@@ -65,8 +68,7 @@ For a whole system that can't be a container, such as Home Assistant OS. `manife
 `[vm]` instead of a `compose.yml`: processors, memory, how large its disk can become, and the image of its first disk. That
 is only for the install; after that the system updates itself, so a new version of the app is only about new installs and `[vm]`.
 
-- It has its own address at home, so the box needs a cable. What it reaches is up to `[egress]`, as for any app. Finding
-  devices by itself only works with `lan.mode = "all"`.
+- It has its own address at home, so the box needs a cable. What it reaches is up to `[egress]` and `[mdns]`, as for any app.
 - What it can't have is refused: secrets, inputs, an account, folders, devices. People choose what is plugged into the box and
   goes into it, on the app's page.
 - `[ports]` are also on the box, as for other apps, but only `tcp`. `inside` is for when the machine has it on another port.

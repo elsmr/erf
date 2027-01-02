@@ -36,6 +36,11 @@ ip addr add $ip/$mask dev $interface
 const page = (name: string, script: string) => putFile(`${DIR}/root/www/cgi-bin/${name}`, `#!/bin/sh\nprintf 'Content-Type: text/plain\\r\\n\\r\\n'\n${script}`);
 await page("start", "cat /proc/sys/kernel/random/boot_id");
 await page("reaches", "nc -w 3 ${QUERY_STRING%:*} ${QUERY_STRING#*:} < /dev/null > /dev/null 2>&1 && echo yes || echo no");
+// Over mDNS: a question, or an answer.
+await page("says", `case $QUERY_STRING in query) head='\\0\\0\\0\\0\\0\\1\\0\\0\\0\\0\\0\\0' ;; *) head='\\0\\0\\204\\0\\0\\0\\0\\1\\0\\0\\0\\0' ;; esac
+printf "$head$QUERY_STRING" | nc -u -w 1 224.0.0.251 5353`);
+await page("hears", "timeout 5 nc -u -l -p 5353 | head -c 3");
+await page("address", "ip -4 -o addr show dev eth0 | sed 's|.* inet ||; s|/.*||'");
 // Far behind what was downloaded.
 await page("note", `[ -z "$QUERY_STRING" ] || echo "$QUERY_STRING" | dd of=/dev/vda bs=1M seek=1000 conv=fsync 2> /dev/null
 dd if=/dev/vda bs=1M skip=1000 count=1 2> /dev/null | head -n 1 | tr -d '\\0'`);
@@ -128,6 +133,28 @@ test("Ann closes the internet for it, while it runs", async () => {
   expect(await reaches(PLACES)).toEqual([`${TV}:80`]);
   expect(await opens("cgi-bin/start")).toBe(start);
   expect(await ann.sees(`apps/${APP}/destinations`)).toContainEqual(expect.objectContaining({ to: "internet", id: "1.1.1.1", isAllowed: false }));
+});
+
+test("it finds devices at home, and they find it only when Ann lets it announce itself", async () => {
+  await onBox(`systemd-run -q --unit=check-mdns $(command -v ip) netns exec check-home $(nix build --no-link --print-out-paths nixpkgs#bun)/bin/bun -e \\
+    'const socket = require("dgram").createSocket("udp4"); socket.on("message", (said) => require("fs").appendFileSync("/tmp/heard", said.subarray(12) + "\\n")); socket.bind(5353, () => socket.addMembership("224.0.0.251", "${TV}"))'; sleep 2`);
+  const heard = async () => {
+    await onBox(": > /tmp/heard");
+    for (const what of ["query", "response"]) await opens(`cgi-bin/says?${what}`);
+    return (await onBox("sleep 1; sort -u /tmp/heard")).split("\n");
+  };
+  expect(await heard()).toEqual(["query"]);
+  expect(await onBox(`erf apps network ${APP} --announce yes`)).toContain("Announce itself: yes");
+  expect(await heard()).toEqual(["query", "response"]);
+  await ann.does(`apps/${APP}/network`, { egress: { lan: { mode: "none", devices: [] } }, mdns: null });
+  await onBox("settled");
+  expect(await reaches([`${TV}:80`])).toEqual([]);
+  expect(await heard(), "without the rest of the home network").toEqual(["query"]);
+  const address = await opens("cgi-bin/address");
+  const [answer] = await Promise.all([opens("cgi-bin/hears"), onBox(`sleep 2; echo hey | ip netns exec check-home ${BUSYBOX} nc -u -w 1 ${address} 5353`)]);
+  expect(answer, "a device that answers only it").toBe("hey");
+  await ann.does(`apps/${APP}/network`, { egress: { lan: null } });
+  await onBox("settled");
 });
 
 test("Ann lets it use an app that is only for other apps, and her television can't", async () => {

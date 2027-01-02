@@ -52,7 +52,7 @@ async function onBox(what: string) {
 const START = `BUN_OPTIONS="--preload=$dir/here.ts"`;
 
 const secret = token();
-const network = { ingress: { from: "lan" }, egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] } };
+const network = { ingress: { from: "lan" }, egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] }, mdns: { query: false, respond: false } };
 const iconOf = (id: string) => fs.readdirSync(`${repo}/apps/${id}`).find((name) => name.startsWith("icon."))!;
 
 function writeBox() {

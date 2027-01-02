@@ -76,6 +76,8 @@ function wordsOf(asked: Exclude<Asked, { what: "strangers" | "no-sign-in" }>, bo
       return [t("tech.device"), asked.device];
     case "box-network":
       return [t("tech.network"), t("tech.network.text", { box: boxName })];
+    case "mdns":
+      return [t("part.lan"), t(`mdns.${asked.can}`)];
     case "folder":
       return [t("folders.title"), `${asked.folder} (${t(`folder.can.${asked.can}`)})`];
   }

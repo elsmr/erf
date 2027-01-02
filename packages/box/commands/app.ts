@@ -1,6 +1,6 @@
 // What the commands about apps share: finding one, and saying how it is.
 import { hasPage } from "@erf/contract/apps.ts";
-import { differingIn, type Part, REACH, reachOf, reasonsFor, withChange } from "@erf/contract/network.ts";
+import { differingIn, mdnsOf, type Part, REACH, reachOf, reasonLine, reasonsFor, withChange } from "@erf/contract/network.ts";
 import type { AppDetail, AppInfo, BoxInfo } from "@erf/contract/request.ts";
 import { boxNameOf, t } from "@erf/contract/text.ts";
 import { type Call, call, changeApp, isSame } from "./command.ts";
@@ -66,6 +66,13 @@ function lineOf(part: Part, { app, box }: Found, { network, reasons }: AppDetail
   return why.length > 0 ? `${what}\n    ${t("reach.because", { app: app.name, reason: why.join(" ") }).replaceAll("\n", " ")}` : what;
 }
 
+function mdnsLines({ app }: Found, { network, reasons }: AppDetail, isWhy: boolean) {
+  if (!network?.hasMdns) return [];
+  const { query, respond } = mdnsOf(withChange(network, {}));
+  const why = isWhy && reasonLine(reasons?.mdns);
+  return [`${t("mdns.query")}: ${query ? "yes" : "no"}`, `${t("mdns.respond")}: ${respond ? "yes" : "no"}${why ? `\n    ${t("reach.because", { app: app.name, reason: why })}` : ""}`];
+}
+
 /** Who can open it and what it can reach. */
 export const networkLines = (found: Found, detail: AppDetail, isWhy = false) =>
-  detail.network ? (["exposure", ...REACH] as const).map((part) => `${t(`part.${part}`)}: ${lineOf(part, found, detail, isWhy)}`) : [];
+  detail.network ? [...(["exposure", ...REACH] as const).map((part) => `${t(`part.${part}`)}: ${lineOf(part, found, detail, isWhy)}`), ...mdnsLines(found, detail, isWhy)] : [];

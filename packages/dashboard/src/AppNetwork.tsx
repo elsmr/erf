@@ -11,7 +11,7 @@ import { go, links } from "@/lib/route"
 import { formatWhen, t } from "@/lib/text"
 import { cn } from "@/lib/utils"
 import { appName } from "@erf/contract/messages.ts"
-import { changeOf, cleanName, differingIn, hintsFor, isGiven, isIp, offIn, type Part, type Parts, REACH, reachOf, standardOf, reasonLine, reasonsFor, withChange } from "@erf/contract/network.ts"
+import { changeOf, cleanName, differingIn, hintsFor, isGiven, isIp, mdnsOf, mergeChanges, offIn, type Part, type Parts, REACH, reachOf, standardOf, reasonLine, reasonsFor, withChange } from "@erf/contract/network.ts"
 import {
   type AppInfo,
   type AppNetworkInfo,
@@ -129,6 +129,8 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
     return box.apps[hint.app]?.enabled ? appName(box, hint.app) : t("reach.notInstalled", { app: appName(box, hint.app) })
   }
   const listOf = (hints: NetworkHint[]) => hints.map(nameOf).join(", ")
+  const { query, respond } = mdnsOf(now)
+  const found = info.hasMdns && [query && t("mdns.query"), respond && t("mdns.respond")].filter(Boolean).join(", ")
   const card = ({ part, level, names }: (typeof reach)[number]) => {
     const { missing, turnedOff, extra } = offIn(part, now, info, box)
     const because = reasonsFor(part, reasons, box).map(({ about, reason }) => (part === "apps" ? t("reach.reasonApp", { app: about, reason }) : reason))
@@ -148,7 +150,7 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
         value={value()}
         level={level}
         href={hrefOf(part)}
-        note={missing.length > 0 ? t("reach.missing", { what: listOf(missing) }) : turnedOff.length > 0 ? t("reach.off", { what: listOf(turnedOff) }) : undefined}
+        note={missing.length > 0 ? t("reach.missing", { what: listOf(missing) }) : turnedOff.length > 0 ? t("reach.off", { what: listOf(turnedOff) }) : (part === "lan" && found) || undefined}
         isBad={missing.length > 0}
         help={help.filter(Boolean).join(" ")}
       />
@@ -156,7 +158,8 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
   }
   const levels = reach.map(({ level }) => level)
   // Who is about to install it reads them without asking: there can be a warning in it.
-  const before = app.enabled ? [] : REACH.flatMap((part) => reasonsFor(part, reasons, box))
+  const whyMdns = info.hasMdns && reasonLine(reasons?.mdns)
+  const before = app.enabled ? [] : [...REACH.flatMap((part) => reasonsFor(part, reasons, box)), ...(whyMdns ? [{ about: t("mdns.title"), reason: whyMdns }] : [])]
   return (
     <Section title={t("reach.title")} help={t(`reach.help.${to}`, { app: app.name, box: boxName })}>
       <div className="sm:flex sm:items-center">
@@ -466,6 +469,25 @@ function Home({ app, info, box, value, set, boxName }: EditProps<"lan">) {
   )
 }
 
+function FindEachOther({ app, reasons, value, set }: Pick<EditProps<"lan">, "app" | "reasons"> & { value: Parts["mdns"]; set: (value: Parts["mdns"]) => void }) {
+  const reason = reasonLine(reasons?.mdns)
+  const { query, respond } = mdnsOf({ mdns: value })
+  return (
+    <Section title={t("mdns.title")}>
+      {reason && <p className="[overflow-wrap:anywhere] text-muted-foreground">{t("reach.because", { app: app.name, reason })}</p>}
+      <Rows>
+        <Row title={t("mdns.query")} text={t("mdns.query.text")}>
+          <Switch aria-label={t("mdns.query")} checked={query} disabled={respond} onChange={(e) => set({ ...value, query: e.target.checked })} />
+        </Row>
+        <Row title={t("mdns.respond")} text={t("mdns.respond.text")}>
+          <Switch aria-label={t("mdns.respond")} checked={respond} onChange={(e) => set({ ...value, respond: e.target.checked })} />
+        </Row>
+      </Rows>
+      <p className="text-xs text-muted-foreground">{t("mdns.text")}</p>
+    </Section>
+  )
+}
+
 function OtherApps({ id, app, info, reasons, box, value, set }: EditProps<"apps"> & { id: string }) {
   const hints = hintsFor("apps", info.hints).flatMap((hint) => (hint.to === "app" ? [hint] : []))
   const others = Object.entries(box.apps).filter(([other, { enabled }]) => other !== id && (enabled || value.includes(other) || reasons?.apps[other]))
@@ -604,9 +626,11 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
   const props = { app, info, reasons, box, boxName }
   // Of other apps, each has its own in its row.
   const reason = part === "internet" || part === "lan" ? reasonLine(reasons?.[part]) : null
-  const submit = (value: Parts[Part] | null) => {
+  const parts: (keyof Parts)[] = part === "lan" && info.hasMdns ? ["lan", "mdns"] : [part]
+  const changed = parts.filter((one) => !isEqual(network[one], saved[one]))
+  const submit = (changes: NetworkChange[]) => {
     setIsSending(true)
-    void save(changeOf(part, value))
+    void save(changes.reduce(mergeChanges))
       .then((isDone) => isDone && go(back))
       .finally(() => setIsSending(false))
   }
@@ -617,7 +641,7 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
         className="space-y-8"
         onSubmit={(e) => {
           e.preventDefault()
-          submit(network[part])
+          submit(changed.map((one) => changeOf(one, network[one])))
         }}
       >
         <div className="space-y-1">
@@ -630,14 +654,15 @@ export function NetworkPage({ id, app, info, reasons, change, box, boxName, part
         </div>
         {part === "internet" && <Internet {...props} value={network.internet} set={(internet) => setNetwork({ ...network, internet })} />}
         {part === "lan" && <Home {...props} value={network.lan} set={(lan) => setNetwork({ ...network, lan })} />}
+        {part === "lan" && info.hasMdns && <FindEachOther app={app} reasons={reasons} value={network.mdns} set={(mdns) => setNetwork({ ...network, mdns })} />}
         {part === "apps" && <OtherApps {...props} id={id} value={network.apps} set={(apps) => setNetwork({ ...network, apps })} />}
         {part === "exposure" && <WhoCanOpen {...props} value={network.exposure} set={(exposure) => setNetwork({ ...network, exposure })} />}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={isSending || isEqual(network[part], saved[part])}>
+          <Button type="submit" disabled={isSending || changed.length === 0}>
             {t("network.save")}
           </Button>
-          {mayReset && !isEqual(saved[part], standardOf(info)[part]) && (
-            <Button type="button" variant="outline" disabled={isSending} onClick={() => submit(null)}>
+          {mayReset && parts.some((one) => !isEqual(saved[one], standardOf(info)[one])) && (
+            <Button type="button" variant="outline" disabled={isSending} onClick={() => submit(parts.map((one) => changeOf(one, null)))}>
               {t("network.standard")}
             </Button>
           )}

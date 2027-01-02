@@ -63,6 +63,9 @@ for (const [what, before, after, wanted] of [
   ["a port, on another protocol", 'ports.x = { port = 5, name = "X" }', 'ports.x = { port = 5, protocol = "udp", name = "X" }', [{ what: "port", port: 5, protocol: "udp", name: "X", reason: null }]],
   ["a port that was only for apps", 'ports.x.port = 5\ningress.ports.x = "apps"', "ports.x.port = 5", [{ what: "port", port: 5, protocol: "tcp", name: null, reason: null }]],
   ["a device, and the network of the box", "", 'devices."/dev/dri".reason = "Films."\nhostNetwork = {}', [{ what: "device", device: "/dev/dri", reason: "Films." }, { what: "box-network", reason: null }]],
+  ["to find devices, and then to be found", "", "mdns = { query = true, reason = \"The TV.\" }", [{ what: "mdns", can: "query", reason: "The TV." }]],
+  ["to be found as well", "mdns.query = true", "mdns = { query = true, respond = true }", [{ what: "mdns", can: "respond", reason: null }]],
+  ["only to find, where it could be found", "mdns.respond = true", "mdns.query = true", []],
   ["to change a folder that it only read", '[folders.media]\nshare = "useful"\nwrites = false', '[folders.media]\nshare = "useful"\n[folders.db]\nshare = "risky"', [{ what: "folder", folder: "media", can: "change", reason: null }]],
 ] as const) {
   assert.deepEqual(newAsks(before, after), wanted, what);

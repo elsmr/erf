@@ -102,7 +102,7 @@ export function sentencesOf(line: HistoryLine, box: string): string[] {
     case "folders":
     case "inputs":
     case "variables": {
-      const { what, app, more = [], less = [], from, ports = [], inputs = [], variables = [], folders = [] } = line;
+      const { what, app, more = [], less = [], from, ports = [], mdns = {}, inputs = [], variables = [], folders = [] } = line;
       return [
         ...(what === "network" || what === "inputs" || what === "variables" || what === "folders" ? [] : [t(`history.${what}`, { who, app })]),
         ...(inputs.length > 0 ? [t("history.inputs", { who, app, what: inputs.join(", ") })] : []),
@@ -111,6 +111,7 @@ export function sentencesOf(line: HistoryLine, box: string): string[] {
         ...ports.map(({ name, from }) => t(`history.port.${from}`, { who, app, port: name })),
         ...(more.length > 0 ? [t("history.more", { who, app, what: more.map(placeOf).join(", ") })] : []),
         ...(less.length > 0 ? [t("history.less", { who, app, what: less.map(placeOf).join(", ") })] : []),
+        ...(["query", "respond"] as const).flatMap((can) => (mdns[can] === undefined ? [] : [t(`history.${can}.${mdns[can] ? "on" : "off"}`, { who, app })])),
         ...folders.map((change) => t(accessKey(change), { who, app, folder: change.folder })),
       ];
     }

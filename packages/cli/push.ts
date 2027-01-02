@@ -152,6 +152,8 @@ function lineOf(asked: Asked, box: string): string {
       return `Device: ${asked.device}`;
     case "box-network":
       return `Network: ${box}'s own, directly`;
+    case "mdns":
+      return `Home network: ${asked.can === "query" ? "find devices" : "announce itself"}`;
     case "folder":
       return `Shared folders: ${asked.folder} (can ${asked.can === "read" ? "read" : "read and change"}), once you choose one`;
     case "strangers":

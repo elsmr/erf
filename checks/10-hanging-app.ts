@@ -31,7 +31,7 @@ const servers = Object.keys(modes).map((id) =>
     },
   }),
 );
-const network = { ingress: { from: "lan" }, egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] } };
+const network = { ingress: { from: "lan" }, egress: { internet: { mode: "none", names: [] }, lan: { mode: "none", devices: [] }, apps: [] }, mdns: { query: false, respond: false } };
 const apps = Object.keys(modes).map((id, i) => [id, { name: id, port: servers[i]!.port, path: "/", enabled: true, running: true, target: "", slice: "", uid: 1, network, standard: network }]);
 fs.writeFileSync(join(dir, "etc/apps.json"), JSON.stringify({ version: 1, hostName: "box", names: ["box"], apps: Object.fromEntries(apps) }));
 

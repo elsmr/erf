@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { reachChanged } from "@erf/common/changes.ts";
 import { emptyHistory, listsOf, metricsOf, numbersNow, type Numbers, pack, record, unpack } from "@erf/server/history.ts";
 import { kindsIn, numbersOf, pathOfSlice } from "@erf/server/metrics.ts";
-import { type AppNetwork, type Exposure, isAway, mergePatch, networkAfter, openTo, publicName, withoutPublic } from "@erf/contract/request.ts";
+import { type AppNetwork, type Exposure, isAway, mergePatch, networkAfter, openTo, parseRequest, publicName, withoutPublic } from "@erf/contract/request.ts";
 
 const numbers = (cpu: number | null): Numbers => ({ cpu, memory: 1000, received: null, sent: 5, read: 0, written: 0 });
 const T = 1_800_000_000;
@@ -60,7 +60,7 @@ assert.equal(pathOfSlice("user-31000.slice"), "/sys/fs/cgroup/user.slice/user-31
 console.log("ok");
 
 // What a line says when someone opens an app, and what must not come back with a restore.
-const network = (from: Exposure) => ({ ingress: { from }, egress: { internet: { mode: "none" as const, names: [] }, lan: { mode: "none" as const, devices: [] }, apps: [] } });
+const network = (from: Exposure) => ({ ingress: { from }, egress: { internet: { mode: "none" as const, names: [] }, lan: { mode: "none" as const, devices: [] }, apps: [] }, mdns: { query: false, respond: false } });
 assert.deepEqual(reachChanged(network("lan"), network("public"), String), { from: "public" });
 assert.deepEqual(reachChanged(network("public"), network("public"), String), {});
 assert.equal(publicName("immich", { domain: "a.lab.example.com", zone: "example.com" }), "immich-a-lab.example.com");
@@ -85,3 +85,12 @@ assert.deepEqual(networkAfter(open({ from: "lan", ports: telemetry }), open({ fr
 assert.deepEqual([openTo({ from: "public" }, "x"), openTo({ from: "apps" }, "x"), openTo({ from: "private", ports: { x: "apps" } }, "x")], ["private", "apps", "apps"]);
 assert.deepEqual(reachChanged(open({ from: "lan", ports: telemetry }), open({ from: "private", ports: telemetry }), String), { from: "private" });
 assert.deepEqual(reachChanged(open({ from: "lan", ports: telemetry }), open({ from: "lan" }), String, () => "What apps send"), { ports: [{ name: "What apps send", from: "lan" }] });
+
+// Whether it finds devices, and is found.
+const finds = (query: boolean, respond = false) => ({ ...network("lan"), mdns: { query, respond } });
+assert.deepEqual(reachChanged(finds(true), finds(true, true), String), { mdns: { respond: true } });
+assert.deepEqual(reachChanged(finds(true, true), finds(false), String), { mdns: { query: false, respond: false } });
+assert.deepEqual(networkAfter(finds(false), finds(true), { mdns: null }).mdns, { query: true, respond: false }, "back to how it came");
+const asks = (mdns: unknown) => parseRequest(JSON.stringify({ app: "a", mdns }), () => true);
+assert.deepEqual(asks({ query: true, respond: false }).mdns, { query: true, respond: false });
+for (const odd of [true, {}, { query: true }, { query: "yes", respond: false }, { query: true, respond: true, name: "box.local" }]) assert.throws(() => asks(odd), /mdns must be/);

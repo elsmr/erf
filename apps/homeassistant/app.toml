@@ -1,7 +1,7 @@
-#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-2.schema.json
-manifestVersion = 2
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-4.schema.json
+manifestVersion = 4
 runtime = "vm"
-version = "18.4-1"
+version = "18.4-2"
 name = "Home Assistant"
 description = "Runs your lights, sensors and everything else in a smart home."
 # Its user on the box; never changes.
@@ -39,4 +39,9 @@ reason = "Its updates, and the services of the devices that you add."
 
 [egress.lan]
 mode = "all"
-reason = "To find and control the devices in your home."
+reason = "To control the devices in your home."
+
+# With `respond` too, its HomeKit Bridge works and its phone app finds it by itself: people can turn that on.
+[mdns]
+query = true
+reason = "To find the devices in your home."

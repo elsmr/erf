@@ -31,7 +31,7 @@ function describe(found: Found, detail: AppDetail) {
     ...section(t("network.blocked"), blocked.map(blockedLine)),
     ...section(t("network.used"), used),
     "",
-    `To change it: erf apps network ${found.id} --open, --internet, --home or --apps. With examples: erf apps network --help`,
+    `To change it: erf apps network ${found.id} --open, --internet, --home or --apps${detail.network!.hasMdns ? ", --find or --announce" : ""}. With examples: erf apps network --help`,
   ].join("\n");
 }
 
@@ -41,8 +41,9 @@ function listOf(what: string) {
   return all;
 }
 /** In no order, as the box has one of its own. */
-const comparable = ({ exposure, internet, lan, apps }: Parts) => ({
+const comparable = ({ exposure, internet, lan, apps, mdns }: Parts) => ({
   exposure,
+  mdns,
   internet: { ...internet, names: new Set(internet.names) },
   lan: { ...lan, devices: new Set(lan.devices.map(({ id }) => id)) },
   apps: new Set(apps),
@@ -130,16 +131,29 @@ async function reached(found: Found, { internet, lan, apps }: Parts, part: "inte
   return both(isMore ? apps : [], named);
 }
 
+/** null: as the app came. */
+function mdnsAs({ app }: Found, { now, standard, hasMdns }: AppNetworkInfo, find?: string, announce?: string): Parts["mdns"] | null {
+  if (!hasMdns) throw new Error(`${app.name} is on a network of its own, so it can't find devices at home or be found.`);
+  const isOn = (can: keyof Parts["mdns"], what: string | undefined) => {
+    if (what !== undefined && !["yes", "no", STANDARD].includes(what)) throw new WrongUse(`Not one of yes, no, ${STANDARD}: ${what}`);
+    return what === undefined ? now.mdns[can] : what === STANDARD ? standard.mdns[can] : what === "yes";
+  };
+  const wanted = { query: isOn("query", find), respond: isOn("respond", announce) };
+  return [find, announce].includes(STANDARD) && isDeepStrictEqual(wanted, standard.mdns) ? null : wanted;
+}
+
 async function network(given: Call, asked: string) {
   const { found, detail, info } = await read(asked);
-  const { open, internet, home, apps, port } = given.values;
+  const { open, internet, home, apps, port, find, announce } = given.values;
+  const isMdns = find !== undefined || announce !== undefined;
   const isMore = given.flags.also === true;
   const reaches = [["internet", internet], ["lan", home], ["apps", apps]] as const;
   if (isMore && reaches.every(([, what]) => what === undefined)) throw new WrongUse("--also goes with --internet, --home or --apps");
-  if (open === undefined && port === undefined && reaches.every(([, what]) => what === undefined)) return { text: describe(found, detail), json: info };
+  if (open === undefined && port === undefined && !isMdns && reaches.every(([, what]) => what === undefined)) return { text: describe(found, detail), json: info };
   const now = withChange(info, {});
   const changes = [
     ...(open === undefined && port === undefined ? [] : [changeOf("exposure", openedAs(found, info, open, port))]),
+    ...(isMdns ? [changeOf("mdns", mdnsAs(found, info, find, announce))] : []),
     ...(await Promise.all(reaches.flatMap(([part, what]) => (what === undefined ? [] : [reached(found, now, part, what, isMore).then((value) => changeOf(part, value))])))),
   ];
   const patch = changes.reduce(mergeChanges, {});
@@ -171,6 +185,8 @@ export const NETWORK: Command[] = [
       "home <addresses>": "which other devices at home it can reach: only these, such as 192.168.1.20; or nothing, or everything",
       "apps <apps>": "which other apps it can reach: only these, or nothing",
       "port <port>=<who>": "who can open one port, where that can differ",
+      "find <yes|no>": "whether it can find devices at home, such as TVs",
+      "announce <yes|no>": "whether devices at home can find it; it can then find them too, and takes a name there that ends in .local",
       also: "beside what it can reach already, instead of only that",
       yes: "don't ask",
     },
@@ -185,6 +201,7 @@ ${STANDARD} each goes back to how the app came. Also of an app that is not insta
       "erf apps network jackett --home 192.168.1.20",
       "erf apps network immich --open my-devices",
       "erf apps network clickstack --port telemetry=apps",
+      "erf apps network homeassistant --find yes --announce no",
     ],
     asks: "yes before strangers can open it, without --yes",
     routes: ["POST apps/:id/network"],

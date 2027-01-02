@@ -100,7 +100,8 @@ export function reachChanged(before: AppNetwork, after: AppNetwork, nameOf: (app
     const now = openTo(after.ingress, port);
     return now === openTo(before.ingress, port) ? [] : [{ name: portName(port), from: now }];
   });
-  return { ...(more.length > 0 && { more }), ...(less.length > 0 && { less }), ...(from !== was && { from }), ...(ports.length > 0 && { ports }) };
+  const mdns = Object.fromEntries((["query", "respond"] as const).flatMap((can) => (after.mdns[can] === before.mdns[can] ? [] : [[can, after.mdns[can]]])));
+  return { ...(more.length > 0 && { more }), ...(less.length > 0 && { less }), ...(from !== was && { from }), ...(ports.length > 0 && { ports }), ...(Object.keys(mdns).length > 0 && { mdns }) };
 }
 
 /** What an app can do in shared folders. `shared`: the folders, for their names; `nameOf`: of the app's own. */

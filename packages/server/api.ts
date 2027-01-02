@@ -215,6 +215,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
   /** What people gave it, as in state.json. Missing when it can't have any. */
   devices?: unknown;
   network: AppNetwork;
+  hasMdns?: true;
   /** The same as its app.toml has it. */
   standard: AppNetwork;
   /** Missing on a box that has not switched to this version yet. */
@@ -735,8 +736,9 @@ function connectionsOf(app: string, query: URLSearchParams, signal: AbortSignal)
 }
 
 /** Devices don't need a name in state.json. */
-const named = ({ ingress, egress }: AppNetwork): AppNetwork => ({
+const named = ({ ingress, egress, mdns }: AppNetwork): AppNetwork => ({
   ingress,
+  mdns,
   egress: { ...egress, lan: { mode: egress.lan.mode, devices: egress.lan.devices.map(({ id, name }) => ({ id, name: name || id })) } },
 });
 
@@ -915,6 +917,7 @@ async function detailOf(id: string, caller: Caller): Promise<AppDetail | Respons
       ...(mayDo(caller, "apps.logs") ? lately(id) : { blocked: [] }),
       ...exposuresOf(app),
       ...differing(id, app, apps),
+      ...(app.hasMdns && { hasMdns: true }),
       link: publicLink(networkNow(id, apps)),
       ...(isForApps && { forApps: forApps(id, app) }),
     },
@@ -958,10 +961,10 @@ function queue(app: string, patch: Omit<AppRequest, "app">, by: By) {
 
 /** Kept as chosen, also when the catalog says the same now: a later version of that must not open what someone closed. */
 function networkPatch(id: string, chosen: unknown): NetworkChange {
-  const { ingress, egress } = (chosen ?? {}) as Record<string, unknown>;
-  if (ingress === undefined && egress === undefined) return {};
+  const { ingress, egress, mdns } = (chosen ?? {}) as Record<string, unknown>;
+  if (ingress === undefined && egress === undefined && mdns === undefined) return {};
   try {
-    const { app: _, ...patch } = parseRequest(JSON.stringify({ app: id, ingress, egress }), isKnown);
+    const { app: _, ...patch } = parseRequest(JSON.stringify({ app: id, ingress, egress, mdns }), isKnown);
     const { ports, devices } = readBox().apps[id]!;
     const problem = patch.ingress && ingressProblem(patch.ingress, { ports, isMachine: devices !== undefined });
     if (problem) throw new Error(problem);

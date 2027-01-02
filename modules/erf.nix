@@ -21,16 +21,18 @@ let
             {
               ingress = { };
               egress = { };
+              mdns = { };
             }
             // cfg.catalog.${id} or { }
           ))
         ];
       }).config;
-  networkOf = app: { inherit (app) ingress egress; };
+  networkOf = app: { inherit (app) ingress egress mdns; };
   # As in state.json; the reasons are apart, below.
   networkInfo =
-    { ingress, egress }:
+    { ingress, egress, mdns }:
     {
+      mdns = removeAttrs mdns [ "reason" ];
       ingress = lib.filterAttrs (_: value: value != null && value != { }) ingress;
       egress = {
         internet = removeAttrs egress.internet [ "reason" ];
@@ -44,7 +46,10 @@ let
     let
       reasons = lib.mapAttrs (_: one: one.reason);
     in
-    reasons { inherit (inFile.egress) internet lan; }
+    reasons {
+      inherit (inFile.egress) internet lan;
+      inherit (inFile) mdns;
+    }
     // {
       apps = reasons inFile.egress.apps;
       devices = reasons app.devices;
@@ -70,6 +75,10 @@ let
   }) (removeAttrs cfg.broken (lib.attrNames cfg.apps));
   standard = {
     ingress.from = "lan";
+    mdns = {
+      query = false;
+      respond = false;
+    };
     egress = {
       internet = {
         mode = "none";
@@ -251,6 +260,7 @@ in
               // lib.optionalAttrs (now.ingress ? ports) { ports = lib.intersectAttrs others now.ingress.ports; };
           };
         standard = networkInfo (networkInFile id);
+        ${if app.hostNetwork != null || app.runtime == "vm" then "hasMdns" else null} = true;
         reasons = reasonsOf (networkInFile id) app;
         enabled = app.enable;
         inherit (app) signIn signsIn hasDoor;

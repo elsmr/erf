@@ -1,6 +1,6 @@
-#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-3.schema.json
-manifestVersion = 3
-version = "0.8.0-1"
+#:schema https://raw.githubusercontent.com/elsmr/erf/master/apps/manifest-4.schema.json
+manifestVersion = 4
+version = "0.8.0-2"
 name = "Skoop"
 description = "Movies and shows: finds them, keeps up with new episodes, and plays them on every screen at home"
 # Its user on the box; never changes.
@@ -51,4 +51,9 @@ reason = "Downloads come from other people's computers, and the sites to search 
 
 [egress.lan]
 mode = "all"
-reason = "To find the Chromecasts in your home and play on them."
+reason = "To play on the Chromecasts in your home."
+
+[mdns]
+query = true
+respond = true
+reason = "So that the Skoop app on your TV finds it, and it finds your Chromecasts."
