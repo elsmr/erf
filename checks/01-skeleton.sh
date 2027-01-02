@@ -31,6 +31,13 @@ if [ ! -d /etc/nixos/.git ]; then
 fi
 
 sed 's|github:elsmr/erf|path:/var/lib/erf-src$flake_dir|' /var/lib/erf-src/templates/box/flake.nix > /etc/nixos/flake.nix
+# The one that image() in target.sh put on the box itself: lscr.io sometimes takes for ever. Not when the catalog has another by now.
+jackett=/var/lib/erf-src/apps/jackett/compose.yml check=/var/lib/erf-check
+if [ -s \$check/jackett ] && grep -q \"lscr.io/[^@]*@\$(cat \$check/jackett)\" \$jackett; then
+  cp \$jackett \$check/jackett.yml; sed -i 's|lscr.io/[^@]*@|localhost:5999/check/jackett@|' \$jackett
+else
+  rm -f \$check/jackett.yml
+fi
 cp /var/lib/erf-src/$host_config /etc/nixos/host.nix; cp /var/lib/erf-src/dev/test-registry.nix /etc/nixos/
 cd /etc/nixos
 # Nix only sees what git knows.

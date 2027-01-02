@@ -167,6 +167,8 @@ jobs:
         # The others need a box that 01 has been on.
         run: |
           read -r script app <<< "$CHECK"
+          # Nobody can choose it, and a slow one is why some checks fail.
+          grep -m 1 'model name' /proc/cpuinfo
           test=packages/checks/$script.test.ts
           if [ -e "$test" ]; then run=(bun test --bail "./$test"); else run=("checks/$script.sh" $app); fi
           {

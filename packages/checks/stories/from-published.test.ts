@@ -34,7 +34,8 @@ const [BAD, NEXT] = [`${series}.98`, `${series}.99`];
 async function makes(version: string, line = "") {
   const source = FILE
     ? `tar -xzf ${MADE}/new.tar.gz --strip-components=1 -C $dir`
-    : "cp -r /var/lib/erf-src/. $dir; rm -rf $dir/{.changes,.github,checks,dev}";
+    : // With the Jackett of the catalog, as this box has no registry: see checks/01.
+      "cp -r /var/lib/erf-src/. $dir; rm -rf $dir/{.changes,.github,checks,dev}; [ ! -e /var/lib/erf-check/jackett.yml ] || cp /var/lib/erf-check/jackett.yml $dir/apps/jackett/compose.yml";
   await onBox(`dir=/tmp/erf-${version}; rm -rf $dir; mkdir $dir; ${source}
     echo ${version} > $dir/VERSION
     ${line && `echo '{ ${line} }' > $dir/modules/check.nix; sed -i "s|^    ./apply.nix|&\\n    ./check.nix|" $dir/modules/erf.nix`}
