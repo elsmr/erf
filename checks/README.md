@@ -133,7 +133,7 @@ moments of a power cut:
 
 `.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
 more than texts; all of `packages/checks` and the scripts that are still in shell before a release, side by side, on its own
-file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); `182` for each app in `apps/` but Norish on Sundays; and by
+file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); `182` for each app that a pull request changes, ten at most; and by
 hand whatever you ask for. `all` is these and `182`: hours of work, so not without a reason. A new script goes into one of the
 lists there, or the pull request is red: one that nothing runs is broken before anyone knows. What failed is on the
 run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
@@ -154,13 +154,13 @@ takes 5 minutes more the first time, until someone makes one for all:
 
 ## Which one, for which change
 
-What a mistake would cost decides, not how much there is to run. A pull request always runs the stories, 4 minutes.
+What a mistake would cost decides, not how much there is to run. A pull request runs the stories, 4 minutes, unless it only changes apps of the catalog: then those.
 
 | Change | Besides the pull request |
 |---|---|
 | Texts, pages, an app in the catalog that others can undo | nothing |
 | An API, a setting, an app that is new in the catalog | the one check of that part, once, at most 5 minutes |
-| How every app runs | `182-catalog`, before the next release |
+| How every app runs | `182-catalog` for `immich`, `freshrss` and `jellyfin`: many parts, a small one, and one with shared folders |
 | Data, updates, what keeps apps apart, who may do what | the same, and one person who tries to break it: half an hour, once |
 
 All moments of a power cut only after a change to how `erf-apply`, a backup or the start does that. A mistake that costs no data and

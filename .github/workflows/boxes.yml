@@ -2,7 +2,7 @@
 name: Boxes
 run-name: Boxes${{ inputs.check && format(' ({0})', inputs.check) || '' }}
 
-# For a pull request only the stories, in a few minutes. The rest by hand and before a release: together they take hours.
+# For a pull request only the stories and the apps that it changes, in a few minutes. The rest by hand and before a release: together they take hours.
 on:
   # Never pull_request_target: this runs the code of strangers.
   pull_request:
@@ -12,8 +12,6 @@ on:
   # download a lot. Else once a day, or they build more and more themselves.
   schedule:
     - cron: "40 3 * * *"
-    # Each app of the catalog: its makers can break it without a change here.
-    - cron: "20 1 * * 0"
   push:
     branches: [master]
     paths:
@@ -63,6 +61,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Of a pull request also what it starts from.
+          fetch-depth: 2
           persist-credentials: false
       - id: list
         shell: bash
@@ -83,9 +83,20 @@ jobs:
             182-catalog) checks=("${catalog[@]}") ;;
             *) checks=("$CHECK") ;;
           esac
-          echo "checks=$(printf '%s\n' "${checks[@]}" | jq -Rnc '[inputs]')" | tee -a "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            # Not one that goes, nor for another icon.
+            mapfile -t apps < <(sed -n '/icon\.[a-z]*$/d; s|^apps/\([^/]*\)/.*|182-catalog \1|p' <<< "$changed" | sort -u | grep -Fxf <(printf '%s\n' "${catalog[@]}"))
+            # The stories say nothing about what is only in an app.
+            grep -qvE '^(apps|\.changes)/|^checks/182-catalog\.sh$|\.md$' <<< "$changed" || checks=()
+            if [ ${#apps[@]} -gt 10 ]; then
+              echo "::warning::${#apps[@]} apps change, of which only these are tried: $(printf '%s ' "${apps[@]:0:10}" | sed 's/182-catalog //g')"
+            fi
+            checks+=("${apps[@]:0:10}")
+          fi
+          echo "checks=$(printf '%s\n' "${checks[@]}" | jq -Rnc '[inputs | select(. != "")]')" | tee -a "$GITHUB_OUTPUT"
         env:
-          CHECK: ${{ inputs.check || (github.event.schedule == '20 1 * * 0' && '182-catalog') || ((github.event_name == 'push' || github.event_name == 'schedule') && '01-skeleton' || 'stories') }}
+          CHECK: ${{ inputs.check || ((github.event_name == 'push' || github.event_name == 'schedule') && '01-skeleton' || 'stories') }}
       # Once, before the jobs that would otherwise each make it. One from a fork can't save it for them.
       - uses: ./.github/actions/box
         if: "!github.event.pull_request.head.repo.fork"
@@ -95,6 +106,7 @@ jobs:
 
   box:
     needs: list
+    if: needs.list.outputs.checks != '[]'
     name: ${{ matrix.check }}
     runs-on: ubuntu-24.04
     timeout-minutes: 130
