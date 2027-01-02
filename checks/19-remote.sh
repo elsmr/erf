@@ -150,14 +150,12 @@ expect 403 "a Member, how it is" asked member remote
 echo > proof; expect 403 "with only the cookie" post admin remote/connect
 [ "$(jq -r .code body)" = password-needed ] && is_off || fail "does not ask for the password"
 look > look-before
-link=$(erf remote on tailscale --json | jq -r .link)
+sure; post admin remote/connect > /dev/null & sleep 0.3; expect 200 "cancelling at once" post admin remote/off; wait; is_off || fail "cancelling leaves something"
+sure; expect 200 "connecting again" post admin remote/connect
+link=$(link)
 [ "$(erf remote on tailscale --json | jq -r .link)" = "$link" ] && erf remote | grep -qF "$link" || fail "another link each time"
 [[ $link = https://198.51.100.1/* ]] || fail "the link: $link"
 ! runuser -u nobody -- cat /run/erf/remote.json 2>/dev/null || fail "everyone on the box can read the link"
-erf remote off > /dev/null < /dev/null; is_off || fail "cancelling leaves something"
-sure; post admin remote/connect > /dev/null & sleep 0.3; expect 200 "cancelling at once" post admin remote/off; wait; is_off || fail "cancelling at once leaves something"
-sure; expect 200 "connecting again" post admin remote/connect
-link=$(link)
 register anna "$link"
 becomes .state on; becomes .isConnected true
 erf remote | grep -q "^On, in the Tailscale of anna" || fail "erf remote: $(erf remote)"
@@ -248,6 +246,8 @@ ok "an app opens outside when an Admin chooses that, and closes again, by its po
 root '
 hs nodes expire -i $(hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .id") > /dev/null
 becomes .state waiting; asked admin apps > /dev/null; jq -e ".notices | any(.kind == \"remote-ends\")" body > /dev/null || fail "no notice that it ended"
+# A link comes by itself as well, 10 seconds later.
+sure; expect 200 "signing in again" post admin remote/connect
 link=$(link)
 register anna "$link"
 becomes .state on
@@ -259,7 +259,7 @@ link=$(link); [ "$(now .state)" = on ] && reach $(box_ip 0) 22 || fail "signing 
 register bob "$link"; becomes ".account | startswith(\"bob\")" true
 grep -h remote-on /var/lib/erf/history/*.jsonl | jq -se "last | .by.name == \"Cas\" and (.account | startswith(\"bob\"))" > /dev/null || fail "the history names someone else"
 # What this check keeps itself; all of it takes 14 seconds.
-sync admin proof headscale.yaml *.key db.sqlite* computer/*
+sync admin proof headscale.yaml *.key db.sqlite* computer/tailscaled.state
 '
 cut_power
 root '

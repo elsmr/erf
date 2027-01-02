@@ -68,7 +68,9 @@ mkdir -p /run/systemd/system/erf-wifi.service.d
 printf '[Service]\nExecStart=\n%s\n' "$(systemctl cat erf-wifi | sed -n 's/^\(ExecStart=.*\) 180 300 90$/\1 10 90 30/p')" > /run/systemd/system/erf-wifi.service.d/check.conf
 grep -q ' 10 90 30$' /run/systemd/system/erf-wifi.service.d/check.conf || fail "cannot shorten the waiting"
 systemctl daemon-reload
-rm -f /var/lib/erf/setup-code /etc/wpa_supplicant/imperative.conf
+rm -f /var/lib/erf/setup-code
+# Only where the networks are. To look at all that these cards can do takes 9 seconds, and for the page the box waits 5.
+echo "freq_list=2437" > /etc/wpa_supplicant/imperative.conf
 modprobe mac80211_hwsim radios=3
 for _ in $(seq 50); do [ ! -e /sys/class/net/wlan2 ] || break; sleep 0.2; done
 for one in "router 1" "phone 2"; do
@@ -100,17 +102,16 @@ cable=$(ip route show default | awk '{ print $5; exit }')
 trap 'code=$?; ip link set "$cable" up; echo "exit $code"' EXIT
 phone() { ip netns exec erf-phone "$@"; }
 phone_says() { wpa_cli -p /run/erf-phone -i wlan2 "$1"; }
-# joins <password>: the phone, to the box's network, with an address from it
-joins() {
+# asks <password>: the phone, to be on the box's network
+asks() {
   printf 'ctrl_interface=/run/erf-phone\nnetwork={\nssid="erf-setup"\npsk="%s"\nscan_freq=2437\n}\n' "$1" > /run/erf-phone.conf
   phone wpa_supplicant -B -i wlan2 -c /run/erf-phone.conf -P /run/erf-phone.pid >/dev/null
-  for _ in $(seq 60); do
-    ! phone_says status | grep -qx wpa_state=COMPLETED || break
-    # It was turned away.
-    ! phone_says list_networks | grep -q TEMP-DISABLED || return 1
-    sleep 0.5
-  done
-  phone_says status | grep -qx wpa_state=COMPLETED || fail "the phone gets no answer from the box: $(phone_says status)"
+}
+is_on() { phone_says status | grep -qx wpa_state=COMPLETED; }
+# joins <password>: with an address from it
+joins() {
+  asks "$1"; for _ in $(seq 60); do ! is_on || break; sleep 0.5; done
+  is_on || return 1
   phone busybox udhcpc -i wlan2 -n -q -s /run/erf-dhcp.sh >/dev/null 2>&1
 }
 leaves() { kill "$(cat /run/erf-phone.pid)"; sleep 1; phone ip addr flush dev wlan2; }
@@ -126,7 +127,10 @@ code=$(sed -n 2p /run/erf-wifi/open)
 for _ in $(seq 10); do ! grep -q "$code" /dev/vcs1 || break; sleep 0.5; done
 grep -q "$code" /dev/vcs1 || fail "the screen does not show the code"
 [[ "$(erf wifi)" == *"erf-setup is open"*"knows no networks"* ]] || fail "erf wifi says: $(erf wifi)"
-! joins "WRONG-CODE1" || fail "joins with a wrong code"
+asks "WRONG-CODE1"
+turned_away() { journalctl -u wpa_supplicant --since=-60s --no-pager -o cat | grep -q POSSIBLE-PSK-MISMATCH; }
+for _ in $(seq 40); do ! turned_away || break; ! is_on || fail "joins with a wrong code"; sleep 0.5; done
+turned_away && ! is_on || fail "the box does not turn a wrong code away: $(phone_says status)"
 leaves
 joins "$code" || fail "the phone cannot join: $(phone_says status)"
 [ "$(cat /run/erf-phone.dns)" = 10.42.0.1 ] || fail "the phone does not ask the box for names"
