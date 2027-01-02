@@ -103,6 +103,14 @@ kill %1
 grep -q "_skoop._tcp.local.*:5700" /tmp/check-11-mdns || fail "skoop does not announce itself"
 ! grep -q " $name\.local\. .*A 10\." /tmp/check-11-mdns || fail "an app announces the box's name with the wrong address"
 echo "ok: private addresses reach ssh, the dashboard and apps"
+for address in 10.66.0.1 [fd66::1]; do
+  code=0; ip netns exec erf-peer curl -sgk -m 3 -o /dev/null https://$address/ || code=$?
+  [ $code = 7 ] || fail "https on $address is not refused at once: curl ends with $code"
+done
+echo "ok: without an address of its own, the box refuses https at once"
+kill -KILL $(systemctl show -P MainPID caddy); start=$(date +%s%N)
+until curl -sf -m 5 -o /dev/null localhost/api/session; do [ $(($(date +%s%N) - start)) -lt 5000000000 ] || fail "no dashboard after the proxy died"; sleep 0.1; done
+echo "ok: the proxy comes back, after $((($(date +%s%N) - start) / 1000000)) ms; it takes $(($(systemctl show -P MemoryCurrent caddy) / 1048576)) MB"
 
 start=$(date +%s)
 for address in 100.64.0.1 2001:db8::1; do

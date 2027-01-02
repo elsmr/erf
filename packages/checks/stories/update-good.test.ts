@@ -23,7 +23,7 @@ async function awayDuring(happens: Promise<unknown>) {
   const times: number[] = [];
   while (!state.isOver) {
     const start = performance.now();
-    const isThere = await fetch(url, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false);
+    const isThere = await fetch(url, { signal: AbortSignal.timeout(1000) }).then(({ ok }) => ok, () => false);
     await Bun.sleep(100);
     if (!isThere) times.push(performance.now() - start);
   }

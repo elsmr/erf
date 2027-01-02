@@ -147,6 +147,12 @@ ends 1 "First turn on Remote access" erf apps network jackett --open my-devices
 ends 0 "" erf apps network jackett --internet standard --home standard --open standard
 reaches '.egress.internet.mode == "open" and .egress.lan.mode == "none" and .ingress.from == "lan"'
 ends 0 "Jackett" erf apps show jackett
+# Nothing is said in there for longer than a connection is kept for, and a change of an app can be one for the proxy.
+{ sleep 3; systemctl reload caddy; } &
+code=0; curl -sN -m 35 -b /tmp/check-10 -H "X-Erf: 1" "localhost/api/live?app=jackett&log=1" > /tmp/check-10-live || code=$?; wait $!
+[ $code = 28 ] && [ "$(grep -c "^event: alive" /tmp/check-10-live)" -ge 2 ] || fail "what goes on ends, with $code: $(tail -n 3 /tmp/check-10-live)"
+echo "ok: an answer that goes on, while the proxy reloads"
+
 erf apps --json | jq -e '.jackett.healthy' > /dev/null || fail "erf apps: $(erf apps)"
 ends 0 "First password" erf apps account jackett
 echo "ok: erf apps install and network"

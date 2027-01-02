@@ -667,6 +667,7 @@ own=$(ip -4 route get 1.1.1.1 | grep -o "src [0-9.]*" | cut -d" " -f2)
 as_app() { setpriv --reuid 35700 --regid 35700 --clear-groups "$@"; }
 # Which also shows that it can be reached there.
 [ "$(curl -s -m 5 -o /dev/null -w "%{http_code}" http://$own/api/session)" = 403 ] || fail "the API answers the box's own address, $own"
+[ "$(curl -s -m 5 -o /dev/null -w "%{http_code}" -H "X-Forwarded-For: 10.9.9.9" -H "Connection: X-Forwarded-For" http://$own/api/session)" = 403 ] || fail "a visitor chooses which address it has"
 ! app exec check-16 $busybox wget -q -T 5 -O - http://$own/api/session 2>/dev/null || fail "an app reaches the API"
 ! as_app curl -s -m 5 -o /dev/null http://$own/api/session || fail "an app on the box's network reaches the API"
 $nft flush chain inet erf output
@@ -676,6 +677,11 @@ grep -q 403 <<<"$refused" || fail "without the firewall, an app gets: $refused"
 socket=/run/erf-dashboard/admin.sock
 curl -sf -o /dev/null --unix-socket $socket $url/api/apps || fail "control: root cannot use the socket"
 ! as_app curl -s -m 5 -o /dev/null --unix-socket $socket $url/api/apps || fail "an app uses root's socket"
+curl -sf -o /dev/null --unix-socket /run/erf-https/http.sock $url/api/session || fail "control: root cannot use the proxy's socket"
+! as_app curl -s -m 5 -o /dev/null --unix-socket /run/erf-https/http.sock $url/api/session || fail "an app uses the proxy's socket"
+guesses() { for n in $(seq 6); do curl -s -m 5 -o /dev/null -w "%{http_code} " -H "X-Forwarded-For: 10.9.9.$n" -H "Origin: $url" -H "X-Erf: 1" -H "Content-Type: application/json" -d '{"code":"1111-1111"}' $url/api/codes/look; done; }
+[ "$(guesses)" = "403 403 403 403 403 429 " ] || fail "who says it has another address can go on guessing: $(guesses)"
+restart
 [ "$(stat -c %U:%a $file ${file%/*} | paste -sd" ")" = "erf:600 erf:700" ] || fail "modes: $(stat -c %U:%a $file ${file%/*})"
 ! as_app cat $file 2>/dev/null || fail "an app reads the people"
 echo "ok: apps cannot get in"

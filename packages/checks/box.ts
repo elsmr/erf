@@ -55,7 +55,7 @@ export async function dashboard(): Promise<string> {
   const url = `http://127.0.0.1:${PORT}`;
   if (way.tunnel?.exitCode === null) return url;
   way.tunnel = Bun.spawn(command(`tunnel ${PORT} 80`), { cwd: ROOT, stdout: "ignore", stderr: "ignore" });
-  await until("the dashboard can be reached", () => fetch(`${url}/api/session`).then(() => true, () => false));
+  await until("the dashboard can be reached", () => fetch(`${url}/api/session`).then(({ ok }) => ok, () => false));
   return url;
 }
 

@@ -175,7 +175,7 @@ confirms; does address/tunnel "{\"key\":\"$key\"}"; [ "$(jq -r .problem /tmp/bod
 # Instead of cloudflared, in its place: what it could get to if someone else told it what to do.
 mkdir -p /run/systemd/system/erf-tunnel.service.d; cat > /tmp/https/tunnel.sh <<SH
 tried=\$(for one in http://127.0.0.1/ http://$me/ https://$me/ http://\$(cat /tmp/https/gateway)/; do curl -sk -m 3 -o /dev/null -w "%{http_code} " \$one; done
-  for one in erf-dashboard/admin.sock erf-https/dashboard.sock caddy/admin.sock; do curl -s -m 3 -o /dev/null -w "%{http_code} " --unix-socket /run/\$one http://x/; done
+  for one in erf-dashboard/admin.sock erf-https/dashboard.sock erf-https/http.sock caddy/admin.sock; do curl -s -m 3 -o /dev/null -w "%{http_code} " --unix-socket /run/\$one http://x/; done
   curl -s -m 3 -o /dev/null -w "%{http_code} " --unix-socket /run/erf-public/caddy.sock -H "Host: $open" http://x/big)
 echo "tried: \$tried"; systemd-notify --ready; exec sleep infinity
 SH
@@ -203,7 +203,7 @@ for host in lab.brabo.test echo.lab.brabo.test other-lab.brabo.test localhost ""
 [ "$(code https://$domain/)" = 200 ] && [ "$(home -o /dev/null -w "%{http_code}" https://echo.$domain/index.html)" = 200 ] || fail "at home it changed"
 [ "$(home -o /dev/null -w "%{http_code}" --resolve "$open:443:$me" -k https://$open/cgi-bin/env 2>/dev/null)" != 200 ] || fail "the name for strangers works at home's door"
 tried=$(journalctl -u erf-tunnel -o cat --no-pager | grep "^tried: " | tail -n 1)
-[ "$tried" = "tried: 000 000 000 000 000 000 000 200" ] || fail "what the tunnel gets to: $tried"
+[ "$tried" = "tried: 000 000 000 000 000 000 000 000 200" ] || fail "what the tunnel gets to: $tried"
 until_true sees history "any(.lines[]; .from == \"public\")"
 did "opens the links of her app to everyone, and nothing else"
 
@@ -330,7 +330,7 @@ acts locked remove
 [ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "records: $(cat /tmp/https/records.json)"
 until_true eval 'in_app echo env | grep -q "^AT=http://$(hostname).local:3103$"'
 until_true eval '[ "$(home http://$me:3104)" = hi ]'
-! systemctl -q is-active caddy || fail "the proxy still runs"
+code=0; home -o /dev/null https://$domain/ 2> /dev/null || code=$?; [ $code = 7 ] || fail "https is not refused: curl ends with $code"
 [ "$(curl -s -o /dev/null -w "%{http_code}" localhost/)" = 200 ] || fail "no dashboard"
 sees history "[.lines[].what] | index(\"address-off\") != null and index(\"address-on\") != null" || fail "not in the history"
 did "removes it, and all is as before"
