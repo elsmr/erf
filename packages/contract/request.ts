@@ -994,7 +994,7 @@ export type AppNetwork = {
   egress: Egress;
   mdns: Mdns;
 };
-/** Over mDNS, whatever `egress` says. `query`: look for devices. `respond`: be found, and pick a name that ends in .local; also what `query` does. */
+/** Over mDNS, to all of the home at once; to one device only where `egress` lets it. `query`: look for devices. `respond`: be found, and pick a name that ends in .local; also what `query` does. */
 export type Mdns = { query: boolean; respond: boolean };
 export type Egress = {
   /** `names` also counts for what is below them: example.com for www.example.com. Kept when `mode` is another one. */

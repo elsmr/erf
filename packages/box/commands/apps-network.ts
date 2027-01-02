@@ -139,6 +139,7 @@ function mdnsAs({ app }: Found, { now, standard, hasMdns }: AppNetworkInfo, find
     return what === undefined ? now.mdns[can] : what === STANDARD ? standard.mdns[can] : what === "yes";
   };
   const wanted = { query: isOn("query", find), respond: isOn("respond", announce) };
+  if (find === "no" && wanted.respond) throw new WrongUse(`${app.name} announces itself, and can find devices with that. To end both: --find no --announce no`);
   return [find, announce].includes(STANDARD) && isDeepStrictEqual(wanted, standard.mdns) ? null : wanted;
 }
 

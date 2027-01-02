@@ -129,8 +129,8 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
     return box.apps[hint.app]?.enabled ? appName(box, hint.app) : t("reach.notInstalled", { app: appName(box, hint.app) })
   }
   const listOf = (hints: NetworkHint[]) => hints.map(nameOf).join(", ")
-  const { query, respond } = mdnsOf(now)
-  const found = info.hasMdns && [query && t("mdns.query"), respond && t("mdns.respond")].filter(Boolean).join(", ")
+  const mdns = info.hasMdns && mdnsOf(now)
+  const found = mdns && [mdns.query && t("mdns.query"), mdns.respond && t("mdns.respond")].filter(Boolean).join(", ")
   const card = ({ part, level, names }: (typeof reach)[number]) => {
     const { missing, turnedOff, extra } = offIn(part, now, info, box)
     const because = reasonsFor(part, reasons, box).map(({ about, reason }) => (part === "apps" ? t("reach.reasonApp", { app: about, reason }) : reason))

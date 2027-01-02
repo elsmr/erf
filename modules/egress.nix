@@ -144,8 +144,10 @@ let
   # the head of the message. LLMNR and NetBIOS give names too, and no app gets those. What someone sends as one packet and the
   # kernel cuts up (UDP_SEGMENT) is judged by its first part, so `query` alone only holds who doesn't try to get around it.
   namesAtHome =
-    { mdns, ... }:
-    no:
+    app: no:
+    let
+      mdns = mdnsOf app;
+    in
     lib.concatStringsSep "\n    " (
       [
         "udp sport { 137, 5355 } ${no}"
@@ -165,8 +167,18 @@ let
           ]
       )
     );
+  # An app in a network of its own hears no answers, also not that a name is taken.
+  mdnsOf =
+    app:
+    if app.hostNetwork != null || app.runtime == "vm" then
+      app.mdns
+    else
+      {
+        query = false;
+        respond = false;
+      };
   # To all at home. Whoever may respond has to ask as well, whether its name is free.
-  asks = { mdns, ... }: mdns.query || mdns.respond;
+  asks = app: (mdnsOf app).query || (mdnsOf app).respond;
 
   chain =
     id: app:
@@ -276,7 +288,7 @@ let
               ip saddr != @home drop
               # Of a part of a packet, the lines below don't see all that they judge.
               exthdr frag exists drop
-              ${lib.optionalString (!app.mdns.respond) "ip frag-off & 0x3fff != 0 udp dport 5353 drop"}
+              ${lib.optionalString (!(mdnsOf app).respond) "ip frag-off & 0x3fff != 0 udp dport 5353 drop"}
               ${namesAtHome app "goto turned"}
               ${lib.optionalString (asks app) ''
                 ip daddr 224.0.0.251 udp dport 5353 accept

@@ -11,7 +11,7 @@ await putBare();
 await putNeighbour();
 await putGuest();
 // Only its rules are tried, so it is not installed.
-await put("homely", `  web: { image: "${BUSYBOX}" }`, 'egress = { internet.mode = "open", lan.mode = "all", apps.jackett = { } }');
+await put("homely", `  web: { image: "${BUSYBOX}" }`, 'hostNetwork = { }\negress = { internet.mode = "open", lan.mode = "all", apps.jackett = { } }');
 await switches();
 const ann = await claims("Ann");
 for (const app of ["closed", "bare", "neighbour", "guest", "jackett"]) await ann.installs(app);

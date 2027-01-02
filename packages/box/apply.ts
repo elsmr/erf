@@ -943,7 +943,7 @@ async function getImages(app: string, spec: App) {
 function withoutNulls({ ingress, egress, mdns, variables, ...rest }: AppPatch): AppPatch {
   const chosen = variablesAfter({}, variables);
   const parts = Object.entries(egress ?? {}).filter(([, part]) => part !== null);
-  return { ...rest, ...(ingress && { ingress }), ...(mdns && { mdns }), ...(parts.length > 0 && { egress: Object.fromEntries(parts) }), ...(Object.keys(chosen).length > 0 && { variables: chosen }) };
+  return { ...rest, ...(ingress && { ingress }), ...(mdns !== undefined && mdns !== null && { mdns }), ...(parts.length > 0 && { egress: Object.fromEntries(parts) }), ...(Object.keys(chosen).length > 0 && { variables: chosen }) };
 }
 
 const withFolders = ({ folders: _, ...entry }: AppPatch, folders: Record<string, unknown>): AppPatch => ({
