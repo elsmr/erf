@@ -6,6 +6,7 @@
     "check": "tsc"
   },
   "dependencies": {
+    "@erf/common": "workspace:*",
     "@erf/contract": "workspace:*"
   },
   "devDependencies": {

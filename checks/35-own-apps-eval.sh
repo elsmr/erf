@@ -131,6 +131,28 @@ box; is "$(nix eval --json "path:$work/box#nixosConfigurations.box" --apply 'box
 box '' '{"own":{"enabled":true,"egress":{"apps":["gone"]}}}'; expect ok "was allowed an app that is gone"
 box '' '{"own":{"enabled":true,"ingress":{"from":"private"}}}'; expect ok "open away from home, when people choose that"
 
+# opens <ingress in state.json>: who gets to each of its ports, on a box that can still change
+opens() {
+  box 'manifestVersion = 2' "{\"own\":{\"enabled\":true,\"ingress\":$1}}"
+  printf '%s\n' 'ports.more = { port = 3101, name = "More" }' 'ports.voice = { port = 3102, protocol = "udp", name = "Voice" }' 'ingress.ports = { more = "apps", voice = "apps" }' >> "$work/box/apps/own/app.toml"
+  nix eval --json "path:$work/box#nixosConfigurations.box.config" --apply 'config: builtins.mapAttrs (_: port: builtins.seq config.system.build.toplevel.drvPath port.from) config.erf.apps.own.opens' 2> /dev/null
+}
+is "$(opens '{"from":"private"}')" '{"more":"apps","voice":"apps","web":"private"}' "ports that differ stay as the app came, as an older version wrote it"
+is "$(opens '{"from":"lan","ports":{"web":"apps"}}')" '{"more":"lan","voice":"lan","web":"apps"}' "a page that state.json closes"
+is "$(opens '{"from":"apps","ports":{"web":"private","gone":"lan"}}')" '{"more":"apps","voice":"apps","web":"apps"}' "but never one that it opens further than the app"
+is "$(opens '{"from":"everyone","whole":"yes","odd":1,"ports":{"more":"public","voice":3}}')" '{"more":"apps","voice":"apps","web":"apps"}' "what is not right there closes"
+for odd in '"lan"' null '[]'; do is "$(opens "$odd")" '{"more":"apps","voice":"apps","web":"apps"}' "also when nothing of it is: $odd"; done
+is "$(opens '{"from":"lan","ports":"all"}')" '{"more":"apps","voice":"apps","web":"lan"}' "or only its ports are not"
+
+# addresses [address of the box]: where its name for everyone is, and what the app hears of its own
+addresses() {
+  box '' '{"own":{"enabled":true,"ingress":{"from":"public","name":"own-lab.example.com"}}}'
+  [ -z "${1:-}" ] || sed -i.bak "s/^{/{\"address\":\"$1\",/" "$work/box/state.json"
+  value systemd.services.erf-app-own.environment | jq -c --argjson name "$(value erf.apps.own.publicName)" '[$name, .APP_URL, .PUBLIC_URL]'
+}
+is "$(addresses)" '[null,"http://erf.local:3100","http://erf.local:3100"]' "open to everyone on a box without an address: only at home"
+is "$(addresses lab.example.com)" '["own-lab.example.com","https://own.lab.example.com","https://own-lab.example.com"]' "and with one"
+
 (cd "$repo"; git ls-files -z | tar --null -T - -cf -) | (mkdir "$work/erf"; tar -xf - -C "$work/erf")
 { echo 'color = "red"'; cat "$repo/apps/jackett/app.toml"; } > "$work/erf/apps/jackett/app.toml"
 box; expect "option \`color' does not exist" "a mistake in the catalog stops the build" --override-input erf "path:$work/erf"

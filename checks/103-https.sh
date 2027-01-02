@@ -252,7 +252,7 @@ lets lan; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tu
 [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "strangers still get there"
 systemctl -q is-active erf-tunnel && fail "the tunnel still runs"; kill $slow 2>/dev/null || true
 until_true eval 'in_app echo env | grep -q "^PUBLIC=https://echo.$domain$"'
-# Only for other apps: the ways in that realms/who.test.ts doesn't have. The proxy keeps what is open for a day, and must not here.
+# Only for other apps: the ways in that stories/apart.test.ts doesn't have. The proxy keeps what is open for a day, and must not here.
 # This one while it is not open to everyone: closing that starts the app again, which ends connections too.
 runs_since() { d echo inspect -f "{{.State.StartedAt}}" echo-web-1; }
 # Not whether curl still writes: that can be what it got before. Its time limit is longer than all of this.

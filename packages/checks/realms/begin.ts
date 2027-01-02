@@ -2,7 +2,7 @@
 import { onBox, putFile } from "../box.ts";
 
 const SOURCE = "/var/lib/erf-src";
-const PORTS = { closed: 9991, bare: 9992, guest: 9993, cut: 9994, link: 9995, homely: 9996, slow: 9997, neighbour: 9998, jackett: 9117 };
+const PORTS = { closed: 9991, bare: 9992, guest: 9993, cut: 9994, slow: 9997, jackett: 9117 };
 export type App = keyof typeof PORTS;
 
 /** `services`: of its compose.yml. `settings`: more lines for its app.toml. The box has it after `switches`, or an update. */
@@ -52,14 +52,6 @@ export const putBare = () => put("bare", `  web:
     network_mode: host
     command: ["httpd", "-f", "-p", "9992", "-h", "/etc"]`, "hostNetwork = { }");
 
-/** On the box's network, may talk to one app. */
-export const putNeighbour = () => put("neighbour", `  web:
-    image: ${BUSYBOX}
-    user: "0:0"
-    restart: unless-stopped
-    network_mode: host
-    command: ["httpd", "-f", "-p", "9998", "-h", "/etc"]`, "hostNetwork = { }\negress.apps.closed = { }");
-
 /** May talk to one site, one device at home and one app. */
 export const putGuest = () => put("guest", `  web:
     image: ${BUSYBOX}
@@ -77,5 +69,4 @@ export const works = async (command: string) => (await onBox(`if { ${command}; }
 export const answers = (app: App) => works(`curl -s -m 5 -o /dev/null localhost:${PORTS[app]}`);
 /** Not just whether it answers: Docker first starts the container from before by itself, and the next try of the service can stop it. */
 export const isUp = async (app: App) => (await works(`systemctl is-active -q erf-app-${app}`)) && (await answers(app));
-export const dockerOf = (app: App) => onBox(`pgrep -u erf-${app} -x dockerd | head -n 1`);
 export const startOf = (app: App) => onBox(`d ${app} inspect -f '{{.State.StartedAt}}' ${app}-web-1`);

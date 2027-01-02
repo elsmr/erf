@@ -57,7 +57,7 @@ expect "is not of type" "$(egress '{"internet":{"mode":"listed","names":["exampl
 expect "is not of type" "$(egress '{"lan":{"mode":"listed","devices":[{"id":"0.0.0.0/0"}]}}')"
 expect " ok" "$(egress '{"apps":["gone"]}')"
 expect "is not of type" "$(egress '{"apps":["80 }"]}')"
-# That closes it, see realms/who.test.ts.
+# That closes it, see 35-own-apps-eval.sh.
 expect " ok" '{"jackett":{"enabled":true,"ingress":{"from":"nowhere"}}}'
 
 inputs=$(nix eval --json --impure --expr 'builtins.attrNames (builtins.getFlake "path:/var/lib/erf-src").inputs')
@@ -154,7 +154,7 @@ on_box='{"hostNetwork":true}'
 accepted '{"network_mode":"host","user":"0:0"}' "$on_box"
 refused "(cap_add)" '{"network_mode":"host","user":"0:0","cap_add":["NET_ADMIN"]}' "$on_box"
 refused "(group_add)" '{"network_mode":"host","user":"0:0","group_add":["65535"]}' "$on_box"
-# The group of the app's Docker, which the firewall lets through during downloads; see packages/checks/realms.
+# The group of the app's Docker, which the firewall lets through during downloads; see stories/apart.test.ts.
 accepted '{"network_mode":"host"}' "$on_box"
 [ "$(jq -r .services.part.user $out/compose.json)" = 0:0 ] || { echo "FAIL: on the box's network without saying as who"; exit 1; }
 for service in '"network_mode":"host","user":"0"' '"network_mode":"host","user":"0:65535"' '"network_mode":"service:other","user":"1000:65535"'; do

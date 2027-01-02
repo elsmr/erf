@@ -64,7 +64,10 @@
       "checks": {
         "dependencies": {
           "allow": [
-            "contract"
+            "contract",
+            "common",
+            "box",
+            "server"
           ]
         }
       }

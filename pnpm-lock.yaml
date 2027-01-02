@@ -26,6 +26,9 @@ importers:
 
   packages/checks:
     dependencies:
+      '@erf/common':
+        specifier: workspace:*
+        version: link:../common
       '@erf/contract':
         specifier: workspace:*
         version: link:../contract

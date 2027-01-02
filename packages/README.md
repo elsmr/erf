@@ -8,7 +8,7 @@
 | `server` | The dashboard's API, as the user `erf`. It asks root over a socket. | `contract`, `common`, npm |
 | `dashboard` | The pages. | `contract`, npm |
 | `cli` | The commands for whoever looks after boxes. | `contract`, `common` |
-| `checks` | The tests, see checks/README.md. Nobody uses it. | `contract` |
+| `checks` | The tests, see checks/README.md. Nobody uses it. | `contract`, `common`, `box`, `server` |
 
 GitHub refuses anything else (`turbo boundaries`, with the tags in each `turbo.json`), and any file outside of the package. Only
 `server` and `dashboard` may have something from npm: root runs its programs as they are here, and whoever uses `cli` installs
