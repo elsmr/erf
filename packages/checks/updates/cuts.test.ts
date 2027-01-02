@@ -1,5 +1,5 @@
 // The power goes off during updates: a good one is finished, a bad one undone, and apps have the data that belongs with their
-// version. Around a restart for another kernel: restart.test.ts. Needs a box that checks/01 just was on.
+// version. Around a restart for another kernel: ../parts/kernel.test.ts. Needs a box that checks/01 just was on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { cutPowerDuring, moments, onBox } from "../box.ts";
 import { SERVE } from "../notes.ts";

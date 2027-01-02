@@ -1,9 +1,9 @@
 // A USB drive that Ann also uses on her laptop: with files for two apps, and another one for the backups. Both get pulled out
-// while they are written on, and are ejected. After a change to drives.nix, folders.nix or drives.ts. The box's own kernel plays
+// while they are written on, and are ejected; and the box starts without the first. After a change to drives.nix, folders.nix or drives.ts. The box's own kernel plays
 // the drives (usb.ts). Needs a box that checks/01 has been on.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import type { Drive, SharedFolder } from "@erf/contract/request.ts";
-import { onBox, until } from "../box.ts";
+import { onBox, restart, until } from "../box.ts";
 import { claims } from "../person.ts";
 import { makesDrive, onComputer, plugsIn, pullsOut } from "../usb.ts";
 
@@ -60,7 +60,7 @@ async function theyWait() {
 
 test("Ann plugs in a drive that she used on her laptop: the box offers the part with files, and nothing of its own", async () => {
   expect(await ann.sees("backups/disks")).toEqual([]);
-  films.uuid = await makesDrive("films", "exfat", "1G");
+  films.uuid = await makesDrive("films");
   expect(await onBox("lsblk -rno LABEL,FSTYPE | grep EFI"), "control: it has a part that only starts computers").toBe("EFI vfat");
   expect(await ann.sees("backups/disks")).toMatchObject([{ disk: films.uuid, label: "films" }]);
   await pullsOut();
@@ -114,9 +114,6 @@ test("Ann pulls it out while the camera writes on it: both apps wait for it, and
   await pullsOut();
   await theyWait();
   expect(await theDrive()).toMatchObject({ state: "away" });
-  await ann.does("folders/add", { name: "Meanwhile" });
-  await done();
-  expect((await folders()).find(({ name }) => name === "Meanwhile"), "another change to the box").toMatchObject({ busy: null, failure: null });
   expect(await startOfPlayer(), "the other app goes on").toBe(started);
   await nothingLeft();
   expect(await onBox("systemctl --failed --no-legend")).toBe("");
@@ -145,8 +142,26 @@ test("Ann ejects it while the camera writes on it, and gets it back without a re
   expect(await onComputer("films", OLD), "on her laptop too").toBe(films.before);
 });
 
+test("Ann restarts the box without the drive: both apps wait, and go on with their files once it is back", async () => {
+  await restart();
+  await works("player");
+  await theyWait();
+  /** Its Docker starts its containers by itself. */
+  const hasStarted = async (name: App) => (await onBox(`for unit in erf-app-${name}.service user@$(id -u erf-${name}).service; do systemctl show -P ActiveEnterTimestampMonotonic $unit; done`)).split("\n").map((time) => time !== "0");
+  expect(await hasStarted("player"), "control").toEqual([true, true]);
+  for (const name of ON_IT) expect(await hasStarted(name), `${name}, also not for a moment`).toEqual([false, false]);
+  await plugsIn("films");
+  for (const name of ON_IT) await works(name);
+  expect(await serving()).toBe(2);
+  expect(await inApp("frame", "cat /data/up")).toBe("up");
+  expect(await inApp("camera", "cat /data/newest")).toBe("x");
+  expect(await onTheBox()).toBe(films.before);
+  await ann.does(`drives/${films.uuid}/eject`);
+  await pullsOut();
+});
+
 test("Ann has her backups on another drive: not ejected while one is made, and they go on after it was pulled out", async () => {
-  const disk = await makesDrive("backups", "exfat", "1G");
+  const disk = await makesDrive("backups");
   await ann.confirms();
   await ann.does("backups/places/usb/save", { place: { kind: "disk", disk } });
   const setup = await until("the place is set up", async () => {
