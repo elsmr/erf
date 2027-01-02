@@ -70,7 +70,10 @@ shows jackett '(.folders | map(.path)) == ["config", "."] and (.folders[0].size 
 shows norish '.network | .now.egress.apps == ["jackett"] and .standard.egress.apps == [] and .now.egress.internet.mode == "open" and .standard.egress.internet.mode == "open"'
 shows norish '.network | .now.egress.lan.mode == "none" and .now.ingress.from == "lan" and .exposures == ["apps", "lan"] and (.isChanging | not)'
 shows norish '(.parts | map(.name)) == ["chromium", "db", "flaresolverr", "norish", "obscura", "valkey"] and (.parts | all(keys == ["image", "name"]))'
-shows norish '[.. | strings | select(test("PASSWORD|MASTER_KEY|TOKEN|postgres://"))] == []'
+# The names of its variables are there, and of a secret one only where it comes from.
+shows norish '[(.variables |= map(del(.name))) | .. | strings | select(test("PASSWORD|MASTER_KEY|TOKEN|postgres://"))] == [] and ([.variables[] | select(.name | IN("MASTER_KEY", "POSTGRES_PASSWORD", "DATABASE_URL")) | [.value, .own]] == [range(3) | [null, { from: "made" }]])'
+secrets=$(cut -d= -f2- /var/lib/erf/secrets/apps/jackett.env | grep -E ".{8}"); [ -n "$secrets" ] || fail "control: jackett has no password"
+detail /tmp/check-10 jackett . > /tmp/check-10-detail; ! grep -qF "$secrets" /tmp/check-10-detail || fail "the password of jackett is in its details"
 shows nope '.error == "unknown app"'
 shows constructor '.error == "unknown app"'
 # A refused connection of Jackett.
