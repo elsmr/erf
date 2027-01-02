@@ -102,7 +102,7 @@ phone() { ip netns exec erf-phone "$@"; }
 phone_says() { wpa_cli -p /run/erf-phone -i wlan2 "$1"; }
 # joins <password>: the phone, to the box's network, with an address from it
 joins() {
-  printf 'ctrl_interface=/run/erf-phone\nnetwork={\nssid="erf-setup"\npsk="%s"\n}\n' "$1" > /run/erf-phone.conf
+  printf 'ctrl_interface=/run/erf-phone\nnetwork={\nssid="erf-setup"\npsk="%s"\nscan_freq=2437\n}\n' "$1" > /run/erf-phone.conf
   phone wpa_supplicant -B -i wlan2 -c /run/erf-phone.conf -P /run/erf-phone.pid >/dev/null
   for _ in $(seq 60); do
     ! phone_says status | grep -qx wpa_state=COMPLETED || break

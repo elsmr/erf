@@ -27,10 +27,10 @@ hs() { headscale -c $dir/headscale.yaml "$@"; }
 # computer <tailscale's arguments>: on the computer outside.
 computer() { timeout ${limit:-70} ip netns exec erf-out tailscale --socket=$dir/computer/socket "$@"; }
 box_ip() { hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .ip_addresses[$1]"; }
-# through <address> <port>: what comes back from there. To be read with < <(), which doesn't wait for its end.
-through() { exec 2> /dev/null; { cat; sleep 8; } | limit=8 computer nc "$1" "$2"; }
 # Whether that computer gets through to a port of the box. A refusal ends at once.
-reach() { local got; IFS= read -r -t 8 -n 1 got < <(through "$1" "$2" < /dev/null); }
+reach() { local got; IFS= read -r -t 8 -n 1 got < <(exec 2> /dev/null; limit=8 computer nc "$1" "$2" < <(sleep 8)); }
+# page <url> [curl's]: from that computer. Prints the status code; the answer is in got.
+page() { ip netns exec erf-out curl -s -m 8 --cacert own.pem --socks5 127.0.0.1:1055 -o got -w "%{http_code}" "$@" || true; }
 # closed <address> <port...>
 closed() {
   local port tries=()
@@ -62,7 +62,7 @@ outside() {
   local run="systemd-run -q --collect -p NetworkNamespacePath=/run/netns/erf-out -E SSL_CERT_FILE=$dir/cert.pem"
   $run --unit=check-headscale $dir/tools/bin/headscale -c $dir/headscale.yaml serve
   mkdir -p $dir/computer
-  $run --unit=check-computer $dir/tools/bin/tailscaled --tun=userspace-networking --port=0 --statedir=$dir/computer --socket=$dir/computer/socket --no-logs-no-support
+  $run --unit=check-computer $dir/tools/bin/tailscaled --tun=userspace-networking --socks5-server=127.0.0.1:1055 --port=0 --statedir=$dir/computer --socket=$dir/computer/socket --no-logs-no-support
   # Something that answers, on that computer and in this home.
   $run --unit=check-computer-web -E PATH=$PATH $dir/tools/bin/socat TCP-LISTEN:8080,fork,reuseaddr 'SYSTEM:echo hello; sleep 2'
   ip netns add erf-home
@@ -174,9 +174,9 @@ ip netns exec erf-home curl -s -m 9 --retry 5 --retry-delay 1 --retry-connrefuse
 for ip in $(box_ip 0) $(box_ip 1); do
   reach $ip 22 || fail "no SSH at $ip"
   closed $ip 8097 8099 5999 53 5353
-  grep -q signed-out < <(printf "GET /api/session HTTP/1.0\r\nHost: $(hostname).check.example\r\n\r\n" | through $ip 80) || fail "no dashboard at $ip"
+  [ "$(page --connect-to "::$([[ $ip != *:* ]] && echo $ip || echo "[$ip]"):80" http://$(hostname).check.example/api/session)" = 200 ] && grep -q signed-out got || fail "no dashboard at $ip"
 done
-grep -q 403 < <(printf "GET / HTTP/1.0\r\nHost: evil.example\r\n\r\n" | through $(box_ip 0) 80) || fail "the dashboard answers to any name"
+[ "$(page --connect-to ::$(box_ip 0):80 http://evil.example/)" = 403 ] || fail "the dashboard answers to any name"
 [ "$(outside_ssh admin@$(box_ip 0) sudo id -un)" = root ] || fail "no SSH from outside"
 for tables in iptables ip6tables; do
   $tables -I erf-lan -i erf-remote -p tcp --dport 8097 -j RETURN
@@ -204,11 +204,9 @@ ok "apps do not reach the devices outside, and only the dashboard may ask root"
 
 root '
 domain=lab.brabo.test ip=10.66.0.1
-web() { grep -q "200 OK" < <(printf "GET /hostname HTTP/1.0\r\n\r\n" | through $1 9981); }
-printf "#!/bin/sh\nexec ip netns exec erf-out $dir/tools/bin/tailscale --socket=$dir/computer/socket nc $ip 443\n" > way; chmod +x way
-systemd-run -q --collect --unit=check-way -E PATH=$PATH $dir/tools/bin/socat TCP-LISTEN:4443,bind=127.0.0.1,fork,reuseaddr EXEC:$dir/way
-# secure <name> <path>: from the computer outside. Prints the status code; the answer is in got.
-secure() { curl -s -m 20 --cacert own.pem -o got -w "%{http_code}" --resolve "$1:4443:127.0.0.1" "https://$1:4443$2" || true; }
+web() { [ "$(page http://$1:9981/hostname)" = 200 ]; }
+# secure <name> <path>
+secure() { page --connect-to ::$ip:443 "https://$1$2"; }
 settled() { while [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 0.3; done; }
 change() {
   expect 202 "opening it to $1" post admin apps/checkout/network "{\"ingress\":{\"from\":\"$1\"}}"; settled
@@ -225,7 +223,7 @@ for _ in $(seq 10); do [ "$(secure $domain /)" != 200 ] || break; sleep 1; done
 expect 202 "installing it" post admin apps/checkout/install; settled
 curl -sf -o /dev/null http://localhost:9981/hostname || fail "the app does not answer"
 # Over IPv4: Docker has the ports of apps on nothing else, also at home.
-! web $(box_ip 0) && ! web $(box_ip 1) || fail "an app for at home is open outside"
+! web $(box_ip 0) && ! web "[$(box_ip 1)]" || fail "an app for at home is open outside"
 [ "$(secure checkout.$domain /hostname)" = 403 ] && grep -q "checkout is only open at home" got || fail "an app for at home: $(cat got)"
 [ "$(curl -s --cacert own.pem -o /dev/null -w "%{http_code}" --resolve "checkout.$domain:443:$ip" https://checkout.$domain/hostname)" = 200 ] || fail "closed at home"
 expect 403 "a Member" post member apps/checkout/network "{\"ingress\":{\"from\":\"private\"}}"
@@ -235,16 +233,15 @@ change private; for _ in $(seq 5); do ! web $(box_ip 0) || break; done; web $(bo
 closed $(box_ip 0) 8097; closed $ip 8097 8099 65443
 mkfifo hold; limit=90 computer nc $(box_ip 0) 9981 < hold > /dev/null 2>&1 & open=$!
 exec 9> hold; printf "GET " >&9; sleep 2; kill -0 $open || fail "control: nothing stays open"
-change lan; ! web $(box_ip 0) && ! web $(box_ip 1) || fail "still open outside"
+change lan; ! web $(box_ip 0) && ! web "[$(box_ip 1)]" || fail "still open outside"
 [ "$(secure checkout.$domain /hostname)" = 403 ] || fail "still open outside at its address"
 (printf x >&9) 2>/dev/null || true; timeout 10 tail -f --pid=$open /dev/null || fail "what was open outside stays open"
 exec 9>&-; rm hold
 curl -sf -o /dev/null http://localhost:9981/hostname || fail "closed at home too"
 closed $ip 9981
-ip netns exec erf-home curl -s -m 5 -k -o /dev/null https://10.66.0.1:65444 && fail "the door for outside is open at home"
+ip netns exec erf-home curl -s -m 2 -k -o /dev/null https://10.66.0.1:65444 && fail "the door for outside is open at home"
 echo "{\"state\":\"off\"}" > /var/lib/erf/address-now.json
 becomes .own null; closed $ip 22
-systemctl stop check-way
 '
 ok "an app opens outside when an Admin chooses that, and closes again, by its port and at the address with HTTPS"
 
@@ -254,15 +251,15 @@ becomes .state waiting; asked admin apps > /dev/null; jq -e ".notices | any(.kin
 link=$(link)
 register anna "$link"
 becomes .state on
-sure; expect 200 "signing in again" post admin remote/connect
-link=$(link); [ "$(now .state)" = on ] && reach $(box_ip 0) 22 || fail "signing in again cuts it off at once"
 # By another Admin, into another account.
 expect 200 "another Admin" post admin people/add "{\"name\":\"Cas\",\"role\":\"admin\"}"
 expect 200 "Cas" post cas codes/use "{\"code\":\"$(jq -r .code body)\",\"password\":\"$good\",\"device\":\"check\"}"; jq -r .proof body > proof
 expect 200 "Cas signing in" post cas remote/connect
-register bob "$(link)"; becomes ".account | startswith(\"bob\")" true
+link=$(link); [ "$(now .state)" = on ] && reach $(box_ip 0) 22 || fail "signing in again cuts it off at once"
+register bob "$link"; becomes ".account | startswith(\"bob\")" true
 grep -h remote-on /var/lib/erf/history/*.jsonl | jq -se "last | .by.name == \"Cas\" and (.account | startswith(\"bob\"))" > /dev/null || fail "the history names someone else"
-sync
+# What this check keeps itself; all of it takes 14 seconds.
+sync admin proof headscale.yaml *.key db.sqlite* computer/*
 '
 cut_power
 root '

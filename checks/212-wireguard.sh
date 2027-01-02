@@ -121,15 +121,16 @@ curl -s -m 5 -o /dev/null http://10.66.0.2 || fail "control: nothing answers at 
 name=$(hostname).internal
 finds $name | grep -q $box || fail "no DNS"
 ! on phone busybox nslookup $name $box 2>&1 | grep NXDOMAIN || fail "asking for IPv6 says that there is no such name"
-# A router with a name outside and one that routers have for themselves. Not with an address at home: those are never passed on.
+# Instead of a router: a name outside, and one that routers have for themselves. Not with an address at home or from an example,
+# as those are never passed on.
 cp /etc/resolv.conf resolv.conf
 systemd-run -q --collect --unit=check-names $(nix build --no-link --print-out-paths nixpkgs#dnsmasq)/bin/dnsmasq --keep-in-foreground --conf-file=/dev/null --no-resolv --no-hosts \
-  --listen-address=127.0.0.3 --bind-interfaces --host-record=outside.test,203.0.113.7,2001:db8::7 --host-record=fritz.box,203.0.113.8
+  --listen-address=127.0.0.3 --bind-interfaces --host-record=outside.test,45.67.89.10,2606:4700::7 --host-record=fritz.box,45.67.89.11
 echo "nameserver 127.0.0.3" > /etc/resolv.conf
 until_true eval '[ -n "$(finds outside.test)" ]'
-busybox nslookup -type=aaaa outside.test | grep -q "^Address: 2001:db8::7" || fail "control: the box finds no IPv6 address"
+busybox nslookup -type=aaaa outside.test | grep -q "^Address: 2606:4700::7" || fail "control: the box finds no IPv6 address"
 [ -z "$(finds outside.test aaaa)" ] || fail "the phone is told IPv6 addresses"
-busybox nslookup -type=a fritz.box | grep -q "^Address: 203.0.113.8" || fail "control: the box does not find fritz.box"
+busybox nslookup -type=a fritz.box | grep -q "^Address: 45.67.89.11" || fail "control: the box does not find fritz.box"
 [ -z "$(finds fritz.box)" ] || fail "the phone is told names at home"
 cp resolv.conf /etc/resolv.conf; systemctl stop check-names
 [ "$(on phone curl -s -m 5 --resolve $name:80:$box http://$name/api/session | jq -r .state)" = signed-out ] || fail "no dashboard at $name"

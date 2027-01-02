@@ -78,7 +78,7 @@ says 2 erf address on $domain <<< wide-key-for-both-of-them; grep -q other.test 
 says 1 erf address on $domain <<< some-key-nobody-ever-made; is_state off || fail "erf takes any key"
 did "hears what is wrong with a key or a name"
 
-tries $domain $key; until_true sees address ".step == \"certificate\" or .step == \"router\""
+tries $domain $key; until_true sees address ".step == \"router\""
 [ "$(jq -c "map(.name)" /tmp/https/records.json)" != "$others" ] || fail "control: there are no records yet"
 says 0 erf address off; is_state off; [ ! -e $setup ] || fail "cancelling leaves the key"
 [ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "cancelling leaves records: $(cat /tmp/https/records.json)"
@@ -233,6 +233,9 @@ until_true eval 'in_app echo env | grep -q "^PUBLIC=https://echo.$domain$"'
 [ "$(code http://$me:3103/)" = 000 ] && [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "another way in is open"
 [ "$(curl -s localhost:3103)" = hi ] || fail "control: nothing is there"
 [ "$(code https://front.$domain/) $(code https://front.$domain/open/x) $(code http://$me:3104/)" = "403 403 000" ] || fail "one with the sign-in in front: $(code https://front.$domain/) $(code https://front.$domain/open/x)"
+systemctl restart erf-app-front; until_true eval '[ "$(curl -s localhost:3104)" = hi ]'
+[ "$(code http://$me:3104/)" = 000 ] || fail "its port opens with its start"
+systemctl restart firewall; [ "$(code http://$me:3104/) $(code https://front.$domain/)" = "000 403" ] || fail "its port opens when the firewall starts again"
 did "closes them to all but her other apps, at every address"
 
 sees apps/front ".network.opens == [\"public\"]" || fail "all of an app with the sign-in of the box in front: $(jq -c .network /tmp/body)"
@@ -263,6 +266,14 @@ sees address ".state == \"on\" and .problem == \"key-wrong\"" || fail "a key tha
 [ "$(code https://$domain/)" = 200 ] || fail "it stopped with the key"
 rm /tmp/revoked; tries $domain $key; until_true sees address ".state == \"on\" and .problem == null"
 did "gives it a new key"
+
+dir=/tmp/erf-9.9.9; cp -r /var/lib/erf-src $dir; echo 9.9.9 > $dir/VERSION
+echo "{ environment.etc.check-version.text = \"9.9.9\"; }" > $dir/modules/check.nix; sed -i "s|^    ./apply.nix|&\n    ./check.nix|" $dir/modules/erf.nix
+tar -czf $dir.tar.gz -C /tmp erf-9.9.9; ask_update 9.9.9 file://$dir.tar.gz "$(nix hash path $dir)"; settled
+[ "$(cat /etc/check-version)" = 9.9.9 ] || fail "control: the box has no new version"
+[ "$(now)" = $domain ] && is_state on || fail "an update takes the address away: $(cat /tmp/body)"
+until_true eval '[ "$(code https://$domain/) $(code https://echo.$domain/) $(code https://front.$domain/) $(stranger_code http://x/)" = "200 200 401 200" ]'
+did "keeps the address with a new version of erf"
 EOF
 
 if [ -n "${PLAYWRIGHT:-}" ]; then
