@@ -223,7 +223,7 @@ type App = Pick<AppInfo, "name" | "description" | "icon" | "isOwn" | "needsHttps
 /** `dataDir`: missing in checks on a Mac. */
 type Box = { version: number; hostName: string; names: string[]; /** With HTTPS. */ address?: string | null; dataDir?: string; homeDns?: { ip: string | null; app: string | null } | null; /** Of host.nix. */ timeZone?: string | null; sharedFolders?: unknown; apps: Record<string, App> };
 
-const [PORT, SITE] = [Number(process.argv[2]), process.argv[3]!];
+const [LISTEN, SITE] = [process.argv[2]!, process.argv[3]!];
 /** Another one restarts this server. */
 const ADDRESS = process.env.ERF_OWN_ADDRESS;
 const DISK_USAGE = "/run/erf/disk.csv";
@@ -1306,8 +1306,7 @@ async function removeDrive(id: string, by: By): Promise<Response> {
 }
 
 /** Root says when it is done: for ejecting, that the drive can be unplugged. */
-async function switchDrive(what: "eject" | "back", uuid: string, { keepOpen }: Call): Promise<Response> {
-  keepOpen();
+async function switchDrive(what: "eject" | "back", uuid: string): Promise<Response> {
   if (!/^[A-Za-z0-9-]{4,40}$/.test(uuid)) return json({ error: "that is not a drive" }, 404);
   const answer = (await answerOver(RUN_SOCKET, `${what} ${uuid}`)).trim();
   return answer === "done" ? json({}) : json({ error: answer || "the box did not do that" }, 409);
@@ -1339,8 +1338,7 @@ const restoring = (kind: "apps" | "folders", what: "restore" | "put-back" | "sta
   },
 });
 
-async function showCode({ caller, request, keepOpen }: Call, isNew: boolean) {
-  keepOpen();
+async function showCode({ caller, request }: Call, isNew: boolean) {
   if (isNew) {
     const replaced = await askForCode("replace", byOf(caller));
     if ("refused" in replaced) return json(replaced.refused, 409);
@@ -1465,8 +1463,7 @@ const isFromDashboard = (request: Request, url: URL) =>
 const isAsked = (request: Request, url: URL) =>
   request.method === "GET" && request.headers.get("x-erf") === "1" && [null, url.origin].includes(request.headers.get("origin"));
 
-/** `keepOpen`: for an answer that goes on, also when there is nothing to say for a while. */
-type Client = { keepOpen: () => void } & ({ isAdmin: true } | { isAdmin: false; address: string });
+type Client = { isAdmin: true } | { isAdmin: false; address: string };
 
 const withCookies = (response: Response, cookies: string[]) => {
   for (const cookie of cookies) response.headers.append("set-cookie", cookie);
@@ -1491,7 +1488,7 @@ async function turnOnHomeDns(app: unknown, by: By) {
   return queued(HOME_DNS, { homeDns: { ip, ...(app !== null && { app: String(app) }) } }, by);
 }
 
-type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<string, unknown>; request: Request; keepOpen: () => void };
+type Call = { caller: Caller; id: string; query: URLSearchParams; body: Record<string, unknown>; request: Request };
 /** Its own service does that, as root: see wifi-service.ts. */
 async function wifi(path: string, body?: Record<string, unknown>) {
   const init = { unix: WIFI_SOCKET, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) };
@@ -1518,20 +1515,16 @@ const ROUTES: Record<string, Route> = {
   "GET live": {
     needs: "status.read",
     isWork: true,
-    run: ({ caller, query, request, keepOpen }) => {
+    run: ({ caller, query, request }) => {
       const { apps } = readBox();
       const sliceOf = (app: string) => (Object.hasOwn(apps, app) ? apps[app]!.slice : undefined);
-      const response = openLive({ caller, query, request, metering: metrics, sliceOf });
-      keepOpen();
-      return response;
+      return openLive({ caller, query, request, metering: metrics, sliceOf });
     },
   },
   "GET apps/:id/log": {
     needs: "apps.logs",
     isWork: true,
-    run: ({ id, query, request, keepOpen }) => {
-      // A search can take longer than a connection is kept for.
-      keepOpen();
+    run: ({ id, query, request }) => {
       const app = readBox().apps[id];
       return app && isKnown(id) ? logOf(id, app.slice, query, request.signal) : json({ error: "unknown app" }, 404);
     },
@@ -1540,10 +1533,7 @@ const ROUTES: Record<string, Route> = {
   "GET apps/:id/connections": {
     needs: "apps.logs",
     isWork: true,
-    run: ({ id, query, request, keepOpen }) => {
-      keepOpen();
-      return isKnown(id) ? connectionsOf(id, query, request.signal) : json({ error: "unknown app" }, 404);
-    },
+    run: ({ id, query, request }) => (isKnown(id) ? connectionsOf(id, query, request.signal) : json({ error: "unknown app" }, 404)),
   },
   "GET apps/:id/traffic": { needs: "apps.logs", isWork: true, run: (call) => (isKnown(call.id) ? trafficOf(call.id, call) : json({ error: "unknown app" }, 404)) },
   "GET traffic": { needs: "apps.logs", isWork: true, run: (call) => trafficOf(null, call) },
@@ -1588,8 +1578,8 @@ const ROUTES: Record<string, Route> = {
   "GET drives": { needs: "folders.manage", run: listDrives },
   "POST drives/add": { needs: "folders.manage", run: ({ body, caller }) => addDrive(body, byOf(caller)) },
   "POST drives/:id/remove": { needs: "folders.manage", run: ({ id, caller }) => removeDrive(id, byOf(caller)) },
-  "POST drives/:id/eject": { needs: "folders.manage", run: (call) => switchDrive("eject", call.id, call) },
-  "POST drives/:id/back": { needs: "folders.manage", run: (call) => switchDrive("back", call.id, call) },
+  "POST drives/:id/eject": { needs: "folders.manage", run: ({ id }) => switchDrive("eject", id) },
+  "POST drives/:id/back": { needs: "folders.manage", run: ({ id }) => switchDrive("back", id) },
   "GET backups": { needs: "status.read", run: ({ caller }) => backups(caller) },
   "GET backups/disks": { needs: "backups.manage", run: listDisks },
   "POST backups": { needs: "backups.manage", run: async () => answered(await backUpNow()) },
@@ -1727,7 +1717,7 @@ async function api(request: Request, url: URL, client: Client): Promise<Response
       case "POST /api/consent":
         return !caller || caller === "root" || !provider() ? json({ error: "not found" }, 404) : json(await answerConsent(caller, body, request));
       default:
-        return caller ? answerTo(method, request, url, body, caller, secure, client) : json({ error: "not found" }, 404);
+        return caller ? answerTo(method, request, url, body, caller, secure) : json({ error: "not found" }, 404);
     }
   };
   // A refusal has to bring the new cookie along as well.
@@ -1765,7 +1755,6 @@ async function answerTo(
   body: Record<string, unknown>,
   caller: Caller,
   secure: boolean,
-  client: Client,
 ): Promise<Response> {
   const name = `${method} ${url.pathname}`;
   if (caller === "root") {
@@ -1798,7 +1787,7 @@ async function answerTo(
   if (found.route.asksPassword) refuseUnconfirmed(caller, request, found.route.asksPassword === "now" ? JUST_NOW : undefined);
   const refused = method === "POST" && url.pathname.startsWith("/api/apps/") && isKnown(found.id) && readBox().apps[found.id]!.refused;
   if (refused) return json({ error: refused }, 409);
-  const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body, request, keepOpen: client.keepOpen });
+  const result = await found.route.run({ caller, id: found.id, query: url.searchParams, body, request });
   return result instanceof Response ? result : json(result ?? {});
 }
 
@@ -1848,39 +1837,43 @@ const options = {
     return json({ error: "internal error" }, 500);
   },
 } as const;
-/** For those that go through `handle`, which has a limit of its own. */
-const forPages = { ...options, maxRequestBodySize: MAX_TILE_BODY } as const;
-Bun.serve({ ...forPages, unix: join(process.env.RUNTIME_DIRECTORY!, "admin.sock"), fetch: (request, server) => handle(request, { isAdmin: true, keepOpen: () => server.timeout(request, 0) }) });
-Bun.serve({
-  ...forPages,
-  port: PORT,
-  fetch: (request, server) => handle(request, { isAdmin: false, address: server.requestIP(request)?.address ?? "unknown", keepOpen: () => server.timeout(request, 0) }),
-});
+/**
+ * For those that go through `handle`, which has a limit of its own. Some answers have nothing to say for a while, and on a
+ * socket `server.timeout` does nothing.
+ */
+const forPages = { ...options, maxRequestBodySize: MAX_TILE_BODY, idleTimeout: 0 } as const;
+Bun.serve({ ...forPages, unix: join(process.env.RUNTIME_DIRECTORY!, "admin.sock"), fetch: (request) => handle(request, { isAdmin: true }) });
+
+/** Only the proxy can get there, so what it says about the visitor is true; see modules/address.nix. */
+function serveProxy(path: string, fetch: (request: Request) => Response | Promise<Response>) {
+  fs.rmSync(path, { force: true });
+  Bun.serve({ ...forPages, unix: path, fetch });
+  fs.chmodSync(path, 0o666);
+}
+const visitorOf = (request: Request): Client => ({ isAdmin: false, address: request.headers.get("x-forwarded-for") ?? "unknown" });
+// A port: for checks and development, without a proxy.
+if (/^\d+$/.test(LISTEN)) {
+  Bun.serve({ ...forPages, port: Number(LISTEN), fetch: (request, server) => handle(request, { isAdmin: false, address: server.requestIP(request)?.address ?? "unknown" }) });
+} else {
+  serveProxy(LISTEN, (request) => handle(request, visitorOf(request)));
+}
 
 /** Of a request that came by HTTPS as far as the proxy. */
 const overHttps = (request: Request) =>
   new Request(request.url.replace(/^http:/, "https:"), { method: request.method, headers: request.headers, body: request.body, signal: request.signal });
 if (ADDRESS) {
-  // Only the proxy can get there, so what it says about the visitor is true; see modules/address.nix.
-  const path = "/run/erf-https/dashboard.sock";
-  fs.rmSync(path, { force: true });
-  Bun.serve({
-    ...forPages,
-    unix: path,
-    fetch(request, server) {
-      if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);
-      const { hostname } = new URL(request.url);
-      const [open] = Object.entries(readBox().apps).find(([, { network: { ingress } }]) => ingress.from === "public" && ingress.name === hostname) ?? [];
-      if (open) return answerStranger(request, open);
-      // At an app's own name the proxy only comes for the door.
-      if (hostname !== ADDRESS && isOwnAddress(hostname)) {
-        const door = doorOf(hostname.slice(0, -ADDRESS.length - 1));
-        return door ? answerDoor(overHttps(request), door, ADDRESS) : json({ error: "not found" }, 404);
-      }
-      return handle(overHttps(request), { isAdmin: false, address: request.headers.get("x-forwarded-for") ?? "unknown", keepOpen: () => server.timeout(request, 0) });
-    },
+  serveProxy("/run/erf-https/dashboard.sock", (request) => {
+    if (!URL.canParse(request.url)) return json({ error: "bad request" }, 400);
+    const { hostname } = new URL(request.url);
+    const [open] = Object.entries(readBox().apps).find(([, { network: { ingress } }]) => ingress.from === "public" && ingress.name === hostname) ?? [];
+    if (open) return answerStranger(request, open);
+    // At an app's own name the proxy only comes for the door.
+    if (hostname !== ADDRESS && isOwnAddress(hostname)) {
+      const door = doorOf(hostname.slice(0, -ADDRESS.length - 1));
+      return door ? answerDoor(overHttps(request), door, ADDRESS) : json({ error: "not found" }, 404);
+    }
+    return handle(overHttps(request), visitorOf(request));
   });
-  fs.chmodSync(path, 0o666);
 }
 // The only door that the firewall leaves open for apps, see modules/egress.nix.
 const door = provider()?.port;

@@ -59,6 +59,7 @@ journalctl -b -u dhcpcd -u wpa_supplicant -u erf-wifi              # network
 journalctl -b -u avahi-daemon                                      # home.local
 journalctl -u erf-home-dns -u erf-home-dns-watch                    # Names at home: DNS for the home
 journalctl -u erf-dashboard                                        # the dashboard
+journalctl -u caddy                                                # the proxy in front of it
 journalctl -u erf-apply                                            # changes to apps, and updates
 journalctl -u erf-app-<app>                                        # starting and stopping an app
 journalctl --namespace=erf-apps CONTAINER_NAME=<container>         # what an app says itself; also on its page

@@ -611,9 +611,14 @@ in
             # What listens in here is the app's own: see egress.nix.
             NFTSet = lib.mkIf (app.hostNetwork != null) "cgroup:inet:erf:own_${id}";
             # On the box's network it could take the place of an app that answers the home. Other apps can't, and this also counts
-            # inside their containers.
+            # inside their containers. Nor that of the box itself: the proxy doesn't start without one of its ports.
             SocketBindDeny = lib.mkIf (app.hostNetwork != null) (
-              lib.concatMap (other: [ "tcp:${toString other.dnsPort}" "udp:${toString other.dnsPort}" ]) (
+              map (port: "tcp:${toString port}") [
+                signInDoor.port
+                signInDoor.httpsPort
+                cfg.outsidePort
+              ]
+              ++ lib.concatMap (other: [ "tcp:${toString other.dnsPort}" "udp:${toString other.dnsPort}" ]) (
                 lib.filter (other: other.dnsPort != null && other.uid != app.uid) (lib.attrValues installed)
               )
             );

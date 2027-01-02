@@ -276,11 +276,10 @@ in
         User = "erf";
         Group = "erf";
         # Bun would otherwise download a package it can't find, while it runs.
-        ExecStart = "${lib.getExe pkgs.bun} --no-install ${programs.server} ${toString cfg.dashboardPort} ${site}";
+        ExecStart = "${lib.getExe pkgs.bun} --no-install ${programs.server} /run/erf-https/http.sock ${site}";
         Restart = "always";
         RestartSec = 3;
-        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
-        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = "";
         ProtectSystem = "strict";
         ReadWritePaths = [ "/run/erf/requests" ];
         # People, their passwords and where they are signed in.

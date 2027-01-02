@@ -22,8 +22,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(0, t("error.unreachable"))
   })
   const body = await res.json().catch(() => {
-    // Cut off halfway, as when the box goes away. A refusal needs no words of its own.
-    if (res.ok) throw new ApiError(0, t("error.unreachable"))
+    // Cut off halfway, as when the box goes away, or 502: the proxy says that the dashboard is not there. A refusal needs no words of its own.
+    if (res.ok || res.status === 502) throw new ApiError(0, t("error.unreachable"))
     return {}
   })
   if (res.ok) return body

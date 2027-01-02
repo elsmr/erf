@@ -1,5 +1,6 @@
-# The box's own address with HTTPS, and one below it for each app: https://<address> and https://<app>.<address>. Caddy
-# answers there; the ports stay open beside it. packages/box/address.ts gets the certificate and sets `address` in state.json.
+# The front door: Caddy, in front of the dashboard. And the box's own address with HTTPS, with one below it for each app:
+# https://<address> and https://<app>.<address>. Caddy answers there too; the ports stay open beside it. packages/box/address.ts
+# gets the certificate and sets `address` in state.json.
 {
   config,
   lib,
@@ -12,15 +13,32 @@ let
   inherit (cfg) address;
   inherit (import ../lib/app-file.nix { inherit lib; }) signInDoor;
 
-  tls = "/var/lib/erf/tls/box.pem";
   inherit (cfg) outsidePort;
+  # The folder, not the file: a box that was put back from a backup has no certificate yet, and has to start and reload.
   site = name: what: ''
     https://${name} {
-      tls ${tls} ${tls}
+      tls {
+        load /var/lib/erf/tls
+      }
       ${what}
     }
   '';
   sites = [
+    # Every name: the dashboard looks at those itself. While it starts again, a page waits for it.
+    ''
+      http://:${toString cfg.dashboardPort} {
+        # MAX_TILE_BODY in packages/server/tiles.ts. There it ends the connection, and people wouldn't hear why.
+        request_body {
+          max_size 1500000
+        }
+        reverse_proxy unix//run/erf-https/http.sock {
+          lb_try_duration 5s
+        }
+      }
+    ''
+  ]
+  ++ lib.optionals (address != null) ownSites;
+  ownSites = [
     (site address dashboard)
     # For apps that sign people in with the box, see egress.nix.
     (site "${address}:${toString signInDoor.httpsPort}" ''
@@ -205,8 +223,22 @@ let
         # Not HTTP/3: the firewall has no port open for it.
         protocols h1 h2
       }
+      servers :${toString cfg.dashboardPort} {
+        protocols h1 h2
+        timeouts {
+          read_body 1m
+        }
+      }
     }
     ${lib.concatStrings sites}
+  '';
+  # Read here, so that a mistake in it stops the build. Only the box has the certificate.
+  configuration = pkgs.runCommand "caddy" { nativeBuildInputs = [ pkgs.caddy pkgs.jq ]; } ''
+    export HOME=$TMPDIR
+    mkdir $out; cd $out
+    caddy adapt --adapter caddyfile --config ${caddyfile} > all.json
+    jq 'del(.apps.tls.certificates)' all.json > without-certificate.json
+    caddy validate --config without-certificate.json
   '';
 
   tunnelConfig = (pkgs.formats.yaml { }).generate "cloudflared.yml" {
@@ -249,8 +281,62 @@ in
 
   config = lib.mkMerge [
     {
-      # Also without an address: the certificate is there before that.
       users.groups.caddy.gid = config.ids.gids.caddy;
+      users.users.caddy = {
+        isSystemUser = true;
+        uid = config.ids.uids.caddy;
+        group = "caddy";
+        home = "/var/lib/caddy";
+      };
+      # Not services.caddy: its unit waits for a network, and stops trying after a mistake.
+      environment.etc."erf/caddy".source = configuration;
+      systemd.services.caddy = {
+        description = "The proxy in front of the dashboard and the apps";
+        # Up to 0.6 the dashboard had port 80 itself, and has to let go of it first. Without the first of these, a switch would
+        # start this only when all apps are done.
+        wantedBy = [
+          "erf-dashboard.service"
+          "multi-user.target"
+        ];
+        after = [ "erf-dashboard.service" ];
+        # The only way to the dashboard.
+        startLimitIntervalSec = 0;
+        stopIfChanged = false;
+        reloadTriggers = [ configuration ];
+        path = [ pkgs.caddy ];
+        # A damaged certificate must not take http along. A reload fails on one, and the proxy goes on with what it had.
+        script = ''
+          config=/etc/erf/caddy/all.json
+          caddy validate --config $config || config=/etc/erf/caddy/without-certificate.json
+          exec caddy run --config $config
+        '';
+        serviceConfig = {
+          Type = "notify";
+          ExecReload = "${lib.getExe pkgs.caddy} reload --config /etc/erf/caddy/all.json --force";
+          Restart = "always";
+          RestartSec = 1;
+          # At once: pages keep a request open, and it would wait for those.
+          KillSignal = "SIGQUIT";
+          SuccessExitStatus = 2;
+          User = "caddy";
+          Group = "caddy";
+          StateDirectory = "caddy";
+          RuntimeDirectory = "caddy";
+          AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+          CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+          LimitNOFILE = 1048576;
+          NoNewPrivileges = true;
+          PrivateDevices = true;
+          PrivateTmp = true;
+          ProtectHome = true;
+          ProtectSystem = "full";
+        };
+      };
+      # Sockets that only the proxy gets to: with a port, anyone on the box could say which visitor they are.
+      systemd.services.erf-dashboard.serviceConfig = {
+        ExecStartPre = "+${pkgs.coreutils}/bin/install -d -m 0750 -o erf -g caddy /run/erf-https";
+        ReadWritePaths = [ "-/run/erf-https" ];
+      };
       systemd.tmpfiles.rules = [
         "d /var/lib/erf/address 0700 root root"
         "d /var/lib/erf/tls 2750 root caddy"
@@ -326,20 +412,11 @@ in
         };
       };
     }
+    (lib.mkIf (address == null) {
+      # Browsers try https first, and wait for as long as nothing says no. After the ports that are open.
+      networking.firewall.extraCommands = lib.mkAfter "ip46tables -A nixos-fw -p tcp --dport 443 -j REJECT --reject-with tcp-reset";
+    })
     (lib.mkIf (address != null) {
-      services.caddy = {
-        enable = true;
-        # Read here, so that a mistake in it stops the build.
-        configFile = pkgs.runCommand "caddy.json" { } ''
-          ${lib.getExe pkgs.caddy} adapt --adapter caddyfile --config ${caddyfile} > $out
-        '';
-        adapter = null;
-      };
-      systemd.services.caddy = {
-        # On a box that was put back from a backup it is not there yet.
-        unitConfig.ConditionPathExists = tls;
-        serviceConfig.RuntimeDirectory = "caddy";
-      };
       networking.firewall.allowedTCPPorts = [ 443 ];
       # By where they come from, not by the address they say they have: network.nix lets nothing else through to 443.
       networking.firewall.interfaces.erf-remote.allowedTCPPorts = [ outsidePort ];
@@ -427,14 +504,7 @@ in
         };
       };
 
-      # A socket that only the proxy gets to: with a port, anyone on the box could say which visitor they are.
-      systemd.services.erf-dashboard = {
-        environment.ERF_OWN_ADDRESS = address;
-        serviceConfig = {
-          ExecStartPre = "+${pkgs.coreutils}/bin/install -d -m 0750 -o erf -g caddy /run/erf-https";
-          ReadWritePaths = [ "-/run/erf-https" ];
-        };
-      };
+      systemd.services.erf-dashboard.environment.ERF_OWN_ADDRESS = address;
     })
   ];
 }
