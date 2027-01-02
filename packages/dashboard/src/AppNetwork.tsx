@@ -159,7 +159,7 @@ export function NetworkSection({ id, app, info, reasons, change, box, boxName }:
   const levels = reach.map(({ level }) => level)
   // Who is about to install it reads them without asking: there can be a warning in it.
   const whyMdns = info.hasMdns && reasonLine(reasons?.mdns)
-  const before = app.enabled ? [] : [...REACH.flatMap((part) => reasonsFor(part, reasons, box)), ...(whyMdns ? [{ about: t("mdns.title"), reason: whyMdns }] : [])]
+  const before = app.enabled ? [] : REACH.flatMap((part) => [...reasonsFor(part, reasons, box), ...(part === "lan" && whyMdns ? [{ about: t("mdns.title"), reason: whyMdns }] : [])])
   return (
     <Section title={t("reach.title")} help={t(`reach.help.${to}`, { app: app.name, box: boxName })}>
       <div className="sm:flex sm:items-center">

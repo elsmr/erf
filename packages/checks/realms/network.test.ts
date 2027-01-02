@@ -161,8 +161,7 @@ const NAMES_AT_HOME = {
 /** What gets out of the one with all of the home network. */
 async function saysAtHome(mdns: unknown) {
   await onBox(`settled; jq '.apps.homely = ${JSON.stringify({ mdns })}' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; switch`);
-  const all = await Promise.all(Object.entries(NAMES_AT_HOME).map(async ([what, command]) => ((await works(`${AS}; as homely "set -o pipefail; ${command}"`)) ? [what] : [])));
-  return all.flat();
+  return linesOf(await onBox(`${AS}\n${Object.entries(NAMES_AT_HOME).map(([what, command]) => `! as homely "set -o pipefail; ${command}" || echo "${what}"`).join("\n")}`));
 }
 test("one with all of the home network looks for devices, or announces itself, only when it may", async () => {
   const queries = ["query", "query over IPv6", "query to one device"];
