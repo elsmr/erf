@@ -26,9 +26,9 @@ on:
   workflow_dispatch:
     inputs:
       check:
-        description: A test in packages/checks, such as backups/restore, or a script in checks/ without .sh, with or without its parts or an app; or stories, apps, backups, drives, realms, updates, release, or all
+        description: A test in packages/checks, such as backups/restore, or a script in checks/ without .sh, with or without its parts or an app; or stories, apps, backups, drives, realms, updates, or release. At most 16 at once.
         type: string
-        default: all
+        default: stories
   # By release.yml: on the file that boxes are going to download, instead of the code.
   workflow_call:
     inputs:
@@ -61,41 +61,74 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Of a pull request also what it starts from.
-          fetch-depth: 2
+          # What changed, in a pull request or since the last release, decides.
+          fetch-depth: 0
           persist-credentials: false
       - id: list
         shell: bash
         run: |
-          # From the folders, so that a new app can't be forgotten. These two are in the other checks.
-          mapfile -t catalog < <(ls -d apps/*/ | cut -d/ -f2 | grep -vx norish | sed 's/^/182-catalog /')
-          stories=(stories/{first-day,update-good,update-bad,backup,apart,machine})
-          # GitHub runs 20 at a time, so those that take longest go first. Of the tests, each at most a quarter of an hour, that is
-          # backwards by name. Only by hand: 33-conformance, for another version of Better Auth. local-box is a part of 16 and 33.
-          long=(13-install 14-wifi 150-delete-data 209-sign-in 10-api 34-metrics 103-https 188-inputs 37-own-compose 16-sign-in 19-remote 183-give 35-own-apps)
-          short=(107-history 148-reach 183-shared 11-network 212-wireguard "215-door sonarr" 33-oauth 37-as-published 208-ssh-keys 08d-app-glue 35-own-apps-eval)
-          mapfile -t tests < <(ls -d packages/checks/*/*.test.ts | sed -E 's|^packages/checks/(.*)\.test\.ts$|\1|' | sort -r)
-          case $CHECK in
-            stories) checks=("${stories[@]}") ;;
-            apps | backups | drives | realms | updates) mapfile -t checks < <(printf '%s\n' "${tests[@]}" | grep "^$CHECK/") ;;
-            release) checks=("${long[@]}" "${tests[@]}" "${short[@]}") ;;
-            all) checks=("${long[@]}" "${tests[@]}" "${short[@]}" "${catalog[@]}") ;;
-            182-catalog) checks=("${catalog[@]}") ;;
-            *) checks=("$CHECK") ;;
-          esac
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            changed=$(git diff --name-only HEAD^1 HEAD)
-            # Not one that goes, nor for another icon.
-            mapfile -t apps < <(sed -n '/icon\.[a-z]*$/d; s|^apps/\([^/]*\)/.*|182-catalog \1|p' <<< "$changed" | sort -u | grep -Fxf <(printf '%s\n' "${catalog[@]}"))
-            # The stories say nothing about what is only in an app.
-            grep -qvE '^(apps|\.changes)/|^checks/182-catalog\.sh$|\.md$' <<< "$changed" || checks=()
-            if [ ${#apps[@]} -gt 10 ]; then
-              echo "::warning::${#apps[@]} apps change, of which only these are tried: $(printf '%s ' "${apps[@]:0:10}" | sed 's/182-catalog //g')"
+          # At most 16, each made for 4 minutes. One more takes the place of another.
+          core=(stories/{from-published,cant-start,machine,apart,first-day,update,backup})
+          # Each with what has to change for it, in what a box gets.
+          parts=(
+            '14-wifi wifi'
+            'updates/restart ^flake\.|modules/(machine|disk|apply)\.nix|box/(apply|updates)\.ts'
+            '103-https address|tunnel|passkey|names'
+            '19-remote remote'
+            'realms/home-dns home-dns'
+            '212-wireguard wireguard|modules/network\.nix|devices'
+            'drives/plugged drives'
+            '33-oauth oauth|connections|people'
+            '35-own-apps-eval ^lib/|app-file|modules/(apps|egress|realms)\.nix'
+          )
+          # Takes longer, so not one of the 16.
+          installer='installer|modules/(disk|machine)\.nix|cli/(erf\.ts|install)'
+          # By hand, until what they show is in one of these or needs no box, and then they go: 10-api 11-network 16-sign-in 107-history
+          # 148-reach 150-delete-data 183-give 183-shared 188-inputs 208-ssh-keys 209-sign-in 215-door 34-metrics 35-own-apps
+          # 37-as-published 37-own-compose 08d-app-glue, and all of packages/checks but stories. Only for another version of Better Auth: 33-conformance. local-box is a part of 16 and 33.
+          mapfile -t tests < <(ls -d packages/checks/*/*.test.ts | grep -v /code/ | sed -E 's|^packages/checks/(.*)\.test\.ts$|\1|')
+          # changed_since <commit>: of what a box gets, and of how it is tried.
+          changed_since() { git diff --name-only "$1" HEAD | grep -E '^(packages/(box|common|contract|dashboard|server|cli)/|modules/|lib/|templates/|flake\.|pnpm-lock)' | grep -vE '^packages/dashboard/mock/|\.md$' || true; }
+          checks=()
+          if [ "$CHECK" = release ]; then
+            # Since the last one that was tried: one in a hurry can go without.
+            last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft or (.body // "" | contains("Not tried on test boxes")) | not)][0].tag_name')
+            changed=$(changed_since "$last")
+            echo "$(grep -c . <<< "$changed" || true) files of a box changed since $last"
+            for part in "${parts[@]}"; do ! grep -qE "${part#* }" <<< "$changed" || checks+=("${part%% *}"); done
+            checks+=("${core[@]}")
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            all=$(git diff --name-only HEAD^1 HEAD) changed=$(changed_since HEAD^1)
+            if [ -n "$changed" ] || grep -qE '^(dev/|\.github/(workflows/boxes|actions/box)|checks/(01-skeleton|target)\.sh|packages/checks/[^/]*\.ts)' <<< "$all"; then
+              checks=(stories/{machine,apart,first-day,update,backup})
             fi
-            checks+=("${apps[@]:0:10}")
+            # Only pages: the one in a browser.
+            if [ "${#checks[@]}" -gt 0 ] && ! grep -qvE '^packages/dashboard/|^\.changes/|\.md$' <<< "$all"; then checks=(stories/first-day); fi
+            # What an update and a start go by.
+            ! grep -qE '^(modules|lib|templates|flake)|box/(apply|updates)|common/(release|versions)' <<< "$changed" || checks+=(stories/{from-published,cant-start})
+            mapfile -t own < <(sed -nE 's|^packages/checks/(stories/.*)\.test\.ts$|\1|p' <<< "$all")
+            # Not for another icon.
+            mapfile -t apps < <(sed -n '/icon\.[a-z]*$/d; s|^apps/\([^/]*\)/.*|182-catalog \1|p' <<< "$all" | sort -u)
+            # Not one that is gone. Norish is not in 182.
+            mapfile -t checks < <(printf '%s\n' "${checks[@]}" "${own[@]}" "${apps[@]}" | awk 'NF && !seen[$0]++' | while read -r check app; do
+              if [ -n "$app" ]; then [ ! -d "apps/$app" ] || [ "$app" = norish ] || echo "$check $app"; elif [ -e "packages/checks/$check.test.ts" ]; then echo "$check"; fi
+            done)
+            if [ ${#checks[@]} -gt 16 ]; then
+              echo "::warning::Too many to try all of them, these are left out: $(printf '%s, ' "${checks[@]:16}")"
+              checks=("${checks[@]:0:16}")
+            fi
+          else
+            case $CHECK in
+              stories) checks=("${core[@]}") ;;
+              apps | backups | drives | realms | updates) mapfile -t checks < <(printf '%s\n' "${tests[@]}" | grep "^$CHECK/") ;;
+              *) checks=("$CHECK") ;;
+            esac
           fi
+          if [ ${#checks[@]} -gt 16 ]; then echo "::error::${#checks[@]} checks, and 16 is the most"; exit 1; fi
+          if [ "$CHECK" = release ] && grep -qE "$installer" <<< "$changed"; then checks=(13-install "${checks[@]}"); fi
           echo "checks=$(printf '%s\n' "${checks[@]}" | jq -Rnc '[inputs | select(. != "")]')" | tee -a "$GITHUB_OUTPUT"
         env:
+          GH_TOKEN: ${{ github.token }}
           CHECK: ${{ inputs.check || ((github.event_name == 'push' || github.event_name == 'schedule') && '01-skeleton' || 'stories') }}
       # Once, before the jobs that would otherwise each make it. One from a fork can't save it for them.
       - uses: ./.github/actions/box
@@ -109,7 +142,7 @@ jobs:
     if: needs.list.outputs.checks != '[]'
     name: ${{ matrix.check }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 130
+    timeout-minutes: ${{ contains(fromJSON('["13-install", "14-wifi"]'), matrix.check) && 40 || 15 }}
     strategy:
       fail-fast: false
       matrix:

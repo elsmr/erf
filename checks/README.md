@@ -23,23 +23,26 @@ With `ERF_LAB=localhost` a Linux machine with KVM and Nix does what lab does.
 Console: `journalctl -u erf-test-<name>` on lab. After a restart of lab, destroy and create them again.
 Images stay for the next VM; delete the links `/var/lib/erf-test/.base-*` on lab to let garbage collection have them.
 
+## Without a box
+
+`packages/checks/code`: what the box refuses, and who can open an app. In milliseconds, so what can be shown there is shown there:
+`bun test ./packages/checks/code`. The `.ts` files in `checks/` need no box either.
+
 ## Stories
 
 What someone does with a box, from start to end, on one that `checks/01` just was on. They leave their apps behind.
 
 In `packages/checks/stories`, with `bun test`, as all of `packages/checks`; so will be what is still in shell, one by one:
 
-- `first-day`: the first visit, sign in, install an app and use it, stop and start it, restart the box. In a browser, so on GitHub. When it fails, the run has a trace of each page: `npx playwright show-trace`.
-- `update-good`: a new version, and one with only another dashboard, during which the app runs on.
-- `update-bad`: one that breaks an app after it changed its data, and one during which the power goes off.
-- `backup`: choose a place, back up, get something back, and all of it on a box without its data.
-- `apart`: an app reaches no other app, not the box and not the home; another what it may, until that is taken away.
-- `machine`: an app that is a virtual machine: install it, open it from another device, close the internet for it, restart the box. With a small system of its own instead of Home Assistant's, so nothing here says that Home Assistant itself starts.
+- `first-day`: the first visit, sign in, install an app and use it, stop it, start it without internet, restart the box, remove it; and what the dashboard may ask. In a browser, so on GitHub. When it fails, the run has a trace of each page: `npx playwright show-trace`.
+- `update`: a new version, one with only another dashboard, one that breaks an app after it changed its data, and one during which the power goes off.
+- `cant-start`: a version that works until the box restarts: after three tries the one from before runs, with the data of then.
+- `from-published`: a box with the newest published version gets the new one, and keeps everything. From the internet.
+- `backup`: choose a place, back up, get something back, and all of it on a box without its data; the power goes off during a restore.
+- `apart`: what an app gets of files, memory and disk, what it reaches, who opens it, and that it ends when it is taken away.
+- `machine`: an app that is a virtual machine: install it, open it from another device, close the internet for it, give it another app, restart the box. With a small system of its own instead of Home Assistant's, so nothing here says that Home Assistant itself starts.
 
-Two are too long for each pull request, so they run before a release and by hand:
-
-- `folders`: backups of shared folders: which are saved, one that was deleted, a power cut during a restore, and apps that wait for one that is gone or on a new box. 8 minutes; after a change to backups or shared folders.
-- `from-published`: a box with the newest published version gets one that can't start and then the new one, keeps everything both times, gets an address, and comes back on an empty box. 11 minutes; after a change to updates.
+`folders` is not one of them, and runs by hand: backups of shared folders. 8 minutes; after a change to those.
 
 ```sh
 ERF_TARGET=lab:mybranch bun test --bail ./packages/checks/stories/backup.test.ts     # after checks/01-skeleton.sh
@@ -72,7 +75,6 @@ itself. 5 to 8 minutes each, so before a release, and by hand after a change to 
 - `settings`: what is saved, the recovery code in the dashboard, and which folders go along.
 - `places`: adding, changing and removing one, and that the box signs in nowhere else with what it keeps.
 - `restore`: the data of apps, with their passwords; and a backup that is killed.
-- `cuts`: the power goes off during a backup and a restore.
 - `failing`: places that are away or empty, old backups, and a new recovery code at the command line.
 - `new-box`: the machine is replaced.
 
@@ -90,9 +92,6 @@ drive (`usb.ts`), so that it can be pulled out without a word:
 In `packages/checks/realms`: what keeps apps apart, tried with throwaway apps, each on a new VM that `checks/01` has been on. Before a
 release, and by hand after a change to that part:
 
-- `rights`: files, programs, passwords and disks of others, and how much memory, processes and disk an app gets.
-- `network`: what an app reaches by address and by name, what it was granted, and that this ends when it is taken away.
-- `who`: who gets to the ports of an app, tried from home, from away and from other apps.
 - `home-dns`: the box as DNS server of the home: without internet, with Unbound killed or hanging, for nobody elsewhere, and with a
   router that asks the box in turn.
 - `home-dns-app`: a real AdGuard Home that answers in its place: which device asks, a crash, and an app that tries to take over. 13 minutes.
@@ -131,18 +130,22 @@ moments of a power cut:
 
 ## On GitHub
 
-`.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine: the stories for each pull request that changes
-more than texts; all of `packages/checks` and the scripts that are still in shell before a release, side by side, on its own
-file (`ERF_FILE`) and with the power cut at fewer moments (`ERF_SHORT`); `182` for each app that a pull request changes, ten at most; and by
-hand whatever you ask for. `all` is these and `182`: hours of work, so not without a reason. A new script goes into one of the
-lists there, or the pull request is red: one that nothing runs is broken before anyone knows. What failed is on the
-run's page, and the logs are public. Only who may push can start one by hand, and a newer run of the same check on that branch cancels
-the older:
+`.github/workflows/boxes.yml` runs them in the same VM on GitHub's machine, **never more than 16 at once, each made for 4 minutes**. A new
+one takes the place of another, or needs no box. Which ones:
+
+- **A pull request:** the stories, without `cant-start` and `from-published` unless it changes how a box updates or starts; only
+  `first-day` when it only changes pages; none when it changes nothing of a box. And `182` for each app that it changes.
+- **A release:** all seven stories, on its own file (`ERF_FILE`), and the checks of the parts that changed since the last release that was
+  tried. `13-install` comes on top, when installing changed.
+- **By hand:** whatever you ask for.
+
+The lists are in that file, with what has to change for each. What failed is on the run's page, and the logs are public. Only who may push
+can start one by hand, and a newer run of the same check on that branch cancels the older:
 
 ```sh
 gh workflow run boxes.yml --ref mybranch -f check=10-api
 gh workflow run boxes.yml --ref mybranch -f check=backups/restore       # backups: all of them, as with the other folders
-gh workflow run boxes.yml --ref mybranch -f check="182-catalog immich"   # without an app: all of them
+gh workflow run boxes.yml --ref mybranch -f check="182-catalog immich"
 ```
 
 The VM starts from an image in GitHub's cache (`.github/actions/box`), in a minute. Master makes a new one when `flake.lock` or

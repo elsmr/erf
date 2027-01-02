@@ -49,6 +49,7 @@ jobs:
           done
       - name: Does something run each script in checks/?
         run: for script in checks/*.sh; do grep -qw -- "$(basename "$script" .sh)" .github/workflows/*.yml || { echo "::error::nothing runs $script, see the lists in .github/workflows/boxes.yml"; exit 1; }; done
+      - run: bun test ./packages/checks/code
       - run: for check in checks/*.ts; do echo "$check"; bun "$check"; done
       - name: Pull and deploy, on a disk where names that differ only in capitals are one file, as on the admin's Mac
         run: |
