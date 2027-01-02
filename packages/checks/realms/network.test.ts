@@ -139,14 +139,37 @@ test("one with all of the home network does not reach the box itself, which is o
 });
 
 test("nor do others get to shout at home", async () => {
-  for (const group of ["224.0.0.251/5353", "239.255.255.250/1900"]) {
-    expect(await shoutsTo("homely", group), `control: ${group}`).toBe(true);
-    expect(await shoutsTo("bare", group), group).toBe(false);
-  }
+  expect(await shoutsTo("homely", "239.255.255.250/1900"), "control").toBe(true);
+  expect(await shoutsTo("bare", "239.255.255.250/1900")).toBe(false);
   const element = 'inet erf $names "{ 239.255.255.250 }"';
   await onBox(`${NAMES}; nft add element ${element}`);
   expect(await shoutsTo("guest", "239.255.255.250/1900"), "a site with such an address").toBe(false);
   await onBox(`${NAMES}; nft delete element ${element}`);
+});
+
+/** Of mDNS, without what comes after its head: a question, the one of who wants a name, and an answer. */
+const [QUERY, PROBE, RESPONSE] = ["\\0\\0\\0\\0\\0\\1\\0\\0\\0\\0\\0\\0", "\\0\\0\\0\\0\\0\\1\\0\\0\\0\\1\\0\\0", "\\0\\0\\204\\0\\0\\0\\0\\1\\0\\0\\0\\0"];
+const NAMES_AT_HOME = {
+  ...Object.fromEntries(Object.entries({ "": "224.0.0.251", " over IPv6": "ff02::fb%checklan" }).flatMap(([over, all]) =>
+    Object.entries({ query: QUERY, probe: PROBE, response: RESPONSE }).map(([what, message]) => [`${what}${over}`, `printf '${message}' > /dev/udp/${all}/5353`]))),
+  "query to one device": `printf '${QUERY}' > /dev/udp/${TV}/5353`,
+  "response to one device": `printf '${RESPONSE}' > /dev/udp/${TV}/5353`,
+  "response to who asked from another port": `printf '${RESPONSE}' | ${STATIC} nc -u -w 1 -p 5353 ${TV} 40000`,
+  LLMNR: `printf '${RESPONSE}' > /dev/udp/224.0.0.252/5355`,
+  NetBIOS: `printf '${RESPONSE}' > /dev/udp/${TV}/137`,
+};
+/** What gets out of the one with all of the home network. */
+async function saysAtHome(mdns: unknown) {
+  await onBox(`settled; jq '.apps.homely = ${JSON.stringify({ mdns })}' /etc/nixos/state.json > /tmp/state.json; cp /tmp/state.json /etc/nixos/state.json; switch`);
+  const all = await Promise.all(Object.entries(NAMES_AT_HOME).map(async ([what, command]) => ((await works(`${AS}; as homely "set -o pipefail; ${command}"`)) ? [what] : [])));
+  return all.flat();
+}
+test("one with all of the home network looks for devices, or announces itself, only when it may", async () => {
+  const queries = ["query", "query over IPv6", "query to one device"];
+  for (const none of [undefined, { query: "yes", respond: 1 }]) expect(await saysAtHome(none), JSON.stringify(none)).toEqual([]);
+  expect(await saysAtHome({ query: true })).toEqual(queries);
+  expect(await saysAtHome({ respond: true })).toEqual(Object.keys(NAMES_AT_HOME).filter((what) => what !== "LLMNR" && what !== "NetBIOS"));
+  expect(await shoutsTo("homely", "239.255.255.250/1900"), "control: the rest of the home network").toBe(true);
 });
 
 test("nor can an app use the box's Nix, whose builds run outside of all rules and limits", async () => {
