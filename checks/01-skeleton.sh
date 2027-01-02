@@ -45,6 +45,7 @@ tail -n 5 /tmp/switch.log
 
 findmnt -no FSTYPE /data | grep -qx btrfs || { echo 'FAIL: /data is not btrfs'; exit 1; }
 [ -z \"$mount\" ] || findmnt -T $mount -t virtiofs >/dev/null || { echo 'FAIL: repo mount lost on switch'; exit 1; }
+! systemctl is-active -q erf-updates.timer || { echo 'FAIL: this box changes itself during a check, see dev/test-registry.nix'; exit 1; }
 test -d /data/apps || { echo 'FAIL: /data/apps missing'; exit 1; }
 curl -sf --retry 5 --retry-all-errors --unix-socket /run/erf-dashboard/admin.sock localhost/api/apps | grep -q '\"version\": *1' || { echo 'FAIL: dashboard did not serve /api/apps'; exit 1; }
 echo PASS

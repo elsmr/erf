@@ -49,7 +49,7 @@ async function startsWith(version: string, url = `file://${MADE}/${version}.tar.
   await onBox(`settled
     systemctl stop erf-apply.{timer,path} "erf-app-*.target" erf-dashboard "erf-backup*"; systemctl stop "user@[345]????.service"
     rm -rf /etc/nixos/{*,.git}; tar -xzf ${MADE}/${version}.tar.gz -C /etc/nixos --strip-components=3 --wildcards "*/templates/box/*"
-    cp /var/lib/erf-src/dev/test-vm.nix /etc/nixos/host.nix; sed -i "/test-registry/d" /etc/nixos/host.nix
+    cp /var/lib/erf-src/dev/test-vm.nix /etc/nixos/host.nix; sed -i "s|./test-registry.nix|{ systemd.timers.erf-updates.enable = false; }|" /etc/nixos/host.nix
     cd /etc/nixos; git init -qb master; git add -A
     nix flake lock /etc/nixos --override-input erf "${url}" 2> /dev/null
     git add -A; git -c user.name=erf -c user.email=erf@localhost commit -qm "box: install"

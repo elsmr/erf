@@ -628,8 +628,10 @@ step("after a yes it is connected, until someone ends it", async () => {
   const twice = erf("connections", "disconnect", "photos of ann");
   const code = new RegExp(`^  (${all[1]!.id.slice(0, 8)})  Sam  Not checked`, "m").exec(twice.error)?.[1];
   isTrue(twice.code === 1 && code, `two of that name, to root: ${twice.error}`);
+  const unsure = erf("connections", "disconnect", code!);
+  isTrue(unsure.code === 2 && unsure.error.includes("--yes"), `root isn't asked first: ${unsure.error}`);
   isTrue(erf("connections").out.includes(`Photos of Ann (${code})  Sam  Not checked`), "root's list");
-  same(JSON.parse(erf("connections", "disconnect", code!, "--json").out), { name: "Photos of Ann", personName: "Sam", removed: true }, "root ending a Member's");
+  same(JSON.parse(erf("connections", "disconnect", code!, "--yes", "--json").out), { name: "Photos of Ann", personName: "Sam", removed: true }, "root ending a Member's");
   same((await refreshAs(tool, next.refresh_token)).error, "invalid_grant", "refreshing after that");
   same((await userInfo(next.access_token)).status, 401, "its access token");
   same((await exchangeAs(tool, waiting)).access_token, undefined, "a code that wasn't used yet");

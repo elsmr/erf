@@ -87,7 +87,7 @@ accepted "$(volume /data/apps/x/db)"
 refused "(docker.sock)" "$(volume /var/run/docker.sock)"
 accepted '{"ports":[{"target":80,"published":"9000"}],"cap_add":["CHOWN"],"security_opt":["no-new-privileges:true"],"x-note":1,"networks":{"default":null}}' "$none" '{"networks":{"default":{"name":"x_default"}},"x-note":1}'
 for nothing in '{"name":"x"}' '{"name":"x","services":{}}'; do
-  echo "$nothing" > $out/in.json; ! text=$($bun /var/lib/erf-src/packages/box/compose.ts $out/in.json '{"id":"x"}' $out 2>&1) && [[ $text == "erf: x can't be installed:"*"nothing to run"* ]] || { echo "FAIL: $nothing: $text"; exit 1; }
+  echo "$nothing" > $out/in.json; ! text=$($bun /var/lib/erf-src/packages/box/compose.ts $out/in.json '{"id":"x","entered":[]}' $out 2>&1) && [[ $text == "erf: x can't be installed:"*"nothing to run"* ]] || { echo "FAIL: $nothing: $text"; exit 1; }
 done
 refused "port 9117" '{"ports":[{"target":80,"published":"9117"}]}'
 accepted '{"ports":[{"target":53,"published":"53","protocol":"udp"}]}'

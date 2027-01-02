@@ -57,6 +57,8 @@ at="--target 127.0.0.1:$port"
 out=$work/out
 nix() { PATH=$PATH:/nix/var/nix/profiles/default/bin command nix "$@"; }
 boxes() { local command=$1; shift; "$repo/packages/cli/erf.ts" boxes $command testbox "$@"; }
+# What Nix says on the way is only for when it fails.
+deploys() { boxes deploy $at > "$out" 2> "$work/deploy.err" || fail "the deploy: $(tail -n 20 "$out" "$work/deploy.err")"; }
 its_own() { "$repo/packages/cli/erf.ts" --box testbox $at "$@"; }
 ssh_to() { /usr/bin/ssh -F none -i "$key" -p "$port" -o IdentityAgent=none -o IdentitiesOnly=yes -o LogLevel=ERROR "$@"; }
 installer() { ssh_to -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@127.0.0.1 "$@"; }
@@ -75,6 +77,8 @@ if [ -n "$with_skoop" ]; then
 fi
 # For what this script adds to it.
 edit 's/^\{$/{ lib, ... }:\n{\n  imports = [ ];/'
+# As dev/test-registry.nix does for the other checks: five minutes after each start the box would change itself, and a deploy refuses then.
+add 'systemd.timers.erf-updates.enable = false;'
 mkdir "$work/erf"
 git -C "$repo" ls-files -z | (cd "$repo" && while IFS= read -r -d '' file; do [ ! -e "$file" ] || printf '%s\0' "$file"; done) |
   rsync -a --from0 --files-from=- "$repo/" "$work/erf/"
@@ -273,7 +277,7 @@ ok "the dashboard removes, installs, stops and starts an app; a failed install i
 add 'environment.etc.check-13.text = "deployed";'
 edit 's|^  imports = \[|$& ./media.nix|'
 echo '{ environment.etc.check-13-media.text = "one"; }' > "$box/media.nix"
-boxes deploy $at 2>/dev/null
+deploys
 [ "$(root cat /etc/check-13 /etc/check-13-media)" = deployedone ] || fail "deploy did not change the box"
 [ "$(jq .apps.jackett.enabled "$box/state.json")" = true ] || fail "deploy went by an old state"
 root git -C /etc/nixos log -1 --format=%s | grep -qx "box: deploy" || fail "the box did not record the deploy"
@@ -298,7 +302,7 @@ BOX
 grep -q "an app was changed on the box" "$out" || fail "wrong reason: $(cat "$out")"
 [ "$(root cat /etc/check-13)" = deployed ] || fail "the deploy that was not kept still runs"
 settled
-boxes deploy $at 2>/dev/null
+deploys
 [ "$(root cat /etc/check-13)" = raced ] || fail "deploying again after an app change did not work"
 ! root test -e /etc/nixos/media.nix -o -e /etc/check-13-media || fail "deploy left a deleted file on the box"
 settled
@@ -312,7 +316,7 @@ succeeds jackett stop
 on_box <<<'cd /etc/nixos; echo from the box > note.txt; git add note.txt; git -c user.name=x -c user.email=x commit -qm "a file the box made"'
 edit 's|= "raced"|= "together"|'
 echo '{ "version": 1, "apps": {} }' > "$box/state.json"
-boxes deploy $at > "$out" 2>/dev/null
+deploys
 grep -q "on the box, .*: a file the box made" "$out" || fail "deploy does not say what had changed on the box: $(cat "$out")"
 [ "$(root cat /etc/check-13)" = together ] || fail "the admin's change is not on the box"
 [ "$(root cat /etc/nixos/note.txt)" = "from the box" ] && [ "$(from_box note.txt)" = "from the box" ] || fail "the box's file got lost"
@@ -328,7 +332,7 @@ grep -q "both changed host.nix" "$out" && grep -q '^<<<<<<<' "$box/host.nix" || 
 grep -q "still has both versions" "$out" || fail "wrong refusal: $(cat "$out")"
 perl -0pi -e 's/<<<<<<<.*?\n(.*?)=======\n.*?>>>>>>>.*?\n/$1/s' "$box/host.nix"
 git -C "$ERF_FLEET" commit -qam "chose the fleet's"
-boxes deploy $at > "$out" 2>/dev/null
+deploys
 [ "$(root cat /etc/check-13)" = fleet ] || fail "the admin's choice is not on the box"
 settled; in_step
 on_box <<<'cd /etc/nixos; git rm -q note.txt; git -c user.name=x -c user.email=x commit -qm "file gone"'
@@ -363,7 +367,7 @@ usb=$(root lsblk -dno UUID /dev/disk/by-label/Backup)
 root cat /etc/nixos/state.json | jq --arg name "$mark" --arg disk "$usb" '.backup.places[$name] = { disk: $disk } | .apps.jackett.backup = { ".": true }' > "$work/state.json"
 root tee /etc/nixos/state.json < "$work/state.json" > /dev/null
 on_box <<<'cd /etc/nixos; git -c user.name=x -c user.email=x commit -qam "a place for backups"'
-boxes deploy $at 2>/dev/null
+deploys
 root systemctl start erf-backup.service
 root erf-backup status > "$out" || fail "no backup to hand over: $(cat "$out")"
 on_box <<BOX
@@ -405,10 +409,10 @@ BOX
 ! echo wrong | boxes handover $at || fail "wiped without confirmation"
 root test -e /data/apps/jackett/config/$mark || fail "wiped without confirmation"
 edit 's|^  system.stateVersion|  erf.backup.places.mine.disk = "0000";\n$&|'
-git -C "$ERF_FLEET" commit -qam "a place in host.nix"; boxes deploy $at 2>/dev/null
+git -C "$ERF_FLEET" commit -qam "a place in host.nix"; deploys
 ! echo testbox | boxes handover $at > "$out" 2>&1 && grep -q "erf.backup.places" "$out" || fail "hands over a box with the admin's backup place: $(cat "$out")"
 root test -e /data/apps/jackett/config/$mark || fail "wiped before it was sure"
-edit '$_ = "" if /places.mine/'; git -C "$ERF_FLEET" commit -qam "and gone"; boxes deploy $at 2>/dev/null
+edit '$_ = "" if /places.mine/'; git -C "$ERF_FLEET" commit -qam "and gone"; deploys
 
 # An app that takes its time to stop and saves something at the end. And when the apps' data is gone, so is the power.
 root bash -s <<'BOX'
