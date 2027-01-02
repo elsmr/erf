@@ -27,8 +27,8 @@ hs() { headscale -c $dir/headscale.yaml "$@"; }
 # computer <tailscale's arguments>: on the computer outside.
 computer() { timeout ${limit:-70} ip netns exec erf-out tailscale --socket=$dir/computer/socket "$@"; }
 box_ip() { hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .ip_addresses[$1]"; }
-# Whether that computer gets through to a port of the box. A refusal ends at once.
-reach() { local got; IFS= read -r -t 8 -n 1 got < <(exec 2> /dev/null; limit=8 computer nc "$1" "$2" < <(sleep 8)); }
+# Whether that computer gets through to a port of the box. A refusal ends at once. With `wait`: seconds, where nothing may answer.
+reach() { local got; IFS= read -r -t ${wait:-8} -n 1 got < <(exec 2> /dev/null; limit=8 computer nc "$1" "$2" < <(sleep 8)); }
 # page <url> [curl's]: from that computer. Prints the status code; the answer is in got.
 page() { ip netns exec erf-out curl -s -m 8 --cacert own.pem --socks5 127.0.0.1:1055 -o got -w "%{http_code}" "$@" || true; }
 # closed <address> <port...>
@@ -132,6 +132,8 @@ cat $dir/own.pem $dir/own.key > $pem; chgrp caddy $pem; chmod 640 $pem
 jq ".address = \"$domain\" | del(.apps.checkout) | .apps.freshrss = { enabled: false, egress: { lan: { mode: \"all\", devices: [] } } }" state.json > state.new; mv state.new state.json
 git add -A; git -c user.name=erf -c user.email=erf@localhost commit -qm "check 19" --allow-empty
 env -u SSL_CERT_FILE nixos-rebuild switch --flake /etc/nixos#box > $dir/switch 2>&1 || fail "the switch: $(tail -n 5 $dir/switch)"
+# Before the power is cut: all at once it takes 14 seconds.
+(sync &) > /dev/null 2>&1
 cd $dir
 systemctl restart systemd-tmpfiles-resetup; [ ! -e /var/lib/erf-help ] || fail "the key of Ask for help is still there"
 is_off || fail "something runs before anyone asked"
@@ -239,7 +241,7 @@ curl -sf -o /dev/null http://localhost:9981/hostname || fail "closed at home too
 closed $ip 9981
 ip netns exec erf-home curl -s -m 2 -k -o /dev/null https://10.66.0.1:65444 && fail "the door for outside is open at home"
 echo "{\"state\":\"off\"}" > /var/lib/erf/address-now.json
-becomes .own null; closed $ip 22
+becomes .own null; wait=3 closed $ip 22
 '
 ok "an app opens outside when an Admin chooses that, and closes again, by its port and at the address with HTTPS"
 
@@ -258,7 +260,6 @@ expect 200 "Cas signing in" post cas remote/connect
 link=$(link); [ "$(now .state)" = on ] && reach $(box_ip 0) 22 || fail "signing in again cuts it off at once"
 register bob "$link"; becomes ".account | startswith(\"bob\")" true
 grep -h remote-on /var/lib/erf/history/*.jsonl | jq -se "last | .by.name == \"Cas\" and (.account | startswith(\"bob\"))" > /dev/null || fail "the history names someone else"
-# What this check keeps itself; all of it takes 14 seconds.
 sync admin proof headscale.yaml *.key db.sqlite* computer/tailscaled.state
 '
 cut_power
@@ -269,7 +270,7 @@ ip link set erfout down; becomes .isConnected false 200; [ "$(now .state)" = on 
 ip link set erfout up; becomes .isConnected true 120
 ip=$(box_ip 0)
 expect 200 "turning it off" post admin remote/off
-is_off || fail "still something on"; closed $ip 22
+is_off || fail "still something on"; wait=3 closed $ip 22
 [ "$(now .state)" = off ] && grep -q remote-off /var/lib/erf/history/*.jsonl || fail "says: $(cat body)"
 '
 ok "signing in again, a power cut, no internet, and off"

@@ -181,8 +181,8 @@ box <<'EOF'
 ! setpriv --reuid erf --regid erf --init-groups cat /etc/wpa_supplicant/imperative.conf 2>/dev/null || fail "the dashboard's user can read the passwords"
 ! grep -rqsF 'secret 14' /run/current-system/etc /etc/static $(readlink -f /run/current-system) /etc/nixos || fail "the password is in the system's configuration"
 metric() { ip route show "$@" | grep -o "metric [0-9]*" | head -n 1 | cut -d' ' -f2; }
-for _ in $(seq 60); do cable=$(metric default || true); [ -z "$cable" ] || break; sleep 0.5; done
-wifi=$(metric dev wlan0)
+# The cable is back.
+for _ in $(seq 60); do cable=$(metric default || true) wifi=$(metric dev wlan0 || true); [ -z "$cable" ] || [ -z "$wifi" ] || break; sleep 0.5; done
 [ "$wifi" -gt "$cable" ] || fail "Wi-Fi ($wifi) goes before the cable ($cable)"
 [ "$(router dig +short @10.99.77.1 erf.internal)" = "$(ip -4 -br addr show dev wlan0 | grep -o '10\.99\.77\.[0-9]*')" ] || fail "the router does not know the box's name"
 # Only the home network, like over a cable: the rules are per address, not per card.

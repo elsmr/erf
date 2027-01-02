@@ -199,7 +199,7 @@ public="{\"ingress\":{\"from\":\"public\"}}"
 proof=; for asked in "network $public" "install {\"network\":$public}"; do
   [ "$(ann apps/echo/${asked%% *} "${asked#* }")" = 403 ] && [ "$(jq -r .code /tmp/body)" = password-needed ] || fail "without the password: $asked: $(cat /tmp/body)"
 done
-opens_two() { lets public; does apps/locked/install "{\"network\":{\"ingress\":{\"from\":\"public\",\"whole\":true}}}"; }
+opens_two() { lets public; does apps/locked/install "{}"; does apps/locked/network "{\"ingress\":{\"from\":\"public\",\"whole\":true}}"; }
 whole=locked-lab.brabo.test
 at_once opens_two; works echo locked; until_true eval '[ "$(names | jq -c sort)" = "[\"$open\",\"$whole\"]" ]'; until_true [ -e /run/erf/tunnel-up ]
 sees apps ".apps.locked.url == \"https://locked.$domain\"" && [ "$(code https://locked.$domain/)" = 200 ] || fail "the app that needs HTTPS is not at its address: $(jq -c .apps.locked /tmp/body)"
