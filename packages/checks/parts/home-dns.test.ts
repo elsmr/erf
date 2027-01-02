@@ -144,6 +144,7 @@ test("when it is broken for good, other changes go on", async () => {
   await until("nobody answers", async () => !isAddress(await asks("home", "erf.internal")), 20);
   await ann.does("apps/notes/network", { egress: { internet: { mode: "listed", names: ["example.com"] } } });
   expect((await ann.app("notes")).failure).toBeNull();
+  expect(await onBox("settled; jq -r '.apps.notes.egress.internet.names[0]' /etc/nixos/state.json")).toBe("example.com");
   await onBox("rm -r /run/systemd/system/erf-home-dns.service.d; systemctl daemon-reload");
   await until("it answers again", async () => isAddress(await asks("home", "erf.internal")), 30);
 });
