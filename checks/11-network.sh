@@ -51,6 +51,11 @@ for _ in 1 2 3; do
 done
 kill -KILL $(cat /run/avahi-daemon/pid); back "avahi died"
 echo "ok: avahi comes back"
+# With a loose cable it is written again and again, and apps have to hear of the last time too.
+cp -p /etc/resolv.conf /tmp/check-11-resolv
+for _ in $(seq 8); do cat /tmp/check-11-resolv > /etc/resolv.conf; sleep 0.8; done
+systemctl is-active -q erf-egress-dns.path || fail "the box no longer looks at its DNS servers: $(systemctl show erf-egress-dns.path -p Result --value)"
+echo "ok: DNS servers that change many times in a row"
 
 # An app on a network of its own, and one on the box's.
 for app in jackett skoop; do

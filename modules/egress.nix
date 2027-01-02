@@ -624,9 +624,13 @@ in
             ExecReload = load;
           };
         };
-        erf-egress-dns.serviceConfig = {
-          Type = "oneshot";
-          ExecStart = "${pkgs.systemd}/bin/systemctl reload erf-egress.service";
+        erf-egress-dns = {
+          # With a loose cable that file changes many times in a row, and after a limit the path unit would never look again.
+          startLimitIntervalSec = 0;
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${pkgs.systemd}/bin/systemctl reload erf-egress.service";
+          };
         };
       };
     # The router's address and the box's network, once DHCP has told it.

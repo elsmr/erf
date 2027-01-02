@@ -150,6 +150,9 @@ done
 printf 'PASSWORD=fourth %s\nKEY=key %s\n' $marker $marker | erf apps settings checkasks --set-all > /dev/null; has PASSWORD "fourth $marker"; has KEY "key $marker"
 erf apps settings checkasks --clear KEY > /tmp/check-188/list; grep -q "^KEY .*not set$" /tmp/check-188/list || fail "erf apps settings --clear: $(cat /tmp/check-188/list)"
 erf apps settings checkasks > /tmp/check-188/list; grep -q "^PASSWORD  Password: set$" /tmp/check-188/list || fail "erf apps settings: $(cat /tmp/check-188/list)"
+# Many changes in a row, as a script makes them: each starts the app again.
+for n in $(seq 6); do systemctl restart erf-app-checkasks || fail "it does not start the time $n in a row: $(journalctl -u erf-secrets-checkasks -n 3 --no-pager -o cat)"; done
+back; has PASSWORD "fourth $marker"
 act stop '{}'; works inputs "{\"KEY\":\"later $marker\"}"
 [ "$(app .running)" = false ] || fail "it runs again"
 works start '{}'; back; has KEY "later $marker"

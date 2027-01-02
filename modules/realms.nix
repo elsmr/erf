@@ -624,6 +624,8 @@ in
         id: app:
         lib.nameValuePair "erf-secrets-${id}" {
           after = [ "user@${toString app.uid}.service" ];
+          # It starts with the app, and a few changes in a row would be too many for systemd: then the app doesn't start either.
+          startLimitIntervalSec = 0;
           unitConfig = {
             RequiresMountsFor = cfg.dataDir;
             ConditionPathExists = app.mayStart;
