@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       check:
-        description: A test in packages/checks, such as backups/restore, or a script in checks/ without .sh, with or without its parts or an app; or stories, apps, backups, drives, realms, updates, or release. At most 16 at once.
+        description: A test in packages/checks, such as backups/restore, or a script in checks/ without .sh, with or without its parts or an app; or stories, apps, backups, realms, updates, or release. At most 16 at once.
         type: string
         default: stories
   # By release.yml: on the file that boxes are going to download, instead of the code.
@@ -72,12 +72,12 @@ jobs:
           # Each with what has to change for it, in what a box gets.
           parts=(
             '14-wifi wifi'
-            'updates/restart ^flake\.|modules/(machine|disk|apply)\.nix|box/(apply|updates)\.ts'
+            'parts/kernel ^flake\.|modules/(machine|disk|apply)\.nix|box/(apply|updates)\.ts'
             '103-https address|tunnel|passkey|names'
             '19-remote remote'
-            'realms/home-dns home-dns'
+            'parts/home-dns home-dns'
             '212-wireguard wireguard|modules/network\.nix|devices'
-            'drives/plugged drives'
+            'parts/drives drives|folders'
             '33-oauth oauth|connections|people'
             '35-own-apps-eval ^lib/|app-file|modules/(apps|egress|realms)\.nix'
           )
@@ -85,7 +85,7 @@ jobs:
           installer='installer|modules/(disk|machine)\.nix|cli/(erf\.ts|install)'
           # By hand, until what they show is in one of these or needs no box, and then they go: 10-api 11-network 16-sign-in 107-history
           # 148-reach 150-delete-data 183-give 183-shared 188-inputs 208-ssh-keys 209-sign-in 215-door 34-metrics 35-own-apps
-          # 37-as-published 37-own-compose 08d-app-glue, and all of packages/checks but stories. Only for another version of Better Auth: 33-conformance. local-box is a part of 16 and 33.
+          # 37-as-published 37-own-compose 08d-app-glue, and all of packages/checks but stories and parts. Only for another version of Better Auth: 33-conformance. local-box is a part of 16 and 33.
           mapfile -t tests < <(ls -d packages/checks/*/*.test.ts | grep -v /code/ | sed -E 's|^packages/checks/(.*)\.test\.ts$|\1|')
           # changed_since <commit>: of what a box gets, and of how it is tried.
           changed_since() { git diff --name-only "$1" HEAD | grep -E '^(packages/(box|common|contract|dashboard|server|cli)/|modules/|lib/|templates/|flake\.|pnpm-lock)' | grep -vE '^packages/dashboard/mock/|\.md$' || true; }
@@ -106,7 +106,9 @@ jobs:
             if [ "${#checks[@]}" -gt 0 ] && ! grep -qvE '^packages/dashboard/|^\.changes/|\.md$' <<< "$all"; then checks=(stories/first-day); fi
             # What an update and a start go by.
             ! grep -qE '^(modules|lib|templates|flake)|box/(apply|updates)|common/(release|versions)' <<< "$changed" || checks+=(stories/{from-published,cant-start})
-            mapfile -t own < <(sed -nE 's|^packages/checks/(stories/.*)\.test\.ts$|\1|p' <<< "$all")
+            # The others take too long as yet.
+            for part in "${parts[@]}"; do [[ $part != parts/* ]] || ! grep -qE "${part#* }" <<< "$changed" || checks+=("${part%% *}"); done
+            mapfile -t own < <(sed -nE 's#^packages/checks/((stories|parts)/.*)\.test\.ts$#\1#p' <<< "$all")
             # Not for another icon.
             mapfile -t apps < <(sed -n '/icon\.[a-z]*$/d; s|^apps/\([^/]*\)/.*|182-catalog \1|p' <<< "$all" | sort -u)
             # Not one that is gone. Norish is not in 182.
@@ -120,7 +122,7 @@ jobs:
           else
             case $CHECK in
               stories) checks=("${core[@]}") ;;
-              apps | backups | drives | realms | updates) mapfile -t checks < <(printf '%s\n' "${tests[@]}" | grep "^$CHECK/") ;;
+              apps | backups | realms | updates) mapfile -t checks < <(printf '%s\n' "${tests[@]}" | grep "^$CHECK/") ;;
               *) checks=("$CHECK") ;;
             esac
           fi

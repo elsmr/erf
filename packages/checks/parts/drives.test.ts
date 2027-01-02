@@ -31,7 +31,8 @@ const inApp = (name: App, script: string) => onBox(`in_app ${name} sh -c '${scri
 const works = (name: App) => until(`${name} works`, async () => {
   const { healthy, running, failure, waitsForDrives } = await app(name);
   expect(failure, name).toBeNull();
-  return running && healthy && !waitsForDrives;
+  // The dashboard still says so for ten seconds after the app last answered, also when it has to start again since.
+  return running && healthy && !waitsForDrives && (await onBox(`curl -s -m 5 -o /dev/null localhost:${9981 + APPS.indexOf(name)} && echo yes || echo no`)) === "yes";
 });
 const usbDisks = () => onBox("lsblk -rno TRAN | grep -c usb || true");
 
@@ -41,7 +42,8 @@ const theDrive = async () => (await drives()).find(({ id }) => id === films.driv
 const OLD = `{ find . -path './System Volume*' -prune -o ! -path . ! -path ./Films ! -path './Films/new*' -printf '%p %U:%G %m %s %T@\\n' | sort; find Films/Kids Films/heat notes.txt -type f | sort | xargs -d '\\n' sha256sum; }`;
 const onTheBox = () => onBox(`cd /mnt/drives/${films.drive}; ${OLD}`);
 const nothingLeft = () =>
-  onBox(`! grep -E '/mnt/drives/${films.drive}|/data/given/(camera|frame)/' /proc/*/mountinfo 2> /dev/null || fail "it is still mounted"
+  // What it prints, not how it ends: that is an error too when a process goes meanwhile, whatever it found.
+  onBox(`[ -z "$(grep -hE '/mnt/drives/${films.drive}|/data/given/(camera|frame)/' /proc/[0-9]*/mountinfo 2> /dev/null || true)" ] || fail "it is still mounted"
     [ -z "$(ls -A /mnt/drives/${films.drive} 2> /dev/null)" ] || fail "something was written where the drive was"`);
 /** For as long as the drive is there. */
 const cameraWrites = () => onBox(`rm -f /mnt/drives/${films.drive}/Films/new[0-4]
@@ -148,7 +150,7 @@ test("Ann restarts the box without the drive: both apps wait, and go on with the
   await theyWait();
   /** Its Docker starts its containers by itself. */
   const hasStarted = async (name: App) => (await onBox(`for unit in erf-app-${name}.service user@$(id -u erf-${name}).service; do systemctl show -P ActiveEnterTimestampMonotonic $unit; done`)).split("\n").map((time) => time !== "0");
-  expect(await hasStarted("player"), "control").toEqual([true, true]);
+  await until("control: that of the player has", async () => (await hasStarted("player")).every(Boolean), 60);
   for (const name of ON_IT) expect(await hasStarted(name), `${name}, also not for a moment`).toEqual([false, false]);
   await plugsIn("films");
   for (const name of ON_IT) await works(name);

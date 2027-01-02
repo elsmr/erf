@@ -44,7 +44,7 @@ export function visitor(password = PASSWORD) {
     return answer.body;
   }
   const seesBox = () => sees("apps") as Promise<BoxInfo>;
-  /** Until nothing happens to the app any more. */
+  /** Until nothing happens to the app any more. Not for who opens it and what it reaches: that doesn't make it busy, so wait for `settled`. */
   const app = (id: string, seconds?: number) => until(`${id} is no longer busy`, async () => {
     const found = (await seesBox()).apps[id];
     return found?.busy === null && found;

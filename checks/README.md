@@ -78,22 +78,22 @@ itself. 5 to 8 minutes each, so before a release, and by hand after a change to 
 - `failing`: places that are away or empty, old backups, and a new recovery code at the command line.
 - `new-box`: the machine is replaced.
 
-## Drives
+## Parts
 
-In `packages/checks/drives`, by hand after a change to `modules/drives.nix` and before a release. The box's own kernel plays the
-drive (`usb.ts`), so that it can be pulled out without a word:
+In `packages/checks/parts`, each on a box that `checks/01` just was on, about 4 minutes: for a pull request and a release that change that part.
 
-- `plugged`: backups on a drive with exFAT, NTFS and ext4, which comes back after it was pulled out while the box wrote on it. 3 minutes.
-- `apps`: files that were on such a drive, for apps to use: added, given, pulled out while an app writes, ejected, a start without it,
-  and removed, with every file as it was. And a drive with the backups is not ejected while one is made. 12 minutes.
+- `kernel`: an update with another kernel, for which the box restarts by itself; one on which the dashboard doesn't come back, so that it
+  goes back; and the power saving of USB 2.
+- `drives`: a drive with exFAT, for apps and for backups: pulled out while an app writes, back, ejected, and a start of the box without it.
+  The box's own kernel plays the drive (`usb.ts`), so that it can be pulled out without a word.
+- `home-dns`: the box as DNS server of the home: for whom, without internet, with Unbound killed or hanging, and with a router that asks the
+  box in turn.
 
 ## Realms
 
 In `packages/checks/realms`: what keeps apps apart, tried with throwaway apps, each on a new VM that `checks/01` has been on. Before a
 release, and by hand after a change to that part:
 
-- `home-dns`: the box as DNS server of the home: without internet, with Unbound killed or hanging, for nobody elsewhere, and with a
-  router that asks the box in turn.
 - `home-dns-app`: a real AdGuard Home that answers in its place: which device asks, a crash, and an app that tries to take over. 13 minutes.
 - `updates`: a version whose app can't be downloaded, wants too much or doesn't get healthy, and one whose rules don't load.
 - `cuts`: the power goes off while an app is downloaded, or a part of it is removed.
@@ -102,7 +102,7 @@ release, and by hand after a change to that part:
 ## Updates
 
 In `packages/checks/updates`, each on a box that `checks/01` just was on, with versions that are made on the box itself. 3 to 14
-minutes each, so before a release, and by hand after a change to that part. `cuts` and `restart` take the longest, with all
+minutes each, so before a release, and by hand after a change to that part. `cuts` takes the longest, with all
 moments of a power cut:
 
 - `versions`: good ones, files that are refused, and versions that break the dashboard or an app.
@@ -113,7 +113,6 @@ moments of a power cut:
   someone's own code.
 - `apps-back`: which versions of apps a box has once it goes back to an older erf by itself, or gets its settings from a backup.
 - `cuts`: the power goes off during an update.
-- `restart`: another kernel, for which the box restarts by itself.
 - `starts`: versions that the box can't start with, so that it goes back by itself.
 - `starts-data`: the same, and a kernel that breaks an app, with the data of apps.
 - `menu`: the start menu, with the system from before the last update.
@@ -134,7 +133,7 @@ moments of a power cut:
 one takes the place of another, or needs no box. Which ones:
 
 - **A pull request:** the stories, without `cant-start` and `from-published` unless it changes how a box updates or starts; only
-  `first-day` when it only changes pages; none when it changes nothing of a box. And `182` for each app that it changes.
+  `first-day` when it only changes pages; none when it changes nothing of a box. The parts that it changes, and `182` for each app that it changes.
 - **A release:** all seven stories, on its own file (`ERF_FILE`), and the checks of the parts that changed since the last release that was
   tried. `13-install` comes on top, when installing changed.
 - **By hand:** whatever you ask for.
