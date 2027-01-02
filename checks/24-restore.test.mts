@@ -44,8 +44,8 @@ function makeBox({ port = web.port, folders = { ".": true, cache: false } as Rec
     put(`packages/${file}`, fs.readFileSync(join(PACKAGES, file), "utf8")
       .replace(/(["`])(?=\/(var\/lib\/erf|etc\/nixos|etc\/erf|run\/erf|sys\/fs))/g, `$1${T}`)
       .replace('import * as fs from "node:fs";', file === "box/backup.ts" || file === "common/lib.ts" ? 'import { fs } from "@erf/common/crashfs.ts";' : 'import * as fs from "node:fs";')
-      .replace(APP_TIMEOUT, "const APP_TIMEOUT = 1;")
-      .replace("const FROZEN_AT_MOST = 20_000;", "const FROZEN_AT_MOST = 1_000;"));
+      .replace(APP_TIMEOUT, "const APP_TIMEOUT = 0;")
+      .replace("const FROZEN_AT_MOST = 20_000;", "const FROZEN_AT_MOST = 300;"));
   }
   put("packages/common/crashfs.ts", CRASH_FS);
   const app = { name: "App", port, path: "/", target: "erf-app-app.target", slice: "user-39025.slice", uid: 39025, dataDir: at("data/apps/app"),
@@ -178,9 +178,9 @@ test("passwords are not printed when reading them from the backup fails", () => 
 test("an app does not stand still for as long as a slow snapshot takes", async () => {
   const box = makeBox(); const freeze = "sys/fs/cgroup/user.slice/user-39025.slice/cgroup.freeze";
   const child = Bun.spawn(["bun", "--no-install", box.at("packages/box/backup.ts"), "data"], { cwd: "/", stdout: "ignore", stderr: "ignore",
-    env: { ...process.env, PATH: `${box.T}/bin:${process.env.PATH}`, OPS: box.at("ops"), SNAPSHOT_TAKES: "5" } });
+    env: { ...process.env, PATH: `${box.T}/bin:${process.env.PATH}`, OPS: box.at("ops"), SNAPSHOT_TAKES: "2" } });
   for (let i = 0; i < 100 && box.read(freeze) !== "1"; i++) await Bun.sleep(20);
-  expect(box.read(freeze)).toBe("1"); await Bun.sleep(3000);
+  expect(box.read(freeze)).toBe("1"); await Bun.sleep(1200);
   const during = box.read(freeze); await child.exited;
   expect(during).toBe("0"); expect(box.read(freeze)).toBe("0");
 }, 20_000);

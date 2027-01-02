@@ -116,6 +116,8 @@ jobs:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
     env:
       CHECK: ${{ matrix.check }}
+      # These make a box of their own, or need none.
+      BOX: ${{ !contains(fromJSON('["13-install", "33-oauth", "35-own-apps-eval"]'), matrix.check) && '1' || '' }}
       # Nothing to clean up: the machine is gone after it. To 16 it means something else.
       KEEP: ${{ !startsWith(matrix.check, '16-') && '1' || '' }}
       ERF_SHORT: ${{ inputs.check == 'release' && '1' || '' }}
@@ -170,8 +172,7 @@ jobs:
           npm install --silent --ignore-scripts --prefix "$RUNNER_TEMP/browser" "playwright-core@$(jq -r '.devDependencies["playwright-core"]' packages/checks/package.json)"
           echo "PLAYWRIGHT=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
       - uses: ./.github/actions/box
-        # That one installs its own.
-        if: matrix.check != '13-install'
+        if: env.BOX
       - name: Check
         env:
           TRACES: ${{ runner.temp }}/traces
@@ -181,9 +182,9 @@ jobs:
           test=packages/checks/$script.test.ts
           if [ -e "$test" ]; then run=(bun test --bail "./$test"); else run=("checks/$script.sh" $app); fi
           {
-            [ "$CHECK" = 13-install ] || checks/01-skeleton.sh
-            # Only a release has a number. That one has no box yet.
-            [ -z "${ERF_FILE:-}" ] || [ "$CHECK" = 13-install ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
+            [ -z "$BOX" ] || checks/01-skeleton.sh
+            # Only a release has a number.
+            [ -z "${ERF_FILE:-}" ] || [ -z "$BOX" ] || (. checks/target.sh; on_box grep -o '"version":"[^"]*"' /etc/erf/apply.json)
             [ "$CHECK" = 01-skeleton ] || "${run[@]}"
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
       - name: What went wrong
@@ -194,6 +195,7 @@ jobs:
           echo "::error title=$CHECK::$(grep -m 1 -E "FAIL|^error: " "$log" || tail -n 1 "$log")"
           { echo "### $CHECK"; echo '```'; tail -n 60 "$log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           [ "$CHECK" != 13-install ] || { sudo journalctl -u erf-test-check-13 -o cat --no-pager | tail -n 150; exit; }
+          [ -n "$BOX" ] || exit 0
           . checks/target.sh
           on_box bash -c 'systemctl --failed --no-pager; df -h / /data; free -m; journalctl -b -p warning --no-pager | tail -n 60; journalctl -u erf-apply -o cat --no-pager | tail -n 60' ||
             sudo journalctl -u erf-test-ci -o cat --no-pager | tail -n 150
@@ -203,7 +205,7 @@ jobs:
           name: traces
           path: ${{ runner.temp }}/traces
       - name: What the apps and backups say
-        if: failure() && matrix.check != '13-install'
+        if: failure() && env.BOX
         run: |
           . checks/target.sh
           on_box bash -c "$realm_lib"'
