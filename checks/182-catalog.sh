@@ -565,10 +565,18 @@ homeassistant_sign_in() {
   homeassistant_gets_token "$(post /auth/login_flow/$flow "{\"client_id\":\"http://localhost/\",\"username\":\"ann\",\"password\":\"correct horse\"}" | jq -er .result)"
 }
 homeassistant_is_there() { json /api/onboarding | jq -e "any(.[]; .step == \"user\")"; }
+homeassistant_finds() { json /api/config/config_entries/entry | jq -e "any(.[]; .domain == \"cast\")"; }
+homeassistant_answers() { avahi-resolve -4 -n homeassistant.local 2> /dev/null | grep .; }
 homeassistant_fill() {
   until_ 1200 homeassistant_is_there || { echo "only says that it is getting ready"; return 1; }
   homeassistant_gets_token "$(post /api/onboarding/users "{\"client_id\":\"http://localhost/\",\"name\":\"Ann\",\"username\":\"ann\",\"password\":\"correct horse\",\"language\":\"en\"}" | jq -er .auth_code)"
   post /api/config/automation/config/garden "{\"alias\":\"Water the garden\",\"triggers\":[],\"actions\":[]}" > /dev/null
+  # Before someone is done with its first pages it adds what it finds by itself.
+  until_ 120 homeassistant_finds || { echo "does not find a Chromecast"; return 1; }
+  ! homeassistant_answers || { echo "announces itself"; return 1; }
+  asks announce "{\"mdns\":{\"query\":true,\"respond\":true}}"
+  until_ 60 homeassistant_answers || { echo "does not announce itself when it may"; return 1; }
+  asks standard "{\"mdns\":null}"
 }
 homeassistant_has() { homeassistant_sign_in && json /api/config/automation/config/garden | jq -e ".alias == \"Water the garden\"" > /dev/null; }
 
@@ -685,6 +693,11 @@ cat > host.nix <<'NIX'
     script = "exec ${pkgs.rclone}/bin/rclone serve s3 --auth-key key,secret --addr 127.0.0.1:9024 /var/lib/check-182";
   };
   erf.backup.places.s3.repository = "s3:http://127.0.0.1:9024/box";
+  # For Home Assistant to find.
+  services.avahi.extraServiceFiles.cast = ''
+    <service-group><name>Television</name><service><type>_googlecast._tcp</type><port>8009</port>
+      <txt-record>id=0123456789abcdef0123456789abcdef</txt-record><txt-record>fn=Television</txt-record></service></service-group>
+  '';
 }
 NIX
 git add -A; git -c user.name=erf -c user.email=erf@localhost commit -qm "box: check 182"
