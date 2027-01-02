@@ -34,3 +34,14 @@ export const ask = (version: string) => `ask_update ${version} "${urlOf(version)
 /** The same, once nothing else is going on. */
 export const goTo = (version: string) => `settled; ${ask(version)}`;
 export const update = (version: string) => onBox(`${goTo(version)}; settled`);
+
+/** A box that always had that version, with those apps of it: in one switch, where an update and installs take one each. */
+export async function startsAt(version: string, apps: string[]) {
+  await onBox(`cd /etc/nixos; nix flake lock --override-input erf "${urlOf(version)}" 2> /dev/null
+    jq '${apps.map((app) => `.apps.${app}.enabled = true`).join(" | ")}' state.json > /tmp/state.json; cp /tmp/state.json state.json
+    git add -A; git -c user.name=erf -c user.email=erf@localhost commit -qm "box: a check"
+    # Apps can fail to start in it, without their images; erf-apply gets those.
+    nixos-rebuild switch --flake /etc/nixos#box > /tmp/switch.log 2>&1 || tail -n 1 /tmp/switch.log
+    [ "$(cat /etc/check-version)" = ${version} ] || { tail -n 30 /tmp/switch.log; fail "the switch failed"; }
+    systemctl start erf-apply`);
+}
