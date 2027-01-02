@@ -31,7 +31,7 @@ let
         _: value: if lib.isString value || value == { secret = true; } then value else null
       ) chosen;
     in
-    if !lib.isAttrs chosen || chosen ? __toString || lib.stringLength (builtins.toJSON read) > 65536 then
+    if !lib.isAttrs chosen || chosen ? __toString || chosen ? _type || lib.stringLength (builtins.toJSON read) > 65536 then
       null
     else
       read;

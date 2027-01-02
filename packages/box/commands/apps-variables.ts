@@ -87,7 +87,7 @@ async function variables(given: Call, asked: string) {
   for (const warning of warnings) await confirm(given, warning);
   const values = lines ?? [[name!, isClearing ? null : await ask(`${name}${isSecret ? " (not shown while you type)" : ""}: `, isSecret)] as const];
   // As where a script's variable is missing.
-  if (!lines && values[0]![1] === "" && !process.stdin.isTTY) throw new WrongUse(`Nothing came in, so nothing was changed. For an empty value, give the line ${name}= with --set-all`);
+  if (!lines && values[0]![1] === "" && !process.stdin.isTTY) throw new WrongUse(`Nothing came in, so nothing was changed.${isSecret ? "" : ` For an empty value, give the line ${name}= with --set-all`}`);
   const changed: VariableValues = Object.fromEntries(values.map(([one, value]) => [`${part}/${one}`, value === null ? null : { value, secret: isSecret }]));
   const since = await change(given, found, "variables", { variables: changed, confirmed: warnings.length > 0 }, app.enabled ? `${app.name} restarts with it. If it doesn't work then, what it had before comes back.` : `${app.name} gets it when you install it.`);
   const after = await detailOf(since);
