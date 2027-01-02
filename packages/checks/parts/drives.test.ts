@@ -47,11 +47,14 @@ const nothingLeft = () =>
 const cameraWrites = () => onBox(`rm -f /mnt/drives/${films.drive}/Films/new[0-4]
   d camera exec -d camera-web-1 sh -c 'n=0; while :; do n=$((n + 1)); head -c 20000000 /dev/zero > /data/new$((n % 5)) || exit; done'
   until_true [ -s /mnt/drives/${films.drive}/Films/new2 ]`);
+/** How many of the two really run: for the dashboard an app that waits counts as stopped, whatever it does. */
+const serving = async () => Number(await onBox("pgrep -fc 'httpd -f -p 998[12]' || true"));
 async function theyWait() {
   for (const name of ON_IT) {
     await until(`${name} waits for it`, async () => (await app(name)).waitsForDrives);
     expect(await app(name)).toMatchObject({ enabled: true, running: false, failure: null, waitsForDrives: [{ id: films.drive, name: "Arjan extra" }] });
   }
+  await until("both have stopped", async () => (await serving()) === 0, 60);
   await until("nothing has it any more", async () => (await nothingLeft(), true), 60);
 }
 
@@ -106,6 +109,7 @@ test("Ann gives the films on it to two apps: one changes them, the other only re
 test("Ann pulls it out while the camera writes on it: both apps wait for it, and the rest goes on", async () => {
   const startOfPlayer = () => onBox("d player inspect -f '{{.State.StartedAt}}' player-web-1");
   const started = await startOfPlayer();
+  expect(await serving(), "control").toBe(2);
   await cameraWrites();
   await pullsOut();
   await theyWait();
