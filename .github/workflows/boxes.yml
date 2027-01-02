@@ -115,6 +115,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Not on AMD
+        # There it does not start in time: a machine in our box, which is one in GitHub's machine, and that makes it slow. Straight
+        # on GitHub's AMD machine it takes half a minute. Nobody can choose which processor they get.
+        if: matrix.check == '182-catalog homeassistant'
+        run: |
+          if grep -q AuthenticAMD /proc/cpuinfo; then
+            echo "::error title=$CHECK::GitHub gave a machine with an AMD processor, too slow for this one: gh run rerun $GITHUB_RUN_ID --failed"
+            exit 1
+          fi
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         # Those in packages/checks need no Nix, so that they start sooner.
         if: matrix.check != '01-skeleton' && !contains(matrix.check, '/')
