@@ -27,7 +27,11 @@ const boxFinds = (name: string) => works(`timeout 20 getent ahostsv4 ${name}`);
 test("it is off until someone turns it on", async () => {
   expect(await asks("home", "erf.internal")).toBe("timed out");
   expect(await now()).toMatchObject({ isOn: false, busy: null });
-  const [said] = await Promise.all([onBox("erf dns on --json"), ann.installs("notes")]);
+  // In one go, or the box makes a change for each.
+  await onBox("settled; systemctl stop erf-apply.path");
+  await ann.does("apps/notes/install");
+  const said = await onBox(`{ until_true eval '[ $(ls /run/erf/requests | wc -l) = 2 ]'; systemctl start erf-apply.path; } & erf dns on --json; wait`);
+  expect((await ann.app("notes")).failure).toBeNull();
   expect(JSON.parse(said)).toMatchObject({ isOn: true, busy: null, failure: null });
   expect((await ann.ask("home-dns/on", {})).status, "twice").toBe(409);
 });
@@ -58,8 +62,7 @@ test("nobody else gets an answer, and over UDP not even a refusal", async () => 
 });
 
 test("an app still has its own resolver, which knows no names at home", async () => {
-  expect(await works(`in_app notes nslookup erf.internal ${BOX}`)).toBe(false);
-  expect(await works("in_app notes nslookup erf.internal 127.0.0.1")).toBe(false);
+  expect(await Promise.all([BOX, "127.0.0.1"].map((server) => works(`in_app notes nslookup erf.internal ${server}`)))).toEqual([false, false]);
 });
 
 test("the page for setting up Wi-Fi keeps its own answers", async () => {
@@ -138,11 +141,11 @@ test("when everyone that it can ask asks the box, people hear it", async () => {
 
 test("when it is broken for good, other changes go on", async () => {
   await onBox(`ip route del default via ${ROUTER}; mkdir -p /run/systemd/system/erf-home-dns.service.d; printf '[Service]\nExecStart=\nExecStart=/bin/false\n' > /run/systemd/system/erf-home-dns.service.d/broken.conf; systemctl daemon-reload; systemctl kill -s KILL erf-home-dns`);
-  await until("nobody answers", async () => (await asks("home", "erf.internal")) !== BOX, 20);
+  await until("nobody answers", async () => !isAddress(await asks("home", "erf.internal")), 20);
   await ann.does("apps/notes/network", { egress: { internet: { mode: "listed", names: ["example.com"] } } });
   expect((await ann.app("notes")).failure).toBeNull();
   await onBox("rm -r /run/systemd/system/erf-home-dns.service.d; systemctl daemon-reload");
-  await until("control: it answers again", async () => (await asks("home", "erf.internal")) === BOX, 30);
+  await until("it answers again", async () => isAddress(await asks("home", "erf.internal")), 30);
 });
 
 test("off, nothing of it is left", async () => {

@@ -6,26 +6,28 @@ import { cutPowerDuring, onBox, onBoxSoon, until } from "../box.ts";
 import { note, SERVE, writeNote } from "../notes.ts";
 import { claims } from "../person.ts";
 import { answers, APPLIED, built, ended, hands, hasImage, isApplied, OTHER_KERNEL, resumed, system, versionNow } from "../updates/begin.ts";
-import { ask, makeVersion, startsAt } from "../versions.ts";
+import { ask, makeVersion, startsAt, urlOf } from "../versions.ts";
 
 setDefaultTimeout(400_000);
 const kernel = () => onBox("uname -r");
 const bootId = () => onBoxSoon("cat /proc/sys/kernel/random/boot_id");
 const first = { kernel: await kernel(), boot: await bootId() };
 
+await Promise.all([
+  makeVersion("one", "busybox", SERVE),
+  // With the other kernel its app waits for a file: time to cut the power before erf-apply is done.
+  makeVersion("kernel", "older", `uname -r | grep -qxF ${first.kernel} || until [ -e /data/go ]; do sleep 0.2; done; ${SERVE}`, {
+    nix: OTHER_KERNEL,
+    also: "sed -i 's|interval: 2s|interval: 2s, start_period: 90s|' $dir/apps/notes/compose.yml; grep -q start_period $dir/apps/notes/compose.yml",
+  }),
+]);
 const downloads = async () => {
   const start = Date.now();
-  await onBox('nix build --no-link "nixpkgs#linuxPackages_latest.kernel^out,modules"');
+  await onBox(`cp -r /etc/nixos /tmp/ahead; nix build --no-link --no-write-lock-file --override-input erf "${urlOf("kernel")}" /tmp/ahead#nixosConfigurations.box.config.system.build.toplevel 2> /tmp/ahead.log || { tail /tmp/ahead.log; exit 1; }`);
   console.log(`the other kernel: ${((Date.now() - start) / 1000).toFixed(1)} s`);
 };
-// So that the update doesn't wait for it.
+// Meanwhile, so that the update doesn't wait for it.
 const downloaded = downloads();
-await makeVersion("one", "busybox", SERVE);
-// With the other kernel its app waits for a file: time to cut the power before erf-apply is done.
-await makeVersion("kernel", "older", `uname -r | grep -qxF ${first.kernel} || until [ -e /data/go ]; do sleep 0.2; done; ${SERVE}`, {
-  nix: OTHER_KERNEL,
-  also: "sed -i 's|interval: 2s|interval: 2s, start_period: 90s|' $dir/apps/notes/compose.yml; grep -q start_period $dir/apps/notes/compose.yml",
-});
 await startsAt("one", ["notes"]);
 const ann = await claims("Ann");
 await answers("notes");
