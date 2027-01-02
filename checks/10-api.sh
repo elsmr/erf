@@ -242,7 +242,7 @@ act jackett install
 silent 5998
 
 now() { date +%s%N | cut -c1-13; }
-downloading() { [ "$(app checkslow '.busy.action == "install" and (.busy.queued | not)')" = true ] && nft list set inet erf downloading | grep -q elements; }
+downloading() { [ "$(app checkslow '.busy.action == "install" and (.busy.queued | not)')" = true ] && [[ $(nft list set inet erf downloading) == *elements* ]]; }
 # within <seconds> <what> <command>: since `start`
 within() {
   until "${@:3}"; do [ $(($(now) - start)) -lt $(($1 * 1000)) ] || fail "$2 took more than $1 s"; sleep 0.1; done
