@@ -224,6 +224,8 @@ test("by hand in state.json; nonsense there stops only that app", async () => {
   await byHand('.apps.taker.variables["web/HAND"] = {"__toString": "x"}', false);
   await byHand('.apps.nosy.variables = {"__toString": "x"}', false);
   expect(await onBox("cat /etc/erf/compose/nosy/refused"), "what Nix would call").toContain("too long, or not a list with names");
+  await byHand('.apps.nosy.variables = {"_type": "order"}', false);
+  expect(await onBox("jq -c .apps.nosy.variables /etc/erf/apps.json"), "what its modules would read").toBe("null");
   await byHand('del(.apps.nosy.variables) | .apps.taker.variables["web/HAND"] = {secret: true}', false);
   expect(await until("it says what is missing", async () => (await onBox("journalctl -u erf-app-taker --since=-2min -o cat")).includes("its variable web/HAND is secret, and has no value on this box"), 60)).toBe(true);
   await byHand('del(.apps.taker.variables["web/HAND"])');
