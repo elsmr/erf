@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The box's own address with HTTPS: what is wrong with a key or a name, setting it up, an app at its own name, a failing
-# renewal, and removing it. With a Cloudflare and DNS of our own (103-names.mts) and Pebble as Let's Encrypt. Needs a box that
-# checks/01 has been on. With PLAYWRIGHT, as for the story first-day, also passkeys.
+# renewal, and removing it. With a Cloudflare and DNS of our own (103-names.mts) and Pebble as Let's Encrypt; nothing here goes
+# through the real Cloudflare. Needs a box that checks/01 has been on. With PLAYWRIGHT, as for the story first-day, also passkeys.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/checks/target.sh"
@@ -13,9 +13,14 @@ now() { jq -r .address /etc/erf/apps.json; }
 refuses() { tries "$1" "$2"; [ "$(jq -r .problem /tmp/body)" = "$3" ] || fail "$1 with $2: $(cat /tmp/body)"; }
 fail() { echo "FAIL: $1"; journalctl -u erf-dashboard -u "erf-address*" -u caddy -u erf-apply -n 60 --no-pager -o cat | cut -c1-300; exit 1; }
 code() { home -o /dev/null -w "%{http_code}" "$@"; }
+# at_once <command>: what that asks for becomes one change of the box.
+at_once() { systemctl stop erf-apply.path; "$@"; systemctl start erf-apply.path; settled; }
+# works <app...>
+works() {
+  local app; for app; do until_true sees apps ".apps.$app.busy == null"; sees apps ".apps.$app | .failure == null and .healthy" || fail "$(jq -c .apps.$app /tmp/body)"; done
+}
 EOL
-# On GitHub: a tunnel there leads into nobody's home.
-lib="$realm_lib$story_lib$names_lib$own_lib"$'\n'"quick=$([ "$lab_host" != localhost ] || echo 1)"$'\n'
+lib="$realm_lib$story_lib$names_lib$own_lib"$'\n'
 box() { on_box bash -c "$lib$(cat)"; }
 
 box <<'EOF'
@@ -40,14 +45,14 @@ mkdir -p ${app%echo}front; sed "s/50103/50104/; s/Echo/Front/; s/3103/3104/; s|^
 sed "s/^name: echo/name: front/; s/3103/3104/g; s|\"SIGN_IN=.*\"|\"DOOR=\${SIGN_IN_DOOR}\"|; s|mkdir -p /www/cgi-bin;|mkdir -p /www/cgi-bin /www/open; echo hi > /www/open/x;|" $app/compose.yml > ${app%echo}front/compose.yml
 # One that only works with HTTPS.
 mkdir -p ${app%echo}locked; printf "%s\n" "manifestVersion = 2" "version = \"1.0-1\"" "uid = 50105" "name = \"Locked\"" "ports.web.port = 3105" "needs.https.reason = \"It keeps passwords.\"" > ${app%echo}locked/app.toml
-printf "name: locked\nservices: { web: { image: \"%s\", init: true, command: [httpd, -f, -p, \"3105\", -h, /etc], ports: [\"3105:3105\"] } }\n" "$(image busybox)" > ${app%echo}locked/compose.yml
+sed "s/^name: echo/name: locked/; s/3103/3105/g; /environment:/d" $app/compose.yml > ${app%echo}locked/compose.yml
 switch
-does apps/front/install "{}"; until_true sees apps ".apps.front.busy == null"; sees apps ".apps.front | .failure == null and .healthy" || fail "$(jq -c .apps.front /tmp/body)"
+installs() { local one; for one; do does apps/$one/install "{}"; done; }
+at_once installs front echo; works front echo
 [ "$(home http://$me:3104)" = hi ] || fail "the port of an app that wants the sign-in in front is closed without an address"
 ! in_app front env | grep -q ^DOOR || fail "it hears of a sign-in in front that is not there"
-does apps/echo/install "{}"; until_true sees apps ".apps.echo.busy == null"; sees apps ".apps.echo | .failure == null and .healthy" || fail "$(jq -c .apps.echo /tmp/body)"
 in_app echo env | grep -q "^AT=http://$(hostname).local:3103$" || fail "echo has another address: $(in_app echo env)"
-did "installs an app"
+did "installs two apps"
 
 sees apps ".apps.locked | .needsHttps.reason == \"It keeps passwords.\" and .url == null" || fail "the page does not know: $(jq -c .apps.locked /tmp/body)"
 [ "$(ann apps/locked/install "{}")" = 409 ] && grep -q "only works with HTTPS" /tmp/body || fail "it installs without an address: $(cat /tmp/body)"
@@ -73,12 +78,13 @@ says 2 erf address on $domain <<< wide-key-for-both-of-them; grep -q other.test 
 says 1 erf address on $domain <<< some-key-nobody-ever-made; is_state off || fail "erf takes any key"
 did "hears what is wrong with a key or a name"
 
+tries $domain $key; until_true sees address ".step == \"certificate\" or .step == \"router\""
+[ "$(jq -c "map(.name)" /tmp/https/records.json)" != "$others" ] || fail "control: there are no records yet"
+says 0 erf address off; is_state off; [ ! -e $setup ] || fail "cancelling leaves the key"
+[ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "cancelling leaves records: $(cat /tmp/https/records.json)"
 says 1 erf address on $domain <<< $key; grep -q "erf address again" /tmp/said || fail "erf does not say what to do: $(cat /tmp/said)"
 sees address ".problem == \"router-blocks\"" || fail "the router: $(cat /tmp/body)"
 [ "$(now)" = null ] || fail "the address changed already"
-says 0 erf address off; is_state off; [ ! -e /var/lib/erf/secrets/address.json ] || fail "cancelling leaves the key"
-[ "$(jq -c "map(.name)" /tmp/https/records.json)" = "$others" ] || fail "cancelling leaves records: $(cat /tmp/https/records.json)"
-tries $domain $key; until_true is_state failed
 # Cut off in the middle, as by a power cut.
 echo "nameserver 127.0.0.2" > /etc/resolv.conf
 does address/again "{}"; until_true sees address ".step == \"certificate\" or .step == \"router\" or .step == \"switch\" or .state == \"on\""
@@ -99,9 +105,6 @@ grep -qx "AT=https://echo.$domain" /tmp/https/env && grep -qx "SIGN_IN=https://$
 [ "$(curl -s localhost:3103)" = hi ] || fail "the port is closed"
 [ "$(curl -s -o /dev/null -w "%{http_code}" localhost/)" = 200 ] || fail "the old address is gone"
 sees address ".breaks == []" || fail "what breaks without the address: $(jq -c .breaks /tmp/body)"
-does apps/locked/install "{}"; until_true sees apps ".apps.locked.busy == null"
-sees apps ".apps.locked | .failure == null and .healthy and .url == \"https://locked.$domain\"" || fail "$(jq -c .apps.locked /tmp/body)"
-[ "$(code --resolve "locked.$domain:443:$me" https://locked.$domain/hostname)" = 200 ] || fail "it is not at its https address"
 did "is at the new address, and her app at its own"
 
 in_app echo wget -q --no-check-certificate -O - https://$domain/auth/.well-known/openid-configuration > /tmp/https/meta || fail "the app can not ask the box who signed in"
@@ -120,14 +123,14 @@ in_app echo wget -q --no-check-certificate -O - --header "Authorization: Basic $
 did "signs in to her app with the box"
 
 at=https://front.$domain; as_page=(-H "Accept: text/html" -H "Sec-Fetch-Mode: navigate")
-! home -o /dev/null http://$me:3104 2>/dev/null || fail "its port is open"
+! home -m 3 -o /dev/null http://$me:3104 2>/dev/null || fail "its port is open"
 [ "$(curl -s localhost:3104)" = hi ] || fail "control: nothing is at that port"
 for path in / /cgi-bin/env /open /opened/ /open/../cgi-bin/env /open/%2e%2e/cgi-bin/env /open%2f../cgi-bin/env //open/../cgi-bin/env /.erf/door/../../cgi-bin/env; do
   [ "$(code --path-as-is $at$path)" = 401 ] || fail "$path: $(code --path-as-is $at$path)"
 done
 over6() { ip netns exec check-home curl -s -m 20 --cacert $ca --resolve "front.$domain:443:[$me6]" -o /dev/null -w "%{http_code}" "$@" || true; }
 [ "$(over6 $at/)" = 401 ] || fail "over IPv6: $(over6 $at/)"
-[ "$(over6 "http://[$me6]:3104/")" = 000 ] || fail "its port is open over IPv6"
+[ "$(over6 -m 3 "http://[$me6]:3104/")" = 000 ] || fail "its port is open over IPv6"
 [ "$(home "$at/open/x?to=/a//b")" = hi ] || fail "a path that is open asks to sign in"
 # The app gets a path as it was sent, and may read it in another way than the proxy.
 for path in /cgi-bin/env/../../open/x /cgi-bin//../open/x //open/x /open/./x /open/%78 "/open/a;b"; do
@@ -174,8 +177,8 @@ sees apps/echo ".network.publicNeeds == \"tunnel\" and (.network.exposures | ind
 confirms; does address/tunnel "{\"key\":\"$key\"}"; [ "$(jq -r .problem /tmp/body)" = key-cant-tunnel ] || fail "a key that can not make a tunnel: $(cat /tmp/body)"
 # Instead of cloudflared, in its place: what it could get to if someone else told it what to do.
 mkdir -p /run/systemd/system/erf-tunnel.service.d; cat > /tmp/https/tunnel.sh <<SH
-tried=\$(for one in http://127.0.0.1/ http://$me/ https://$me/ http://\$(cat /tmp/https/gateway)/; do curl -sk -m 3 -o /dev/null -w "%{http_code} " \$one; done
-  for one in erf-dashboard/admin.sock erf-https/dashboard.sock caddy/admin.sock; do curl -s -m 3 -o /dev/null -w "%{http_code} " --unix-socket /run/\$one http://x/; done
+tried=\$(for one in http://127.0.0.1/ http://$me/ https://$me/ http://\$(cat /tmp/https/gateway)/; do curl -sk -m 1 -o /dev/null -w "%{http_code} " \$one; done
+  for one in erf-dashboard/admin.sock erf-https/dashboard.sock caddy/admin.sock; do curl -s -m 1 -o /dev/null -w "%{http_code} " --unix-socket /run/\$one http://x/; done
   curl -s -m 3 -o /dev/null -w "%{http_code} " --unix-socket /run/erf-public/caddy.sock -H "Host: $open" http://x/big)
 echo "tried: \$tried"; systemd-notify --ready; exec sleep infinity
 SH
@@ -191,7 +194,9 @@ public="{\"ingress\":{\"from\":\"public\"}}"
 proof=; for asked in "network $public" "install {\"network\":$public}"; do
   [ "$(ann apps/echo/${asked%% *} "${asked#* }")" = 403 ] && [ "$(jq -r .code /tmp/body)" = password-needed ] || fail "without the password: $asked: $(cat /tmp/body)"
 done
-lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'; until_true [ -e /run/erf/tunnel-up ]
+both() { lets public; does apps/locked/install "{}"; }
+at_once both; works echo locked; until_true eval '[ "$(names)" = "[\"$open\"]" ]'; until_true [ -e /run/erf/tunnel-up ]
+sees apps ".apps.locked.url == \"https://locked.$domain\"" && [ "$(code https://locked.$domain/)" = 200 ] || fail "the app that needs HTTPS is not at its address: $(jq -c .apps.locked /tmp/body)"
 jq -e "map(select(.type == \"CNAME\"))[0] | .proxied and (.content | endswith(\".cfargotunnel.com\"))" /tmp/https/records.json > /dev/null || fail "the record: $(cat /tmp/https/records.json)"
 until_true eval 'stranger http://x/cgi-bin/env | grep -qx "PUBLIC=https://$open"' || fail "the app does not know where it is open: $(stranger http://x/cgi-bin/env)"
 stranger -H "X-Forwarded-For: 10.0.0.1" -H "X-Forwarded-Proto: http" http://x/cgi-bin/env > /tmp/https/env
@@ -207,27 +212,33 @@ tried=$(journalctl -u erf-tunnel -o cat --no-pager | grep "^tried: " | tail -n 1
 until_true sees history "any(.lines[]; .from == \"public\")"
 did "opens the links of her app to everyone, and nothing else"
 
-if [ -n "$quick" ]; then
-  # A tunnel for trying out, which takes no account: who it is, as Cloudflare really says it.
-  systemd-run -q --collect --unit=check-socket "$(nix build --no-link --print-out-paths nixpkgs#socat)/bin/socat" TCP-LISTEN:5210,bind=127.0.0.1,fork UNIX-CONNECT:/run/erf-public/caddy.sock
-  systemd-run -q --collect --unit=check-quick -E HOME=/root "$(nix build --no-link --print-out-paths nixpkgs#cloudflared)/bin/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:5210 --http-host-header $open
-  until_true eval 'journalctl -u check-quick -o cat --no-pager | grep -q "Registered tunnel connection"'
-  quick=$(journalctl -u check-quick -o cat --no-pager | grep -oE "https://[a-z0-9-]+[.]trycloudflare[.]com" | head -n 1)
-  # Not the name server on the way, which can remember for long that there was no such name yet.
-  outside() { curl -s -m 20 --doh-url https://9.9.9.9/dns-query "$@"; }
-  until_true outside -f -o /tmp/https/env -H "X-Forwarded-For: 10.0.0.1" $quick/cgi-bin/env
-  until_true outside -f -o /tmp/https/trace $quick/cdn-cgi/trace; me_outside=$(sed -n "s/^ip=//p" /tmp/https/trace)
-  grep -qx "HTTP_X_FORWARDED_FOR=$me_outside" /tmp/https/env || fail "not who Cloudflare says it is, $me_outside: $(grep -i forwarded /tmp/https/env)"
-  # Cloudflare refuses who says that themselves.
-  until_true eval '[ "$(outside -o /dev/null -w "%{http_code}" -H "CF-Connecting-IP: 10.0.0.1" $quick/cgi-bin/env)" = 403 ]'
-  until_true eval '[ "$(outside -o /dev/null -w "%{http_code}" $quick/index.html)" = 404 ]'
-  systemctl stop check-quick check-socket
-  did "gets there through Cloudflare"
-fi
+# Only for other apps: the ways in that realms/who.test.ts doesn't have. The proxy keeps what is open for a day, and must not here.
+# At home it is tried with an app that isn't open to everyone: closing that starts the app again, which ends connections too.
+runs_since() { d locked inspect -f "{{.State.StartedAt}}" locked-web-1; }
+# Not whether curl still writes: that can be what it got before. Its time limit is longer than all of this.
+ended() { timeout 60 tail -f --pid=$1 /dev/null || fail "what was open goes on: $2"; }
+ip netns exec check-home sysctl -qw net.ipv4.tcp_rmem="4096 65536 65536"
+{ home -m 600 --limit-rate 100k -o /tmp/https/slow https://locked.$domain/big 2>/dev/null || true; } & slow=$!
+{ stranger -m 600 --limit-rate 100k -o /tmp/https/slower http://x/big || true; } & slower=$!; sleep 3
+[ -s /tmp/https/slow ] && [ -s /tmp/https/slower ] && kill -0 $slow && kill -0 $slower || fail "control: nothing is open"
+start=$(runs_since)
+closes() { lets apps; for one in locked front; do does apps/$one/network "{\"ingress\":{\"from\":\"apps\"}}"; done; }
+at_once closes; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tunnel-up ]
+ended $slow "at home"; ended $slower "for strangers"
+[ "$(runs_since)" = "$start" ] || fail "control: the app started again"
+! systemctl -q is-active erf-tunnel || fail "the tunnel still runs"
+works echo front
+until_true eval 'in_app echo env | grep -q "^PUBLIC=https://echo.$domain$"'
+[ "$(home https://echo.$domain/ -w "%{http_code}" | tail -c 3)" = 403 ] && home https://echo.$domain/ | grep -q "only open to your other apps" || fail "its https address: $(home https://echo.$domain/)"
+[ "$(code http://$me:3103/)" = 000 ] && [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "another way in is open"
+[ "$(curl -s localhost:3103)" = hi ] || fail "control: nothing is there"
+[ "$(code https://front.$domain/) $(code https://front.$domain/open/x) $(code http://$me:3104/)" = "403 403 000" ] || fail "one with the sign-in in front: $(code https://front.$domain/) $(code https://front.$domain/open/x)"
+did "closes them to all but her other apps, at every address"
 
 sees apps/front ".network.opens == [\"public\"]" || fail "all of an app with the sign-in of the box in front: $(jq -c .network /tmp/body)"
-[ "$(stranger_code http://x/index.html)" = 404 ] || fail "control: it is open as a whole already"
-lets public ",\"whole\":true"; until_true eval '[ "$(stranger http://x/)" = hi ]'
+opens_again() { lets public ",\"whole\":true"; does apps/front/network "{\"ingress\":null}"; }
+at_once opens_again; works echo front; until_true eval '[ "$(names)" = "[\"$open\"]" ]'; until_true eval '[ "$(stranger http://x/)" = hi ]'
+[ "$(code https://front.$domain/) $(code https://echo.$domain/)" = "401 200" ] || fail "at home they stay closed: $(code https://front.$domain/) $(code https://echo.$domain/)"
 [ "$(stranger_code http://x/cgi-bin/env/x%5cy) $(host=lab.brabo.test stranger_code http://x/) $(host=front-lab.brabo.test stranger_code http://x/)" = "404 404 404" ] || fail "strangers get more than the app"
 # tries_from <address> [curl's]: a wrong password
 tries_from() { ip=$1 stranger_code -d "x=y" "${@:2}"; }
@@ -244,41 +255,7 @@ wait $guessing; [ "$(tries_from 203.0.113.22 http://x/cgi-bin/enter)" = 200 ] ||
 [ "$(ip=203.0.113.24 stranger_code http://x/.env) $(many 4 tries_from 203.0.113.24 http://x/cgi-bin/enter)" = "404 2 200 2 429" ] || fail "no less for a bot"
 until_true sees apps "any(.notices[]; .kind == \"guessing\" and .app == \"echo\")"
 until_true sees history "any(.lines[]; .from == \"whole\")"
-lets public; until_true eval '[ "$(stranger_code http://x/index.html)" = 404 ]'
 did "opens all of her app, and nobody can go on guessing or keep her out"
-
-stranger --limit-rate 100k -o /dev/null http://x/big & slow=$!; sleep 2
-lets lan; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tunnel-up ]
-[ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "strangers still get there"
-systemctl -q is-active erf-tunnel && fail "the tunnel still runs"; kill $slow 2>/dev/null || true
-until_true eval 'in_app echo env | grep -q "^PUBLIC=https://echo.$domain$"'
-# Only for other apps: the ways in that realms/who.test.ts doesn't have. The proxy keeps what is open for a day, and must not here.
-# This one while it is not open to everyone: closing that starts the app again, which ends connections too.
-runs_since() { d echo inspect -f "{{.State.StartedAt}}" echo-web-1; }
-# Not whether curl still writes: that can be what it got before. Its time limit is longer than all of this.
-ended() { timeout 60 tail -f --pid=$1 /dev/null || fail "what was open goes on"; }
-ip netns exec check-home sysctl -qw net.ipv4.tcp_rmem="4096 65536 65536"
-until_true eval '[ "$(home -o /dev/null -w "%{http_code}" https://echo.$domain/index.html)" = 200 ]'
-{ home -m 600 --limit-rate 100k -o /tmp/https/slow https://echo.$domain/big 2>/dev/null || true; } & slow=$!; sleep 3
-[ -s /tmp/https/slow ] && kill -0 $slow || fail "control: nothing is open"
-start=$(runs_since); lets apps; settled; ended $slow
-[ "$(runs_since)" = "$start" ] || fail "control: the app started again"
-lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'
-did "closes them, and opens them again"
-
-until_true eval '[ "$(stranger_code http://x/cgi-bin/env)" = 200 ]'
-{ stranger -m 600 --limit-rate 100k -o /tmp/https/slower http://x/big || true; } & slower=$!; sleep 3
-[ -s /tmp/https/slower ] && kill -0 $slower || fail "control: nothing is open"
-lets apps; until_true eval '[ "$(names)" = "[]" ]'; until_true [ ! -e /run/erf/tunnel-up ]
-ended $slower
-[ "$(home https://echo.$domain/ -w "%{http_code}" | tail -c 3)" = 403 ] && home https://echo.$domain/ | grep -q "only open to your other apps" || fail "its https address: $(home https://echo.$domain/)"
-[ "$(code http://$me:3103/)" = 000 ] && [ "$(stranger_code http://x/cgi-bin/env)" != 200 ] || fail "another way in is open"
-[ "$(curl -s localhost:3103)" = hi ] || fail "control: nothing is there"
-does apps/front/network "{\"ingress\":{\"from\":\"apps\"}}"; settled; until_true sees apps ".apps.front.healthy"
-[ "$(code https://front.$domain/) $(code https://front.$domain/open/x) $(code http://$me:3104/)" = "403 403 000" ] || fail "one with the sign-in in front: $(code https://front.$domain/) $(code https://front.$domain/open/x)"
-does apps/front/network "{\"ingress\":null}"; settled; until_true eval '[ "$(code https://front.$domain/)" = 401 ]'
-lets public; until_true eval '[ "$(names)" = "[\"$open\"]" ]'; until_true eval '[ "$(code https://echo.$domain/)" = 200 ]'
-did "closes them to all but her other apps, at every address"
 
 [ "$(stat -c "%a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem | paste -sd " ")" = "700 root 640 root" ] || fail "who can read the key: $(stat -c "%n %a %U" /var/lib/erf/secrets /var/lib/erf/tls/box.pem)"
 touch /tmp/revoked; jq ".looked = 0" $setup > $setup.new; mv $setup.new $setup; systemctl start erf-address
@@ -323,7 +300,6 @@ sees address ".breaks == [\"Locked\"]" || fail "it does not say what stops worki
 code=0; erf address off < /dev/null > /tmp/said 2>&1 || code=$?; [ $code = 2 ] && grep -q Locked /tmp/said || fail "erf address off does not ask: $(cat /tmp/said)"
 erf address off --yes > /tmp/said 2>&1 || fail "erf address off: $(cat /tmp/said)"; is_state off
 sees apps ".apps.locked | .enabled and .needsHttps != null and .url == null" || fail "$(jq -c .apps.locked /tmp/body)"
-acts locked remove
 [ "$(jq -c .apps.echo.ingress /etc/nixos/state.json)" = null ] || fail "it would be open again with the next address"
 [ ! -e /var/lib/erf/secrets/tunnel.json ] && ! systemctl -q is-active erf-tunnel || fail "the tunnel is left"
 [ "$(now)" = null ] && [ ! -e $setup ] && [ ! -e /var/lib/erf/tls/box.pem ] || fail "something is left"
@@ -331,6 +307,7 @@ acts locked remove
 until_true eval 'in_app echo env | grep -q "^AT=http://$(hostname).local:3103$"'
 until_true eval '[ "$(home http://$me:3104)" = hi ]'
 ! systemctl -q is-active caddy || fail "the proxy still runs"
+[ "$(iptables -t nat -S erf-outside | wc -l)" = 1 ] || fail "the way in for devices elsewhere is left"
 [ "$(curl -s -o /dev/null -w "%{http_code}" localhost/)" = 200 ] || fail "no dashboard"
 sees history "[.lines[].what] | index(\"address-off\") != null and index(\"address-on\") != null" || fail "not in the history"
 did "removes it, and all is as before"

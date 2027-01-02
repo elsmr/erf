@@ -2,7 +2,7 @@
 # Access from outside: an Admin connects the box to their Tailscale with a link, and gets the dashboard and SSH there, and
 # nothing else. On the test box, in a network of its own with a public address: a Headscale instead of Tailscale, and a
 # computer in the same account. Its rules allow everything, as the box has to hold without them. And an app that someone
-# opens to there and closes again.
+# opens to there and closes again, by its port and at the address with HTTPS. Needs a box that checks/01 has been on.
 # Not covered: Tailscale's own servers and sign-in page, sharing with another account, other home routers.
 # It cuts the box's power. Not for lima:.
 set -euo pipefail
@@ -11,8 +11,6 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 [[ $target != lima:* ]] || { echo "FAIL: not on a Lima box"; exit 1; }
 ok() { echo "ok: $1"; }
 root() { on_box bash -euo pipefail -c "$realm_lib . /var/lib/erf-check/remote/lib.sh; $1"; }
-
-[ -n "${SKIP_SWITCH:-}" ] || "$repo/checks/01-skeleton.sh" | tail -n 1
 
 on_box bash -euo pipefail -c 'mkdir -p /var/lib/erf-check/remote; cat > /var/lib/erf-check/remote/lib.sh' <<'BOX'
 export NIX_CONFIG="experimental-features = nix-command flakes"
@@ -29,8 +27,16 @@ hs() { headscale -c $dir/headscale.yaml "$@"; }
 # computer <tailscale's arguments>: on the computer outside.
 computer() { timeout ${limit:-70} ip netns exec erf-out tailscale --socket=$dir/computer/socket "$@"; }
 box_ip() { hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .ip_addresses[$1]"; }
+# through <address> <port>: what comes back from there. To be read with < <(), which doesn't wait for its end.
+through() { exec 2> /dev/null; { cat; sleep 8; } | limit=8 computer nc "$1" "$2"; }
 # Whether that computer gets through to a port of the box. A refusal ends at once.
-reach() { (sleep 3) | limit=8 computer nc "$1" "$2" 2>/dev/null | head -c 5 | grep -q .; }
+reach() { local got; IFS= read -r -t 8 -n 1 got < <(through "$1" "$2" < /dev/null); }
+# closed <address> <port...>
+closed() {
+  local port tries=()
+  for port in "${@:2}"; do (! reach $1 $port) & tries+=($!); done
+  for port in "${!tries[@]}"; do wait ${tries[$port]} || fail "port ${*:port+2:1} is open at $1"; done
+}
 outside_ssh() {
   ip netns exec erf-out ssh -F none -i $dir/id -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
     -o ConnectTimeout=30 -o "ProxyCommand=$dir/tools/bin/tailscale --socket=$dir/computer/socket nc %h %p" "$@"
@@ -42,7 +48,7 @@ expect() { local got; got=$("${@:3}"); [ "$got" = "$1" ] || fail "$2: $got inste
 sure() { post admin password/confirm "{\"password\":\"$good\"}" > /dev/null; jq -r .proof body > proof; }
 now() { asked admin remote > /dev/null; jq -r "$1" body; }
 # becomes <jq> <value> [seconds]
-becomes() { local i; for i in $(seq ${3:-40}); do [ "$(now "$1")" != "$2" ] || return 0; sleep 1; done; fail "$1 is not $2: $(cat body)"; }
+becomes() { local end=$((SECONDS + ${3:-40})); while [ $SECONDS -lt $end ]; do [ "$(now "$1")" != "$2" ] || return 0; sleep 0.3; done; fail "$1 is not $2: $(cat body)"; }
 link() { becomes '.link != null' true; now .link; }
 register() { hs auth register --user $1 --auth-id "${2##*/}" > register 2>&1 || fail "headscale: $(cat register)"; }
 is_off() { [ "$(systemctl show -P ActiveState erf-remote erf-remote-watch | sort -u | xargs)" = inactive ] && ! ip link show erf-remote 2>/dev/null && [ ! -e /var/lib/erf/remote ] && [ ! -e /var/lib/erf/remote.json ]; }
@@ -105,7 +111,8 @@ hs users create anna > /dev/null; hs users create bob > /dev/null
 computer up --login-server=https://198.51.100.1 --auth-key=$(hs preauthkeys create -u 1 -o json | jq -r .key) --hostname=computer --timeout=60s
 '
 
-# The box's side of that: where the account is, the computer's key, and an app that may reach everything at home.
+# The box's side of that: where the account is, the computer's key, an address with HTTPS as if address.ts had made it
+# (103-https.sh checks that), and an app that may reach everything at home.
 root '
 mkdir -p /var/lib/erf-help
 cat > /etc/nixos/check-19.nix <<N
@@ -119,7 +126,10 @@ cd /etc/nixos; grep -q check-19 host.nix || sed -i "s|^    ./test-registry.nix|&
 mkdir -p apps/checkout; busybox=$(unset SSL_CERT_FILE; image busybox)
 printf "%s\n" "manifestVersion = 1" "version = \"1.0-1\"" "name = \"checkout\"" "uid = 50021" "ports.web.port = 9981" > apps/checkout/app.toml
 printf "name: checkout\nservices: { web: { image: \"%s\", stop_grace_period: 1s, command: [httpd, -f, -p, \"9981\", -h, /etc], ports: [\"9981:9981\"] } }\n" "$busybox" > apps/checkout/compose.yml
-jq "del(.apps.checkout) | .apps.freshrss = { enabled: false, egress: { lan: { mode: \"all\", devices: [] } } }" state.json > state.new; mv state.new state.json
+domain=lab.brabo.test pem=/var/lib/erf/tls/box.pem
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout $dir/own.key -out $dir/own.pem -days 30 -subj /CN=$domain -addext "subjectAltName=DNS:$domain,DNS:*.$domain" 2>/dev/null
+cat $dir/own.pem $dir/own.key > $pem; chgrp caddy $pem; chmod 640 $pem
+jq ".address = \"$domain\" | del(.apps.checkout) | .apps.freshrss = { enabled: false, egress: { lan: { mode: \"all\", devices: [] } } }" state.json > state.new; mv state.new state.json
 git add -A; git -c user.name=erf -c user.email=erf@localhost commit -qm "check 19" --allow-empty
 env -u SSL_CERT_FILE nixos-rebuild switch --flake /etc/nixos#box > $dir/switch 2>&1 || fail "the switch: $(tail -n 5 $dir/switch)"
 cd $dir
@@ -163,10 +173,10 @@ iptables -I nixos-fw -p tcp --dport 8097 -j nixos-fw-accept; ip6tables -I nixos-
 ip netns exec erf-home curl -s -m 9 --retry 5 --retry-delay 1 --retry-connrefused --http0.9 http://10.66.0.1:8097 | grep -q hello || fail "control: that port is not open at home"
 for ip in $(box_ip 0) $(box_ip 1); do
   reach $ip 22 || fail "no SSH at $ip"
-  for port in 8097 8099 5999 53 5353; do ! reach $ip $port || fail "port $port is open at $ip"; done
-  printf "GET /api/session HTTP/1.0\r\nHost: $(hostname).check.example\r\n\r\n" | (cat; sleep 3) | limit=8 computer nc $ip 80 | grep -q signed-out || fail "no dashboard at $ip"
+  closed $ip 8097 8099 5999 53 5353
+  grep -q signed-out < <(printf "GET /api/session HTTP/1.0\r\nHost: $(hostname).check.example\r\n\r\n" | through $ip 80) || fail "no dashboard at $ip"
 done
-printf "GET / HTTP/1.0\r\nHost: evil.example\r\n\r\n" | (cat; sleep 3) | limit=8 computer nc $(box_ip 0) 80 | grep -q "403" || fail "the dashboard answers to any name"
+grep -q 403 < <(printf "GET / HTTP/1.0\r\nHost: evil.example\r\n\r\n" | through $(box_ip 0) 80) || fail "the dashboard answers to any name"
 [ "$(outside_ssh admin@$(box_ip 0) sudo id -un)" = root ] || fail "no SSH from outside"
 for tables in iptables ip6tables; do
   $tables -I erf-lan -i erf-remote -p tcp --dport 8097 -j RETURN
@@ -193,65 +203,50 @@ curl -s --unix-socket /run/erf-remote/socket -X POST http://local-tailscaled.soc
 ok "apps do not reach the devices outside, and only the dashboard may ask root"
 
 root '
-web() { (printf "GET /hostname HTTP/1.0\r\n\r\n"; sleep 3) | limit=8 computer nc $1 9981 2>/dev/null | grep "200 OK" > /dev/null; }
-# Not `grep -q`: it stops at the first line, and nc then fails on the next.
-# Over IPv4: Docker has the ports of apps on nothing else, also at home.
-settled() { while [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 1; done; }
-change() {
-  expect 202 "opening it to $1" post admin apps/checkout/network "{\"ingress\":{\"from\":\"$1\"}}"; settled
-  asked admin apps > /dev/null; jq -e ".apps.checkout | .exposure == \"$1\" and .failure == null" body > /dev/null || fail "$1: $(jq -c .apps.checkout body)"
-}
-expect 202 "installing it" post admin apps/checkout/install; settled
-curl -sf -o /dev/null http://localhost:9981/hostname || fail "the app does not answer"
-! web $(box_ip 0) && ! web $(box_ip 1) || fail "an app for at home is open outside"
-expect 403 "a Member" post member apps/checkout/network "{\"ingress\":{\"from\":\"private\"}}"
-expect 409 "to everyone" post admin apps/checkout/network "{\"ingress\":{\"from\":\"public\"}}"
-change private; for _ in $(seq 5); do ! web $(box_ip 0) || break; done; web $(box_ip 0) || fail "not open outside"
-! reach $(box_ip 0) 8097 || fail "another port opened with it"
-mkfifo hold; limit=90 computer nc $(box_ip 0) 9981 < hold > /dev/null 2>&1 & open=$!
-exec 9> hold; printf "GET " >&9; sleep 2; kill -0 $open || fail "control: nothing stays open"
-change lan; ! web $(box_ip 0) && ! web $(box_ip 1) || fail "still open outside"
-(printf x >&9) 2>/dev/null || true; sleep 3; ! kill -0 $open 2>/dev/null || fail "what was open outside stays open"
-exec 9>&-; rm hold
-curl -sf -o /dev/null http://localhost:9981/hostname || fail "closed at home too"
-'
-ok "an app opens outside when an Admin chooses that, and closes again"
-
-# As if address.ts had made it: 103-https.sh checks that.
-root '
-domain=lab.brabo.test ip=10.66.0.1 pem=/var/lib/erf/tls/box.pem
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout own.key -out own.pem -days 30 -subj /CN=$domain -addext "subjectAltName=DNS:$domain,DNS:*.$domain" 2>/dev/null
-cat own.pem own.key > $pem; chgrp caddy $pem; chmod 640 $pem
-echo "{\"state\":\"on\",\"domain\":\"$domain\",\"zone\":\"brabo.test\",\"ip\":\"$ip\",\"until\":null}" > /var/lib/erf/address-now.json
-switched() {
-  (cd /etc/nixos; jq "$1" state.json > state.new; mv state.new state.json; git -c user.name=erf -c user.email=erf@localhost commit -qam "check 19"
-  env -u SSL_CERT_FILE nixos-rebuild switch --flake /etc/nixos#box) > $dir/switch 2>&1 || fail "the switch: $(tail -n 5 $dir/switch)"
-}
-settled() { while [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 1; done; }
-change() { expect 202 "opening it to $1" post admin apps/checkout/network "{\"ingress\":{\"from\":\"$1\"}}"; settled; }
+domain=lab.brabo.test ip=10.66.0.1
+web() { grep -q "200 OK" < <(printf "GET /hostname HTTP/1.0\r\n\r\n" | through $1 9981); }
 printf "#!/bin/sh\nexec ip netns exec erf-out $dir/tools/bin/tailscale --socket=$dir/computer/socket nc $ip 443\n" > way; chmod +x way
 systemd-run -q --collect --unit=check-way -E PATH=$PATH $dir/tools/bin/socat TCP-LISTEN:4443,bind=127.0.0.1,fork,reuseaddr EXEC:$dir/way
 # secure <name> <path>: from the computer outside. Prints the status code; the answer is in got.
 secure() { curl -s -m 20 --cacert own.pem -o got -w "%{http_code}" --resolve "$1:4443:127.0.0.1" "https://$1:4443$2" || true; }
-switched ".address = \"$domain\""
+settled() { while [ -e /var/lib/erf/inflight.json ] || [ -n "$(ls /run/erf/requests)" ]; do sleep 0.3; done; }
+change() {
+  expect 202 "opening it to $1" post admin apps/checkout/network "{\"ingress\":{\"from\":\"$1\"}}"; settled
+  asked admin apps > /dev/null; jq -e ".apps.checkout | .exposure == \"$1\" and .failure == null" body > /dev/null || fail "$1: $(jq -c .apps.checkout body)"
+}
+echo "{\"state\":\"on\",\"domain\":\"$domain\",\"zone\":\"brabo.test\",\"ip\":\"$ip\",\"until\":null}" > /var/lib/erf/address-now.json
 becomes .own.address $domain; becomes .own.isLed false
-computer set --accept-routes; ! reach $ip 22 || fail "a way there before anyone allowed it"
+computer set --accept-routes; closed $ip 22
 hs nodes approve-routes -i $(hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .id") -r $ip/32 > /dev/null
 becomes .own.isLed true
 for _ in $(seq 10); do [ "$(secure $domain /)" != 200 ] || break; sleep 1; done
-[ "$(secure $domain /)" = 200 ] || fail "no dashboard there"
+[ "$(secure $domain /)" = 200 ] || fail "no dashboard at the address with HTTPS"
+
+expect 202 "installing it" post admin apps/checkout/install; settled
+curl -sf -o /dev/null http://localhost:9981/hostname || fail "the app does not answer"
+# Over IPv4: Docker has the ports of apps on nothing else, also at home.
+! web $(box_ip 0) && ! web $(box_ip 1) || fail "an app for at home is open outside"
 [ "$(secure checkout.$domain /hostname)" = 403 ] && grep -q "checkout is only open at home" got || fail "an app for at home: $(cat got)"
 [ "$(curl -s --cacert own.pem -o /dev/null -w "%{http_code}" --resolve "checkout.$domain:443:$ip" https://checkout.$domain/hostname)" = 200 ] || fail "closed at home"
-change private; [ "$(secure checkout.$domain /hostname)" = 200 ] || fail "not open outside: $(cat got)"
-change lan; [ "$(secure checkout.$domain /hostname)" = 403 ] || fail "still open outside"
-for port in 8097 8099 9981 65443; do ! reach $ip $port || fail "port $port is open at the address"; done
+expect 403 "a Member" post member apps/checkout/network "{\"ingress\":{\"from\":\"private\"}}"
+expect 409 "to everyone" post admin apps/checkout/network "{\"ingress\":{\"from\":\"public\"}}"
+change private; for _ in $(seq 5); do ! web $(box_ip 0) || break; done; web $(box_ip 0) || fail "not open outside"
+[ "$(secure checkout.$domain /hostname)" = 200 ] || fail "not open outside at its address: $(cat got)"
+closed $(box_ip 0) 8097; closed $ip 8097 8099 65443
+mkfifo hold; limit=90 computer nc $(box_ip 0) 9981 < hold > /dev/null 2>&1 & open=$!
+exec 9> hold; printf "GET " >&9; sleep 2; kill -0 $open || fail "control: nothing stays open"
+change lan; ! web $(box_ip 0) && ! web $(box_ip 1) || fail "still open outside"
+[ "$(secure checkout.$domain /hostname)" = 403 ] || fail "still open outside at its address"
+(printf x >&9) 2>/dev/null || true; timeout 10 tail -f --pid=$open /dev/null || fail "what was open outside stays open"
+exec 9>&-; rm hold
+curl -sf -o /dev/null http://localhost:9981/hostname || fail "closed at home too"
+closed $ip 9981
 ip netns exec erf-home curl -s -m 5 -k -o /dev/null https://10.66.0.1:65444 && fail "the door for outside is open at home"
-echo "{\"state\":\"off\"}" > /var/lib/erf/address-now.json; switched "del(.address)"
-becomes .own null; ! reach $ip 22 || fail "the way there is still open"
-[ "$(iptables -t nat -S erf-outside | wc -l)" = 1 ] || fail "the rule is still there"
-systemctl stop check-way; rm $pem
+echo "{\"state\":\"off\"}" > /var/lib/erf/address-now.json
+becomes .own null; closed $ip 22
+systemctl stop check-way
 '
-ok "the address with HTTPS works outside, once an Admin allows the way there, with only the apps that are open there"
+ok "an app opens outside when an Admin chooses that, and closes again, by its port and at the address with HTTPS"
 
 root '
 hs nodes expire -i $(hs nodes list -o json | jq -r "map(select(.given_name | startswith(\"$(hostname)\"))) | last | .id") > /dev/null
@@ -277,7 +272,7 @@ ip link set erfout down; becomes .isConnected false 200; [ "$(now .state)" = on 
 ip link set erfout up; becomes .isConnected true 120
 ip=$(box_ip 0)
 expect 200 "turning it off" post admin remote/off
-is_off && ! reach $ip 22 || fail "still something on"
+is_off || fail "still something on"; closed $ip 22
 [ "$(now .state)" = off ] && grep -q remote-off /var/lib/erf/history/*.jsonl || fail "says: $(cat body)"
 '
 ok "signing in again, a power cut, no internet, and off"

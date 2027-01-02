@@ -262,7 +262,7 @@ tries() { confirms; does address/on "{\"domain\":\"$1\",\"key\":\"$2\"${3:-}}"; 
 is_state() { sees address ".state == \"$1\""; }
 reaches() { until_true sees address ".state == \"$1\" or .state == \"failed\""; is_state $1 || fail "not $1: $(cat /tmp/body)"; }
 # From another device at home.
-home() { ip netns exec check-home curl -sS -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$domain:80:$me" --resolve "echo.$domain:443:$me" --resolve "front.$domain:443:$me" --resolve "none.$domain:443:$me" "$@"; }
+home() { ip netns exec check-home curl -sS -m 20 --cacert $ca --resolve "$domain:443:$me" --resolve "$domain:80:$me" --resolve "echo.$domain:443:$me" --resolve "front.$domain:443:$me" --resolve "locked.$domain:443:$me" --resolve "none.$domain:443:$me" "$@"; }
 serves_names() {
   dir=/tmp/https; rm -rf $dir /tmp/revoked; mkdir -p $dir
   ip netns add check-home 2>/dev/null || true

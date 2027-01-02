@@ -41,8 +41,8 @@
       pkgs.wpa_supplicant
     ];
     serviceConfig = {
-      # On no network for 3 minutes before it opens its own, then 5 minutes between looks around.
-      ExecStart = "${lib.getExe pkgs.bun} --no-install ${programs.box}/wifi-service.ts ${config.networking.hostName} 180 300";
+      # On no network for 3 minutes before it opens its own, then 5 minutes between looks around, and 90 seconds to join one.
+      ExecStart = "${lib.getExe pkgs.bun} --no-install ${programs.box}/wifi-service.ts ${config.networking.hostName} 180 300 90";
       Restart = "always";
       RestartSec = 10;
       RuntimeDirectory = "erf-wifi";

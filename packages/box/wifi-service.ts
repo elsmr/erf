@@ -15,7 +15,8 @@ import type { WifiNetwork } from "@erf/contract/request.ts";
 import { addNetwork, card, settlePasswords, forgetNetwork, hasCable, isRefused, setPassword, wifiInfo, type WifiAnswer, wpa } from "./wifi.ts";
 import { connectingPage, pickPage } from "@erf/contract/wifi-setup-page.ts";
 
-const [HOST_NAME, ALONE, RETRY] = [process.argv[2]!, Number(process.argv[3]), Number(process.argv[4])];
+const HOST_NAME = process.argv[2]!;
+const [ALONE, RETRY, JOIN_TIME] = process.argv.slice(3).map(Number) as [number, number, number];
 const NAME = `${HOST_NAME}-setup`.slice(-32);
 const CODE_FILE = "/var/lib/erf/setup-code";
 /** Left by the install: the box's first network. */
@@ -25,7 +26,6 @@ const RUN = "/run/erf-wifi";
 const NOTE = `${RUN}/open`;
 const ADDRESS = "10.42.0.1";
 const PORT = 8099;
-const JOIN_TIME = 90;
 
 declare const Bun: {
   serve(options: ({ port: number; hostname: string } | { unix: string }) & { fetch(request: Request): Promise<Response> }): {
