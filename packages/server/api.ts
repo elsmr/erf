@@ -344,7 +344,7 @@ type Inflight = { undoing?: { isStuck: boolean }; update?: Going; stopped?: stri
 type Going = { version: string; app?: string; lines?: object };
 const REPO = "/etc/nixos";
 const unsaved: { files?: string[] } = {};
-/** As `erf deploy` looks at it. A new file that git doesn't know, Nix doesn't see either. */
+/** As `erf boxes deploy` looks at it. A new file that git doesn't know, Nix doesn't see either. */
 async function unsavedNotices(): Promise<Notice[]> {
   // During a change erf-apply writes there itself, each time just before a commit. After a start in the middle of one, it is done with that.
   const isBusy = () => unsaved.files !== undefined && fs.existsSync(INFLIGHT);

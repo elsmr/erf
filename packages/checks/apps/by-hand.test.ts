@@ -23,7 +23,7 @@ const changesAnApp = async (action: "install" | "remove") => {
 };
 
 test("a shell says what lasts, and nothing else does", async () => {
-  await onBox(`rm -f /root/by-hand*; ssh-keygen -q -t ed25519 -N "" -C by-hand -f /root/by-hand; erf ssh-keys add Ann < /root/by-hand.pub`);
+  await onBox(`rm -f /root/by-hand*; ssh-keygen -q -t ed25519 -N "" -C by-hand -f /root/by-hand; erf ssh-keys add --person Ann < /root/by-hand.pub`);
   const how = "-F none -i /root/by-hand -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR";
   const hint = "/etc/nixos/host.nix";
   expect(await onBox(`echo exit | ssh -tt ${how} admin@127.0.0.1 2>&1`)).toContain(hint);
