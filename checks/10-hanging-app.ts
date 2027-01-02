@@ -9,11 +9,19 @@ import type { BoxInfo } from "@erf/contract/request.ts";
 const dir = fs.mkdtempSync(join(tmpdir(), "erf-10-"));
 for (const name of ["etc", "run/erf/requests", "lib/apply", "site"]) fs.mkdirSync(join(dir, name), { recursive: true });
 const source = join(import.meta.dir, "../packages");
+/** Shorter than on a box, by the same share: an app's time to answer, how long that counts, and how often it is asked. */
+const LIMITS = [
+  ["common/lib.ts", "timeout = 5000", "timeout = 2000"],
+  ["server/api.ts", "const RECENT = 10_000;", "const RECENT = 4_000;"],
+  ["server/api.ts", "last.taken > 2000 ", "last.taken > 800 "],
+] as const;
+for (const [name, limit] of LIMITS) assert(fs.readFileSync(join(source, name), "utf8").includes(limit), `${name} has no "${limit}"`);
+const shorter = (text: string) => LIMITS.reduce((now, [, from, to]) => now.replace(from, to), text);
 const isSource = (name: string) => /^(contract|common|server)\/[^/]*\.(ts|json)$|^tsconfig\.json$/.test(name);
 for (const name of fs.readdirSync(source, { recursive: true, encoding: "utf8" }).filter(isSource)) {
   const text = fs.readFileSync(join(source, name), "utf8");
   fs.mkdirSync(join(dir, "packages", name, ".."), { recursive: true });
-  fs.writeFileSync(join(dir, "packages", name), text.replaceAll('"/etc/erf/', `"${dir}/etc/`).replaceAll('"/run/', `"${dir}/run/`).replaceAll('"/var/lib/erf/', `"${dir}/lib/`));
+  fs.writeFileSync(join(dir, "packages", name), shorter(text).replaceAll('"/etc/erf/', `"${dir}/etc/`).replaceAll('"/run/', `"${dir}/run/`).replaceAll('"/var/lib/erf/', `"${dir}/lib/`));
 }
 fs.symlinkSync(join(source, "server/node_modules"), join(dir, "packages/server/node_modules"));
 
@@ -44,7 +52,7 @@ process.on("exit", () => {
   box.kill();
   fs.rmSync(dir, { recursive: true });
 });
-for (let i = 0; i < 100 && !fs.existsSync(join(dir, "admin.sock")); i++) await Bun.sleep(50);
+for (const end = Date.now() + 60_000; !fs.existsSync(join(dir, "admin.sock")); await Bun.sleep(50)) assert(Date.now() < end, "the server does not start");
 
 const times: number[] = [];
 async function ask() {
@@ -80,24 +88,24 @@ const isQuick = (when: string) => {
 const first = await ask();
 isQuick("an app hangs from the start");
 assert.deepEqual([first.a, first.b, first.down], [true, null, []], "not known yet");
-assert.deepEqual((await story("b", 7)).said, [null, false]);
+assert.deepEqual((await story("b", 3.5)).said, [null, false]);
 assert.deepEqual((await ask()).down, ["b"]);
 isQuick("an app keeps hanging");
 
 modes.a = "slow";
-assert.deepEqual((await story("a", 7)).said, [true], "slow is not down");
+assert.deepEqual((await story("a", 4)).said, [true], "slow is not down");
 modes.a = "hangs";
-const hung = await story("a", 9);
+const hung = await story("a", 5);
 assert.deepEqual(hung.said, [true, false]);
-assert(hung.at > 3000 && hung.at < 8000, `down after ${hung.at} ms`);
+assert(hung.at > 1200 && hung.at < 4000, `down after ${hung.at} ms`);
 isQuick("an app begins to hang");
 
 modes.a = "broken";
-await Bun.sleep(2500);
+await Bun.sleep(1000);
 assert.equal((await ask()).a, false, "that is an answer");
 modes.a = "slow";
 applied("a");
-assert(!(await story("a", 5)).said.includes(false), "erf-apply just found that it works");
+assert(!(await story("a", 3)).said.includes(false), "erf-apply just found that it works");
 assert.deepEqual([(await ask()).a, (await ask()).b], [true, false], "a change to one says nothing about another");
 // The list only comes before 300 ms when all apps have answered.
 Object.assign(modes, { a: "broken", b: "works" });

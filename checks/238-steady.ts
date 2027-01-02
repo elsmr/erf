@@ -117,7 +117,11 @@ async function slowBrowser(from: string) {
   say(`phone ${from}, back to Home in a slow browser`, await shiftsOf(tab));
 }
 const wanted = process.argv.slice(2);
-const walks = wanted.length > 0 ? [["#/", ...wanted]] : WALKS;
+/** All tabs are open at once, as a page mostly waits for its answers. */
+const PAGES_PER_TAB = 6;
+const inTabs = ([first = "", ...others]: string[]) =>
+  Array.from({ length: Math.ceil(others.length / PAGES_PER_TAB) }, (_, i) => [first, ...others.slice(i * PAGES_PER_TAB, (i + 1) * PAGES_PER_TAB)]);
+const walks = (wanted.length > 0 ? [["#/", ...wanted]] : WALKS).flatMap(inTabs);
 await Promise.all((["wide", "phone"] as const).flatMap((size) => walks.map((pages, index) => walk(pages, size, index))));
 await slowBrowser("#/apps/immich/space");
 await browser.close();

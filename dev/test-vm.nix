@@ -41,6 +41,9 @@
   # It begins right after the first start, and slows down what a check does then.
   nix.optimise.automatic = false;
 
+  # The box has nixpkgs in a registry of its own; the one of the internet is fetched again after each start.
+  nix.settings.flake-registry = "";
+
   # A quarter of the image, for hardware that a VM doesn't have.
   hardware.enableRedistributableFirmware = false;
 
